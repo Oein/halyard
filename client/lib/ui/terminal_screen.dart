@@ -48,7 +48,6 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       appBar: AppBar(title: Text(widget.ctl.info?.title ?? 'Terminal')),
       body: Column(
@@ -63,7 +62,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
               // text would type characters twice.
               hardwareKeyboardOnly: !_touch,
               backgroundOpacity: 1,
-              theme: dark ? TerminalThemes.defaultTheme : _lightTheme,
+              // Claude Code's own colours assume a dark terminal by default.
+            theme: TerminalThemes.defaultTheme,
               textStyle: const TerminalStyle(fontSize: 13, fontFamily: monoFamily, fontFamilyFallback: monoFallback),
               padding: const EdgeInsets.all(6),
             ),
@@ -100,29 +100,3 @@ class _TerminalScreenState extends State<TerminalScreen> {
     );
   }
 }
-
-const _lightTheme = TerminalTheme(
-  cursor: Color(0xFF333333),
-  selection: Color(0x40000000),
-  foreground: Color(0xFF222222),
-  background: Color(0xFFFBFAF8),
-  black: Color(0xFF000000),
-  red: Color(0xFFC0392B),
-  green: Color(0xFF2E7D32),
-  yellow: Color(0xFF9A6700),
-  blue: Color(0xFF1F5FAD),
-  magenta: Color(0xFF8E44AD),
-  cyan: Color(0xFF00838F),
-  white: Color(0xFFBBBBBB),
-  brightBlack: Color(0xFF666666),
-  brightRed: Color(0xFFE74C3C),
-  brightGreen: Color(0xFF43A047),
-  brightYellow: Color(0xFFB7950B),
-  brightBlue: Color(0xFF2980B9),
-  brightMagenta: Color(0xFF9B59B6),
-  brightCyan: Color(0xFF1ABC9C),
-  brightWhite: Color(0xFFFFFFFF),
-  searchHitBackground: Color(0xFFFFFF2B),
-  searchHitBackgroundCurrent: Color(0xFF31FF26),
-  searchHitForeground: Color(0xFF000000),
-);

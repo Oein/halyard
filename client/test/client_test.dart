@@ -192,4 +192,14 @@ void main() {
     expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
     expect(ctl.results['t']?.text, 'r');
   });
+
+  test('private CSI sequences do not turn on underline, even split across chunks', () async {
+    final ctl = SessionController(await fakeConn(), 's', null);
+    final data = utf8.encode('\x1b[>4;2mplain');
+    ctl.onTerminalData(TerminalData(sessionId: 's', data: Uint8List.fromList(data.sublist(0, 3)), reset: true));
+    ctl.onTerminalData(TerminalData(sessionId: 's', data: Uint8List.fromList(data.sublist(3)), reset: false));
+    final cell = ctl.terminal.buffer.lines[0];
+    expect(cell.toString().trim(), 'plain');
+    expect(cell.getAttributes(0) & 0x7fff, 0, reason: 'no underline or dim on the first cell');
+  });
 }

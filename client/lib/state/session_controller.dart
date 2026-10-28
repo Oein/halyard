@@ -218,13 +218,31 @@ class SessionController extends ChangeNotifier {
   }
 }
 
-/// Writes decoded text straight into the terminal.
+/// Writes decoded text into the terminal, minus sequences xterm.dart gets
+/// wrong. Claude Code sends private-mode CSI sequences such as `ESC[>4;2m`
+/// (modifyOtherKeys) and `ESC[>1u` (kitty keyboard); xterm.dart drops the
+/// `>` and reads them as SGR underline+dim or as "restore cursor".
 class _TerminalSink implements StringSink {
   _TerminalSink(this._t);
   final Terminal _t;
+  String _carry = '';
+
+  static final _private = RegExp(r'\x1b\[[<>=?][0-9;]*[mu]');
+  // An escape sequence cut off at the end of a chunk.
+  static final _partial = RegExp(r'\x1b(\[[0-9;:<>=?]*)?$');
 
   @override
-  void write(Object? obj) => _t.write('$obj');
+  void write(Object? obj) {
+    var s = _carry + '$obj';
+    _carry = '';
+    final cut = _partial.firstMatch(s);
+    if (cut != null) {
+      _carry = s.substring(cut.start);
+      s = s.substring(0, cut.start);
+    }
+    if (s.isNotEmpty) _t.write(s.replaceAll(_private, ''));
+  }
+
   @override
   void writeAll(Iterable<Object?> objects, [String separator = '']) => write(objects.join(separator));
   @override
