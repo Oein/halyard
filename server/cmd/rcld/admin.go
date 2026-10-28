@@ -195,34 +195,53 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=%s serve
+%sExecStart=%s serve
 Restart=on-failure
 RestartSec=5
 Environment=PATH=%s
 
 [Install]
-WantedBy=default.target
+WantedBy=%s
 `
 
+// service writes a systemd unit: a user unit by default, or with
+// --system a system unit that runs rcld as the current user (for hosts
+// without a user session bus, such as a root shell on a server).
 func service(args []string) error {
-	if len(args) != 1 || args[0] != "install" {
-		return errors.New("usage: rcld service install")
+	system := len(args) == 2 && args[1] == "--system"
+	if len(args) < 1 || args[0] != "install" || (len(args) == 2 && !system) || len(args) > 2 {
+		return errors.New("usage: rcld service install [--system]")
 	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	self, _ = filepath.EvalSymlinks(self)
+	user := os.Getenv("USER")
+	if user == "" {
+		user = "root"
+	}
+	// claude and its tools need the user's PATH, not systemd's minimal one.
+	path := os.Getenv("PATH")
+	if system {
+		home, _ := os.UserHomeDir()
+		dest := "/etc/systemd/system/rcld.service"
+		header := fmt.Sprintf("User=%s\nEnvironment=HOME=%s\n", user, home)
+		if err := os.WriteFile(dest, []byte(fmt.Sprintf(unit, header, self, path, "multi-user.target")), 0o644); err != nil {
+			return fmt.Errorf("%w (system units need root)", err)
+		}
+		fmt.Printf("wrote %s\n\nStart it now and on every boot:\n  systemctl daemon-reload\n  systemctl enable --now rcld\n\nThen pair a device:\n  rcld pair\n", dest)
+		return nil
+	}
 	dir := filepath.Join(os.Getenv("HOME"), ".config", "systemd", "user")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "rcld.service")
-	// claude and its tools need the user's PATH, not systemd's minimal one.
-	if err := os.WriteFile(path, []byte(fmt.Sprintf(unit, self, os.Getenv("PATH"))), 0o644); err != nil {
+	dest := filepath.Join(dir, "rcld.service")
+	if err := os.WriteFile(dest, []byte(fmt.Sprintf(unit, "", self, path, "default.target")), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("wrote %s\n\nStart it now and on every boot:\n  systemctl --user daemon-reload\n  systemctl --user enable --now rcld\n  loginctl enable-linger %s   # keep it running while you are logged out\n\nThen pair a device:\n  rcld pair\n", path, os.Getenv("USER"))
+	fmt.Printf("wrote %s\n\nStart it now and on every boot:\n  systemctl --user daemon-reload\n  systemctl --user enable --now rcld\n  loginctl enable-linger %s   # keep it running while you are logged out\n\nThen pair a device:\n  rcld pair\n", dest, user)
 	return nil
 }
 

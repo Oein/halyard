@@ -19,7 +19,7 @@ Usage:
   rcld devices [revoke ID]   list paired devices, or revoke one
   rcld status                show what the running server is doing
   rcld doctor                check that everything rcld needs is in place
-  rcld service install       install a systemd user service
+  rcld service install [--system]  install a systemd service
   rcld install-cloudflared   download cloudflared into rcld's data directory
   rcld dev chat [flags]      talk to a session from the terminal (testing)
   rcld version

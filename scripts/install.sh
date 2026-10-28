@@ -6,7 +6,11 @@
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-bindir=${RCLD_BINDIR:-$HOME/.local/bin}
+if [ "$(id -u)" = 0 ]; then
+  bindir=${RCLD_BINDIR:-/usr/local/bin}
+else
+  bindir=${RCLD_BINDIR:-$HOME/.local/bin}
+fi
 service=1
 for arg in "$@"; do
   case $arg in
@@ -45,11 +49,22 @@ if ! command -v cloudflared >/dev/null 2>&1 && [ ! -x "${XDG_DATA_HOME:-$HOME/.l
 fi
 
 if [ "$service" = 1 ] && command -v systemctl >/dev/null 2>&1; then
-  echo "==> installing the systemd user service"
-  "$bindir/rcld" service install >/dev/null
-  systemctl --user daemon-reload
-  systemctl --user enable --now rcld
-  systemctl --user restart rcld
+  if systemctl --user show-environment >/dev/null 2>&1; then
+    echo "==> installing the systemd user service"
+    "$bindir/rcld" service install >/dev/null
+    systemctl --user daemon-reload
+    systemctl --user enable --now rcld
+    systemctl --user restart rcld
+  elif [ "$(id -u)" = 0 ]; then
+    # No user session bus (a root shell on a server): use a system unit.
+    echo "==> installing the systemd system service"
+    "$bindir/rcld" service install --system >/dev/null
+    systemctl daemon-reload
+    systemctl enable --now rcld
+    systemctl restart rcld
+  else
+    echo "    no systemd user session; run 'rcld serve' yourself, or as root: rcld service install --system" >&2
+  fi
   sleep 3
 fi
 
@@ -61,7 +76,10 @@ cat <<MSG
 Next:
   rcld pair        show a QR code / link to pair the app (valid 5 minutes)
   rcld status      see the public URL and running sessions
-
-To keep rcld running while you are logged out:
-  loginctl enable-linger $USER
 MSG
+
+if [ "$(id -u)" != 0 ]; then
+  echo
+  echo "To keep rcld running while you are logged out:"
+  echo "  loginctl enable-linger $USER"
+fi

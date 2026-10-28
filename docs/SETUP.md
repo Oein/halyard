@@ -19,7 +19,9 @@
 3. systemd 사용자 서비스를 등록하고 시작합니다. 직접 하려면 `rcld service install`을 실행하세요.
 4. `rcld doctor`로 설치 상태를 점검합니다.
 
-로그아웃한 뒤에도 서비스가 계속 돌게 하려면 다음을 실행하세요.
+root로 설치하면 바이너리는 `/usr/local/bin/rcld`에, 서비스는 시스템 서비스(`/etc/systemd/system/rcld.service`)로 등록됩니다. 관리는 `systemctl status rcld`, 로그는 `journalctl -u rcld -f`로 합니다.
+
+일반 사용자로 설치한 경우, 로그아웃한 뒤에도 서비스가 계속 돌게 하려면 다음을 실행하세요.
 
 ```sh
 loginctl enable-linger $USER
