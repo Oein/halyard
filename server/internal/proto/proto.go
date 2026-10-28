@@ -261,6 +261,17 @@ type SessionSetWorktreeParams struct {
 	On bool   `json:"on"`
 }
 
+// SlashCommand is a command offered when the user types "/".
+type SlashCommand struct {
+	Name        string `json:"name"` // without the slash
+	Description string `json:"description,omitempty"`
+	Hint        string `json:"hint,omitempty"` // arguments, e.g. "<path>"
+	// Source is "" for Claude Code's own commands, else "project" or "user".
+	Source string `json:"source,omitempty"`
+	// Terminal: the answer is an interactive screen shown only in the TUI.
+	Terminal bool `json:"terminal,omitempty"`
+}
+
 type SessionSetModeParams struct {
 	ID   string `json:"id"`
 	Mode string `json:"mode"`

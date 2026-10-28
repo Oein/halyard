@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"remotecl/server/internal/proto"
@@ -138,5 +140,41 @@ func TestScreenMode(t *testing.T) {
 	s.Feed([]byte("de on"))
 	if s.Mode() != "plan" {
 		t.Errorf("split footer: %q", s.Mode())
+	}
+}
+
+func TestCommands(t *testing.T) {
+	home, proj := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	write := func(path, s string) {
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(proj, ".claude/commands/ops/deploy.md"), "---\ndescription: \"Ship it\"\nargument-hint: <env>\n---\nDeploy to $ARGUMENTS\n")
+	write(filepath.Join(proj, ".claude/commands/fix.md"), "# Fix the bug\n\nbody")
+	write(filepath.Join(home, "commands/fix.md"), "user version")
+	write(filepath.Join(home, "skills/pdf/SKILL.md"), "---\nname: pdf\ndescription: Read PDFs\n---\n")
+	write(filepath.Join(home, "skills/hidden/SKILL.md"), "---\nname: hidden\nuser-invocable: false\n---\n")
+
+	got := map[string]proto.SlashCommand{}
+	for _, c := range Commands(proj) {
+		got[c.Name] = c
+	}
+	if c := got["deploy"]; c.Description != "Ship it" || c.Hint != "<env>" || c.Source != "project" {
+		t.Fatalf("deploy %+v", c)
+	}
+	if c := got["fix"]; c.Description != "Fix the bug" || c.Source != "project" {
+		t.Fatalf("project commands should win: %+v", c)
+	}
+	if c := got["pdf"]; c.Description != "Read PDFs" || c.Source != "user" {
+		t.Fatalf("skill %+v", c)
+	}
+	if _, ok := got["hidden"]; ok {
+		t.Fatal("skills that are not user-invocable should be left out")
+	}
+	if !got["context"].Terminal || got["compact"].Source != "" {
+		t.Fatal("built-in commands missing")
 	}
 }

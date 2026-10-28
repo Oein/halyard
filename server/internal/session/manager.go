@@ -580,6 +580,15 @@ func (m *Manager) SetMode(id, mode string) error {
 	return err
 }
 
+// Commands lists the slash commands available in a session.
+func (m *Manager) Commands(id string) ([]proto.SlashCommand, error) {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	return claude.Commands(s.Cwd), nil
+}
+
 // SetWorktree turns the worktree on or off for a session not started yet.
 func (m *Manager) SetWorktree(id string, on bool) (proto.SessionInfo, error) {
 	s, err := m.store.Session(id)

@@ -252,6 +252,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return orEmpty(m.List(p)), nil
+	case "session.commands":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Commands(p.ID)
 	case "session.get":
 		p, err := decode[proto.IDParams](req.Params)
 		if err != nil {
