@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../state/server_conn.dart';
+import 'desktop_chrome.dart';
 import 'widgets.dart';
 
 /// Claude Code sessions recorded in a project, including ones started on
@@ -32,7 +33,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('지난 세션 · ${widget.project.name}')),
+      appBar: PanelHeader(title: '지난 세션 · ${widget.project.name}'),
       body: FutureBuilder(
         future: _future,
         builder: (context, snap) {

@@ -50,6 +50,8 @@ class SessionView extends StatefulWidget {
     this.embedded = false,
     this.inspectorShown = false,
     this.onToggleInspector,
+    this.terminalOpen = false,
+    this.onToggleTerminal,
   });
   final ServerConn conn;
   final String sessionId;
@@ -58,6 +60,10 @@ class SessionView extends StatefulWidget {
   final bool embedded;
   final bool inspectorShown;
   final VoidCallback? onToggleInspector;
+
+  /// Desktop: the terminal opens as a panel under the conversation.
+  final bool terminalOpen;
+  final VoidCallback? onToggleTerminal;
 
   @override
   State<SessionView> createState() => _SessionViewState();
@@ -72,6 +78,16 @@ class _SessionViewState extends State<SessionView> {
   bool _uploading = false;
   bool _sending = false;
   bool _switchingMode = false;
+  double _terminalHeight = 320;
+
+  void _terminal() {
+    if (!ctl.running) return;
+    if (widget.onToggleTerminal != null) {
+      widget.onToggleTerminal!();
+    } else {
+      openTerminal(context, ctl);
+    }
+  }
 
   @override
   void initState() {
@@ -180,7 +196,7 @@ class _SessionViewState extends State<SessionView> {
     final info = ctl.info;
     switch (v) {
       case 'terminal':
-        openTerminal(context, ctl);
+        _terminal();
       case 'rename':
         final t = await promptText(context, title: '세션 이름 바꾸기', initial: info?.title);
         if (t != null && t.isNotEmpty && mounted) await guard(context, () => ctl.rename(t));
@@ -232,12 +248,7 @@ class _SessionViewState extends State<SessionView> {
   @override
   Widget build(BuildContext context) {
     return CallbackShortcuts(
-      bindings: {
-        SingleActivator(LogicalKeyboardKey.enter, meta: isMac, control: !isMac): _allowFirst,
-        SingleActivator(LogicalKeyboardKey.backquote, meta: isMac, control: !isMac): () {
-          if (ctl.running) openTerminal(context, ctl);
-        },
-      },
+      bindings: {SingleActivator(LogicalKeyboardKey.enter, meta: isMac, control: !isMac): _allowFirst},
       child: ListenableBuilder(
         listenable: Listenable.merge([ctl, widget.conn]),
         builder: (context, _) {
@@ -256,26 +267,57 @@ class _SessionViewState extends State<SessionView> {
             body: Column(
               children: [
                 if (widget.embedded) _header(context, info),
-                Expanded(child: _timeline(context, items, info, compact)),
-                if (info?.state == SessionState.working) const LinearProgressIndicator(minHeight: 2),
-                for (final r in ctl.pending)
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 8, compact ? 10 : 24, 0),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: 860, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
-                        child: SingleChildScrollView(
-                          child: PermissionCard(key: ValueKey(r.requestId), ctl: ctl, req: r, compact: compact),
+                Expanded(child: _conversation(context, items, info, compact)),
+                if (widget.terminalOpen && info != null && info.running) ...[
+                  MouseRegion(
+                    cursor: SystemMouseCursors.resizeRow,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragUpdate: (d) => setState(
+                        () => _terminalHeight = (_terminalHeight - d.delta.dy).clamp(
+                          140,
+                          MediaQuery.sizeOf(context).height - 260,
                         ),
                       ),
+                      child: Container(height: 5, color: p.border),
                     ),
                   ),
-                if (info != null && !info.running) _stoppedBar(context, info) else _composer(context, info, compact),
+                  SizedBox(
+                    height: _terminalHeight,
+                    child: TerminalPanel(
+                      key: ValueKey('term-${widget.sessionId}'),
+                      ctl: ctl,
+                      onClose: widget.onToggleTerminal,
+                    ),
+                  ),
+                ],
               ],
             ),
           );
         },
       ),
+    );
+  }
+
+  Widget _conversation(BuildContext context, List<TimelineItem> items, SessionInfo? info, bool compact) {
+    return Column(
+      children: [
+        Expanded(child: _timeline(context, items, info, compact)),
+        if (info?.state == SessionState.working) const LinearProgressIndicator(minHeight: 2),
+        for (final r in ctl.pending)
+          Padding(
+            padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 8, compact ? 10 : 24, 0),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: 860, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+                child: SingleChildScrollView(
+                  child: PermissionCard(key: ValueKey(r.requestId), ctl: ctl, req: r, compact: compact),
+                ),
+              ),
+            ),
+          ),
+        if (info != null && !info.running) _stoppedBar(context, info) else _composer(context, info, compact),
+      ],
     );
   }
 
@@ -361,59 +403,71 @@ class _SessionViewState extends State<SessionView> {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: p.border)),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  info?.title ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      // Narrow windows drop the less important bits rather than overflow.
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final w = box.maxWidth;
+          return Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      info?.title ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      crumb,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, color: p.muted),
+                    ),
+                  ],
                 ),
-                Text(
-                  crumb,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: mono(context, color: p.muted),
-                ),
+              ),
+              const SizedBox(width: 12),
+              Pill(StatusIcon.label(state), color: p.stateColor(state), icon: StatusIcon(state, size: 11)),
+              if (info?.bypass ?? false) ...[
+                const SizedBox(width: 6),
+                if (w >= 560)
+                  Pill(
+                    'bypass',
+                    color: p.onAccent,
+                    background: p.red,
+                    icon: Icon(Icons.shield, size: 11, color: p.onAccent),
+                  )
+                else
+                  const BypassMark(),
               ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Pill(StatusIcon.label(state), color: p.stateColor(state), icon: StatusIcon(state, size: 11)),
-          if (info?.bypass ?? false) ...[
-            const SizedBox(width: 6),
-            Pill(
-              'bypass',
-              color: p.onAccent,
-              background: p.red,
-              icon: Icon(Icons.shield, size: 11, color: p.onAccent),
-            ),
-          ],
-          if (info?.modelName != null) ...[
-            const SizedBox(width: 6),
-            Pill(info!.modelName!, color: p.muted, background: p.panel2, bold: false),
-          ],
-          const SizedBox(width: 8),
-          OutlinedButton.icon(
-            onPressed: ctl.running ? () => openTerminal(context, ctl) : null,
-            icon: const Icon(Icons.terminal, size: 15),
-            label: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [const Text('터미널'), const SizedBox(width: 6), Kbd('$modKey`')],
-            ),
-          ),
-          if (widget.onToggleInspector != null)
-            IconBtn(
-              icon: widget.inspectorShown ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-              tooltip: widget.inspectorShown ? '정보 패널 숨기기' : '정보 패널 보기',
-              onPressed: widget.onToggleInspector,
-            ),
-          _moreMenu(info),
-        ],
+              if (info?.modelName != null && w >= 760) ...[
+                const SizedBox(width: 6),
+                Pill(info!.modelName!, color: p.muted, background: p.panel2, bold: false),
+              ],
+              const SizedBox(width: 8),
+              if (w >= 680)
+                OutlinedButton.icon(
+                  onPressed: ctl.running ? _terminal : null,
+                  icon: const Icon(Icons.terminal, size: 15),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [const Text('터미널'), const SizedBox(width: 6), Kbd('$modKey`')],
+                  ),
+                )
+              else
+                IconBtn(icon: Icons.terminal, tooltip: '터미널 ($modKey`)', onPressed: ctl.running ? _terminal : null),
+              if (widget.onToggleInspector != null)
+                IconBtn(
+                  icon: widget.inspectorShown ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+                  tooltip: widget.inspectorShown ? '정보 패널 숨기기' : '정보 패널 보기',
+                  onPressed: widget.onToggleInspector,
+                ),
+              _moreMenu(info),
+            ],
+          );
+        },
       ),
     );
   }
@@ -531,12 +585,16 @@ class _SessionViewState extends State<SessionView> {
             if (_switchingMode)
               const SizedBox.square(dimension: 10, child: CircularProgressIndicator(strokeWidth: 1.5))
             else
-              Text(
-                PermissionMode.label(mode),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: bypass ? p.red : p.text,
-                  fontWeight: bypass ? FontWeight.w600 : null,
+              Flexible(
+                child: Text(
+                  PermissionMode.label(mode),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: bypass ? p.red : p.text,
+                    fontWeight: bypass ? FontWeight.w600 : null,
+                  ),
                 ),
               ),
             const SizedBox(width: 4),
@@ -597,48 +655,66 @@ class _SessionViewState extends State<SessionView> {
                       contentPadding: const EdgeInsets.symmetric(vertical: 6),
                     ),
                   ),
-                  Row(
-                    children: [
-                      IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
-                      const SizedBox(width: 2),
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 28),
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                        ),
-                        onPressed: _slash,
-                        child: Text('/명령', style: mono(context, color: p.muted)),
-                      ),
-                      const SizedBox(width: 6),
-                      _modeButton(context, info),
-                      const Spacer(),
-                      if (!compact && isDesktop) ...[
-                        Text('⇧⏎ 줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),
-                        const SizedBox(width: 8),
-                      ],
-                      if (busy) ...[
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 30)),
-                          onPressed: () => guard(context, ctl.interrupt),
-                          icon: const Icon(Icons.stop, size: 14),
-                          label: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text('중단'),
-                              if (!compact) ...[const SizedBox(width: 6), const Kbd('Esc')],
-                            ],
+                  LayoutBuilder(
+                    // Narrow windows lose the hints first, then labels, so
+                    // the buttons always stay on screen.
+                    builder: (context, box) {
+                      final w = box.maxWidth;
+                      return Row(
+                        children: [
+                          IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
+                          const SizedBox(width: 2),
+                          if (w >= 460)
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 28),
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                              onPressed: _slash,
+                              child: Text('/명령', style: mono(context, color: p.muted)),
+                            )
+                          else
+                            IconBtn(icon: Icons.keyboard_command_key, tooltip: '슬래시 명령', onPressed: _slash),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Align(alignment: Alignment.centerLeft, child: _modeButton(context, info)),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      FilledButton(
-                        style: FilledButton.styleFrom(minimumSize: const Size(0, 30)),
-                        onPressed: _sending ? null : _send,
-                        child: _sending
-                            ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                            : Text(compact ? '보내기' : '보내기 ⏎'),
-                      ),
-                    ],
+                          if (!compact && isDesktop && w >= 640) ...[
+                            Text('⇧⏎ 줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),
+                            const SizedBox(width: 8),
+                          ],
+                          if (busy) ...[
+                            if (w >= 520)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 30)),
+                                onPressed: () => guard(context, ctl.interrupt),
+                                icon: const Icon(Icons.stop, size: 14),
+                                label: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text('중단'),
+                                    if (!compact) ...[const SizedBox(width: 6), const Kbd('Esc')],
+                                  ],
+                                ),
+                              )
+                            else
+                              IconBtn(
+                                icon: Icons.stop,
+                                tooltip: '중단 (Esc)',
+                                onPressed: () => guard(context, ctl.interrupt),
+                              ),
+                            const SizedBox(width: 6),
+                          ],
+                          FilledButton(
+                            style: FilledButton.styleFrom(minimumSize: const Size(0, 30)),
+                            onPressed: _sending ? null : _send,
+                            child: _sending
+                                ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                                : Text(compact || w < 520 ? '보내기' : '보내기 ⏎'),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),

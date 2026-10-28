@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'state/app_state.dart';
+import 'ui/desktop_chrome.dart';
 import 'ui/home_screen.dart';
 import 'ui/pair_screen.dart';
 import 'ui/theme.dart';
@@ -29,6 +30,7 @@ class RemoteClApp extends StatelessWidget {
           theme: buildTheme(Brightness.light),
           darkTheme: buildTheme(Brightness.dark),
           themeMode: state.themeMode,
+          builder: (context, child) => desktopFrame(child!),
           home: const _Root(),
         ),
       ),

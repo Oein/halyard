@@ -252,10 +252,23 @@ String ago(DateTime? t) {
   return r.contains('/') || r == '방금' || r.isEmpty ? r : '$r 전';
 }
 
-Future<void> showError(BuildContext context, Object e) async {
+/// A small notice: bottom-right on desktop, bottom on phones.
+void showToast(BuildContext context, String text, {String? actionLabel, VoidCallback? onAction}) {
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+  final width = MediaQuery.sizeOf(context).width;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(text),
+        duration: const Duration(seconds: 5),
+        margin: isDesktop && width > 600 ? EdgeInsets.only(left: width - 400, right: 16, bottom: 16) : null,
+        action: actionLabel == null ? null : SnackBarAction(label: actionLabel, onPressed: onAction ?? () {}),
+      ),
+    );
 }
+
+Future<void> showError(BuildContext context, Object e) async => showToast(context, e.toString());
 
 /// Runs [action], reporting failures in a snack bar.
 Future<T?> guard<T>(BuildContext context, Future<T> Function() action) async {

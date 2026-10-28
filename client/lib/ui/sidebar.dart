@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
+import 'desktop_chrome.dart';
 import 'history_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -31,6 +32,52 @@ class Sidebar extends StatefulWidget {
 class _SidebarState extends State<Sidebar> {
   // Projects the user folded or unfolded; others follow their activity.
   final Map<String, bool> _open = {};
+
+  Future<void> _sessionMenu(SessionInfo s, Offset at) async {
+    final ctl = widget.conn.controller(s.id);
+    final v = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: [
+        const PopupMenuItem(value: 'open', height: 32, child: Text('열기')),
+        const PopupMenuItem(value: 'rename', height: 32, child: Text('이름 바꾸기…')),
+        if (s.running)
+          const PopupMenuItem(value: 'stop', height: 32, child: Text('Claude 멈추기'))
+        else
+          const PopupMenuItem(value: 'resume', height: 32, child: Text('재개')),
+        PopupMenuItem(value: 'archive', height: 32, child: Text(s.archived ? '보관 해제' : '보관')),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'delete',
+          height: 32,
+          child: Text('삭제…', style: TextStyle(color: Palette.of(context).red)),
+        ),
+      ],
+    );
+    if (!mounted || v == null) return;
+    switch (v) {
+      case 'open':
+        widget.onOpen(s.id);
+      case 'rename':
+        final t = await promptText(context, title: '세션 이름 바꾸기', initial: s.title);
+        if (t != null && t.isNotEmpty && mounted) await guard(context, () => ctl.rename(t));
+      case 'stop':
+        await guard(context, ctl.kill);
+      case 'resume':
+        await guard(context, ctl.resume);
+      case 'archive':
+        await guard(context, () => ctl.archive(!s.archived));
+      case 'delete':
+        final ok = await confirmAction(
+          context,
+          title: '이 세션을 삭제할까요?',
+          body: s.scratch ? '임시 폴더와 그 안의 파일도 함께 삭제됩니다.' : 'remote-cl 목록에서 지웁니다.',
+          confirm: '삭제',
+          destructive: true,
+        );
+        if (ok && mounted) await guard(context, ctl.delete);
+    }
+  }
 
   bool _isOpen(Project p, List<SessionInfo> sessions) =>
       _open[p.id] ?? (sessions.any((s) => s.running) || sessions.any((s) => s.id == widget.selected));
@@ -120,7 +167,12 @@ class _SidebarState extends State<Sidebar> {
                                 ),
                               ),
                             for (final s in conn.sessionsOf(pr.id))
-                              SessionRow(s: s, selected: s.id == widget.selected, onTap: () => widget.onOpen(s.id)),
+                              SessionRow(
+                                s: s,
+                                selected: s.id == widget.selected,
+                                onTap: () => widget.onOpen(s.id),
+                                onMenu: (at) => _sessionMenu(s, at),
+                              ),
                           ],
                         ),
                       ),
@@ -144,7 +196,12 @@ class _SidebarState extends State<Sidebar> {
                       child: Text('프로젝트 없이 임시 폴더에서 바로 시작합니다.', style: TextStyle(fontSize: 12, color: p.muted)),
                     ),
                   for (final s in scratch)
-                    SessionRow(s: s, selected: s.id == widget.selected, onTap: () => widget.onOpen(s.id)),
+                    SessionRow(
+                      s: s,
+                      selected: s.id == widget.selected,
+                      onTap: () => widget.onOpen(s.id),
+                      onMenu: (at) => _sessionMenu(s, at),
+                    ),
                 ],
               ),
             ),
@@ -238,10 +295,13 @@ class _NeedsYou extends StatelessWidget {
 
 /// A session in the tree: state icon, title, and its state or age.
 class SessionRow extends StatelessWidget {
-  const SessionRow({super.key, required this.s, required this.selected, required this.onTap});
+  const SessionRow({super.key, required this.s, required this.selected, required this.onTap, this.onMenu});
   final SessionInfo s;
   final bool selected;
   final VoidCallback onTap;
+
+  /// Right-click: a context menu at that point.
+  final void Function(Offset at)? onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -262,6 +322,7 @@ class SessionRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(5),
         hoverColor: p.hover,
         onTap: onTap,
+        onSecondaryTapUp: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
         child: SizedBox(
           height: 26,
           child: Padding(
@@ -315,11 +376,11 @@ class _ProjectRow extends StatelessWidget {
   Future<void> _menu(BuildContext context, String v) async {
     switch (v) {
       case 'history':
-        final id = await Navigator.push<String>(
+        final id = await showPanel<String>(
           context,
-          MaterialPageRoute(
-            builder: (_) => HistoryScreen(conn: conn, project: project),
-          ),
+          HistoryScreen(conn: conn, project: project),
+          width: 680,
+          height: 600,
         );
         if (id != null) onOpenSession(id);
       case 'worktree':
@@ -351,6 +412,31 @@ class _ProjectRow extends StatelessWidget {
       borderRadius: BorderRadius.circular(5),
       hoverColor: p.hover,
       onTap: () => onToggle(!open),
+      onSecondaryTapUp: (d) async {
+        final at = d.globalPosition;
+        final v = await showMenu<String>(
+          context: context,
+          position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+          items: [
+            const PopupMenuItem(value: 'new', height: 32, child: Text('새 세션…')),
+            const PopupMenuItem(value: 'history', height: 32, child: Text('지난 Claude Code 세션…')),
+            if (project.git)
+              CheckedPopupMenuItem(
+                value: 'worktree',
+                checked: project.alwaysWorktree,
+                child: const Text('새 세션은 항상 workspace로'),
+              ),
+            const PopupMenuItem(value: 'rename', height: 32, child: Text('이름 바꾸기…')),
+            const PopupMenuDivider(),
+            const PopupMenuItem(value: 'remove', height: 32, child: Text('목록에서 빼기')),
+          ],
+        );
+        if (v == 'new') {
+          onNew();
+        } else if (v != null && context.mounted) {
+          await _menu(context, v);
+        }
+      },
       child: SizedBox(
         height: 28,
         child: Padding(

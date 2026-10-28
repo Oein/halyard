@@ -9,16 +9,17 @@ import '../state/session_controller.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// The raw Claude Code TUI, for anything the chat view cannot do.
-class TerminalScreen extends StatefulWidget {
-  const TerminalScreen({super.key, required this.ctl});
+/// The raw Claude Code TUI: a panel under the conversation on desktop.
+class TerminalPanel extends StatefulWidget {
+  const TerminalPanel({super.key, required this.ctl, this.onClose});
   final SessionController ctl;
+  final VoidCallback? onClose;
 
   @override
-  State<TerminalScreen> createState() => _TerminalScreenState();
+  State<TerminalPanel> createState() => _TerminalPanelState();
 }
 
-class _TerminalScreenState extends State<TerminalScreen> {
+class _TerminalPanelState extends State<TerminalPanel> {
   final _controller = TerminalController();
   String? _error;
 
@@ -48,12 +49,37 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.ctl.info?.title ?? 'Terminal')),
-      body: Column(
-        children: [
-          if (_error != null) Padding(padding: const EdgeInsets.all(12), child: Text(_error!)),
-          Expanded(
+    final p = Palette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.onClose != null)
+          Container(
+            height: 32,
+            padding: const EdgeInsets.only(left: 12, right: 4),
+            decoration: BoxDecoration(
+              color: p.panel,
+              border: Border(bottom: BorderSide(color: p.border)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.terminal, size: 14, color: p.muted),
+                const SizedBox(width: 8),
+                Text(
+                  '터미널',
+                  style: TextStyle(fontSize: 12, color: p.muted, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(width: 8),
+                Text('Claude Code 화면을 그대로 조작합니다', style: TextStyle(fontSize: 12, color: p.idle)),
+                const Spacer(),
+                IconBtn(icon: Icons.close, tooltip: '터미널 닫기', size: 14, onPressed: widget.onClose),
+              ],
+            ),
+          ),
+        if (_error != null) Padding(padding: const EdgeInsets.all(12), child: Text(_error!)),
+        Expanded(
+          child: Container(
+            color: TerminalThemes.defaultTheme.background,
             child: TerminalView(
               widget.ctl.terminal,
               controller: _controller,
@@ -68,35 +94,47 @@ class _TerminalScreenState extends State<TerminalScreen> {
               padding: const EdgeInsets.all(6),
             ),
           ),
-          if (_touch || MediaQuery.sizeOf(context).width < 600)
-            SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.all(6),
-                child: Row(
-                  children: [
-                    for (final (label, key) in const [
-                      ('Esc', 'esc'),
-                      ('Tab', 'tab'),
-                      ('⇧Tab', 'shift-tab'),
-                      ('↑', 'up'),
-                      ('↓', 'down'),
-                      ('←', 'left'),
-                      ('→', 'right'),
-                      ('Enter', 'enter'),
-                      ('Ctrl-C', 'ctrl-c'),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: OutlinedButton(onPressed: () => _key(key), child: Text(label)),
-                      ),
-                  ],
-                ),
+        ),
+        if (_touch)
+          SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.all(6),
+              child: Row(
+                children: [
+                  for (final (label, key) in const [
+                    ('Esc', 'esc'),
+                    ('Tab', 'tab'),
+                    ('⇧Tab', 'shift-tab'),
+                    ('↑', 'up'),
+                    ('↓', 'down'),
+                    ('←', 'left'),
+                    ('→', 'right'),
+                    ('Enter', 'enter'),
+                    ('Ctrl-C', 'ctrl-c'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: OutlinedButton(onPressed: () => _key(key), child: Text(label)),
+                    ),
+                ],
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
+}
+
+/// Full-screen terminal, for phones.
+class TerminalScreen extends StatelessWidget {
+  const TerminalScreen({super.key, required this.ctl});
+  final SessionController ctl;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(ctl.info?.title ?? '터미널')),
+    body: TerminalPanel(ctl: ctl),
+  );
 }

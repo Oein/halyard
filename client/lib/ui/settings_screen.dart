@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
+import 'desktop_chrome.dart';
 import 'pair_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -31,7 +32,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final info = conn.info;
     final p = Palette.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('설정')),
+      appBar: const PanelHeader(title: '설정'),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -173,7 +174,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ListTile(
                     leading: const Icon(Icons.add, size: 18),
                     title: const Text('서버 추가'),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PairScreen())),
+                    onTap: () => showPanel(context, const PairScreen(), width: 620, height: 600),
                   ),
                 ],
               ),

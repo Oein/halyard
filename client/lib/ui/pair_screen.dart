@@ -7,7 +7,9 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../app.dart';
 import '../core/models.dart';
+import 'desktop_chrome.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// Adds a server by scanning the QR code from `rcld pair`, or pasting its
 /// rcl:// link.
@@ -59,7 +61,11 @@ class _PairScreenState extends State<PairScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('서버에 연결')),
+      appBar: !widget.first
+          ? const PanelHeader(title: '서버에 연결')
+          : isDesktop
+          ? const PreferredSize(preferredSize: Size.fromHeight(titleBarHeight), child: TitleBar())
+          : AppBar(title: const Text('서버에 연결')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),

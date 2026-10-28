@@ -1,0 +1,380 @@
+// Window chrome for the desktop builds: the app draws its own title bar
+// (drag to move, double-click to maximize, window buttons), and its menus
+// come from one list of commands — the macOS menu bar on a Mac, a menu
+// inside the title bar on Windows and Linux, and keyboard shortcuts on all.
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:window_manager/window_manager.dart';
+
+import 'theme.dart';
+import 'widgets.dart';
+
+const titleBarHeight = 40.0;
+
+/// Sets up the frameless window before the first frame.
+Future<void> initDesktopWindow() async {
+  if (!isDesktop) return;
+  await windowManager.ensureInitialized();
+  const options = WindowOptions(
+    size: Size(1440, 900),
+    minimumSize: Size(1000, 640),
+    center: true,
+    title: 'remote-cl',
+    titleBarStyle: TitleBarStyle.hidden,
+    backgroundColor: Color(0xFF0D0E10),
+  );
+  await windowManager.waitUntilReadyToShow(options, () async {
+    await windowManager.show();
+    await windowManager.focus();
+  });
+}
+
+/// Linux has no native frame once the title bar is hidden: draw edges to
+/// resize by.
+Widget desktopFrame(Widget child) {
+  if (!kIsWeb && Platform.isLinux) return VirtualWindowFrame(child: child);
+  return child;
+}
+
+/// One menu command.
+class Command {
+  const Command(this.label, {this.shortcut, this.onSelected, this.danger = false});
+  final String label;
+  final SingleActivator? shortcut;
+  final VoidCallback? onSelected;
+  final bool danger;
+}
+
+/// A menu: commands, separators (null) and submenus.
+class CommandMenu {
+  const CommandMenu(this.label, this.items);
+  final String label;
+
+  /// [Command], [CommandMenu] or null for a separator.
+  final List<Object?> items;
+}
+
+/// The shortcut for "Cmd" on a Mac and "Ctrl" elsewhere.
+SingleActivator mod(LogicalKeyboardKey key, {bool shift = false, bool alt = false}) =>
+    SingleActivator(key, meta: isMac, control: !isMac, shift: shift, alt: alt);
+
+String shortcutLabel(SingleActivator a) {
+  final parts = <String>[
+    if (a.control) isMac ? '⌃' : 'Ctrl+',
+    if (a.alt) isMac ? '⌥' : 'Alt+',
+    if (a.shift) isMac ? '⇧' : 'Shift+',
+    if (a.meta) '⌘',
+  ];
+  final k = a.trigger;
+  final name = switch (k) {
+    LogicalKeyboardKey.comma => ',',
+    LogicalKeyboardKey.backquote => '`',
+    LogicalKeyboardKey.enter => '⏎',
+    LogicalKeyboardKey.backspace => '⌫',
+    LogicalKeyboardKey.f2 => 'F2',
+    _ => k.keyLabel.toUpperCase(),
+  };
+  return parts.join() + name;
+}
+
+/// Runs the command whose shortcut matches [event]. Used on Windows and
+/// Linux; the macOS menu bar handles its own key equivalents.
+bool dispatchShortcut(List<CommandMenu> menus, KeyEvent event) {
+  if (event is! KeyDownEvent) return false;
+  bool visit(List<Object?> items) {
+    for (final it in items) {
+      switch (it) {
+        case Command(:final shortcut?, :final onSelected?):
+          if (shortcut.accepts(event, HardwareKeyboard.instance)) {
+            onSelected();
+            return true;
+          }
+        case CommandMenu(:final items):
+          if (visit(items)) return true;
+      }
+    }
+    return false;
+  }
+
+  for (final m in menus) {
+    if (visit(m.items)) return true;
+  }
+  return false;
+}
+
+/// The macOS menu bar, built from the same commands.
+class MacMenuBar extends StatelessWidget {
+  const MacMenuBar({
+    super.key,
+    required this.menus,
+    required this.onAbout,
+    required this.onSettings,
+    required this.child,
+  });
+  final List<CommandMenu> menus;
+  final VoidCallback onAbout;
+  final VoidCallback onSettings;
+  final Widget child;
+
+  List<PlatformMenuItem> _items(List<Object?> items) {
+    final groups = <List<PlatformMenuItem>>[[]];
+    for (final it in items) {
+      switch (it) {
+        case null:
+          groups.add([]);
+        case Command c:
+          groups.last.add(PlatformMenuItem(label: c.label, shortcut: c.shortcut, onSelected: c.onSelected));
+        case CommandMenu m:
+          groups.last.add(PlatformMenu(label: m.label, menus: _items(m.items)));
+      }
+    }
+    return [for (final g in groups.where((g) => g.isNotEmpty)) PlatformMenuItemGroup(members: g)];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (kIsWeb || !Platform.isMacOS) return child;
+    return PlatformMenuBar(
+      menus: [
+        PlatformMenu(
+          label: 'remote-cl',
+          menus: [
+            PlatformMenuItemGroup(
+              members: [PlatformMenuItem(label: 'remote-cl 정보', onSelected: onAbout)],
+            ),
+            PlatformMenuItemGroup(
+              members: [
+                PlatformMenuItem(
+                  label: '설정…',
+                  shortcut: const SingleActivator(LogicalKeyboardKey.comma, meta: true),
+                  onSelected: onSettings,
+                ),
+              ],
+            ),
+            const PlatformMenuItemGroup(
+              members: [PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.servicesSubmenu)],
+            ),
+            const PlatformMenuItemGroup(
+              members: [
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.hide),
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.hideOtherApplications),
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.showAllApplications),
+              ],
+            ),
+            const PlatformMenuItemGroup(members: [PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.quit)]),
+          ],
+        ),
+        for (final m in menus) PlatformMenu(label: m.label, menus: _items(m.items)),
+        const PlatformMenu(
+          label: '창',
+          menus: [
+            PlatformMenuItemGroup(
+              members: [
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.minimizeWindow),
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.zoomWindow),
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.toggleFullScreen),
+              ],
+            ),
+            PlatformMenuItemGroup(
+              members: [PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.arrangeWindowsInFront)],
+            ),
+          ],
+        ),
+      ],
+      child: child,
+    );
+  }
+}
+
+/// The menu inside the title bar on Windows and Linux.
+class InBarMenu extends StatelessWidget {
+  const InBarMenu({super.key, required this.menus});
+  final List<CommandMenu> menus;
+
+  List<Widget> _children(BuildContext context, List<Object?> items) {
+    final p = Palette.of(context);
+    return [
+      for (final it in items)
+        switch (it) {
+          null => const Divider(height: 9),
+          Command c => MenuItemButton(
+            onPressed: c.onSelected,
+            shortcut: c.shortcut,
+            child: Text(c.label, style: TextStyle(color: c.danger ? p.red : null)),
+          ),
+          CommandMenu m => SubmenuButton(menuChildren: _children(context, m.items), child: Text(m.label)),
+          _ => const SizedBox.shrink(),
+        },
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MenuBar(
+      style: const MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(Colors.transparent),
+        elevation: WidgetStatePropertyAll(0),
+        padding: WidgetStatePropertyAll(EdgeInsets.zero),
+        shadowColor: WidgetStatePropertyAll(Colors.transparent),
+      ),
+      children: [
+        for (final m in menus)
+          SubmenuButton(
+            style: const ButtonStyle(
+              padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
+              minimumSize: WidgetStatePropertyAll(Size(0, 28)),
+            ),
+            menuChildren: _children(context, m.items),
+            child: Text(m.label, style: const TextStyle(fontSize: 13)),
+          ),
+      ],
+    );
+  }
+}
+
+/// The app's title bar: drag to move, double-click to maximize, window
+/// buttons on Windows and Linux, room for the traffic lights on a Mac.
+class TitleBar extends StatefulWidget {
+  const TitleBar({super.key, this.menus = const [], this.center, this.trailing = const []});
+  final List<CommandMenu> menus;
+  final Widget? center;
+  final List<Widget> trailing;
+
+  @override
+  State<TitleBar> createState() => _TitleBarState();
+}
+
+class _TitleBarState extends State<TitleBar> with WindowListener {
+  bool _maximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (isDesktop) {
+      windowManager.addListener(this);
+      windowManager.isMaximized().then((m) {
+        if (mounted) setState(() => _maximized = m);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    if (isDesktop) windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  @override
+  void onWindowMaximize() => setState(() => _maximized = true);
+  @override
+  void onWindowUnmaximize() => setState(() => _maximized = false);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final mac = !kIsWeb && Platform.isMacOS;
+    final desktop = isDesktop;
+    final brightness = Theme.of(context).brightness;
+    final row = Row(
+      children: [
+        // macOS draws the traffic lights over this space.
+        SizedBox(width: mac ? 78 : 10),
+        Icon(Icons.terminal_rounded, size: 15, color: p.accent),
+        const SizedBox(width: 6),
+        if (!mac && desktop && widget.menus.isNotEmpty)
+          InBarMenu(menus: widget.menus)
+        else
+          const Text('remote-cl', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        const SizedBox(width: 10),
+        Expanded(child: widget.center ?? const SizedBox()),
+        ...widget.trailing,
+        if (!mac && desktop) ...[
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 46 * 3,
+            height: titleBarHeight,
+            child: Row(
+              children: [
+                Expanded(
+                  child: WindowCaptionButton.minimize(brightness: brightness, onPressed: windowManager.minimize),
+                ),
+                Expanded(
+                  child: _maximized
+                      ? WindowCaptionButton.unmaximize(brightness: brightness, onPressed: windowManager.unmaximize)
+                      : WindowCaptionButton.maximize(brightness: brightness, onPressed: windowManager.maximize),
+                ),
+                Expanded(
+                  child: WindowCaptionButton.close(brightness: brightness, onPressed: windowManager.close),
+                ),
+              ],
+            ),
+          ),
+        ] else
+          const SizedBox(width: 10),
+      ],
+    );
+    return Container(
+      height: titleBarHeight,
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border(bottom: BorderSide(color: p.border)),
+      ),
+      // Only a real desktop window can be dragged; a tablet just shows the bar.
+      child: desktop ? DragToMoveArea(child: row) : row,
+    );
+  }
+}
+
+/// Opens [child] as an in-window panel, the desktop way to show what a
+/// phone shows as a full-screen page.
+Future<T?> showPanel<T>(BuildContext context, Widget child, {double width = 760, double height = 640}) {
+  if (!isDesktop) {
+    return Navigator.push<T>(context, MaterialPageRoute(builder: (_) => child));
+  }
+  return showDialog<T>(
+    context: context,
+    builder: (context) {
+      final size = MediaQuery.sizeOf(context);
+      return Dialog(
+        insetPadding: const EdgeInsets.all(24),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(width: width, height: height > size.height - 48 ? size.height - 48 : height, child: child),
+      );
+    },
+  );
+}
+
+/// Header for a panel opened with [showPanel] (or the app bar on a phone).
+class PanelHeader extends StatelessWidget implements PreferredSizeWidget {
+  const PanelHeader({super.key, required this.title, this.actions = const []});
+  final String title;
+  final List<Widget> actions;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(52);
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isDesktop) return AppBar(title: Text(title), actions: actions);
+    final p = Palette.of(context);
+    return Container(
+      height: 52,
+      padding: const EdgeInsets.only(left: 20, right: 10),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: p.border)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+          ),
+          ...actions,
+          IconBtn(icon: Icons.close, tooltip: '닫기 (Esc)', onPressed: () => Navigator.maybePop(context)),
+        ],
+      ),
+    );
+  }
+}

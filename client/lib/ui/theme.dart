@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import 'widgets.dart';
 
 const uiFont = 'Inter';
 const monoFont = 'JetBrainsMono';
@@ -150,8 +151,48 @@ ThemeData buildTheme(Brightness b) {
     displayColor: p.text,
   );
   final radius = BorderRadius.circular(8);
+  final desktop = isDesktop;
+  final menuShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(8),
+    side: BorderSide(color: p.border),
+  );
   return base.copyWith(
     extensions: [p],
+    // A desktop app: no ink ripples or page slides, denser controls.
+    splashFactory: desktop ? NoSplash.splashFactory : null,
+    highlightColor: desktop ? Colors.transparent : null,
+    hoverColor: p.hover,
+    focusColor: p.accentSoft,
+    visualDensity: desktop ? VisualDensity.compact : VisualDensity.standard,
+    materialTapTargetSize: desktop ? MaterialTapTargetSize.shrinkWrap : null,
+    pageTransitionsTheme: desktop
+        ? const PageTransitionsTheme(
+            builders: {
+              TargetPlatform.macOS: _NoTransition(),
+              TargetPlatform.windows: _NoTransition(),
+              TargetPlatform.linux: _NoTransition(),
+            },
+          )
+        : null,
+    menuTheme: MenuThemeData(
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(p.panel),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        shape: WidgetStatePropertyAll(menuShape),
+        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 4)),
+        elevation: const WidgetStatePropertyAll(8),
+      ),
+    ),
+    menuButtonTheme: MenuButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(200, 30)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+        textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: uiFont, fontSize: 13)),
+        foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? p.idle : p.text),
+        overlayColor: WidgetStatePropertyAll(p.select),
+        shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
+      ),
+    ),
     scaffoldBackgroundColor: p.bg,
     canvasColor: p.bg,
     textTheme: text.copyWith(
@@ -186,11 +227,21 @@ ThemeData buildTheme(Brightness b) {
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: p.panel,
+      surfaceTintColor: Colors.transparent,
+      menuPadding: const EdgeInsets.symmetric(vertical: 4),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(8),
         side: BorderSide(color: p.border),
       ),
-      textStyle: text.bodyMedium?.copyWith(fontSize: 13),
+      textStyle: TextStyle(fontFamily: uiFont, fontFamilyFallback: fontFallback, fontSize: 13, color: p.text),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (s) => TextStyle(
+          fontFamily: uiFont,
+          fontFamilyFallback: fontFallback,
+          fontSize: 13,
+          color: s.contains(WidgetState.disabled) ? p.idle : p.text,
+        ),
+      ),
     ),
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: p.panel, surfaceTintColor: Colors.transparent),
     snackBarTheme: SnackBarThemeData(
@@ -284,4 +335,17 @@ ThemeData buildTheme(Brightness b) {
     ),
     listTileTheme: ListTileThemeData(dense: true, iconColor: p.muted, textColor: p.text),
   );
+}
+
+class _NoTransition extends PageTransitionsBuilder {
+  const _NoTransition();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => child;
 }
