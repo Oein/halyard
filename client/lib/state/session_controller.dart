@@ -1,0 +1,234 @@
+// The client side of one session: its timeline, pending questions, input
+// and terminal.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:xterm/xterm.dart';
+
+import '../core/models.dart';
+import 'server_conn.dart';
+
+class SessionController extends ChangeNotifier {
+  SessionController(this._server, this.id, this.info);
+
+  final ServerConn _server;
+  final String id;
+  SessionInfo? info;
+
+  /// Events in seq order, without gaps between the first and the last.
+  final List<TimelineEvent> events = [];
+  String _transcriptId = '';
+  bool loading = false;
+  bool loadingOlder = false;
+  bool removed = false;
+  String? error;
+  final Map<String, PermissionRequest> _pending = {};
+
+  bool get hasOlder => events.isNotEmpty && events.first.seq > 1;
+  List<PermissionRequest> get pending =>
+      _pending.values.toList()..sort((a, b) => (a.createdAt ?? DateTime(0)).compareTo(b.createdAt ?? DateTime(0)));
+  bool get running => info?.running ?? false;
+  bool get busy => info?.state == SessionState.working || info?.state == SessionState.waiting;
+
+  /// Results by tool use id, so a tool call can render with its output.
+  final Map<String, TimelineEvent> results = {};
+
+  /// (Re)subscribes, fetching only what is missing.
+  Future<void> resync() async {
+    loading = events.isEmpty;
+    error = null;
+    notifyListeners();
+    try {
+      final since = events.isEmpty ? 0 : events.last.seq;
+      final r = await _server.call('session.subscribe', {'id': id, 'sinceSeq': since}) as Map<String, dynamic>;
+      final s = SessionInfo.fromJson(r['session'] as Map<String, dynamic>);
+      final evs = [for (final e in r['events'] as List) TimelineEvent.fromJson(e as Map<String, dynamic>)];
+      if (s.transcriptId != _transcriptId || (evs.isNotEmpty && events.isNotEmpty && evs.first.seq != since + 1)) {
+        // A different transcript, or our copy is not a prefix of it.
+        events.clear();
+        results.clear();
+        if (since != 0) {
+          _transcriptId = s.transcriptId;
+          loading = false;
+          return await resync();
+        }
+      }
+      _transcriptId = s.transcriptId;
+      updateInfo(s);
+      addEvents(evs);
+    } catch (e) {
+      error = e.toString();
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadOlder() async {
+    if (!hasOlder || loadingOlder) return;
+    loadingOlder = true;
+    notifyListeners();
+    try {
+      final r = await _server.call('session.events', {'id': id, 'beforeSeq': events.first.seq, 'limit': 200}) as List;
+      final older = [for (final e in r) TimelineEvent.fromJson(e as Map<String, dynamic>)];
+      events.insertAll(0, older.where((e) => e.seq < events.first.seq));
+      for (final e in older) {
+        _index(e);
+      }
+    } catch (e) {
+      error = e.toString();
+    } finally {
+      loadingOlder = false;
+      notifyListeners();
+    }
+  }
+
+  void _index(TimelineEvent e) {
+    if (e.kind == EventKind.toolResult && e.toolUseId != null) results[e.toolUseId!] = e;
+  }
+
+  void addEvents(List<TimelineEvent> evs) {
+    var changed = false;
+    for (final e in evs) {
+      if (events.isNotEmpty && e.seq <= events.last.seq) continue; // duplicate
+      if (events.isNotEmpty && e.seq != events.last.seq + 1) {
+        // A gap: fetch what we missed.
+        unawaited(resync());
+        return;
+      }
+      events.add(e);
+      _index(e);
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  void updateInfo(SessionInfo s) {
+    info = s;
+    _pending
+      ..clear()
+      ..addEntries(s.pending.map((p) => MapEntry(p.requestId, p)));
+    if (!s.running) _terminalAttached = false;
+    notifyListeners();
+  }
+
+  void addPending(PermissionRequest r) {
+    _pending[r.requestId] = r;
+    notifyListeners();
+  }
+
+  void removePending(String requestId) {
+    if (_pending.remove(requestId) != null) notifyListeners();
+  }
+
+  void markRemoved() {
+    removed = true;
+    notifyListeners();
+  }
+
+  // Actions.
+
+  Future<void> send(String text, {List<String> attachments = const []}) =>
+      _server.call('session.input', {'id': id, 'text': text, if (attachments.isNotEmpty) 'attachments': attachments});
+
+  Future<String> upload(String name, Uint8List data) async {
+    final r = await _server.call('upload.put', {
+      'sessionId': id,
+      'name': name,
+      'data': base64Encode(data),
+    }, const Duration(minutes: 3)) as Map<String, dynamic>;
+    return r['id'] as String;
+  }
+
+  Future<void> interrupt() => _server.call('session.interrupt', {'id': id});
+  Future<void> key(String key) => _server.call('session.key', {'id': id, 'key': key});
+  Future<void> kill() => _server.call('session.kill', {'id': id});
+  Future<void> resume() async {
+    final r = await _server.call('session.resume', {'id': id});
+    updateInfo(SessionInfo.fromJson(r as Map<String, dynamic>));
+  }
+
+  Future<void> rename(String title) => _server.call('session.rename', {'id': id, 'title': title});
+  Future<void> archive(bool archived) => _server.call('session.archive', {'id': id, 'archived': archived});
+  Future<void> delete() => _server.call('session.delete', {'id': id});
+  Future<void> promote(String name, {String? path}) =>
+      _server.call('session.promote', {'id': id, 'name': name, if (path != null && path.isNotEmpty) 'path': path});
+
+  Future<void> respond(
+    PermissionRequest r, {
+    required String behavior,
+    String? message,
+    Map<String, String>? answers,
+    int? applySuggestion,
+  }) async {
+    await _server.call('permission.respond', {
+      'sessionId': r.sessionId,
+      'requestId': r.requestId,
+      'behavior': behavior,
+      if (message != null && message.isNotEmpty) 'message': message,
+      if (answers != null) 'answers': answers,
+      if (applySuggestion != null) 'applySuggestion': applySuggestion,
+    });
+    removePending(r.requestId);
+  }
+
+  // Terminal.
+
+  Terminal? _terminal;
+  bool _terminalAttached = false;
+
+  Terminal get terminal => _terminal ??= Terminal(maxLines: 5000)
+    ..onOutput = (data) {
+      unawaited(_server.call('terminal.input', {'id': id, 'data': base64Encode(utf8.encode(data))}).catchError((_) {}));
+    }
+    ..onResize = (w, h, pw, ph) {
+      if (_terminalAttached) {
+        unawaited(_server.call('terminal.resize', {'id': id, 'cols': w, 'rows': h}).catchError((_) {}));
+      }
+    };
+
+  Future<void> attachTerminal() async {
+    final t = terminal;
+    await _server.call('terminal.attach', {'id': id, 'cols': t.viewWidth, 'rows': t.viewHeight});
+    _terminalAttached = true;
+  }
+
+  Future<void> detachTerminal() async {
+    if (!_terminalAttached) return;
+    _terminalAttached = false;
+    await _server.call('terminal.detach', {'id': id}).catchError((_) {});
+  }
+
+  ByteConversionSink? _decoder;
+
+  void onTerminalData(TerminalData d) {
+    final t = terminal;
+    if (d.reset || _decoder == null) {
+      if (d.reset) {
+        t.buffer.clear();
+        t.setCursor(0, 0);
+      }
+      // Chunks can end inside a multi-byte character; a chunked decoder
+      // carries the partial bytes over to the next chunk.
+      _decoder = const Utf8Decoder(allowMalformed: true)
+          .startChunkedConversion(StringConversionSink.fromStringSink(_TerminalSink(t)));
+    }
+    _decoder!.add(d.data);
+  }
+}
+
+/// Writes decoded text straight into the terminal.
+class _TerminalSink implements StringSink {
+  _TerminalSink(this._t);
+  final Terminal _t;
+
+  @override
+  void write(Object? obj) => _t.write('$obj');
+  @override
+  void writeAll(Iterable<Object?> objects, [String separator = '']) => write(objects.join(separator));
+  @override
+  void writeCharCode(int charCode) => write(String.fromCharCode(charCode));
+  @override
+  void writeln([Object? obj = '']) => write('$obj\n');
+}

@@ -1,0 +1,183 @@
+// Persistent app data: the device's key and the paired servers.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../core/noise.dart';
+
+class ServerProfile {
+  ServerProfile({
+    required this.serverId,
+    required this.name,
+    required this.url,
+    required this.serverKey,
+    this.rendezvous,
+    this.paired = false,
+  });
+
+  /// Stable id derived from the server key; also the rendezvous key.
+  final String serverId;
+  String name;
+  String url;
+  final Uint8List serverKey;
+  final String? rendezvous;
+
+  /// True once a handshake succeeded, so the pairing code is spent.
+  bool paired;
+
+  Map<String, dynamic> toJson() => {
+    'serverId': serverId,
+    'name': name,
+    'url': url,
+    'serverKey': base64Encode(serverKey),
+    if (rendezvous != null) 'rendezvous': rendezvous,
+    'paired': paired,
+  };
+
+  factory ServerProfile.fromJson(Map<String, dynamic> j) => ServerProfile(
+    serverId: j['serverId'] as String,
+    name: j['name'] as String? ?? '',
+    url: j['url'] as String,
+    serverKey: base64Decode(j['serverKey'] as String),
+    rendezvous: j['rendezvous'] as String?,
+    paired: j['paired'] as bool? ?? false,
+  );
+}
+
+/// Key-value storage: the platform keychain where it works, a private file
+/// otherwise (Linux development builds, unsigned macOS builds).
+abstract class KeyValueStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+
+  static Future<KeyValueStore> open() async {
+    final file = await _FileStore.open();
+    if (kIsWeb || Platform.isLinux) return file;
+    return _SecureStore(file);
+  }
+}
+
+class _SecureStore implements KeyValueStore {
+  _SecureStore(this._fallback);
+  final _FileStore _fallback;
+  final _s = const FlutterSecureStorage(
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+    mOptions: MacOsOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+  );
+  bool _broken = false;
+
+  Future<T> _try<T>(Future<T> Function() secure, Future<T> Function() file) async {
+    if (_broken) return file();
+    try {
+      return await secure();
+    } catch (e) {
+      debugPrint('keychain unavailable, using file storage: $e');
+      _broken = true;
+      return file();
+    }
+  }
+
+  @override
+  Future<String?> read(String key) => _try(() async {
+    final v = await _s.read(key: key);
+    // Data written while the keychain was unavailable.
+    return v ?? await _fallback.read(key);
+  }, () => _fallback.read(key));
+
+  @override
+  Future<void> write(String key, String value) =>
+      _try(() => _s.write(key: key, value: value), () => _fallback.write(key, value));
+
+  @override
+  Future<void> delete(String key) async {
+    await _try(() => _s.delete(key: key), () async {});
+    await _fallback.delete(key);
+  }
+}
+
+class _FileStore implements KeyValueStore {
+  _FileStore(this._file, this._data);
+  final File _file;
+  final Map<String, String> _data;
+
+  static Future<_FileStore> open() async {
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    final f = File('${dir.path}/remote-cl.json');
+    var data = <String, String>{};
+    if (await f.exists()) {
+      try {
+        data = (jsonDecode(await f.readAsString()) as Map).cast<String, String>();
+      } catch (_) {}
+    }
+    return _FileStore(f, data);
+  }
+
+  Future<void> _saving = Future.value();
+
+  // Saves run one at a time: concurrent writers would share the temp file.
+  Future<void> _save() {
+    final next = _saving.then((_) async {
+      final tmp = File('${_file.path}.tmp');
+      await tmp.writeAsString(jsonEncode(_data), flush: true);
+      if (!Platform.isWindows) {
+        await Process.run('chmod', ['600', tmp.path]);
+      }
+      await tmp.rename(_file.path);
+    });
+    _saving = next.catchError((_) {});
+    return next;
+  }
+
+  @override
+  Future<String?> read(String key) async => _data[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    _data[key] = value;
+    await _save();
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    if (_data.remove(key) != null) await _save();
+  }
+}
+
+class AppStorage {
+  AppStorage(this._kv);
+  final KeyValueStore _kv;
+
+  static Future<AppStorage> open() async => AppStorage(await KeyValueStore.open());
+
+  /// The device's Noise static key, created on first launch.
+  Future<DhKeyPair> identity() async {
+    final s = await _kv.read('identity');
+    if (s != null) {
+      return DhKeyPair.fromPrivate(base64Decode(s));
+    }
+    final kp = await DhKeyPair.generate();
+    await _kv.write('identity', base64Encode(kp.privateKey));
+    return kp;
+  }
+
+  Future<List<ServerProfile>> servers() async {
+    final s = await _kv.read('servers');
+    if (s == null) return [];
+    try {
+      return [for (final j in jsonDecode(s) as List) ServerProfile.fromJson(j as Map<String, dynamic>)];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveServers(List<ServerProfile> servers) =>
+      _kv.write('servers', jsonEncode([for (final s in servers) s.toJson()]));
+
+  Future<String?> get(String key) => _kv.read('pref:$key');
+  Future<void> set(String key, String value) => _kv.write('pref:$key', value);
+}

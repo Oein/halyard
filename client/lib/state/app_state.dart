@@ -1,0 +1,116 @@
+// Everything the app keeps across screens: this device's identity, the
+// paired servers, and the connection to the one in use.
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+import '../core/models.dart';
+import '../core/noise.dart';
+import '../data/storage.dart';
+import 'server_conn.dart';
+
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
+  AppState._(this._storage, this.identity, this.servers, this.deviceName);
+
+  final AppStorage _storage;
+  final DhKeyPair identity;
+  final List<ServerProfile> servers;
+  String deviceName;
+  ServerConn? conn;
+
+  static Future<AppState> load() async {
+    final storage = await AppStorage.open();
+    final identity = await storage.identity();
+    final servers = await storage.servers();
+    final name = await storage.get('deviceName') ?? _defaultDeviceName();
+    final s = AppState._(storage, identity, servers, name);
+    WidgetsBinding.instance.addObserver(s);
+    final last = await storage.get('lastServer');
+    final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
+    if (pick != null) s._open(pick);
+    return s;
+  }
+
+  static String _defaultDeviceName() {
+    if (kIsWeb) return 'browser';
+    final os = switch (Platform.operatingSystem) {
+      'ios' => 'iPhone',
+      'macos' => 'Mac',
+      'windows' => 'Windows PC',
+      final other => other,
+    };
+    final host = Platform.localHostname.split('.').first;
+    return host.isEmpty || host == 'localhost' ? os : '$os ($host)';
+  }
+
+  void _open(ServerProfile p, {String? pairCode}) {
+    conn?.dispose();
+    conn = ServerConn(
+      profile: p,
+      identity: identity,
+      deviceName: deviceName,
+      pairCode: pairCode,
+      onProfileChanged: _saveServers,
+    )..start();
+    _storage.set('lastServer', p.serverId);
+    notifyListeners();
+  }
+
+  Future<void> _saveServers() async {
+    await _storage.saveServers(servers);
+    notifyListeners();
+  }
+
+  void select(ServerProfile p) {
+    if (conn?.profile.serverId == p.serverId) return;
+    _open(p);
+  }
+
+  /// Adds the server from a pairing link and connects to it. The pairing
+  /// code is spent by the first successful handshake.
+  Future<void> pair(PairLink link) async {
+    final existing = servers.where((s) => s.serverId == link.serverId && link.serverId.isNotEmpty).firstOrNull;
+    final ServerProfile p;
+    if (existing != null && listEquals(existing.serverKey, link.serverKey)) {
+      existing
+        ..url = link.url
+        ..paired = false;
+      p = existing;
+    } else {
+      p = ServerProfile(
+        serverId: link.serverId,
+        name: link.name ?? Uri.tryParse(link.url)?.host ?? 'server',
+        url: link.url,
+        serverKey: link.serverKey,
+        rendezvous: link.rendezvous,
+      );
+      servers.removeWhere((s) => s.serverId == p.serverId && p.serverId.isNotEmpty);
+      servers.add(p);
+    }
+    await _saveServers();
+    _open(p, pairCode: link.code);
+  }
+
+  Future<void> forget(ServerProfile p) async {
+    servers.removeWhere((s) => s.serverId == p.serverId);
+    if (conn?.profile.serverId == p.serverId) {
+      conn?.dispose();
+      conn = null;
+      final next = servers.firstOrNull;
+      if (next != null) _open(next);
+    }
+    await _saveServers();
+  }
+
+  Future<void> setDeviceName(String name) async {
+    deviceName = name;
+    await _storage.set('deviceName', name);
+    notifyListeners();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) conn?.wake();
+  }
+}

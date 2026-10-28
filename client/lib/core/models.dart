@@ -1,0 +1,405 @@
+// Mirrors server/internal/proto/proto.go. Keep the two in step.
+import 'dart:convert';
+import 'dart:typed_data';
+
+DateTime? _time(Object? v) {
+  if (v is! String || v.isEmpty || v.startsWith('0001-')) return null;
+  return DateTime.tryParse(v)?.toLocal();
+}
+
+class Project {
+  Project({required this.id, required this.name, required this.path, this.createdAt, this.running = 0});
+  final String id;
+  final String name;
+  final String path;
+  final DateTime? createdAt;
+  final int running;
+
+  factory Project.fromJson(Map<String, dynamic> j) => Project(
+    id: j['id'] as String,
+    name: j['name'] as String? ?? '',
+    path: j['path'] as String? ?? '',
+    createdAt: _time(j['createdAt']),
+    running: j['running'] as int? ?? 0,
+  );
+}
+
+abstract final class SessionState {
+  static const starting = 'starting';
+  static const idle = 'idle';
+  static const working = 'working';
+  static const waiting = 'waiting';
+  static const exited = 'exited';
+}
+
+class SessionInfo {
+  SessionInfo({
+    required this.id,
+    this.projectId,
+    required this.scratch,
+    required this.cwd,
+    required this.title,
+    required this.state,
+    this.permissionMode,
+    this.model,
+    this.createdAt,
+    this.lastActiveAt,
+    this.archived = false,
+    this.transcriptId = '',
+    this.lastSeq = 0,
+    this.status,
+    this.pending = const [],
+    this.exitError,
+  });
+
+  final String id;
+  final String? projectId;
+  final bool scratch;
+  final String cwd;
+  final String title;
+  final String state;
+  final String? permissionMode;
+  final String? model;
+  final DateTime? createdAt;
+  final DateTime? lastActiveAt;
+  final bool archived;
+  final String transcriptId;
+  final int lastSeq;
+  final Map<String, dynamic>? status;
+  final List<PermissionRequest> pending;
+  final String? exitError;
+
+  bool get running => state != SessionState.exited;
+
+  factory SessionInfo.fromJson(Map<String, dynamic> j) => SessionInfo(
+    id: j['id'] as String,
+    projectId: (j['projectId'] as String?)?.isEmpty ?? true ? null : j['projectId'] as String,
+    scratch: j['scratch'] as bool? ?? false,
+    cwd: j['cwd'] as String? ?? '',
+    title: j['title'] as String? ?? '',
+    state: j['state'] as String? ?? SessionState.exited,
+    permissionMode: j['permissionMode'] as String?,
+    model: j['model'] as String?,
+    createdAt: _time(j['createdAt']),
+    lastActiveAt: _time(j['lastActiveAt']),
+    archived: j['archived'] as bool? ?? false,
+    transcriptId: j['transcriptId'] as String? ?? '',
+    lastSeq: j['lastSeq'] as int? ?? 0,
+    status: j['status'] as Map<String, dynamic>?,
+    pending: [
+      for (final p in (j['pending'] as List? ?? const [])) PermissionRequest.fromJson(p as Map<String, dynamic>),
+    ],
+    exitError: j['exitError'] as String?,
+  );
+
+  /// Model name from the statusline, e.g. "Opus 5.5".
+  String? get modelName => (status?['model'] as Map?)?['display_name'] as String?;
+
+  /// Context window use in percent, from the statusline.
+  double? get contextPercent => ((status?['context_window'] as Map?)?['used_percentage'] as num?)?.toDouble();
+}
+
+abstract final class EventKind {
+  static const user = 'user';
+  static const assistantText = 'assistant_text';
+  static const thinking = 'thinking';
+  static const toolUse = 'tool_use';
+  static const toolResult = 'tool_result';
+  static const title = 'title';
+  static const interrupted = 'interrupted';
+  static const command = 'command';
+  static const commandOutput = 'command_output';
+  static const compact = 'compact';
+}
+
+class TimelineEvent {
+  TimelineEvent({
+    required this.seq,
+    required this.kind,
+    this.time,
+    this.msgId,
+    this.text = '',
+    this.toolUseId,
+    this.toolName,
+    this.input,
+    this.isError = false,
+    this.truncated = false,
+    this.sidechain = false,
+    this.images = 0,
+  });
+
+  final int seq;
+  final String kind;
+  final DateTime? time;
+  final String? msgId;
+  final String text;
+  final String? toolUseId;
+  final String? toolName;
+  final Map<String, dynamic>? input;
+  final bool isError;
+  final bool truncated;
+  final bool sidechain;
+  final int images;
+
+  factory TimelineEvent.fromJson(Map<String, dynamic> j) {
+    final input = j['input'];
+    return TimelineEvent(
+      seq: j['seq'] as int,
+      kind: j['kind'] as String,
+      time: _time(j['time']),
+      msgId: j['msgId'] as String?,
+      text: j['text'] as String? ?? '',
+      toolUseId: j['toolUseId'] as String?,
+      toolName: j['toolName'] as String?,
+      input: input is Map<String, dynamic> ? input : null,
+      isError: j['isError'] as bool? ?? false,
+      truncated: j['truncated'] as bool? ?? false,
+      sidechain: j['sidechain'] as bool? ?? false,
+      images: j['images'] as int? ?? 0,
+    );
+  }
+}
+
+class PermissionRequest {
+  PermissionRequest({
+    required this.sessionId,
+    required this.requestId,
+    required this.kind,
+    this.toolName,
+    this.toolUseId,
+    this.input,
+    this.suggestions = const [],
+    this.createdAt,
+  });
+
+  final String sessionId;
+  final String requestId;
+
+  /// "tool", "question" (AskUserQuestion) or "trust".
+  final String kind;
+  final String? toolName;
+  final String? toolUseId;
+  final Map<String, dynamic>? input;
+  final List<Map<String, dynamic>> suggestions;
+  final DateTime? createdAt;
+
+  factory PermissionRequest.fromJson(Map<String, dynamic> j) => PermissionRequest(
+    sessionId: j['sessionId'] as String,
+    requestId: j['requestId'] as String,
+    kind: j['kind'] as String? ?? 'tool',
+    toolName: j['toolName'] as String?,
+    toolUseId: j['toolUseId'] as String?,
+    input: j['input'] is Map<String, dynamic> ? j['input'] as Map<String, dynamic> : null,
+    suggestions: [
+      for (final s in (j['suggestions'] as List? ?? const []))
+        if (s is Map<String, dynamic>) s,
+    ],
+    createdAt: _time(j['createdAt']),
+  );
+
+  List<Question> get questions => [
+    for (final q in (input?['questions'] as List? ?? const []))
+      if (q is Map<String, dynamic>) Question.fromJson(q),
+  ];
+}
+
+class Question {
+  Question({required this.question, required this.header, required this.options, required this.multiSelect});
+  final String question;
+  final String header;
+  final List<QuestionOption> options;
+  final bool multiSelect;
+
+  factory Question.fromJson(Map<String, dynamic> j) => Question(
+    question: j['question'] as String? ?? '',
+    header: j['header'] as String? ?? '',
+    multiSelect: j['multiSelect'] as bool? ?? false,
+    options: [
+      for (final o in (j['options'] as List? ?? const []))
+        if (o is Map<String, dynamic>)
+          QuestionOption(label: o['label'] as String? ?? '', description: o['description'] as String? ?? ''),
+    ],
+  );
+}
+
+class QuestionOption {
+  QuestionOption({required this.label, required this.description});
+  final String label;
+  final String description;
+}
+
+class ServerInfo {
+  ServerInfo({
+    required this.version,
+    required this.protocolVersion,
+    required this.hostname,
+    this.publicUrl,
+    this.claudeVersion,
+    required this.deviceId,
+    required this.home,
+    required this.projectsDir,
+    required this.pushEnabled,
+  });
+
+  final String version;
+  final int protocolVersion;
+  final String hostname;
+  final String? publicUrl;
+  final String? claudeVersion;
+  final String deviceId;
+  final String home;
+  final String projectsDir;
+  final bool pushEnabled;
+
+  factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
+    version: j['version'] as String? ?? '',
+    protocolVersion: j['protocolVersion'] as int? ?? 0,
+    hostname: j['hostname'] as String? ?? '',
+    publicUrl: j['publicUrl'] as String?,
+    claudeVersion: j['claudeVersion'] as String?,
+    deviceId: j['deviceId'] as String? ?? '',
+    home: j['home'] as String? ?? '',
+    projectsDir: j['projectsDir'] as String? ?? '',
+    pushEnabled: j['pushEnabled'] as bool? ?? false,
+  );
+}
+
+class FsEntry {
+  FsEntry({required this.name, required this.dir, this.git = false, this.size = 0});
+  final String name;
+  final bool dir;
+  final bool git;
+  final int size;
+}
+
+class FsListing {
+  FsListing({required this.path, this.parent, required this.entries});
+  final String path;
+  final String? parent;
+  final List<FsEntry> entries;
+
+  factory FsListing.fromJson(Map<String, dynamic> j) => FsListing(
+    path: j['path'] as String,
+    parent: j['parent'] as String?,
+    entries: [
+      for (final e in (j['entries'] as List? ?? const []))
+        FsEntry(
+          name: e['name'] as String,
+          dir: e['dir'] as bool? ?? false,
+          git: e['git'] as bool? ?? false,
+          size: e['size'] as int? ?? 0,
+        ),
+    ],
+  );
+}
+
+class HistoryEntry {
+  HistoryEntry({
+    required this.claudeSessionId,
+    required this.title,
+    this.firstPrompt,
+    this.modifiedAt,
+    required this.known,
+  });
+  final String claudeSessionId;
+  final String title;
+  final String? firstPrompt;
+  final DateTime? modifiedAt;
+  final bool known;
+
+  factory HistoryEntry.fromJson(Map<String, dynamic> j) => HistoryEntry(
+    claudeSessionId: j['claudeSessionId'] as String,
+    title: j['title'] as String? ?? '',
+    firstPrompt: j['firstPrompt'] as String?,
+    modifiedAt: _time(j['modifiedAt']),
+    known: j['known'] as bool? ?? false,
+  );
+}
+
+class DeviceInfo {
+  DeviceInfo({
+    required this.id,
+    required this.name,
+    this.createdAt,
+    this.lastSeen,
+    required this.current,
+    required this.push,
+  });
+  final String id;
+  final String name;
+  final DateTime? createdAt;
+  final DateTime? lastSeen;
+  final bool current;
+  final bool push;
+
+  factory DeviceInfo.fromJson(Map<String, dynamic> j) => DeviceInfo(
+    id: j['id'] as String,
+    name: j['name'] as String? ?? '',
+    createdAt: _time(j['createdAt']),
+    lastSeen: _time(j['lastSeen']),
+    current: j['current'] as bool? ?? false,
+    push: j['push'] as bool? ?? false,
+  );
+}
+
+/// Terminal output; Go encodes []byte as base64.
+class TerminalData {
+  TerminalData({required this.sessionId, required this.data, required this.reset});
+  final String sessionId;
+  final Uint8List data;
+  final bool reset;
+
+  factory TerminalData.fromJson(Map<String, dynamic> j) => TerminalData(
+    sessionId: j['sessionId'] as String,
+    data: j['data'] == null ? Uint8List(0) : base64Decode(j['data'] as String),
+    reset: j['reset'] as bool? ?? false,
+  );
+}
+
+/// What a pairing QR code or link holds: rcl://pair?u=…&k=…&c=…
+class PairLink {
+  PairLink({
+    required this.url,
+    required this.serverKey,
+    required this.code,
+    this.name,
+    required this.serverId,
+    this.rendezvous,
+  });
+  final String url;
+  final Uint8List serverKey;
+  final String code;
+  final String? name;
+  final String serverId;
+  final String? rendezvous;
+
+  static PairLink parse(String s) {
+    final uri = Uri.tryParse(s.trim());
+    if (uri == null || uri.scheme != 'rcl') {
+      throw const FormatException('Not an rcl:// pairing link');
+    }
+    final q = uri.queryParameters;
+    final k = q['k'];
+    if (k == null) throw const FormatException('Pairing link has no server key');
+    final key = base64Url.decode(base64Url.normalize(k));
+    if (key.length != 32) throw const FormatException('Pairing link has a bad server key');
+    final url = q['u'];
+    if (url == null || url.isEmpty) throw const FormatException('Pairing link has no URL');
+    return PairLink(
+      url: url,
+      serverKey: Uint8List.fromList(key),
+      code: q['c'] ?? '',
+      name: q['n'],
+      serverId: q['id'] ?? '',
+      rendezvous: q['r'],
+    );
+  }
+}
+
+class RpcException implements Exception {
+  RpcException(this.code, this.message);
+  final String code;
+  final String message;
+  @override
+  String toString() => message;
+}

@@ -105,22 +105,38 @@ func (c *client) readLoop() {
 		if err := json.Unmarshal(b, &req); err != nil {
 			continue
 		}
-		// Requests run concurrently so a slow one (git clone) does not
-		// hold up the rest; clients match responses by id.
-		go func() {
-			res, err := c.handle(req)
-			resp := proto.Response{ID: req.ID, Result: res}
-			if err != nil {
-				resp.Result = nil
-				resp.Error = toError(err)
-			}
-			b, err := json.Marshal(resp)
-			if err != nil {
-				b, _ = json.Marshal(proto.Response{ID: req.ID, Error: &proto.Error{Code: proto.ErrInternal, Message: err.Error()}})
-			}
-			c.enqueue(b)
-		}()
+		// Keystrokes must reach the terminal in the order they were typed,
+		// so those requests run inline. The rest run concurrently so a slow
+		// one (git clone) does not hold up others; clients match responses
+		// by id.
+		if ordered[req.Method] {
+			c.respond(req)
+		} else {
+			go c.respond(req)
+		}
 	}
+}
+
+// ordered methods are quick and order-sensitive.
+var ordered = map[string]bool{
+	"terminal.input":    true,
+	"terminal.resize":   true,
+	"session.key":       true,
+	"session.interrupt": true,
+}
+
+func (c *client) respond(req proto.Request) {
+	res, err := c.handle(req)
+	resp := proto.Response{ID: req.ID, Result: res}
+	if err != nil {
+		resp.Result = nil
+		resp.Error = toError(err)
+	}
+	b, err := json.Marshal(resp)
+	if err != nil {
+		b, _ = json.Marshal(proto.Response{ID: req.ID, Error: &proto.Error{Code: proto.ErrInternal, Message: err.Error()}})
+	}
+	c.enqueue(b)
 }
 
 func (c *client) closeTerms() {

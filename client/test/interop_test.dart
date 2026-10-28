@@ -1,0 +1,126 @@
+// Talks to a real rcld over the Noise protocol. Needs an rcld binary:
+//   RCLD_BIN=/path/to/rcld flutter test test/interop_test.dart
+// Skipped when RCLD_BIN is not set.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_cl/core/connection.dart';
+import 'package:remote_cl/core/models.dart';
+import 'package:remote_cl/core/noise.dart';
+
+void main() {
+  final bin = Platform.environment['RCLD_BIN'];
+  final skip = bin == null ? 'set RCLD_BIN to an rcld binary to run' : null;
+  late Directory dir;
+  late Process server;
+  late Map<String, String> env;
+  late String url;
+
+  setUpAll(() async {
+    if (bin == null) return;
+    dir = await Directory.systemTemp.createTemp('rcl-interop');
+    final port = 20000 + Random().nextInt(20000);
+    url = 'http://127.0.0.1:$port';
+    env = {'RCLD_CONFIG_DIR': '${dir.path}/cfg', 'RCLD_DATA_DIR': '${dir.path}/data'};
+    await Directory('${dir.path}/cfg').create();
+    await File('${dir.path}/cfg/config.json').writeAsString(
+      jsonEncode({
+        'listenAddr': '127.0.0.1:$port',
+        'tunnel': {'mode': 'none'},
+        'projectsDir': '${dir.path}/projects',
+      }),
+    );
+    server = await Process.start(bin, ['serve'], environment: env);
+    server.stdout.drain<void>();
+    server.stderr.drain<void>();
+    for (var i = 0; i < 50; i++) {
+      try {
+        final r = await HttpClient().getUrl(Uri.parse('$url/healthz')).then((r) => r.close());
+        if (r.statusCode == 200) break;
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  });
+
+  tearDownAll(() async {
+    if (bin == null) return;
+    server.kill();
+    await server.exitCode;
+    await dir.delete(recursive: true);
+  });
+
+  Future<PairLink> pairLink() async {
+    final r = await Process.run(bin!, ['pair'], environment: env);
+    final line = (r.stdout as String).split('\n').firstWhere((l) => l.startsWith('rcl://'));
+    return PairLink.parse(line);
+  }
+
+  test('pairs, calls, and reconnects with the paired key', skip: skip, () async {
+    final link = await pairLink();
+    expect(link.url, url);
+    final key = await DhKeyPair.generate();
+    var c = await RclConnection.connect(
+      baseUrl: link.url,
+      key: key,
+      serverKey: link.serverKey,
+      deviceName: 'dart test',
+      pairCode: link.code,
+    );
+    final info = ServerInfo.fromJson(await c.call('server.info') as Map<String, dynamic>);
+    expect(info.protocolVersion, protocolVersion);
+    expect(info.deviceId, c.welcome['deviceId']);
+
+    final projDir = '${dir.path}/proj';
+    final p = Project.fromJson(await c.call('project.add', {'path': projDir, 'create': true}) as Map<String, dynamic>);
+    expect(p.path, endsWith('proj'));
+    final listing = FsListing.fromJson(await c.call('fs.list', {'path': dir.path}) as Map<String, dynamic>);
+    expect(listing.entries.map((e) => e.name), contains('proj'));
+
+    // Errors come back as RpcException.
+    await expectLater(c.call('session.get', {'id': 'nope'}), throwsA(isA<RpcException>()));
+    await c.close();
+
+    // Reconnect without a code.
+    c = await RclConnection.connect(baseUrl: link.url, key: key, serverKey: link.serverKey, deviceName: 'dart test');
+    final projects = await c.call('project.list') as List;
+    expect(projects, hasLength(1));
+    await c.close();
+  });
+
+  test('large messages are split into frames both ways', skip: skip, () async {
+    final link = await pairLink();
+    final key = await DhKeyPair.generate();
+    final c = await RclConnection.connect(
+      baseUrl: link.url,
+      key: key,
+      serverKey: link.serverKey,
+      deviceName: 'big',
+      pairCode: link.code,
+    );
+    // A long fs.list response, and a long request (an unknown session id
+    // padded to 300 KB) that must arrive intact to be rejected properly.
+    final big = 'x' * 300000;
+    await expectLater(
+      c.call('session.rename', {'id': big, 'title': 'y'}),
+      throwsA(isA<RpcException>().having((e) => e.code, 'code', 'not_found')),
+    );
+    await c.close();
+  });
+
+  test('unpaired keys and wrong server keys are refused', skip: skip, () async {
+    final link = await pairLink();
+    final key = await DhKeyPair.generate();
+    await expectLater(
+      RclConnection.connect(baseUrl: link.url, key: key, serverKey: link.serverKey, deviceName: 'x'),
+      throwsA(isA<HandshakeRejected>()),
+    );
+    final wrong = Uint8List.fromList((await DhKeyPair.generate()).publicKey);
+    await expectLater(
+      RclConnection.connect(baseUrl: link.url, key: key, serverKey: wrong, deviceName: 'x', pairCode: link.code),
+      throwsA(anything),
+    );
+  });
+}

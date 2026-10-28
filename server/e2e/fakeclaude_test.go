@@ -171,6 +171,24 @@ func fakeClaude(args []string) {
 					}
 					write(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_" + mid, "content": result, "is_error": isErr}}}})
 				}
+				if strings.Contains(prompt, "demo") {
+					// A richer turn for looking at the client's rendering.
+					tool := func(id, name string, input map[string]any, result string) {
+						write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}}}})
+						write(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": result}}}})
+					}
+					tool("t1"+mid, "TodoWrite", map[string]any{"todos": []any{
+						map[string]any{"content": "Read the handler", "status": "completed"},
+						map[string]any{"content": "Fix the off-by-one", "status": "in_progress"},
+						map[string]any{"content": "Run the tests", "status": "pending"},
+					}}, "Todos updated")
+					tool("t2"+mid, "Read", map[string]any{"file_path": cwd + "/server/handler.go"}, "1\tpackage server\n2\t\n3\tfunc page(n int) int {\n4\t\treturn n * size\n5\t}")
+					tool("t3"+mid, "Edit", map[string]any{"file_path": cwd + "/server/handler.go", "old_string": "func page(n int) int {\n\treturn n * size\n}", "new_string": "func page(n int) int {\n\treturn (n - 1) * size\n}"}, "The file has been updated.")
+					tool("t4"+mid, "Bash", map[string]any{"command": "go test ./...", "description": "Run the tests"}, "ok  \texample/server\t0.412s")
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Fixed the pagination bug: pages are **1-based**, so the offset is now\n\n```go\nreturn (n - 1) * size\n```\n\nAll tests pass. Next steps:\n\n- add a test for page 1\n- check `limit` handling"}}}})
+					hook("Stop", map[string]any{})
+					continue
+				}
 				write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "echo: " + prompt}}}})
 				hook("Stop", map[string]any{})
 			default:

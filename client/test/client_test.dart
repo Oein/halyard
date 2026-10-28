@@ -1,0 +1,195 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_cl/core/models.dart';
+import 'package:remote_cl/core/noise.dart';
+import 'package:remote_cl/data/storage.dart';
+import 'package:remote_cl/state/server_conn.dart';
+import 'package:remote_cl/state/session_controller.dart';
+import 'package:remote_cl/ui/permission_card.dart';
+import 'package:remote_cl/ui/timeline.dart';
+
+TimelineEvent ev(
+  int seq,
+  String kind, {
+  String text = '',
+  String? id,
+  String? name,
+  Map<String, dynamic>? input,
+  bool err = false,
+}) => TimelineEvent(seq: seq, kind: kind, text: text, toolUseId: id, toolName: name, input: input, isError: err);
+
+Future<ServerConn> fakeConn() async => ServerConn(
+  profile: ServerProfile(serverId: 'x', name: 'test', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
+  identity: await DhKeyPair.generate(),
+  deviceName: 'test',
+  onProfileChanged: () async {},
+);
+
+void main() {
+  group('PairLink', () {
+    test('parses the link rcld prints', () {
+      final key = base64Url.encode(List.filled(32, 7)).replaceAll('=', '');
+      final l = PairLink.parse(
+        'rcl://pair?c=ABCDEFGHJK&id=abc&k=$key&n=box&u=https%3A%2F%2Fa-b.trycloudflare.com&r=https%3A%2F%2Fr.example',
+      );
+      expect(l.url, 'https://a-b.trycloudflare.com');
+      expect(l.code, 'ABCDEFGHJK');
+      expect(l.serverKey, hasLength(32));
+      expect(l.rendezvous, 'https://r.example');
+    });
+    test('rejects other links', () {
+      expect(() => PairLink.parse('https://example.com'), throwsFormatException);
+      expect(() => PairLink.parse('rcl://pair?u=x&k=short'), throwsFormatException);
+    });
+  });
+
+  group('timeline', () {
+    test('pairs tool calls with their results', () {
+      final events = [
+        ev(1, EventKind.user, text: 'hi'),
+        ev(2, EventKind.toolUse, id: 't1', name: 'Bash', input: {'command': 'ls'}),
+        ev(3, EventKind.toolResult, id: 't1', text: 'a\nb'),
+        ev(4, EventKind.toolResult, id: 'orphan', text: 'x'),
+        ev(5, EventKind.assistantText, text: 'done'),
+      ];
+      final results = {
+        for (final e in events)
+          if (e.kind == EventKind.toolResult) e.toolUseId!: e,
+      };
+      final items = buildItems(events, results);
+      expect(items.map((i) => i.runtimeType.toString()), ['UserItem', 'ToolItem', 'ToolItem', 'TextItem']);
+      final tool = items[1] as ToolItem;
+      expect(tool.result?.text, 'a\nb');
+      expect((items[2] as ToolItem).use, isNull);
+    });
+
+    test('summarises tools', () {
+      expect(toolSummary('Bash', {'command': 'go test ./...', 'description': 'Run tests'}), 'Run tests');
+      expect(toolSummary('Edit', {'file_path': '/a/b/c/d.go'}), '…/c/d.go');
+      expect(toolSummary('Grep', {'pattern': 'TODO'}), 'TODO');
+    });
+
+    testWidgets('renders every kind of item', (tester) async {
+      final events = [
+        ev(1, EventKind.user, text: 'fix it'),
+        ev(
+          2,
+          EventKind.toolUse,
+          id: 'e',
+          name: 'Edit',
+          input: {'file_path': '/x.go', 'old_string': 'a\nb', 'new_string': 'a\nc'},
+        ),
+        ev(3, EventKind.toolResult, id: 'e', text: 'ok'),
+        ev(4, EventKind.assistantText, text: 'Done **now**'),
+        ev(5, EventKind.interrupted, text: 'Request interrupted by user'),
+        ev(6, EventKind.command, text: '/compact'),
+        ev(7, EventKind.commandOutput, text: 'Compacted'),
+      ];
+      final results = {'e': events[2]};
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ListView(children: [for (final i in buildItems(events, results)) TimelineTile(i)])),
+        ),
+      );
+      expect(find.text('fix it'), findsOneWidget);
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('- b'), findsOneWidget);
+      expect(find.text('+ c'), findsOneWidget);
+      expect(find.text('Interrupted'), findsOneWidget);
+      expect(find.text('/compact'), findsOneWidget);
+    });
+  });
+
+  group('permissions', () {
+    test('labels suggestions', () {
+      expect(suggestionLabel({'type': 'setMode', 'mode': 'acceptEdits'}), 'Allow, and accept edits from now on');
+      expect(
+        suggestionLabel({
+          'type': 'addRules',
+          'destination': 'localSettings',
+          'rules': [
+            {'toolName': 'Bash', 'ruleContent': 'npm test:*'},
+          ],
+        }),
+        'Always allow: Bash(npm test:*)',
+      );
+    });
+
+    testWidgets('shows a question form and a tool request', (tester) async {
+      final conn = await tester.runAsync(fakeConn);
+      final ctl = SessionController(conn!, 's', null);
+      final q = PermissionRequest(
+        sessionId: 's',
+        requestId: 'r1',
+        kind: 'question',
+        toolName: 'AskUserQuestion',
+        input: {
+          'questions': [
+            {
+              'question': 'Pick a fruit',
+              'header': 'Fruit',
+              'multiSelect': false,
+              'options': [
+                {'label': 'Apple', 'description': 'red'},
+                {'label': 'Banana', 'description': 'yellow'},
+              ],
+            },
+          ],
+        },
+      );
+      final t = PermissionRequest(
+        sessionId: 's',
+        requestId: 'r2',
+        kind: 'tool',
+        toolName: 'Bash',
+        input: {'command': 'rm -rf build'},
+        suggestions: [
+          {'type': 'setMode', 'mode': 'acceptEdits'},
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                PermissionCard(ctl: ctl, req: q),
+                PermissionCard(ctl: ctl, req: t),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Pick a fruit'), findsOneWidget);
+      expect(find.text('Apple'), findsOneWidget);
+      expect(find.text('Allow Bash?'), findsOneWidget);
+      expect(find.text(r'$ rm -rf build'), findsOneWidget);
+      expect(find.text('Allow, and accept edits from now on'), findsOneWidget);
+      // The answer button only enables once something is picked.
+      final answer = find.widgetWithText(FilledButton, 'Answer');
+      expect(tester.widget<FilledButton>(answer).onPressed, isNull);
+      await tester.tap(find.text('Banana'));
+      await tester.pump();
+      expect(tester.widget<FilledButton>(answer).onPressed, isNotNull);
+    });
+  });
+
+  test('terminal output split inside a UTF-8 character decodes correctly', () async {
+    final ctl = SessionController(await fakeConn(), 's', null);
+    final bytes = utf8.encode('안녕 ✓');
+    ctl.onTerminalData(TerminalData(sessionId: 's', data: Uint8List.fromList(bytes.sublist(0, 2)), reset: true));
+    ctl.onTerminalData(TerminalData(sessionId: 's', data: Uint8List.fromList(bytes.sublist(2)), reset: false));
+    final line = ctl.terminal.buffer.lines[0].toString().trim();
+    expect(line.replaceAll(' ', ''), '안녕✓');
+  });
+
+  test('session controller orders and de-duplicates events', () async {
+    final ctl = SessionController(await fakeConn(), 's', null);
+    ctl.addEvents([ev(1, EventKind.user, text: 'a'), ev(2, EventKind.assistantText, text: 'b')]);
+    ctl.addEvents([ev(2, EventKind.assistantText, text: 'b'), ev(3, EventKind.toolResult, id: 't', text: 'r')]);
+    expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
+    expect(ctl.results['t']?.text, 'r');
+  });
+}

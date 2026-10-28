@@ -1,0 +1,332 @@
+// A live link to one server: keeps reconnecting, mirrors its projects and
+// sessions, and routes pushes to open sessions.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/connection.dart';
+import '../core/models.dart';
+import '../core/noise.dart';
+import '../data/storage.dart';
+import '../platform/push.dart';
+import 'session_controller.dart';
+
+enum LinkStatus { connecting, connected, offline, rejected }
+
+class ServerConn extends ChangeNotifier {
+  ServerConn({
+    required this.profile,
+    required this.identity,
+    required this.deviceName,
+    required this.onProfileChanged,
+    this.pairCode,
+  });
+
+  final ServerProfile profile;
+  final DhKeyPair identity;
+  final String deviceName;
+  final Future<void> Function() onProfileChanged;
+  String? pairCode;
+
+  RclConnection? _conn;
+  LinkStatus status = LinkStatus.connecting;
+  String? error;
+  ServerInfo? info;
+  List<Project> projects = [];
+  final Map<String, SessionInfo> sessions = {};
+  final Map<String, SessionController> _controllers = {};
+  bool _disposed = false;
+  bool _connecting = false;
+  int _attempt = 0;
+  Timer? _retry;
+  StreamSubscription<Push>? _sub;
+
+  /// Fired for permission requests, for sessions the user is not looking at.
+  final _alerts = StreamController<PermissionRequest>.broadcast();
+  Stream<PermissionRequest> get alerts => _alerts.stream;
+
+  bool get connected => status == LinkStatus.connected;
+
+  List<SessionInfo> sessionsOf(String? projectId) {
+    final l =
+        sessions.values.where((s) => !s.archived && (projectId == null ? s.scratch : s.projectId == projectId)).toList()
+          ..sort((a, b) => (b.lastActiveAt ?? DateTime(0)).compareTo(a.lastActiveAt ?? DateTime(0)));
+    return l;
+  }
+
+  List<SessionInfo> get waitingSessions => sessions.values.where((s) => s.state == SessionState.waiting).toList();
+
+  void start() => _connect();
+
+  /// Reconnects at once, e.g. when the app returns to the foreground.
+  void wake() {
+    if (status != LinkStatus.connected && !_connecting && status != LinkStatus.rejected) {
+      _retry?.cancel();
+      _attempt = 0;
+      _connect();
+    }
+  }
+
+  Future<void> _connect() async {
+    if (_disposed || _connecting) return;
+    _connecting = true;
+    status = LinkStatus.connecting;
+    notifyListeners();
+    try {
+      final c = await _dial(profile.url);
+      _onConnected(c);
+    } on HandshakeRejected catch (e) {
+      status = LinkStatus.rejected;
+      error = e.reason;
+      notifyListeners();
+    } catch (e) {
+      // The quick tunnel may have moved; ask the rendezvous where to.
+      final moved = await _lookupMoved();
+      if (moved != null) {
+        try {
+          final c = await _dial(moved);
+          profile.url = moved;
+          await onProfileChanged();
+          _onConnected(c);
+          _connecting = false;
+          return;
+        } catch (_) {}
+      }
+      status = LinkStatus.offline;
+      error = _describe(e);
+      notifyListeners();
+      _scheduleRetry();
+    } finally {
+      _connecting = false;
+    }
+  }
+
+  Future<RclConnection> _dial(String url) => RclConnection.connect(
+    baseUrl: url,
+    key: identity,
+    serverKey: profile.serverKey,
+    deviceName: deviceName,
+    pairCode: profile.paired ? null : pairCode,
+    app: 'remote-cl/${Platform.operatingSystem}',
+  );
+
+  Future<String?> _lookupMoved() async {
+    final base = profile.rendezvous;
+    if (base == null || base.isEmpty || profile.serverId.isEmpty) return null;
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+      final req = await client.getUrl(
+        Uri.parse('${base.replaceAll(RegExp(r'/+$'), '')}/v1/servers/${profile.serverId}'),
+      );
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) return null;
+      final j = jsonDecode(await resp.transform(utf8.decoder).join()) as Map<String, dynamic>;
+      final url = j['url'] as String?;
+      return url != null && url != profile.url ? url : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _describe(Object e) {
+    if (e is SocketException) return 'Cannot reach the server (${e.message})';
+    if (e is TimeoutException) return 'The server did not answer in time';
+    return e.toString();
+  }
+
+  void _scheduleRetry() {
+    if (_disposed) return;
+    _attempt++;
+    final secs = min(30, pow(2, min(_attempt, 5)).toInt());
+    _retry = Timer(Duration(seconds: secs), _connect);
+  }
+
+  Future<void> _onConnected(RclConnection c) async {
+    _conn = c;
+    _attempt = 0;
+    error = null;
+    _sub = c.pushes.listen(_onPush);
+    unawaited(c.done.then((_) => _onDisconnected(c)));
+    try {
+      if (!profile.paired) {
+        profile.paired = true;
+        pairCode = null;
+        await onProfileChanged();
+      }
+      info = ServerInfo.fromJson(await c.call('server.info') as Map<String, dynamic>);
+      if (info!.hostname.isNotEmpty && profile.name != info!.hostname) {
+        profile.name = info!.hostname;
+        await onProfileChanged();
+      }
+      await refresh();
+      status = LinkStatus.connected;
+      notifyListeners();
+      for (final ctl in _controllers.values) {
+        unawaited(ctl.resync());
+      }
+      unawaited(_registerPush());
+    } catch (e) {
+      error = _describe(e);
+      await c.close();
+    }
+  }
+
+  Future<void> _registerPush() async {
+    if (info?.pushEnabled != true) return;
+    final token = await PushRegistration.token();
+    if (token == null) return;
+    try {
+      await call('push.register', {'token': token.token, 'sandbox': token.sandbox});
+    } catch (e) {
+      debugPrint('push.register: $e');
+    }
+  }
+
+  void _onDisconnected(RclConnection c) {
+    if (_conn != c) return;
+    _sub?.cancel();
+    _conn = null;
+    if (_disposed) return;
+    status = LinkStatus.offline;
+    error ??= 'Disconnected';
+    notifyListeners();
+    _scheduleRetry();
+  }
+
+  Future<void> refresh() async {
+    final ps = await call('project.list') as List;
+    projects = [for (final p in ps) Project.fromJson(p as Map<String, dynamic>)];
+    final ss = await call('session.list', {'archived': true}) as List;
+    sessions
+      ..clear()
+      ..addEntries([
+        for (final s in ss) MapEntry((s as Map<String, dynamic>)['id'] as String, SessionInfo.fromJson(s)),
+      ]);
+    for (final ctl in _controllers.values) {
+      final s = sessions[ctl.id];
+      if (s != null) ctl.updateInfo(s);
+    }
+    notifyListeners();
+  }
+
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) {
+    final c = _conn;
+    if (c == null) return Future.error(const SocketException('Not connected'));
+    return c.call(method, params, timeout);
+  }
+
+  void _onPush(Push p) {
+    final d = p.data;
+    switch (p.event) {
+      case 'session.state':
+        final s = SessionInfo.fromJson(d as Map<String, dynamic>);
+        sessions[s.id] = s;
+        _controllers[s.id]?.updateInfo(s);
+        notifyListeners();
+      case 'session.removed':
+        final id = (d as Map)['id'] as String;
+        sessions.remove(id);
+        _controllers.remove(id)?.markRemoved();
+        notifyListeners();
+      case 'projects.changed':
+        projects = [for (final x in d as List) Project.fromJson(x as Map<String, dynamic>)];
+        notifyListeners();
+      case 'session.event':
+        final m = d as Map<String, dynamic>;
+        _controllers[m['sessionId']]?.addEvents([
+          for (final e in m['events'] as List) TimelineEvent.fromJson(e as Map<String, dynamic>),
+        ]);
+      case 'permission.request':
+        final r = PermissionRequest.fromJson(d as Map<String, dynamic>);
+        _controllers[r.sessionId]?.addPending(r);
+        _alerts.add(r);
+      case 'permission.resolved':
+        final m = d as Map<String, dynamic>;
+        _controllers[m['sessionId']]?.removePending(m['requestId'] as String);
+      case 'terminal.data':
+        final t = TerminalData.fromJson(d as Map<String, dynamic>);
+        _controllers[t.sessionId]?.onTerminalData(t);
+      case 'server.info':
+        info = ServerInfo.fromJson(d as Map<String, dynamic>);
+        final u = info!.publicUrl;
+        if (u != null && u.isNotEmpty && u != profile.url && u.startsWith('https://')) {
+          profile.url = u;
+          unawaited(onProfileChanged());
+        }
+        notifyListeners();
+    }
+  }
+
+  /// The controller for a session, created on first use. Controllers stay
+  /// subscribed while the app runs, so switching back is instant.
+  SessionController controller(String id) {
+    return _controllers.putIfAbsent(id, () {
+      final ctl = SessionController(this, id, sessions[id]);
+      if (connected) unawaited(ctl.resync());
+      return ctl;
+    });
+  }
+
+  // Convenience wrappers.
+
+  Future<SessionInfo> createSession({
+    String? projectId,
+    String? title,
+    String? permissionMode,
+    String? model,
+    String? prompt,
+  }) async {
+    final r = await call('session.create', {
+      if (projectId != null) 'projectId': projectId,
+      if (title != null && title.isNotEmpty) 'title': title,
+      if (permissionMode != null && permissionMode.isNotEmpty) 'permissionMode': permissionMode,
+      if (model != null && model.isNotEmpty) 'model': model,
+      if (prompt != null && prompt.isNotEmpty) 'prompt': prompt,
+    });
+    final s = SessionInfo.fromJson(r as Map<String, dynamic>);
+    sessions[s.id] = s;
+    notifyListeners();
+    return s;
+  }
+
+  Future<Project> addProject(String path, {String? name, bool create = false}) async {
+    final r = await call('project.add', {'path': path, if (name != null) 'name': name, 'create': create});
+    return Project.fromJson(r as Map<String, dynamic>);
+  }
+
+  Future<Project> cloneProject(String url, {String? name}) async {
+    final r = await call('project.clone', {
+      'url': url,
+      if (name != null && name.isNotEmpty) 'name': name,
+    }, const Duration(minutes: 11));
+    return Project.fromJson(r as Map<String, dynamic>);
+  }
+
+  Future<FsListing> listDir(String path, {bool hidden = false}) async =>
+      FsListing.fromJson(await call('fs.list', {'path': path, 'showHidden': hidden}) as Map<String, dynamic>);
+
+  Future<List<HistoryEntry>> history(String projectId) async => [
+    for (final h in await call('project.history', {'id': projectId}) as List)
+      HistoryEntry.fromJson(h as Map<String, dynamic>),
+  ];
+
+  Future<List<DeviceInfo>> devices() async => [
+    for (final d in await call('device.list') as List) DeviceInfo.fromJson(d as Map<String, dynamic>),
+  ];
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _retry?.cancel();
+    _sub?.cancel();
+    _conn?.close();
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    _alerts.close();
+    super.dispose();
+  }
+}
