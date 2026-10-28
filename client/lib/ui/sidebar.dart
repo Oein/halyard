@@ -36,6 +36,7 @@ class _SidebarState extends State<Sidebar> {
   Future<void> _sessionMenu(SessionInfo s, Offset at) async {
     final ctl = widget.conn.controller(s.id);
     final v = await showMenu<String>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
@@ -415,6 +416,7 @@ class _ProjectRow extends StatelessWidget {
       onSecondaryTapUp: (d) async {
         final at = d.globalPosition;
         final v = await showMenu<String>(
+          popUpAnimationStyle: AnimationStyle.noAnimation,
           context: context,
           position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
           items: [
@@ -490,6 +492,7 @@ class _ProjectRow extends StatelessWidget {
               SizedBox(
                 width: 26,
                 child: PopupMenuButton<String>(
+                  popUpAnimationStyle: AnimationStyle.noAnimation,
                   tooltip: '프로젝트 메뉴',
                   padding: EdgeInsets.zero,
                   icon: Icon(Icons.more_horiz, size: 15, color: p.muted),

@@ -316,6 +316,7 @@ class _HomeScreenState extends State<HomeScreen> {
         Flexible(
           flex: 2,
           child: PopupMenuButton<String>(
+            popUpAnimationStyle: AnimationStyle.noAnimation,
             tooltip: '서버',
             onSelected: (v) {
               if (v == '+') {
@@ -548,6 +549,7 @@ class _Tabs extends StatelessWidget {
 
   Future<void> _menu(BuildContext context, String id, Offset at) async {
     final v = await showMenu<String>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: const [

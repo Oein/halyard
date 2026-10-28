@@ -375,6 +375,7 @@ class _SessionViewState extends State<SessionView> {
 
   Widget _moreMenu(SessionInfo? info) {
     return PopupMenuButton<String>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       tooltip: '더보기',
       icon: const Icon(Icons.more_horiz, size: 18),
       onSelected: _menu,
@@ -596,6 +597,7 @@ class _SessionViewState extends State<SessionView> {
     final mode = info?.permissionMode;
     final bypass = mode == PermissionMode.bypass;
     return PopupMenuButton<String>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       tooltip: '권한 모드 (⇧Tab)',
       enabled: (ctl.running || ctl.fresh) && !_switchingMode,
       onSelected: _setMode,
