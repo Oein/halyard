@@ -209,6 +209,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 	case "github.repos":
 		repos, err := m.GitHubRepos(c.ctx)
 		return orEmpty(repos), err
+	case "session.setWorktree":
+		p, err := decode[proto.SessionSetWorktreeParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.SetWorktree(p.ID, p.On)
 	case "session.setMode":
 		p, err := decode[proto.SessionSetModeParams](req.Params)
 		if err != nil {

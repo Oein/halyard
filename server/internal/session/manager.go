@@ -108,7 +108,10 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 			if !isGitRepo(cwd) {
 				return proto.SessionInfo{}, errors.New("a worktree needs the project to be a git repository")
 			}
-			s.Worktree = worktreeName(p.WorktreeName, p.Title, p.Prompt, id)
+			s.WantWorktree = true
+			if p.WorktreeName != "" || !p.Lazy {
+				s.Worktree = worktreeName(p.WorktreeName, p.Title, p.Prompt, id)
+			}
 		}
 	}
 	if s.Title == "" {
@@ -120,6 +123,9 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 	}
 	if err := m.store.PutSession(s); err != nil {
 		return proto.SessionInfo{}, err
+	}
+	if p.Lazy {
+		return m.notifyState(id)
 	}
 	if err := m.launch(s, p.Prompt); err != nil {
 		return proto.SessionInfo{}, err
@@ -176,6 +182,16 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		args = append(args, "--session-id", s.ClaudeID)
 		if s.TitleSet {
 			args = append(args, "--name", s.Title)
+		}
+		if s.WantWorktree && s.Worktree == "" {
+			title := ""
+			if s.TitleSet {
+				title = s.Title
+			}
+			s.Worktree = worktreeName("", title, firstPrompt, s.ID)
+			if _, err := m.store.UpdateSession(s.ID, func(x *store.Session) { x.Worktree = s.Worktree }); err != nil {
+				return err
+			}
 		}
 		if s.Worktree != "" {
 			// claude -w refuses folders whose trust was never accepted.
@@ -264,6 +280,11 @@ func (m *Manager) Info(id string) (proto.SessionInfo, error) {
 func (m *Manager) stoppedInfo(s store.Session) proto.SessionInfo {
 	info := baseInfo(s)
 	info.State = proto.StateExited
+	if !s.Started {
+		info.State = proto.StateNew
+		info.WantWorktree = s.WantWorktree
+		return info
+	}
 	info.LastSeq = m.lastSeq(s)
 	return info
 }
@@ -398,16 +419,30 @@ func (m *Manager) timeline(id string) ([]proto.Event, error) {
 
 // Input sends a prompt (or slash command) to a running session.
 func (m *Manager) Input(id, text string, attachments []string) error {
-	l := m.get(id)
-	if l == nil {
-		return ErrStopped
-	}
 	for _, a := range attachments {
 		p, err := m.uploadPath(id, a)
 		if err != nil {
 			return err
 		}
 		text += "\n\nAttached file: " + p
+	}
+	l := m.get(id)
+	if l == nil {
+		// A new session starts with its first message.
+		s, err := m.store.Session(id)
+		if err != nil {
+			return ErrNotFound
+		}
+		if s.Started {
+			return ErrStopped
+		}
+		if err := m.launch(s, text); err != nil {
+			return err
+		}
+		if s.ProjectID != "" {
+			m.n.ProjectsChanged()
+		}
+		return nil
 	}
 	return l.input(text)
 }
@@ -524,10 +559,48 @@ func (m *Manager) removeWorktree(s store.Session) {
 // SetMode switches a running session's permission mode.
 func (m *Manager) SetMode(id, mode string) error {
 	l := m.get(id)
-	if l == nil {
+	if l != nil {
+		return l.setMode(mode)
+	}
+	// Not started yet: claude will start in this mode.
+	if !validModes[mode] {
+		return fmt.Errorf("unknown permission mode %q", mode)
+	}
+	s, err := m.store.Session(id)
+	if err != nil {
+		return ErrNotFound
+	}
+	if s.Started {
 		return ErrStopped
 	}
-	return l.setMode(mode)
+	if _, err := m.store.UpdateSession(id, func(x *store.Session) { x.PermissionMode = mode }); err != nil {
+		return err
+	}
+	_, err = m.notifyState(id)
+	return err
+}
+
+// SetWorktree turns the worktree on or off for a session not started yet.
+func (m *Manager) SetWorktree(id string, on bool) (proto.SessionInfo, error) {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	if s.Started || m.get(id) != nil {
+		return proto.SessionInfo{}, errors.New("the session has already started")
+	}
+	if on && (s.ProjectID == "" || !isGitRepo(s.Cwd)) {
+		return proto.SessionInfo{}, errors.New("a worktree needs the project to be a git repository")
+	}
+	if _, err := m.store.UpdateSession(id, func(x *store.Session) {
+		x.WantWorktree = on
+		if !on {
+			x.Worktree = ""
+		}
+	}); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	return m.notifyState(id)
 }
 
 func isGitRepo(dir string) bool {

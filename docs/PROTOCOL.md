@@ -56,8 +56,9 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `fs.list` | `{path, showHidden?}` | `{path, parent, entries:[{name, dir, git, size}]}` |
 | `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
 | `session.get` | `{id}` | `SessionInfo` |
-| `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름 |
-| `session.setMode` | `{id, mode}` | `{}`. `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions` 중 하나. 화면 하단 표시가 그 모드가 될 때까지 Shift+Tab을 보냄 |
+| `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?, lazy?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름. `lazy`면 claude를 띄우지 않고 `new` 상태로 만들며, 첫 `session.input`이 그 메시지로 시작함 (worktree 이름도 그 메시지에서) |
+| `session.setWorktree` | `{id, on}` | `SessionInfo`. 시작 전(`new`) 세션의 worktree 사용 여부 (`wantWorktree`) |
+| `session.setMode` | `{id, mode}` | `{}`. `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions` 중 하나. 화면 하단 표시가 그 모드가 될 때까지 Shift+Tab을 보냄. `new` 세션이면 그 모드로 시작하도록 저장만 함 |
 | `session.import` | `{projectId, claudeSessionId}` | `SessionInfo`. history에 있는 세션을 가져옴 |
 | `session.resume` | `{id}` | `SessionInfo` (`claude --resume`으로 실행) |
 | `session.kill` | `{id}` | `{}` |
@@ -126,7 +127,7 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 
 ## 6. 세션 상태
 
-`starting` → `idle` ⇄ `working` → (`waiting`) → … → `exited`
+(`new` →) `starting` → `idle` ⇄ `working` → (`waiting`) → … → `exited`
 
 `SessionInfo.permissionMode`는 실행 중에는 TUI 하단 표시에서 읽은 실제 모드이고, 멈춘 세션은 마지막으로 본 모드입니다. 재개하면 그 모드로 시작합니다. worktree 세션은 `worktree`(이름)와 `branch`(`worktree-<이름>`)를 가지며, `cwd`는 worktree 경로입니다.
 

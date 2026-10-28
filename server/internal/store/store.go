@@ -49,6 +49,9 @@ type Session struct {
 	// (also Cwd, once claude has started in it).
 	Worktree     string `json:"worktree,omitempty"`
 	WorktreePath string `json:"worktreePath,omitempty"`
+	// WantWorktree asks for a worktree when claude first starts; its name
+	// comes from the first message unless Worktree is already set.
+	WantWorktree bool `json:"wantWorktree,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }

@@ -101,6 +101,9 @@ const (
 	StateWorking  = "working"
 	StateWaiting  = "waiting" // a permission request or prompt needs an answer
 	StateExited   = "exited"
+	// StateNew is a session whose claude has not started yet: it starts
+	// with the first message.
+	StateNew = "new"
 )
 
 type Project struct {
@@ -135,6 +138,9 @@ type SessionInfo struct {
 	// branch is "worktree-<name>".
 	Worktree string `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`
+	// WantWorktree: a session not started yet will get a worktree, named
+	// from its first message.
+	WantWorktree bool `json:"wantWorktree,omitempty"`
 	// TranscriptID identifies the transcript events are numbered in. When
 	// it changes, cached events are stale and must be fetched again.
 	TranscriptID string `json:"transcriptId"`
@@ -245,6 +251,14 @@ type SessionCreateParams struct {
 	Worktree *bool `json:"worktree,omitempty"`
 	// WorktreeName names it; empty means one made from the title or prompt.
 	WorktreeName string `json:"worktreeName,omitempty"`
+	// Lazy creates the session without starting claude; the first
+	// session.input starts it with that message.
+	Lazy bool `json:"lazy,omitempty"`
+}
+
+type SessionSetWorktreeParams struct {
+	ID string `json:"id"`
+	On bool   `json:"on"`
 }
 
 type SessionSetModeParams struct {

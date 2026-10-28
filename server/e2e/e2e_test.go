@@ -430,3 +430,57 @@ func TestWorktreeSessionsAndModes(t *testing.T) {
 		t.Fatal("opted-out session got a worktree")
 	}
 }
+
+func TestLazySession(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	repo := filepath.Join(t.TempDir(), "app")
+	for _, args := range [][]string{{"init", "-q", "-b", "main", repo}, {"-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: repo})
+	on := true
+	call[proto.Project](t, c, "project.update", proto.ProjectUpdateParams{ID: p.ID, AlwaysWorktree: &on})
+
+	// Created without claude: it waits for the first message.
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Lazy: true})
+	if s.State != proto.StateNew || !s.WantWorktree || s.Worktree != "" {
+		t.Fatalf("lazy session: state %s want %v worktree %q", s.State, s.WantWorktree, s.Worktree)
+	}
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+
+	// Settings chosen before the start are kept.
+	call[struct{}](t, c, "session.setMode", proto.SessionSetModeParams{ID: s.ID, Mode: "plan"})
+	off := call[proto.SessionInfo](t, c, "session.setWorktree", proto.SessionSetWorktreeParams{ID: s.ID, On: false})
+	if off.WantWorktree {
+		t.Fatal("worktree still wanted")
+	}
+	s = call[proto.SessionInfo](t, c, "session.setWorktree", proto.SessionSetWorktreeParams{ID: s.ID, On: true})
+	if !s.WantWorktree || s.PermissionMode != "plan" {
+		t.Fatalf("want %v mode %s", s.WantWorktree, s.PermissionMode)
+	}
+
+	// The first message starts claude in a worktree named after it.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "Add dark mode"})
+	await(t, c, "echo", eventKind(s.ID, proto.KindAssistantText, "echo: Add dark mode"))
+	s = call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID})
+	if s.Worktree != "add-dark-mode" || s.PermissionMode != "plan" {
+		t.Fatalf("after start: worktree %q mode %s", s.Worktree, s.PermissionMode)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".claude", "worktrees", "add-dark-mode")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := c.Call(ctx, "session.setWorktree", proto.SessionSetWorktreeParams{ID: s.ID, On: false}, nil); err == nil {
+		t.Fatal("setWorktree should fail once started")
+	}
+
+	// Scratch sessions work the same way.
+	sc := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{Lazy: true})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: sc.ID})
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: sc.ID, Text: "hello"})
+	await(t, c, "scratch echo", eventKind(sc.ID, proto.KindAssistantText, "echo: hello"))
+}
