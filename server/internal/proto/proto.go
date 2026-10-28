@@ -1,0 +1,358 @@
+// Package proto defines the messages exchanged between rcld and clients.
+// docs/PROTOCOL.md is the prose version; keep the two in step.
+package proto
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// ProtocolVersion is bumped on incompatible changes.
+const ProtocolVersion = 1
+
+// Request is sent by a client. ID is echoed in the matching Response.
+type Request struct {
+	ID     int64           `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type Response struct {
+	ID     int64  `json:"id"`
+	Result any    `json:"result,omitempty"`
+	Error  *Error `json:"error,omitempty"`
+}
+
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// Error codes.
+const (
+	ErrBadRequest = "bad_request"
+	ErrNotFound   = "not_found"
+	ErrConflict   = "conflict"
+	ErrInternal   = "internal"
+)
+
+// Push is an unsolicited server message. Responses never carry Event, so
+// clients can tell the two apart by that field.
+type Push struct {
+	Event string `json:"event"`
+	Data  any    `json:"data"`
+}
+
+// Push event names.
+const (
+	PushSessionEvent       = "session.event"       // SessionEvent, subscribers only
+	PushSessionState       = "session.state"       // SessionInfo, everyone
+	PushSessionRemoved     = "session.removed"     // {"id"}
+	PushProjectsChanged    = "projects.changed"    // []Project
+	PushPermission         = "permission.request"  // PermissionRequest
+	PushPermissionResolved = "permission.resolved" // {"sessionId","requestId","behavior"}
+	PushTerminalData       = "terminal.data"       // TerminalData, attached only
+	PushServerInfo         = "server.info"         // ServerInfo, when it changes (e.g. URL)
+)
+
+// Event is one entry of a session's chat timeline, derived from Claude
+// Code's transcript. Seq is dense and starts at 1; replaying a transcript
+// always yields the same Seq for the same entry.
+type Event struct {
+	Seq       int64           `json:"seq"`
+	Kind      string          `json:"kind"`
+	Time      time.Time       `json:"time,omitempty"`
+	MsgID     string          `json:"msgId,omitempty"`
+	Text      string          `json:"text,omitempty"`
+	ToolUseID string          `json:"toolUseId,omitempty"`
+	ToolName  string          `json:"toolName,omitempty"`
+	Input     json.RawMessage `json:"input,omitempty"`
+	IsError   bool            `json:"isError,omitempty"`
+	Truncated bool            `json:"truncated,omitempty"`
+	Sidechain bool            `json:"sidechain,omitempty"`
+	Images    int             `json:"images,omitempty"`
+}
+
+// Event kinds.
+const (
+	KindUser          = "user"           // Text, Images
+	KindAssistantText = "assistant_text" // Text (markdown), MsgID
+	KindThinking      = "thinking"       // Text, MsgID
+	KindToolUse       = "tool_use"       // ToolUseID, ToolName, Input
+	KindToolResult    = "tool_result"    // ToolUseID, Text, IsError
+	KindTitle         = "title"          // Text
+	KindInterrupted   = "interrupted"    // Text
+	KindCommand       = "command"        // Text: "/compact args"
+	KindCommandOutput = "command_output" // Text
+	KindCompact       = "compact"        // context was compacted
+)
+
+type SessionEvent struct {
+	SessionID string  `json:"sessionId"`
+	Events    []Event `json:"events"`
+}
+
+// Session states.
+const (
+	StateStarting = "starting"
+	StateIdle     = "idle"
+	StateWorking  = "working"
+	StateWaiting  = "waiting" // a permission request or prompt needs an answer
+	StateExited   = "exited"
+)
+
+type Project struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Path      string    `json:"path"`
+	CreatedAt time.Time `json:"createdAt"`
+	// Running is the number of live sessions in the project.
+	Running int `json:"running"`
+}
+
+type SessionInfo struct {
+	ID             string    `json:"id"`
+	ProjectID      string    `json:"projectId,omitempty"`
+	Scratch        bool      `json:"scratch"`
+	Cwd            string    `json:"cwd"`
+	Title          string    `json:"title"`
+	State          string    `json:"state"`
+	PermissionMode string    `json:"permissionMode,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	LastActiveAt   time.Time `json:"lastActiveAt"`
+	Archived       bool      `json:"archived,omitempty"`
+	// TranscriptID identifies the transcript events are numbered in. When
+	// it changes, cached events are stale and must be fetched again.
+	TranscriptID string `json:"transcriptId"`
+	// LastSeq is the newest timeline event, so a client can tell whether its
+	// cached copy is current without subscribing.
+	LastSeq int64 `json:"lastSeq"`
+	// Status is the latest statusline payload from Claude Code (model,
+	// context window, rate limits), passed through as is.
+	Status json.RawMessage `json:"status,omitempty"`
+	// Pending lists unanswered permission requests and prompts.
+	Pending []PermissionRequest `json:"pending,omitempty"`
+	// ExitError explains why claude exited, when it did not exit cleanly.
+	ExitError string `json:"exitError,omitempty"`
+}
+
+// PermissionRequest asks the user to approve a tool call. AskUserQuestion
+// arrives through the same path; the client answers it with Answers.
+// Kind "trust" is Claude Code's folder trust dialog.
+type PermissionRequest struct {
+	SessionID   string            `json:"sessionId"`
+	RequestID   string            `json:"requestId"`
+	Kind        string            `json:"kind"` // "tool", "question", "trust"
+	ToolName    string            `json:"toolName,omitempty"`
+	ToolUseID   string            `json:"toolUseId,omitempty"`
+	Input       json.RawMessage   `json:"input,omitempty"`
+	Suggestions []json.RawMessage `json:"suggestions,omitempty"`
+	CreatedAt   time.Time         `json:"createdAt"`
+}
+
+type TerminalData struct {
+	SessionID string `json:"sessionId"`
+	Data      []byte `json:"data"` // base64 in JSON
+	// Reset means Data is a replay of the scrollback; clear the screen first.
+	Reset bool `json:"reset,omitempty"`
+}
+
+type ServerInfo struct {
+	Version         string `json:"version"`
+	ProtocolVersion int    `json:"protocolVersion"`
+	Hostname        string `json:"hostname"`
+	PublicURL       string `json:"publicUrl,omitempty"`
+	ClaudeVersion   string `json:"claudeVersion,omitempty"`
+	DeviceID        string `json:"deviceId"`
+	Home            string `json:"home"`
+	ProjectsDir     string `json:"projectsDir"`
+	PushEnabled     bool   `json:"pushEnabled"`
+}
+
+// Params for requests that take any.
+
+type IDParams struct {
+	ID string `json:"id"`
+}
+
+type ProjectAddParams struct {
+	Path string `json:"path"`
+	Name string `json:"name,omitempty"`
+	// Create makes the directory when it does not exist.
+	Create bool `json:"create,omitempty"`
+}
+
+type ProjectCloneParams struct {
+	URL  string `json:"url"`
+	Name string `json:"name,omitempty"` // directory under projectsDir
+}
+
+type ProjectRenameParams struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type FSListParams struct {
+	Path       string `json:"path"`
+	ShowHidden bool   `json:"showHidden,omitempty"`
+}
+
+type FSEntry struct {
+	Name string `json:"name"`
+	Dir  bool   `json:"dir"`
+	Git  bool   `json:"git,omitempty"`
+	Size int64  `json:"size,omitempty"`
+}
+
+type FSListResult struct {
+	Path    string    `json:"path"`
+	Parent  string    `json:"parent,omitempty"`
+	Entries []FSEntry `json:"entries"`
+}
+
+type SessionListParams struct {
+	ProjectID string `json:"projectId,omitempty"` // "" = all
+	Scratch   bool   `json:"scratch,omitempty"`   // only scratch sessions
+	Archived  bool   `json:"archived,omitempty"`  // include archived
+}
+
+type SessionCreateParams struct {
+	ProjectID      string `json:"projectId,omitempty"` // empty = scratch
+	Title          string `json:"title,omitempty"`
+	PermissionMode string `json:"permissionMode,omitempty"`
+	Model          string `json:"model,omitempty"`
+	// Prompt, when set, is sent as the first message once claude is ready.
+	Prompt string `json:"prompt,omitempty"`
+}
+
+// SessionImportParams adopts a Claude Code session that was started
+// outside rcld (found with session.history) so it can be resumed here.
+type SessionImportParams struct {
+	ProjectID       string `json:"projectId"`
+	ClaudeSessionID string `json:"claudeSessionId"`
+}
+
+type HistoryEntry struct {
+	ClaudeSessionID string    `json:"claudeSessionId"`
+	Title           string    `json:"title"`
+	FirstPrompt     string    `json:"firstPrompt,omitempty"`
+	ModifiedAt      time.Time `json:"modifiedAt"`
+	Size            int64     `json:"size"`
+	// Known is true when rcld already tracks this session.
+	Known bool `json:"known"`
+}
+
+type SessionRenameParams struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+type SessionArchiveParams struct {
+	ID       string `json:"id"`
+	Archived bool   `json:"archived"`
+}
+
+type SessionPromoteParams struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Path is the new project directory; empty means projectsDir/Name.
+	Path string `json:"path,omitempty"`
+}
+
+type SessionSubscribeParams struct {
+	ID string `json:"id"`
+	// SinceSeq replays events with Seq > SinceSeq before live ones.
+	SinceSeq int64 `json:"sinceSeq"`
+}
+
+type SessionSubscribeResult struct {
+	Session SessionInfo `json:"session"`
+	Events  []Event     `json:"events"`
+}
+
+type SessionEventsParams struct {
+	ID string `json:"id"`
+	// BeforeSeq pages backwards; 0 means from the newest event.
+	BeforeSeq int64 `json:"beforeSeq,omitempty"`
+	Limit     int   `json:"limit,omitempty"`
+}
+
+type SessionInputParams struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	// Attachments are upload ids from upload.put; their paths are appended
+	// to the prompt so Claude can read them.
+	Attachments []string `json:"attachments,omitempty"`
+}
+
+// SessionKeyParams sends a named key, see the keys map in internal/claude.
+type SessionKeyParams struct {
+	ID  string `json:"id"`
+	Key string `json:"key"`
+}
+
+type PermissionRespondParams struct {
+	SessionID string `json:"sessionId"`
+	RequestID string `json:"requestId"`
+	// Behavior is "allow", "deny", or "terminal" (hand the prompt back to
+	// the terminal UI unanswered).
+	Behavior string `json:"behavior"`
+	Message  string `json:"message,omitempty"`
+	// Answers maps question text to the chosen label(s) for AskUserQuestion.
+	// Several labels for one multi-select question are joined with ", ".
+	Answers map[string]string `json:"answers,omitempty"`
+	// ApplySuggestion is an index into the request's Suggestions, e.g. to
+	// switch to acceptEdits mode or always allow a command.
+	ApplySuggestion *int `json:"applySuggestion,omitempty"`
+	// UpdatedInput replaces the tool input (e.g. an edited command).
+	UpdatedInput json.RawMessage `json:"updatedInput,omitempty"`
+}
+
+type TerminalAttachParams struct {
+	ID   string `json:"id"`
+	Cols int    `json:"cols,omitempty"`
+	Rows int    `json:"rows,omitempty"`
+}
+
+type TerminalResizeParams struct {
+	ID   string `json:"id"`
+	Cols int    `json:"cols"`
+	Rows int    `json:"rows"`
+}
+
+type TerminalInputParams struct {
+	ID   string `json:"id"`
+	Data []byte `json:"data"`
+}
+
+type UploadPutParams struct {
+	SessionID string `json:"sessionId"`
+	Name      string `json:"name"`
+	Data      []byte `json:"data"`
+}
+
+type UploadPutResult struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+type DeviceInfo struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"createdAt"`
+	LastSeen  time.Time `json:"lastSeen"`
+	Current   bool      `json:"current"`
+	Push      bool      `json:"push"`
+}
+
+type PushRegisterParams struct {
+	Token   string `json:"token"`
+	Sandbox bool   `json:"sandbox,omitempty"`
+}
+
+type DeviceRenameParams struct {
+	Name string `json:"name"`
+}

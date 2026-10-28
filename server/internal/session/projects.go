@@ -1,0 +1,192 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"remotecl/server/internal/proto"
+	"remotecl/server/internal/store"
+)
+
+func (m *Manager) Projects() []proto.Project {
+	running := m.Running()
+	ps := m.store.Projects()
+	out := make([]proto.Project, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, proto.Project{ID: p.ID, Name: p.Name, Path: p.Path, CreatedAt: p.CreatedAt, Running: running[p.ID]})
+	}
+	return out
+}
+
+// AddProject registers a directory as a project.
+func (m *Manager) AddProject(p proto.ProjectAddParams) (proto.Project, error) {
+	path := strings.TrimSpace(p.Path)
+	if path == "" {
+		return proto.Project{}, errors.New("path is empty")
+	}
+	path, err := filepath.Abs(expandHome(path))
+	if err != nil {
+		return proto.Project{}, err
+	}
+	fi, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist) && p.Create:
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			return proto.Project{}, err
+		}
+	case err != nil:
+		return proto.Project{}, err
+	case !fi.IsDir():
+		return proto.Project{}, fmt.Errorf("%s is not a directory", path)
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	if existing, ok := m.store.ProjectByPath(path); ok {
+		return m.project(existing), nil
+	}
+	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		name = filepath.Base(path)
+	}
+	proj := store.Project{ID: uuid.NewString(), Name: name, Path: path, CreatedAt: time.Now()}
+	if err := m.store.PutProject(proj); err != nil {
+		return proto.Project{}, err
+	}
+	m.n.ProjectsChanged()
+	return m.project(proj), nil
+}
+
+func (m *Manager) project(p store.Project) proto.Project {
+	return proto.Project{ID: p.ID, Name: p.Name, Path: p.Path, CreatedAt: p.CreatedAt, Running: m.Running()[p.ID]}
+}
+
+// CloneProject clones a git repository into projectsDir and registers it.
+func (m *Manager) CloneProject(ctx context.Context, p proto.ProjectCloneParams) (proto.Project, error) {
+	url := strings.TrimSpace(p.URL)
+	if url == "" || strings.HasPrefix(url, "-") {
+		return proto.Project{}, errors.New("invalid repository url")
+	}
+	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		name = strings.TrimSuffix(filepath.Base(strings.TrimRight(url, "/")), ".git")
+	}
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return proto.Project{}, errors.New("invalid project name")
+	}
+	dest := filepath.Join(expandHome(m.cfg.ProjectsDir), name)
+	if _, err := os.Stat(dest); err == nil {
+		return proto.Project{}, fmt.Errorf("%s already exists", dest)
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return proto.Project{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "clone", "--", url, dest)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return proto.Project{}, fmt.Errorf("git clone: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return m.AddProject(proto.ProjectAddParams{Path: dest, Name: name})
+}
+
+func (m *Manager) RenameProject(id, name string) (proto.Project, error) {
+	p, err := m.store.Project(id)
+	if err != nil {
+		return proto.Project{}, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return proto.Project{}, errors.New("name is empty")
+	}
+	p.Name = name
+	if err := m.store.PutProject(p); err != nil {
+		return proto.Project{}, err
+	}
+	m.n.ProjectsChanged()
+	return m.project(p), nil
+}
+
+// RemoveProject unregisters a project and forgets its sessions. Nothing
+// on disk is deleted: the directory and Claude Code's transcripts stay.
+func (m *Manager) RemoveProject(id string) error {
+	if _, err := m.store.Project(id); err != nil {
+		return err
+	}
+	if m.Running()[id] > 0 {
+		return errors.New("stop the project's running sessions first")
+	}
+	for _, s := range m.store.Sessions() {
+		if s.ProjectID == id {
+			_ = m.store.DeleteSession(s.ID)
+			_ = os.RemoveAll(filepath.Join(m.cfg.SessionsDir(), s.ID))
+			_ = os.RemoveAll(filepath.Join(m.cfg.UploadsDir(), s.ID))
+			m.n.SessionRemoved(s.ID)
+		}
+	}
+	if err := m.store.DeleteProject(id); err != nil {
+		return err
+	}
+	m.n.ProjectsChanged()
+	return nil
+}
+
+// FSList lists a directory so a client can pick a project folder.
+func FSList(p proto.FSListParams) (proto.FSListResult, error) {
+	path := strings.TrimSpace(p.Path)
+	if path == "" {
+		path = "~"
+	}
+	path, err := filepath.Abs(expandHome(path))
+	if err != nil {
+		return proto.FSListResult{}, err
+	}
+	ents, err := os.ReadDir(path)
+	if err != nil {
+		return proto.FSListResult{}, err
+	}
+	res := proto.FSListResult{Path: path, Entries: []proto.FSEntry{}}
+	if parent := filepath.Dir(path); parent != path {
+		res.Parent = parent
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if !p.ShowHidden && strings.HasPrefix(name, ".") {
+			continue
+		}
+		full := filepath.Join(path, name)
+		isDir := e.IsDir()
+		if e.Type()&os.ModeSymlink != 0 {
+			if fi, err := os.Stat(full); err == nil {
+				isDir = fi.IsDir()
+			}
+		}
+		ent := proto.FSEntry{Name: name, Dir: isDir}
+		if isDir {
+			if _, err := os.Stat(filepath.Join(full, ".git")); err == nil {
+				ent.Git = true
+			}
+		} else if fi, err := e.Info(); err == nil {
+			ent.Size = fi.Size()
+		}
+		res.Entries = append(res.Entries, ent)
+	}
+	sort.Slice(res.Entries, func(i, j int) bool {
+		a, b := res.Entries[i], res.Entries[j]
+		if a.Dir != b.Dir {
+			return a.Dir
+		}
+		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+	})
+	return res, nil
+}

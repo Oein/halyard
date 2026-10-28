@@ -1,0 +1,462 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"remotecl/server/internal/proto"
+	"remotecl/server/internal/secure"
+	"remotecl/server/internal/session"
+	"remotecl/server/internal/store"
+)
+
+type client struct {
+	hub    *Hub
+	conn   *secure.Conn
+	device store.Device
+	out    chan []byte
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu    sync.Mutex
+	subs  map[string]bool
+	terms map[string]func()
+}
+
+func (c *client) subscribed(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.subs[id]
+}
+
+func (c *client) push(event string, data any) {
+	b, err := json.Marshal(proto.Push{Event: event, Data: data})
+	if err != nil {
+		log.Printf("api: marshal %s: %v", event, err)
+		return
+	}
+	c.enqueue(b)
+}
+
+// enqueue never blocks: a client too slow to keep up is dropped and will
+// resynchronise when it reconnects.
+func (c *client) enqueue(b []byte) {
+	select {
+	case c.out <- b:
+	case <-c.ctx.Done():
+	default:
+		log.Printf("api: %s is not keeping up; disconnecting", c.device.Name)
+		c.cancel()
+	}
+}
+
+func (c *client) writeLoop() {
+	for {
+		select {
+		case <-c.ctx.Done():
+			c.conn.Close()
+			return
+		case b := <-c.out:
+			ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
+			err := c.conn.Send(ctx, b)
+			cancel()
+			if err != nil {
+				c.cancel()
+				return
+			}
+		}
+	}
+}
+
+func (c *client) keepalive(ws *websocket.Conn) {
+	t := time.NewTicker(25 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-t.C:
+			ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
+			err := ws.Ping(ctx)
+			cancel()
+			if err != nil {
+				c.cancel()
+				return
+			}
+		}
+	}
+}
+
+func (c *client) readLoop() {
+	defer c.cancel()
+	for {
+		b, err := c.conn.Recv(c.ctx)
+		if err != nil {
+			return
+		}
+		var req proto.Request
+		if err := json.Unmarshal(b, &req); err != nil {
+			continue
+		}
+		// Requests run concurrently so a slow one (git clone) does not
+		// hold up the rest; clients match responses by id.
+		go func() {
+			res, err := c.handle(req)
+			resp := proto.Response{ID: req.ID, Result: res}
+			if err != nil {
+				resp.Result = nil
+				resp.Error = toError(err)
+			}
+			b, err := json.Marshal(resp)
+			if err != nil {
+				b, _ = json.Marshal(proto.Response{ID: req.ID, Error: &proto.Error{Code: proto.ErrInternal, Message: err.Error()}})
+			}
+			c.enqueue(b)
+		}()
+	}
+}
+
+func (c *client) closeTerms() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, stop := range c.terms {
+		stop()
+		delete(c.terms, id)
+	}
+}
+
+func toError(err error) *proto.Error {
+	var pe *proto.Error
+	switch {
+	case errors.As(err, &pe):
+		return pe
+	case errors.Is(err, session.ErrNotFound), errors.Is(err, store.ErrNotFound):
+		return &proto.Error{Code: proto.ErrNotFound, Message: err.Error()}
+	case errors.Is(err, session.ErrRunning), errors.Is(err, session.ErrStopped):
+		return &proto.Error{Code: proto.ErrConflict, Message: err.Error()}
+	}
+	return &proto.Error{Code: proto.ErrBadRequest, Message: err.Error()}
+}
+
+func bad(format string, a ...any) error {
+	return &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf(format, a...)}
+}
+
+func decode[T any](raw json.RawMessage) (T, error) {
+	var v T
+	if len(raw) == 0 {
+		return v, nil
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return v, bad("params: %v", err)
+	}
+	return v, nil
+}
+
+type empty struct{}
+
+func (c *client) handle(req proto.Request) (any, error) {
+	h, m := c.hub, c.hub.mgr
+	switch req.Method {
+	case "server.info":
+		return h.info(c), nil
+
+	case "project.list":
+		return m.Projects(), nil
+	case "project.add":
+		p, err := decode[proto.ProjectAddParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.AddProject(p)
+	case "project.clone":
+		p, err := decode[proto.ProjectCloneParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.CloneProject(c.ctx, p)
+	case "project.rename":
+		p, err := decode[proto.ProjectRenameParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.RenameProject(p.ID, p.Name)
+	case "project.remove":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, m.RemoveProject(p.ID)
+	case "project.history":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.History(p.ID)
+	case "fs.list":
+		p, err := decode[proto.FSListParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return session.FSList(p)
+
+	case "session.list":
+		p, err := decode[proto.SessionListParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return orEmpty(m.List(p)), nil
+	case "session.get":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Info(p.ID)
+	case "session.create":
+		p, err := decode[proto.SessionCreateParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Create(p)
+	case "session.import":
+		p, err := decode[proto.SessionImportParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Import(p)
+	case "session.resume":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Resume(p.ID)
+	case "session.kill":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, m.Kill(p.ID)
+	case "session.delete":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, m.Delete(p.ID)
+	case "session.rename":
+		p, err := decode[proto.SessionRenameParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Rename(p.ID, p.Title)
+	case "session.archive":
+		p, err := decode[proto.SessionArchiveParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Archive(p.ID, p.Archived)
+	case "session.promote":
+		p, err := decode[proto.SessionPromoteParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Promote(p)
+	case "session.subscribe":
+		p, err := decode[proto.SessionSubscribeParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		// Subscribe before reading the timeline, so nothing falls between
+		// the snapshot and live events; clients drop duplicates by seq.
+		c.mu.Lock()
+		c.subs[p.ID] = true
+		c.mu.Unlock()
+		info, err := m.Info(p.ID)
+		if err != nil {
+			c.unsubscribe(p.ID)
+			return nil, err
+		}
+		limit := 0
+		if p.SinceSeq == 0 {
+			limit = 300 // older events are paged in with session.events
+		}
+		evs, err := m.Events(p.ID, p.SinceSeq, limit)
+		if err != nil {
+			return nil, err
+		}
+		return proto.SessionSubscribeResult{Session: info, Events: orEmpty(evs)}, nil
+	case "session.unsubscribe":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		c.unsubscribe(p.ID)
+		return empty{}, nil
+	case "session.events":
+		p, err := decode[proto.SessionEventsParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		evs, err := m.EventsBefore(p.ID, p.BeforeSeq, p.Limit)
+		return orEmpty(evs), err
+	case "session.input":
+		p, err := decode[proto.SessionInputParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if p.Text == "" && len(p.Attachments) == 0 {
+			return nil, bad("text is empty")
+		}
+		return empty{}, m.Input(p.ID, p.Text, p.Attachments)
+	case "session.interrupt":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, m.Interrupt(p.ID)
+	case "session.key":
+		p, err := decode[proto.SessionKeyParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, m.Key(p.ID, p.Key)
+	case "permission.respond":
+		p, err := decode[proto.PermissionRespondParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		switch p.Behavior {
+		case "allow", "deny", "terminal":
+		default:
+			return nil, bad("behavior must be allow, deny or terminal")
+		}
+		return empty{}, m.RespondPermission(p)
+
+	case "terminal.attach":
+		p, err := decode[proto.TerminalAttachParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, c.attach(p)
+	case "terminal.detach":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if stop := c.terms[p.ID]; stop != nil {
+			stop()
+			delete(c.terms, p.ID)
+		}
+		c.mu.Unlock()
+		return empty{}, nil
+	case "terminal.resize":
+		p, err := decode[proto.TerminalResizeParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		proc, err := m.Process(p.ID)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, proc.Resize(p.Cols, p.Rows)
+	case "terminal.input":
+		p, err := decode[proto.TerminalInputParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		proc, err := m.Process(p.ID)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, proc.Write(p.Data)
+
+	case "upload.put":
+		p, err := decode[proto.UploadPutParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if len(p.Data) > 20<<20 {
+			return nil, bad("file is larger than 20 MB")
+		}
+		return m.SaveUpload(p.SessionID, p.Name, p.Data)
+
+	case "device.list":
+		var out []proto.DeviceInfo
+		for _, d := range h.Store.Devices() {
+			out = append(out, proto.DeviceInfo{ID: d.ID, Name: d.Name, CreatedAt: d.CreatedAt, LastSeen: d.LastSeen, Current: d.ID == c.device.ID, Push: d.APNsToken != ""})
+		}
+		return orEmpty(out), nil
+	case "device.revoke":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if err := h.Store.DeleteDevice(p.ID); err != nil {
+			return nil, err
+		}
+		if p.ID != c.device.ID {
+			h.DisconnectDevice(p.ID)
+		} else {
+			// Answer first, then hang up.
+			time.AfterFunc(500*time.Millisecond, c.cancel)
+		}
+		return empty{}, nil
+	case "device.rename":
+		p, err := decode[proto.DeviceRenameParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, h.Store.UpdateDevice(c.device.ID, func(d *store.Device) { d.Name = p.Name })
+	case "push.register":
+		p, err := decode[proto.PushRegisterParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, h.Store.UpdateDevice(c.device.ID, func(d *store.Device) { d.APNsToken, d.APNsSandbox = p.Token, p.Sandbox })
+	}
+	return nil, bad("unknown method %q", req.Method)
+}
+
+func (c *client) unsubscribe(id string) {
+	c.mu.Lock()
+	delete(c.subs, id)
+	c.mu.Unlock()
+}
+
+func (c *client) attach(p proto.TerminalAttachParams) error {
+	proc, err := c.hub.mgr.Process(p.ID)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if stop := c.terms[p.ID]; stop != nil {
+		stop()
+	}
+	c.mu.Unlock()
+	snap, stop := proc.Subscribe(func(b []byte) {
+		c.push(proto.PushTerminalData, proto.TerminalData{SessionID: p.ID, Data: b})
+	})
+	c.mu.Lock()
+	c.terms[p.ID] = stop
+	c.mu.Unlock()
+	c.push(proto.PushTerminalData, proto.TerminalData{SessionID: p.ID, Data: snap, Reset: true})
+	if p.Cols > 0 && p.Rows > 0 {
+		_ = proc.Resize(p.Cols, p.Rows)
+	}
+	go proc.Redraw()
+	return nil
+}
+
+func orEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}

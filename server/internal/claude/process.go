@@ -1,0 +1,329 @@
+// Package claude runs interactive Claude Code sessions in pseudo-terminals
+// and reads what they record in their transcripts.
+package claude
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/creack/pty"
+)
+
+const (
+	DefaultCols = 120
+	DefaultRows = 40
+	// scrollback is how much raw terminal output is kept for a client that
+	// attaches to the terminal view later.
+	scrollback = 512 << 10
+)
+
+// Keys are the named keys clients may send.
+var Keys = map[string]string{
+	"enter":     "\r",
+	"esc":       "\x1b",
+	"up":        "\x1b[A",
+	"down":      "\x1b[B",
+	"right":     "\x1b[C",
+	"left":      "\x1b[D",
+	"tab":       "\t",
+	"shift-tab": "\x1b[Z",
+	"backspace": "\x7f",
+	"ctrl-c":    "\x03",
+	"ctrl-d":    "\x04",
+	"ctrl-l":    "\x0c",
+}
+
+type Spec struct {
+	Path string // claude executable
+	Args []string
+	Dir  string
+	Env  []string // added to the daemon's environment
+	Cols int
+	Rows int
+}
+
+// Process is one claude TUI running in a PTY.
+type Process struct {
+	cmd *exec.Cmd
+	pty *os.File
+
+	// writeMu guards every use of the PTY's descriptor other than the
+	// read loop's, and closed, so none races with the close.
+	writeMu sync.Mutex
+	closed  bool
+
+	mu      sync.Mutex
+	buf     []byte // scrollback
+	subs    map[int]func([]byte)
+	nextSub int
+	cols    int
+	rows    int
+
+	done     chan struct{}
+	exitErr  error
+	stopping atomic.Bool
+}
+
+func Start(s Spec) (*Process, error) {
+	if s.Cols <= 0 {
+		s.Cols = DefaultCols
+	}
+	if s.Rows <= 0 {
+		s.Rows = DefaultRows
+	}
+	cmd := exec.Command(s.Path, s.Args...)
+	cmd.Dir = s.Dir
+	cmd.Env = append(cleanEnv(os.Environ()), "TERM=xterm-256color", "COLORTERM=truecolor")
+	cmd.Env = append(cmd.Env, s.Env...)
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(s.Cols), Rows: uint16(s.Rows)})
+	if err != nil {
+		return nil, err
+	}
+	p := &Process{cmd: cmd, pty: f, subs: map[int]func([]byte){}, cols: s.Cols, rows: s.Rows, done: make(chan struct{})}
+	go p.readLoop()
+	return p, nil
+}
+
+// sessionEnv are variables a running Claude Code sets for its own
+// children. Inherited (when rcld itself was started from inside Claude
+// Code), they make claude act as a child session that writes no
+// transcript of its own.
+var sessionEnv = map[string]bool{
+	"CLAUDECODE":                   true,
+	"CLAUDE_PID":                   true,
+	"CLAUDE_EFFORT":                true,
+	"CLAUDE_CODE_ENTRYPOINT":       true,
+	"CLAUDE_CODE_EXECPATH":         true,
+	"CLAUDE_CODE_SESSION_ID":       true,
+	"CLAUDE_CODE_CHILD_SESSION":    true,
+	"CLAUDE_CODE_SESSION_ATTENDED": true,
+	"CLAUDE_CODE_MESSAGING_SOCKET": true,
+	"CLAUDE_CODE_MESSAGING_TOKEN":  true,
+}
+
+// cleanEnv drops variables that would make the child think it is nested
+// inside another Claude Code or Orca session.
+func cleanEnv(env []string) []string {
+	out := env[:0:0]
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		switch {
+		case sessionEnv[k], k == "TERM", k == "COLORTERM":
+		case strings.HasPrefix(k, "ORCA_"), strings.HasPrefix(k, "RCLD_"):
+		default:
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+func (p *Process) readLoop() {
+	b := make([]byte, 32<<10)
+	for {
+		n, err := p.pty.Read(b)
+		if n > 0 {
+			chunk := append([]byte(nil), b[:n]...)
+			p.mu.Lock()
+			p.buf = append(p.buf, chunk...)
+			if len(p.buf) > scrollback {
+				p.buf = append([]byte(nil), p.buf[len(p.buf)-scrollback:]...)
+			}
+			subs := make([]func([]byte), 0, len(p.subs))
+			for _, fn := range p.subs {
+				subs = append(subs, fn)
+			}
+			p.mu.Unlock()
+			for _, fn := range subs {
+				fn(chunk)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	err := p.cmd.Wait()
+	p.writeMu.Lock()
+	p.closed = true
+	p.pty.Close()
+	p.writeMu.Unlock()
+	if p.stopping.Load() {
+		err = nil // we asked it to go
+	}
+	p.exitErr = err
+	close(p.done)
+}
+
+// Subscribe calls fn with every chunk of output and returns the scrollback
+// accumulated so far.
+func (p *Process) Subscribe(fn func([]byte)) (snapshot []byte, cancel func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	id := p.nextSub
+	p.nextSub++
+	p.subs[id] = fn
+	return append([]byte(nil), p.buf...), func() {
+		p.mu.Lock()
+		delete(p.subs, id)
+		p.mu.Unlock()
+	}
+}
+
+var ErrExited = errors.New("claude has exited")
+
+func (p *Process) Write(b []byte) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	if p.closed {
+		return ErrExited
+	}
+	_, err := p.pty.Write(b)
+	return err
+}
+
+func (p *Process) setsize(cols, rows int) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	if p.closed {
+		return ErrExited
+	}
+	return pty.Setsize(p.pty, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+}
+
+// SendText types a prompt and submits it. The text goes in as a bracketed
+// paste so newlines stay inside the prompt instead of submitting it; the
+// Enter that submits follows separately, or the TUI may fold it into the
+// paste.
+func (p *Process) SendText(text string) error {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if text == "" {
+		return p.Write([]byte("\r"))
+	}
+	var err error
+	if strings.HasPrefix(text, "/") && !strings.Contains(text, "\n") {
+		// Typed rather than pasted so the slash command menu sees it.
+		err = p.Write([]byte(text))
+	} else {
+		err = p.Write([]byte("\x1b[200~" + text + "\x1b[201~"))
+	}
+	if err != nil {
+		return err
+	}
+	time.Sleep(150 * time.Millisecond)
+	return p.Write([]byte("\r"))
+}
+
+func (p *Process) Key(name string) error {
+	seq, ok := Keys[name]
+	if !ok {
+		return fmt.Errorf("unknown key %q", name)
+	}
+	return p.Write([]byte(seq))
+}
+
+func (p *Process) Resize(cols, rows int) error {
+	if cols <= 0 || rows <= 0 {
+		return nil
+	}
+	p.mu.Lock()
+	same := cols == p.cols && rows == p.rows
+	p.cols, p.rows = cols, rows
+	p.mu.Unlock()
+	if same {
+		return nil
+	}
+	return p.setsize(cols, rows)
+}
+
+// Redraw makes the TUI repaint, by nudging the window size, so that a
+// newly attached terminal gets a clean screen.
+func (p *Process) Redraw() {
+	p.mu.Lock()
+	cols, rows := p.cols, p.rows
+	p.mu.Unlock()
+	_ = p.setsize(cols, rows-1)
+	time.Sleep(50 * time.Millisecond)
+	_ = p.setsize(cols, rows)
+}
+
+func (p *Process) Size() (cols, rows int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cols, p.rows
+}
+
+func (p *Process) Done() <-chan struct{} { return p.done }
+
+// Err is why the process exited; valid after Done is closed.
+func (p *Process) Err() error { return p.exitErr }
+
+func (p *Process) Pid() int { return p.cmd.Process.Pid }
+
+// Stop asks claude to exit and kills it if it has not after a grace period.
+func (p *Process) Stop() {
+	select {
+	case <-p.done:
+		return
+	default:
+	}
+	p.stopping.Store(true)
+	_ = p.cmd.Process.Signal(syscall.SIGHUP)
+	select {
+	case <-p.done:
+	case <-time.After(3 * time.Second):
+		_ = p.cmd.Process.Kill()
+		<-p.done
+	}
+}
+
+// Screen watches terminal output for dialogs the hooks cannot see. Only
+// the folder trust dialog matters today.
+type Screen struct {
+	text   []byte // normalized output since the last detection
+	recent []byte // the last few KB of normalized output
+}
+
+var (
+	escapes    = regexp.MustCompile(`\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[()][0-9A-Za-z]|[=>78MDEc])`)
+	whitespace = regexp.MustCompile(`\s+`)
+)
+
+// Markers are matched with whitespace removed, because the TUI often
+// positions words with cursor moves rather than spaces.
+const (
+	trustMarker   = "Yes,Itrustthisfolder"
+	trustSelected = "❯Yes,Itrustthisfolder"
+)
+
+// Feed adds output and reports whether the trust dialog appeared in it.
+func (s *Screen) Feed(b []byte) bool {
+	clean := whitespace.ReplaceAll(escapes.ReplaceAll(b, nil), nil)
+	s.text = append(s.text, clean...)
+	if len(s.text) > 8<<10 {
+		s.text = append([]byte(nil), s.text[len(s.text)-4<<10:]...)
+	}
+	s.recent = append(s.recent, clean...)
+	if len(s.recent) > 8<<10 {
+		s.recent = append([]byte(nil), s.recent[len(s.recent)-4<<10:]...)
+	}
+	if strings.Contains(string(s.text), trustMarker) {
+		s.text = s.text[:0]
+		return true
+	}
+	return false
+}
+
+// TrustYesSelected reports whether the latest drawing of the trust dialog
+// has the cursor on "Yes".
+func (s *Screen) TrustYesSelected() bool {
+	r := string(s.recent)
+	yes := strings.LastIndex(r, trustSelected)
+	return yes >= 0 && yes >= strings.LastIndex(r, "❯No,exit")
+}

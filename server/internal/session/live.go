@@ -1,0 +1,547 @@
+package session
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
+	"sync"
+	"time"
+
+	"remotecl/server/internal/claude"
+	"remotecl/server/internal/hooks"
+	"remotecl/server/internal/proto"
+	"remotecl/server/internal/store"
+)
+
+// live is a session whose claude is running.
+type live struct {
+	m         *Manager
+	id        string
+	projectID string
+	token     string
+	proc      *claude.Process
+	gone      chan struct{} // closed after the process exits and is cleaned up
+	ready     chan struct{} // closed once the TUI accepts input
+	readyOnce sync.Once
+
+	mu         sync.Mutex
+	state      string
+	claudeID   string
+	transcript string
+	events     []proto.Event
+	tailCancel context.CancelFunc
+	tailDone   chan struct{}
+	status     json.RawMessage
+	pending    map[string]*pending
+	order      []string // pending request ids, oldest first
+	preTool    map[string]string
+	lastText   string
+	exitErr    string
+	screen     claude.Screen
+	trusted    bool
+
+	stateTimer *time.Timer
+	lastState  time.Time
+}
+
+type pending struct {
+	req proto.PermissionRequest
+	ch  chan proto.PermissionRespondParams
+}
+
+func newLive(m *Manager, s store.Session, token string) *live {
+	return &live{
+		m: m, id: s.ID, projectID: s.ProjectID, token: token,
+		gone: make(chan struct{}), ready: make(chan struct{}),
+		state: proto.StateStarting, claudeID: s.ClaudeID,
+		transcript: claude.TranscriptPath(s.Cwd, s.ClaudeID),
+		pending:    map[string]*pending{}, preTool: map[string]string{},
+	}
+}
+
+func (l *live) start(proc *claude.Process, firstPrompt string) {
+	l.proc = proc
+	proc.Subscribe(l.watchScreen)
+	l.mu.Lock()
+	l.startTailLocked()
+	l.mu.Unlock()
+	l.broadcast()
+
+	go func() {
+		// Without hooks (a broken install, say) nothing would ever mark the
+		// session ready; let input through after a while regardless.
+		select {
+		case <-l.ready:
+		case <-time.After(15 * time.Second):
+			l.markReady()
+			l.setState(proto.StateIdle, false)
+		case <-proc.Done():
+		}
+	}()
+	if firstPrompt != "" {
+		go func() {
+			if err := l.input(firstPrompt); err != nil {
+				log.Printf("session %s: first prompt: %v", l.id, err)
+			}
+		}()
+	}
+	go l.wait()
+}
+
+func (l *live) wait() {
+	<-l.proc.Done()
+	l.mu.Lock()
+	if err := l.proc.Err(); err != nil {
+		l.exitErr = err.Error()
+	}
+	l.state = proto.StateExited
+	for _, p := range l.pending {
+		close(p.ch)
+	}
+	l.pending, l.order = map[string]*pending{}, nil
+	l.mu.Unlock()
+	log.Printf("session %s: claude exited (%v)", l.id, l.proc.Err())
+	// Let the tail pick up the last lines claude wrote.
+	time.Sleep(500 * time.Millisecond)
+	l.mu.Lock()
+	cancel, done := l.tailCancel, l.tailDone
+	l.mu.Unlock()
+	cancel()
+	<-done
+	l.m.exited(l)
+	close(l.gone)
+}
+
+// startTailLocked follows l.transcript from its first line.
+func (l *live) startTailLocked() {
+	if l.tailCancel != nil {
+		l.tailCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	l.tailCancel, l.tailDone = cancel, done
+	path := l.transcript
+	go func() {
+		defer close(done)
+		if err := claude.Tail(ctx, path, func(evs []proto.Event) { l.onEvents(ctx, evs) }); err != nil {
+			log.Printf("session %s: tail %s: %v", l.id, path, err)
+		}
+	}()
+}
+
+func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
+	l.mu.Lock()
+	if ctx.Err() != nil {
+		// A tail that was replaced; its events belong to the old transcript.
+		l.mu.Unlock()
+		return
+	}
+	l.events = append(l.events, evs...)
+	title := ""
+	interrupted := false
+	for _, e := range evs {
+		switch e.Kind {
+		case proto.KindTitle:
+			title = e.Text
+		case proto.KindAssistantText:
+			if !e.Sidechain {
+				l.lastText = e.Text
+			}
+		case proto.KindInterrupted:
+			interrupted = true
+		}
+	}
+	l.mu.Unlock()
+	l.m.n.SessionEvents(l.id, evs)
+	if title != "" {
+		if _, err := l.m.store.UpdateSession(l.id, func(s *store.Session) {
+			if !s.TitleSet {
+				s.Title = title
+			}
+		}); err == nil {
+			l.broadcast()
+		}
+	}
+	if interrupted {
+		l.setState(proto.StateIdle, false)
+	}
+}
+
+func (l *live) watchScreen(b []byte) {
+	l.mu.Lock()
+	hit := l.screen.Feed(b)
+	if !hit || l.trusted {
+		l.mu.Unlock()
+		return
+	}
+	if l.m.cfg.AutoTrust {
+		l.trusted = true
+		l.mu.Unlock()
+		log.Printf("session %s: accepting the folder trust dialog", l.id)
+		go l.acceptTrust()
+		return
+	}
+	for _, p := range l.pending {
+		if p.req.Kind == "trust" {
+			l.mu.Unlock()
+			return
+		}
+	}
+	req := proto.PermissionRequest{SessionID: l.id, RequestID: randHex(8), Kind: "trust", CreatedAt: time.Now()}
+	l.addPendingLocked(req)
+	l.mu.Unlock()
+	l.setState(proto.StateWaiting, false)
+	l.m.n.Permission(req)
+	l.m.n.Alert(l.id, "Trust this folder?", "Claude Code is asking whether to trust the session's folder.")
+}
+
+// acceptTrust moves the trust dialog's cursor to "Yes" and confirms. The
+// dialog ignores keys while it is still being drawn, so each step waits,
+// and Enter is only pressed once the screen shows "Yes" selected: Enter on
+// the default option would exit claude.
+func (l *live) acceptTrust() {
+	time.Sleep(700 * time.Millisecond)
+	for attempt := 0; attempt < 5; attempt++ {
+		l.mu.Lock()
+		selected := l.screen.TrustYesSelected()
+		l.mu.Unlock()
+		if selected {
+			time.Sleep(150 * time.Millisecond)
+			_ = l.proc.Key("enter")
+			return
+		}
+		_ = l.proc.Key("down")
+		time.Sleep(500 * time.Millisecond)
+	}
+	log.Printf("session %s: could not select \"Yes\" in the trust dialog; answer it in the terminal view", l.id)
+}
+
+func (l *live) addPendingLocked(req proto.PermissionRequest) *pending {
+	p := &pending{req: req, ch: make(chan proto.PermissionRespondParams, 1)}
+	l.pending[req.RequestID] = p
+	l.order = append(l.order, req.RequestID)
+	return p
+}
+
+func (l *live) removePendingLocked(id string) {
+	delete(l.pending, id)
+	for i, x := range l.order {
+		if x == id {
+			l.order = append(l.order[:i], l.order[i+1:]...)
+			break
+		}
+	}
+}
+
+func (l *live) markReady() {
+	l.readyOnce.Do(func() { close(l.ready) })
+}
+
+func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json.RawMessage) []byte {
+	switch event {
+	case "SessionStart":
+		l.mu.Lock()
+		changed := false
+		if p.SessionID != "" && p.SessionID != l.claudeID {
+			l.claudeID = p.SessionID
+			changed = true
+		}
+		if p.TranscriptPath != "" && p.TranscriptPath != l.transcript {
+			l.transcript = p.TranscriptPath
+			changed = true
+		}
+		if changed {
+			l.events = nil
+			l.startTailLocked()
+		}
+		claudeID := l.claudeID
+		l.trusted = true
+		l.mu.Unlock()
+		if changed {
+			if _, err := l.m.store.UpdateSession(l.id, func(s *store.Session) { s.ClaudeID = claudeID }); err != nil {
+				log.Printf("session %s: %v", l.id, err)
+			}
+		}
+		// The prompt is drawn a moment after the hook runs.
+		time.AfterFunc(800*time.Millisecond, l.markReady)
+		l.setState(proto.StateIdle, true)
+	case "UserPromptSubmit":
+		_, _ = l.m.store.UpdateSession(l.id, func(s *store.Session) { s.LastActiveAt = time.Now() })
+		l.setState(proto.StateWorking, true)
+	case "PreToolUse":
+		l.mu.Lock()
+		if len(l.preTool) > 256 {
+			l.preTool = map[string]string{}
+		}
+		l.preTool[toolKey(p.ToolName, p.ToolInput)] = p.ToolUseID
+		l.mu.Unlock()
+	case "PermissionRequest":
+		return l.permission(ctx, p)
+	case "PreCompact":
+		l.setState(proto.StateWorking, false)
+	case "Stop", "StopFailure":
+		l.mu.Lock()
+		text := l.lastText
+		l.mu.Unlock()
+		l.setState(proto.StateIdle, true)
+		title := l.title()
+		if event == "StopFailure" {
+			msg := p.Error
+			if msg == "" {
+				msg = "The turn ended with an error."
+			}
+			l.m.n.Alert(l.id, title, "⚠️ "+msg)
+		} else {
+			if text == "" {
+				text = "Finished."
+			}
+			l.m.n.Alert(l.id, title, firstLine(text, 180))
+		}
+	}
+	return nil
+}
+
+func (l *live) title() string {
+	if s, err := l.m.store.Session(l.id); err == nil {
+		return s.Title
+	}
+	return "Claude Code"
+}
+
+func toolKey(name string, input json.RawMessage) string {
+	var b bytes.Buffer
+	if json.Compact(&b, input) != nil {
+		return name + string(input)
+	}
+	return name + b.String()
+}
+
+func (l *live) permission(ctx context.Context, p hooks.Payload) []byte {
+	kind := "tool"
+	if p.ToolName == "AskUserQuestion" {
+		kind = "question"
+	}
+	l.mu.Lock()
+	req := proto.PermissionRequest{
+		SessionID: l.id, RequestID: randHex(8), Kind: kind, ToolName: p.ToolName,
+		ToolUseID: l.preTool[toolKey(p.ToolName, p.ToolInput)], Input: p.ToolInput,
+		Suggestions: p.Suggestions, CreatedAt: time.Now(),
+	}
+	pend := l.addPendingLocked(req)
+	l.mu.Unlock()
+	l.setState(proto.StateWaiting, true)
+	l.m.n.Permission(req)
+	if kind == "question" {
+		l.m.n.Alert(l.id, l.title(), "❓ Claude has a question for you")
+	} else {
+		l.m.n.Alert(l.id, l.title(), "🔐 Permission needed: "+describeTool(p.ToolName, p.ToolInput))
+	}
+
+	timer := time.NewTimer(l.m.cfg.PermissionTimeout())
+	defer timer.Stop()
+	var out []byte
+	behavior := "terminal"
+	select {
+	case r, ok := <-pend.ch:
+		if ok {
+			behavior = r.Behavior
+			out = decide(req, r)
+		}
+	case <-ctx.Done():
+		// Claude Code dropped the hook: the user answered in the terminal
+		// or interrupted the turn.
+		behavior = "cancelled"
+	case <-timer.C:
+		behavior = "timeout"
+	}
+	l.mu.Lock()
+	l.removePendingLocked(req.RequestID)
+	left := len(l.pending)
+	l.mu.Unlock()
+	if left == 0 && behavior != "terminal" && behavior != "timeout" {
+		l.setState(proto.StateWorking, true)
+	} else {
+		l.broadcast()
+	}
+	l.m.n.PermissionResolved(l.id, req.RequestID, behavior)
+	return out
+}
+
+// decide turns a client's answer into the PermissionRequest hook output.
+// A nil result hands the decision back to the terminal UI.
+func decide(req proto.PermissionRequest, r proto.PermissionRespondParams) []byte {
+	switch r.Behavior {
+	case "allow":
+		input := r.UpdatedInput
+		if len(r.Answers) > 0 {
+			var in map[string]any
+			if json.Unmarshal(req.Input, &in) == nil && in != nil {
+				in["answers"] = r.Answers
+				input, _ = json.Marshal(in)
+			}
+		}
+		var perms []json.RawMessage
+		if i := r.ApplySuggestion; i != nil && *i >= 0 && *i < len(req.Suggestions) {
+			perms = []json.RawMessage{req.Suggestions[*i]}
+		}
+		return hooks.Decision("allow", "", input, perms)
+	case "deny":
+		msg := r.Message
+		if msg == "" {
+			msg = "The user denied this from the remote client."
+		}
+		return hooks.Decision("deny", msg, nil, nil)
+	}
+	return nil
+}
+
+func describeTool(name string, input json.RawMessage) string {
+	var in map[string]any
+	_ = json.Unmarshal(input, &in)
+	for _, k := range []string{"command", "file_path", "path", "url", "pattern", "description"} {
+		if s, ok := in[k].(string); ok && s != "" {
+			return name + ": " + firstLine(s, 120)
+		}
+	}
+	return name
+}
+
+func (l *live) respond(r proto.PermissionRespondParams) error {
+	l.mu.Lock()
+	p, ok := l.pending[r.RequestID]
+	if !ok {
+		l.mu.Unlock()
+		return errors.New("no such pending request (already answered?)")
+	}
+	if p.req.Kind == "trust" {
+		l.removePendingLocked(r.RequestID)
+		l.trusted = true
+		l.mu.Unlock()
+		var err error
+		if r.Behavior == "allow" {
+			go l.acceptTrust()
+		} else {
+			err = l.proc.Key("enter") // "No, exit" is the default option
+		}
+		l.m.n.PermissionResolved(l.id, r.RequestID, r.Behavior)
+		l.broadcast()
+		return err
+	}
+	l.mu.Unlock()
+	select {
+	case p.ch <- r:
+		return nil
+	default:
+		return errors.New("request already answered")
+	}
+}
+
+// input waits until the TUI is ready, then types text into it.
+func (l *live) input(text string) error {
+	select {
+	case <-l.ready:
+	case <-l.proc.Done():
+		return ErrStopped
+	case <-time.After(60 * time.Second):
+		return errors.New("claude did not become ready")
+	}
+	return l.proc.SendText(text)
+}
+
+func (l *live) setStatus(raw json.RawMessage) {
+	l.mu.Lock()
+	if bytes.Equal(l.status, raw) {
+		l.mu.Unlock()
+		return
+	}
+	l.status = append(json.RawMessage(nil), raw...)
+	l.mu.Unlock()
+	l.broadcastSoon()
+}
+
+func (l *live) setState(state string, force bool) {
+	l.mu.Lock()
+	if l.state == proto.StateExited {
+		l.mu.Unlock()
+		return
+	}
+	// Waiting wins over everything until the last request is answered.
+	if len(l.pending) > 0 && state != proto.StateWaiting {
+		state = proto.StateWaiting
+	}
+	if l.state == state && !force {
+		l.mu.Unlock()
+		return
+	}
+	l.state = state
+	l.mu.Unlock()
+	l.broadcast()
+}
+
+func (l *live) broadcast() {
+	l.mu.Lock()
+	if l.stateTimer != nil {
+		l.stateTimer.Stop()
+		l.stateTimer = nil
+	}
+	l.lastState = time.Now()
+	l.mu.Unlock()
+	if s, err := l.m.store.Session(l.id); err == nil {
+		l.m.n.SessionState(l.info(s))
+	}
+}
+
+// broadcastSoon coalesces frequent updates (the statusline runs on every
+// redraw) into at most one broadcast every two seconds.
+func (l *live) broadcastSoon() {
+	l.mu.Lock()
+	if l.stateTimer != nil {
+		l.mu.Unlock()
+		return
+	}
+	wait := 2*time.Second - time.Since(l.lastState)
+	if wait < 0 {
+		wait = 0
+	}
+	l.stateTimer = time.AfterFunc(wait, l.broadcast)
+	l.mu.Unlock()
+}
+
+func (l *live) info(s store.Session) proto.SessionInfo {
+	info := baseInfo(s)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	info.State = l.state
+	info.TranscriptID = l.claudeID
+	if n := len(l.events); n > 0 {
+		info.LastSeq = l.events[n-1].Seq
+	}
+	info.Status = l.status
+	info.ExitError = l.exitErr
+	for _, id := range l.order {
+		info.Pending = append(info.Pending, l.pending[id].req)
+	}
+	return info
+}
+
+func (l *live) snapshot() []proto.Event {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]proto.Event(nil), l.events...)
+}
+
+func (l *live) seqCache() seqCache {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := seqCache{}
+	if fi, err := os.Stat(l.transcript); err == nil {
+		c.size, c.mod = fi.Size(), fi.ModTime()
+	}
+	if n := len(l.events); n > 0 {
+		c.lastSeq = l.events[n-1].Seq
+	}
+	return c
+}

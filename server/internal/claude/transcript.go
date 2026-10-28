@@ -1,0 +1,444 @@
+package claude
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"remotecl/server/internal/proto"
+)
+
+// Limits that keep a single event small enough for a phone to render.
+const (
+	maxResultText = 32 << 10 // tool_result text
+	maxInputStr   = 16 << 10 // any one string inside a tool_use input
+)
+
+// ProjectsRoot is where Claude Code keeps transcripts.
+func ProjectsRoot() string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return filepath.Join(d, "projects")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude", "projects")
+}
+
+var nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
+
+// ProjectKey is the directory name Claude Code uses for a working
+// directory: every character other than a letter or digit becomes '-'.
+func ProjectKey(cwd string) string { return nonAlnum.ReplaceAllString(cwd, "-") }
+
+// TranscriptPath is where Claude Code writes session id's transcript when
+// it runs in cwd.
+func TranscriptPath(cwd, id string) string {
+	return filepath.Join(ProjectsRoot(), ProjectKey(cwd), id+".jsonl")
+}
+
+// Parser turns transcript lines into timeline events. It keeps the little
+// state needed to number events and drop repeated titles.
+type Parser struct {
+	seq       int64
+	lastTitle string
+}
+
+// line is the subset of a transcript entry the parser reads.
+type line struct {
+	Type        string          `json:"type"`
+	Subtype     string          `json:"subtype"`
+	IsSidechain bool            `json:"isSidechain"`
+	IsMeta      bool            `json:"isMeta"`
+	Timestamp   time.Time       `json:"timestamp"`
+	AITitle     string          `json:"aiTitle"`
+	Summary     string          `json:"summary"`
+	Content     json.RawMessage `json:"content"`
+	Message     json.RawMessage `json:"message"`
+}
+
+type message struct {
+	ID      string          `json:"id"`
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}
+
+type block struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	Thinking  string          `json:"thinking"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	Content   json.RawMessage `json:"content"`
+	IsError   bool            `json:"is_error"`
+}
+
+var (
+	commandName   = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>`)
+	commandArgs   = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
+	commandStdout = regexp.MustCompile(`(?s)<local-command-stdout>(.*?)</local-command-stdout>`)
+	ansi          = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+)
+
+// Parse converts one transcript line. Lines it does not understand yield
+// nothing: the format is Claude Code's private one and grows new entry
+// types often.
+func (p *Parser) Parse(raw []byte) []proto.Event {
+	var l line
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return nil
+	}
+	var out []proto.Event
+	emit := func(e proto.Event) {
+		p.seq++
+		e.Seq = p.seq
+		e.Time = l.Timestamp
+		e.Sidechain = l.IsSidechain
+		out = append(out, e)
+	}
+	switch l.Type {
+	case "ai-title", "summary":
+		t := l.AITitle
+		if t == "" {
+			t = l.Summary
+		}
+		if t != "" && t != p.lastTitle {
+			p.lastTitle = t
+			emit(proto.Event{Kind: proto.KindTitle, Text: t})
+		}
+	case "system":
+		switch l.Subtype {
+		case "compact_boundary":
+			emit(proto.Event{Kind: proto.KindCompact})
+		case "local_command":
+			// A slash command, or its output.
+			var text string
+			if json.Unmarshal(l.Content, &text) == nil {
+				l.IsMeta = false
+				p.parseUserText(l, text, 0, emit)
+			}
+		}
+	case "user":
+		var m message
+		if json.Unmarshal(l.Message, &m) != nil {
+			return nil
+		}
+		p.parseUser(l, m, emit)
+	case "assistant":
+		var m message
+		if json.Unmarshal(l.Message, &m) != nil {
+			return nil
+		}
+		var blocks []block
+		if json.Unmarshal(m.Content, &blocks) != nil {
+			return nil
+		}
+		for _, b := range blocks {
+			switch b.Type {
+			case "text":
+				if strings.TrimSpace(b.Text) != "" {
+					emit(proto.Event{Kind: proto.KindAssistantText, MsgID: m.ID, Text: b.Text})
+				}
+			case "thinking":
+				// Thinking is often redacted to an empty string with only a
+				// signature; there is nothing to show then.
+				if strings.TrimSpace(b.Thinking) != "" {
+					emit(proto.Event{Kind: proto.KindThinking, MsgID: m.ID, Text: b.Thinking})
+				}
+			case "tool_use":
+				in, trunc := truncateInput(b.Input)
+				emit(proto.Event{Kind: proto.KindToolUse, MsgID: m.ID, ToolUseID: b.ID, ToolName: b.Name, Input: in, Truncated: trunc})
+			}
+		}
+	}
+	return out
+}
+
+func (p *Parser) parseUser(l line, m message, emit func(proto.Event)) {
+	// A plain string is something the user typed, or a slash command and
+	// its output, which Claude Code records as tagged pseudo-messages.
+	var s string
+	if json.Unmarshal(m.Content, &s) == nil {
+		p.parseUserText(l, s, 0, emit)
+		return
+	}
+	var blocks []block
+	if json.Unmarshal(m.Content, &blocks) != nil {
+		return
+	}
+	var texts []string
+	images := 0
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			texts = append(texts, b.Text)
+		case "image":
+			images++
+		case "tool_result":
+			text, isErr := resultText(b.Content)
+			trunc := false
+			if len(text) > maxResultText {
+				text, trunc = cut(text, maxResultText), true
+			}
+			emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: b.ToolUseID, Text: text, IsError: b.IsError || isErr, Truncated: trunc})
+		}
+	}
+	if len(texts) > 0 || images > 0 {
+		p.parseUserText(l, strings.Join(texts, "\n"), images, emit)
+	}
+}
+
+func (p *Parser) parseUserText(l line, s string, images int, emit func(proto.Event)) {
+	switch {
+	case strings.HasPrefix(s, "[Request interrupted"):
+		emit(proto.Event{Kind: proto.KindInterrupted, Text: strings.Trim(s, "[]")})
+	case commandName.MatchString(s):
+		name := strings.TrimSpace(commandName.FindStringSubmatch(s)[1])
+		if a := commandArgs.FindStringSubmatch(s); a != nil && strings.TrimSpace(a[1]) != "" {
+			name += " " + strings.TrimSpace(a[1])
+		}
+		emit(proto.Event{Kind: proto.KindCommand, Text: name})
+	case commandStdout.MatchString(s):
+		out := strings.TrimSpace(ansi.ReplaceAllString(commandStdout.FindStringSubmatch(s)[1], ""))
+		if out != "" {
+			emit(proto.Event{Kind: proto.KindCommandOutput, Text: cut(out, maxResultText)})
+		}
+	case l.IsMeta:
+		// Context Claude Code injects for the model, not something the
+		// user said.
+	case strings.HasPrefix(s, "<local-command-caveat>"), strings.HasPrefix(s, "<system-reminder>"):
+	default:
+		if strings.TrimSpace(s) != "" || images > 0 {
+			emit(proto.Event{Kind: proto.KindUser, Text: s, Images: images})
+		}
+	}
+}
+
+// resultText flattens a tool_result's content, which is either a string or
+// a list of text and image blocks.
+func resultText(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s, false
+	}
+	var blocks []block
+	if json.Unmarshal(raw, &blocks) != nil {
+		return string(raw), false
+	}
+	var parts []string
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			parts = append(parts, b.Text)
+		case "image":
+			parts = append(parts, "[image]")
+		}
+	}
+	return strings.Join(parts, "\n"), false
+}
+
+// truncateInput shortens long strings inside a tool input (a Write's file
+// content, say) while keeping its shape, so clients can still render it.
+func truncateInput(raw json.RawMessage) (json.RawMessage, bool) {
+	if len(raw) <= maxInputStr {
+		return raw, false
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return raw, false
+	}
+	trunc := false
+	var walk func(any) any
+	walk = func(v any) any {
+		switch t := v.(type) {
+		case string:
+			if len(t) > maxInputStr {
+				trunc = true
+				return cut(t, maxInputStr) + "\n… (truncated)"
+			}
+		case map[string]any:
+			for k, x := range t {
+				t[k] = walk(x)
+			}
+		case []any:
+			for i, x := range t {
+				t[i] = walk(x)
+			}
+		}
+		return v
+	}
+	v = walk(v)
+	b, _ := json.Marshal(v)
+	return b, trunc
+}
+
+// cut shortens s to at most n bytes without splitting a UTF-8 sequence.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// ReadAll parses a whole transcript file.
+func ReadAll(path string) ([]proto.Event, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var p Parser
+	var out []proto.Event
+	r := bufio.NewReaderSize(f, 1<<20)
+	for {
+		ln, err := r.ReadBytes('\n')
+		if len(bytes.TrimSpace(ln)) > 0 && (err == nil || errors.Is(err, io.EOF)) {
+			out = append(out, p.Parse(ln)...)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return out, nil
+			}
+			return out, err
+		}
+	}
+}
+
+// Tail follows a transcript, calling fn with the events of each complete
+// line, until ctx ends. It waits for the file to appear, and starts from
+// the beginning so event numbering matches ReadAll.
+func Tail(ctx context.Context, path string, fn func([]proto.Event)) error {
+	var f *os.File
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for f == nil {
+		var err error
+		f, err = os.Open(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if f != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+	}
+	defer f.Close()
+	var p Parser
+	var partial []byte
+	buf := make([]byte, 256<<10)
+	for {
+		n, err := f.Read(buf)
+		if n > 0 {
+			partial = append(partial, buf[:n]...)
+			var evs []proto.Event
+			for {
+				i := bytes.IndexByte(partial, '\n')
+				if i < 0 {
+					break
+				}
+				if ln := partial[:i]; len(bytes.TrimSpace(ln)) > 0 {
+					evs = append(evs, p.Parse(ln)...)
+				}
+				partial = partial[i+1:]
+			}
+			if len(partial) == 0 {
+				partial = nil
+			}
+			if len(evs) > 0 {
+				fn(evs)
+			}
+			continue
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+	}
+}
+
+// Summary is what session.history shows for a transcript.
+type Summary struct {
+	ID          string
+	Title       string
+	FirstPrompt string
+	ModTime     time.Time
+	Size        int64
+}
+
+// Summarize lists the transcripts Claude Code has for cwd, newest first.
+func Summarize(cwd string) ([]Summary, error) {
+	dir := filepath.Join(ProjectsRoot(), ProjectKey(cwd))
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Summary
+	for _, e := range ents {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".jsonl") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		s := Summary{ID: strings.TrimSuffix(name, ".jsonl"), ModTime: info.ModTime(), Size: info.Size()}
+		s.Title, s.FirstPrompt = peek(filepath.Join(dir, name))
+		if s.Title == "" && s.FirstPrompt == "" {
+			continue // nothing was ever said in it
+		}
+		out = append(out, s)
+	}
+	sortSummaries(out)
+	return out, nil
+}
+
+// peek reads the newest title and the first prompt of a transcript.
+func peek(path string) (title, first string) {
+	evs, err := ReadAll(path)
+	if err != nil {
+		return "", ""
+	}
+	for _, e := range evs {
+		switch e.Kind {
+		case proto.KindTitle:
+			title = e.Text
+		case proto.KindUser:
+			if first == "" {
+				first = cut(e.Text, 200)
+			}
+		}
+	}
+	return title, first
+}
+
+func sortSummaries(s []Summary) {
+	sort.Slice(s, func(i, j int) bool { return s[i].ModTime.After(s[j].ModTime) })
+}

@@ -1,0 +1,20 @@
+# Go
+/server/rcld
+/dist/
+
+# Flutter
+client/.dart_tool/
+client/build/
+client/.flutter-plugins
+client/.flutter-plugins-dependencies
+client/ios/Pods/
+client/macos/Pods/
+client/ios/.symlinks/
+client/**/ephemeral/
+*.iml
+.idea/
+.DS_Store
+
+# Cloudflare Worker
+rendezvous/node_modules/
+rendezvous/.wrangler/

@@ -1,0 +1,117 @@
+package claude
+
+import (
+	"testing"
+
+	"remotecl/server/internal/proto"
+)
+
+func TestReadAllSpike(t *testing.T) {
+	evs, err := ReadAll("testdata/spike.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for i, e := range evs {
+		if e.Seq != int64(i+1) {
+			t.Fatalf("event %d has seq %d", i, e.Seq)
+		}
+		kinds[e.Kind]++
+	}
+	// The spike session: two prompts, a Write, four Bash calls, an
+	// AskUserQuestion, one denied Bash, and a repeated title.
+	if kinds[proto.KindUser] != 2 {
+		t.Errorf("user events = %d, want 2", kinds[proto.KindUser])
+	}
+	if kinds[proto.KindTitle] != 1 {
+		t.Errorf("title events = %d, want 1 (repeats dropped)", kinds[proto.KindTitle])
+	}
+	if kinds[proto.KindToolUse] != kinds[proto.KindToolResult] || kinds[proto.KindToolUse] < 6 {
+		t.Errorf("tool_use %d / tool_result %d", kinds[proto.KindToolUse], kinds[proto.KindToolResult])
+	}
+	if kinds[proto.KindThinking] != 0 {
+		t.Errorf("redacted thinking should be dropped, got %d", kinds[proto.KindThinking])
+	}
+	var denied bool
+	for _, e := range evs {
+		if e.Kind == proto.KindToolResult && e.IsError && e.Text == "User denied from remote client: not now" {
+			denied = true
+		}
+	}
+	if !denied {
+		t.Error("denied tool result not found")
+	}
+}
+
+func TestParseCommandsAndInterrupts(t *testing.T) {
+	var p Parser
+	lines := []string{
+		`{"type":"system","subtype":"local_command","content":"<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args></command-args>"}`,
+		`{"type":"system","subtype":"local_command","content":"<local-command-stdout> \u001b[1mContext Usage\u001b[22m</local-command-stdout>"}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`,
+		`{"type":"user","isMeta":true,"message":{"role":"user","content":"Caveat: hidden"}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"look"},{"type":"image","source":{}}]}}`,
+		`{"type":"system","subtype":"compact_boundary"}`,
+		`not json`,
+	}
+	var got []proto.Event
+	for _, l := range lines {
+		got = append(got, p.Parse([]byte(l))...)
+	}
+	want := []struct{ kind, text string }{
+		{proto.KindCommand, "/context"},
+		{proto.KindCommandOutput, "Context Usage"},
+		{proto.KindInterrupted, "Request interrupted by user"},
+		{proto.KindUser, "look"},
+		{proto.KindCompact, ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d events: %+v", len(got), got)
+	}
+	for i, w := range want {
+		if got[i].Kind != w.kind || got[i].Text != w.text {
+			t.Errorf("event %d = %s %q, want %s %q", i, got[i].Kind, got[i].Text, w.kind, w.text)
+		}
+	}
+	if got[3].Images != 1 {
+		t.Errorf("images = %d", got[3].Images)
+	}
+}
+
+func TestTruncateInput(t *testing.T) {
+	big := make([]byte, maxInputStr*2)
+	for i := range big {
+		big[i] = 'a'
+	}
+	in := []byte(`{"file_path":"/x","content":"` + string(big) + `"}`)
+	out, trunc := truncateInput(in)
+	if !trunc || len(out) > maxInputStr+200 {
+		t.Fatalf("trunc=%v len=%d", trunc, len(out))
+	}
+}
+
+func TestProjectKey(t *testing.T) {
+	got := ProjectKey("/tmp/claude-0/-root-projects-remote-cl/x.y")
+	want := "-tmp-claude-0--root-projects-remote-cl-x-y"
+	if got != want {
+		t.Errorf("got %s want %s", got, want)
+	}
+}
+
+func TestScreenTrust(t *testing.T) {
+	var s Screen
+	if s.Feed([]byte("hello")) {
+		t.Fatal("false positive")
+	}
+	frame := "\x1b[2K ❯ No, exit\r\n\x1b[1C  Yes,\x1b[1CI trust this folder\r\n"
+	if !s.Feed([]byte(frame)) {
+		t.Fatal("dialog not detected")
+	}
+	if s.TrustYesSelected() {
+		t.Fatal("yes is not selected yet")
+	}
+	s.Feed([]byte("   No, exit\r\n ❯ Yes, I trust this folder"))
+	if !s.TrustYesSelected() {
+		t.Fatal("yes should be selected")
+	}
+}

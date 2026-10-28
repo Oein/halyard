@@ -1,0 +1,254 @@
+// Package api serves clients over encrypted WebSockets.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"remotecl/server/internal/proto"
+	"remotecl/server/internal/secure"
+	"remotecl/server/internal/session"
+	"remotecl/server/internal/store"
+)
+
+// Pusher sends push notifications to devices that are not connected.
+type Pusher interface {
+	Enabled() bool
+	Send(d store.Device, sessionID, title, body string) error
+}
+
+type Hub struct {
+	Key     secure.Keypair
+	Pairer  *secure.Pairer
+	Store   *store.Store
+	Push    Pusher
+	Version string
+	// ClaudeVersion is reported in server.info.
+	ClaudeVersion string
+	ProjectsDir   string
+
+	mgr *session.Manager
+
+	mu        sync.Mutex
+	clients   map[*client]struct{}
+	publicURL string
+}
+
+func (h *Hub) SetManager(m *session.Manager) { h.mgr = m }
+
+func (h *Hub) ServerID() string { return secure.ServerID(h.Key.Public) }
+
+// SetPublicURL records the URL clients reach the server at and tells
+// connected clients when it changes.
+func (h *Hub) SetPublicURL(u string) {
+	h.mu.Lock()
+	changed := h.publicURL != u
+	h.publicURL = u
+	h.mu.Unlock()
+	if changed {
+		h.each(func(c *client) { c.push(proto.PushServerInfo, h.info(c)) })
+	}
+}
+
+func (h *Hub) PublicURL() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.publicURL
+}
+
+func (h *Hub) info(c *client) proto.ServerInfo {
+	host, _ := os.Hostname()
+	home, _ := os.UserHomeDir()
+	return proto.ServerInfo{
+		Version: h.Version, ProtocolVersion: proto.ProtocolVersion, Hostname: host,
+		PublicURL: h.PublicURL(), ClaudeVersion: h.ClaudeVersion, DeviceID: c.device.ID,
+		Home: home, ProjectsDir: h.ProjectsDir, PushEnabled: h.Push != nil && h.Push.Enabled(),
+	}
+}
+
+// Handler serves /ws and /healthz.
+func (h *Hub) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "serverId": h.ServerID(), "protocol": proto.ProtocolVersion})
+	})
+	mux.HandleFunc("/ws", h.serveWS)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("remote-cl server. Connect with the remote-cl app.\n"))
+	})
+	return mux
+}
+
+func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		// Origins do not matter: only clients holding a paired key get past
+		// the handshake.
+		InsecureSkipVerify: true,
+	})
+	if err != nil {
+		return
+	}
+	ws.SetReadLimit(256 << 10)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	hctx, hcancel := context.WithTimeout(ctx, 15*time.Second)
+	var device store.Device
+	conn, hello, err := secure.Accept(hctx, secure.WS{C: ws}, h.Key, func(peer []byte, hello secure.Hello) secure.Welcome {
+		d, ok, msg := h.authorize(peer, hello)
+		if !ok {
+			return secure.Welcome{Error: msg}
+		}
+		device = d
+		host, _ := os.Hostname()
+		return secure.Welcome{OK: true, DeviceID: d.ID, ServerID: h.ServerID(), Name: host}
+	})
+	hcancel()
+	if err != nil {
+		log.Printf("api: handshake from %s: %v", r.RemoteAddr, err)
+		ws.Close(websocket.StatusPolicyViolation, "handshake failed")
+		return
+	}
+	log.Printf("api: %s connected (%s, app %s)", device.Name, device.ID, hello.App)
+	_ = h.Store.UpdateDevice(device.ID, func(d *store.Device) { d.LastSeen = time.Now() })
+
+	c := &client{hub: h, conn: conn, device: device, out: make(chan []byte, 1024), subs: map[string]bool{}, terms: map[string]func(){}, ctx: ctx, cancel: cancel}
+	h.mu.Lock()
+	if h.clients == nil {
+		h.clients = map[*client]struct{}{}
+	}
+	h.clients[c] = struct{}{}
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.clients, c)
+		h.mu.Unlock()
+		c.closeTerms()
+		_ = h.Store.UpdateDevice(device.ID, func(d *store.Device) { d.LastSeen = time.Now() })
+		log.Printf("api: %s disconnected", device.Name)
+	}()
+
+	go c.writeLoop()
+	go c.keepalive(ws)
+	c.readLoop()
+}
+
+func (h *Hub) authorize(peer []byte, hello secure.Hello) (store.Device, bool, string) {
+	if d, ok := h.Store.DeviceByKey(peer); ok {
+		return d, true, ""
+	}
+	if hello.Pair == "" {
+		return store.Device{}, false, "this device is not paired with the server"
+	}
+	if !h.Pairer.Redeem(hello.Pair) {
+		return store.Device{}, false, "pairing code is invalid or expired"
+	}
+	name := hello.Name
+	if name == "" {
+		name = "device"
+	}
+	d := store.Device{ID: secure.DeviceID(peer), Name: name, PublicKey: peer, CreatedAt: time.Now(), LastSeen: time.Now()}
+	if err := h.Store.PutDevice(d); err != nil {
+		return store.Device{}, false, "could not save device"
+	}
+	log.Printf("api: paired new device %q (%s)", name, d.ID)
+	return d, true, ""
+}
+
+func (h *Hub) each(fn func(*client)) {
+	h.mu.Lock()
+	cs := make([]*client, 0, len(h.clients))
+	for c := range h.clients {
+		cs = append(cs, c)
+	}
+	h.mu.Unlock()
+	for _, c := range cs {
+		fn(c)
+	}
+}
+
+// DisconnectDevice drops a revoked device's connections.
+func (h *Hub) DisconnectDevice(id string) {
+	h.each(func(c *client) {
+		if c.device.ID == id {
+			c.cancel()
+		}
+	})
+}
+
+// session.Notifier
+
+func (h *Hub) SessionState(info proto.SessionInfo) {
+	h.each(func(c *client) { c.push(proto.PushSessionState, info) })
+}
+
+func (h *Hub) SessionEvents(id string, evs []proto.Event) {
+	msg := proto.SessionEvent{SessionID: id, Events: evs}
+	h.each(func(c *client) {
+		if c.subscribed(id) {
+			c.push(proto.PushSessionEvent, msg)
+		}
+	})
+}
+
+func (h *Hub) SessionRemoved(id string) {
+	h.each(func(c *client) { c.push(proto.PushSessionRemoved, map[string]string{"id": id}) })
+}
+
+func (h *Hub) ProjectsChanged() {
+	if h.mgr == nil {
+		return
+	}
+	ps := h.mgr.Projects()
+	h.each(func(c *client) { c.push(proto.PushProjectsChanged, ps) })
+}
+
+func (h *Hub) Permission(req proto.PermissionRequest) {
+	h.each(func(c *client) { c.push(proto.PushPermission, req) })
+}
+
+func (h *Hub) PermissionResolved(sessionID, requestID, behavior string) {
+	msg := map[string]string{"sessionId": sessionID, "requestId": requestID, "behavior": behavior}
+	h.each(func(c *client) { c.push(proto.PushPermissionResolved, msg) })
+}
+
+// Alert sends a push notification to each registered device that has no
+// open connection; connected apps show the change themselves.
+func (h *Hub) Alert(sessionID, title, body string) {
+	if h.Push == nil || !h.Push.Enabled() {
+		return
+	}
+	connected := map[string]bool{}
+	h.each(func(c *client) { connected[c.device.ID] = true })
+	for _, d := range h.Store.Devices() {
+		if d.APNsToken == "" || connected[d.ID] {
+			continue
+		}
+		go func(d store.Device) {
+			if err := h.Push.Send(d, sessionID, title, body); err != nil {
+				log.Printf("push to %s: %v", d.Name, err)
+				if errors.Is(err, ErrPushTokenGone) {
+					_ = h.Store.UpdateDevice(d.ID, func(x *store.Device) { x.APNsToken = "" })
+				}
+			}
+		}(d)
+	}
+}
+
+// ErrPushTokenGone is returned by a Pusher when the device token is no
+// longer valid, so it can be forgotten.
+var ErrPushTokenGone = errors.New("push token is no longer valid")

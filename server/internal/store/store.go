@@ -1,0 +1,256 @@
+// Package store persists projects, sessions and paired devices.
+//
+// The data is small (tens of records) and written rarely, so it lives in
+// one JSON file rewritten atomically on every change.
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"sort"
+	"sync"
+	"time"
+
+	"remotecl/server/internal/config"
+)
+
+type Project struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Path      string    `json:"path"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type Session struct {
+	ID string `json:"id"`
+	// ClaudeID is Claude Code's session id. It starts out equal to ID, and
+	// changes if Claude Code assigns a new one (on resume, for instance).
+	ClaudeID string `json:"claudeId"`
+	// ProjectID is empty for a scratch session.
+	ProjectID string `json:"projectId,omitempty"`
+	Cwd       string `json:"cwd"`
+	Title     string `json:"title"`
+	// TitleSet means the user named the session; generated titles from
+	// the transcript no longer replace it.
+	TitleSet       bool      `json:"titleSet,omitempty"`
+	PermissionMode string    `json:"permissionMode,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	LastActiveAt   time.Time `json:"lastActiveAt"`
+	// Started is set once claude has been launched for this session, so a
+	// later launch has to resume rather than start fresh.
+	Started bool `json:"started"`
+	// Archived sessions are hidden from the default list.
+	Archived bool `json:"archived,omitempty"`
+}
+
+func (s *Session) Scratch() bool { return s.ProjectID == "" }
+
+type Device struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	PublicKey []byte    `json:"publicKey"` // Noise static key (X25519)
+	CreatedAt time.Time `json:"createdAt"`
+	LastSeen  time.Time `json:"lastSeen"`
+	// APNsToken is set when the device registered for push notifications.
+	APNsToken   string `json:"apnsToken,omitempty"`
+	APNsSandbox bool   `json:"apnsSandbox,omitempty"`
+}
+
+type state struct {
+	Projects map[string]*Project `json:"projects"`
+	Sessions map[string]*Session `json:"sessions"`
+	Devices  map[string]*Device  `json:"devices"`
+}
+
+type Store struct {
+	path string
+	mu   sync.Mutex
+	st   state
+}
+
+var ErrNotFound = errors.New("not found")
+
+func Open(path string) (*Store, error) {
+	s := &Store{path: path}
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if len(b) > 0 {
+		if err := json.Unmarshal(b, &s.st); err != nil {
+			return nil, err
+		}
+	}
+	if s.st.Projects == nil {
+		s.st.Projects = map[string]*Project{}
+	}
+	if s.st.Sessions == nil {
+		s.st.Sessions = map[string]*Session{}
+	}
+	if s.st.Devices == nil {
+		s.st.Devices = map[string]*Device{}
+	}
+	return s, nil
+}
+
+func (s *Store) saveLocked() error {
+	b, err := json.MarshalIndent(&s.st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(s.path, b, 0o600)
+}
+
+// Projects
+
+func (s *Store) Projects() []Project {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Project, 0, len(s.st.Projects))
+	for _, p := range s.st.Projects {
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (s *Store) Project(id string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.st.Projects[id]
+	if !ok {
+		return Project{}, ErrNotFound
+	}
+	return *p, nil
+}
+
+func (s *Store) ProjectByPath(path string) (Project, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.st.Projects {
+		if p.Path == path {
+			return *p, true
+		}
+	}
+	return Project{}, false
+}
+
+func (s *Store) PutProject(p Project) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.Projects[p.ID] = &p
+	return s.saveLocked()
+}
+
+func (s *Store) DeleteProject(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.st.Projects[id]; !ok {
+		return ErrNotFound
+	}
+	delete(s.st.Projects, id)
+	return s.saveLocked()
+}
+
+// Sessions
+
+func (s *Store) Sessions() []Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Session, 0, len(s.st.Sessions))
+	for _, x := range s.st.Sessions {
+		out = append(out, *x)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].LastActiveAt.After(out[j].LastActiveAt) })
+	return out
+}
+
+func (s *Store) Session(id string) (Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x, ok := s.st.Sessions[id]
+	if !ok {
+		return Session{}, ErrNotFound
+	}
+	return *x, nil
+}
+
+func (s *Store) PutSession(x Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.Sessions[x.ID] = &x
+	return s.saveLocked()
+}
+
+// UpdateSession applies fn to the stored session and saves it.
+func (s *Store) UpdateSession(id string, fn func(*Session)) (Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x, ok := s.st.Sessions[id]
+	if !ok {
+		return Session{}, ErrNotFound
+	}
+	fn(x)
+	return *x, s.saveLocked()
+}
+
+func (s *Store) DeleteSession(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.st.Sessions, id)
+	return s.saveLocked()
+}
+
+// Devices
+
+func (s *Store) Devices() []Device {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Device, 0, len(s.st.Devices))
+	for _, d := range s.st.Devices {
+		out = append(out, *d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
+}
+
+func (s *Store) DeviceByKey(pub []byte) (Device, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.st.Devices {
+		if string(d.PublicKey) == string(pub) {
+			return *d, true
+		}
+	}
+	return Device{}, false
+}
+
+func (s *Store) PutDevice(d Device) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.Devices[d.ID] = &d
+	return s.saveLocked()
+}
+
+func (s *Store) UpdateDevice(id string, fn func(*Device)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.st.Devices[id]
+	if !ok {
+		return ErrNotFound
+	}
+	fn(d)
+	return s.saveLocked()
+}
+
+func (s *Store) DeleteDevice(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.st.Devices[id]; !ok {
+		return ErrNotFound
+	}
+	delete(s.st.Devices, id)
+	return s.saveLocked()
+}

@@ -1,0 +1,766 @@
+// Package session owns the lifecycle of Claude Code sessions: launching
+// claude for a project or scratch directory, following its transcript,
+// answering its hooks, and resuming it after it exits.
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"remotecl/server/internal/claude"
+	"remotecl/server/internal/config"
+	"remotecl/server/internal/hooks"
+	"remotecl/server/internal/ipc"
+	"remotecl/server/internal/proto"
+	"remotecl/server/internal/store"
+)
+
+// Notifier receives everything clients need to hear about. The API hub
+// implements it.
+type Notifier interface {
+	SessionState(info proto.SessionInfo)
+	SessionEvents(id string, evs []proto.Event)
+	SessionRemoved(id string)
+	ProjectsChanged()
+	Permission(req proto.PermissionRequest)
+	PermissionResolved(sessionID, requestID, behavior string)
+	// Alert is for push notifications: the session finished a turn or
+	// needs an answer.
+	Alert(sessionID, title, body string)
+}
+
+type Manager struct {
+	cfg   *config.Config
+	store *store.Store
+	self  string // rcld executable, for hook commands
+	n     Notifier
+
+	mu    sync.Mutex
+	lives map[string]*live
+	seqs  map[string]seqCache // LastSeq of sessions that are not running
+}
+
+type seqCache struct {
+	size    int64
+	mod     time.Time
+	lastSeq int64
+}
+
+func New(cfg *config.Config, st *store.Store, self string, n Notifier) *Manager {
+	return &Manager{cfg: cfg, store: st, self: self, n: n, lives: map[string]*live{}, seqs: map[string]seqCache{}}
+}
+
+var (
+	ErrNotFound = errors.New("session not found")
+	ErrRunning  = errors.New("session is running")
+	ErrStopped  = errors.New("session is not running")
+)
+
+// Create makes a session in a project, or a scratch session when
+// projectID is empty, and launches claude for it.
+func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error) {
+	id := uuid.NewString()
+	var cwd string
+	if p.ProjectID != "" {
+		proj, err := m.store.Project(p.ProjectID)
+		if err != nil {
+			return proto.SessionInfo{}, fmt.Errorf("project: %w", err)
+		}
+		cwd = proj.Path
+	} else {
+		cwd = filepath.Join(m.cfg.ScratchDir(), id)
+		if err := os.MkdirAll(cwd, 0o755); err != nil {
+			return proto.SessionInfo{}, err
+		}
+	}
+	// Claude Code keys transcripts by the resolved directory.
+	if real, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = real
+	}
+	now := time.Now()
+	s := store.Session{
+		ID: id, ClaudeID: id, ProjectID: p.ProjectID, Cwd: cwd,
+		Title: strings.TrimSpace(p.Title), TitleSet: strings.TrimSpace(p.Title) != "",
+		PermissionMode: p.PermissionMode, Model: p.Model,
+		CreatedAt: now, LastActiveAt: now,
+	}
+	if s.Title == "" {
+		if s.Scratch() {
+			s.Title = "Scratch " + now.Format("01-02 15:04")
+		} else {
+			s.Title = "New session"
+		}
+	}
+	if err := m.store.PutSession(s); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	if err := m.launch(s, p.Prompt); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	if p.ProjectID != "" {
+		m.n.ProjectsChanged()
+	}
+	return m.Info(id)
+}
+
+// Resume launches claude again for a session that is not running.
+func (m *Manager) Resume(id string) (proto.SessionInfo, error) {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	if m.get(id) != nil {
+		return m.Info(id)
+	}
+	if _, err := os.Stat(s.Cwd); err != nil {
+		return proto.SessionInfo{}, fmt.Errorf("working directory: %w", err)
+	}
+	if err := m.launch(s, ""); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	if s.ProjectID != "" {
+		m.n.ProjectsChanged()
+	}
+	return m.Info(id)
+}
+
+func (m *Manager) launch(s store.Session, firstPrompt string) error {
+	path, err := m.cfg.Claude()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(m.cfg.SessionsDir(), s.ID)
+	settings, err := hooks.WriteSettings(dir, m.self, m.cfg.PermissionTimeout())
+	if err != nil {
+		return err
+	}
+	token := randHex(16)
+	args := []string{"--settings", settings}
+	if s.Started {
+		args = append(args, "--resume", s.ClaudeID)
+	} else {
+		args = append(args, "--session-id", s.ClaudeID)
+		if s.TitleSet {
+			args = append(args, "--name", s.Title)
+		}
+	}
+	if s.PermissionMode != "" {
+		args = append(args, "--permission-mode", s.PermissionMode)
+	}
+	if s.Model != "" {
+		args = append(args, "--model", s.Model)
+	}
+
+	l := newLive(m, s, token)
+	m.mu.Lock()
+	if m.lives[s.ID] != nil {
+		m.mu.Unlock()
+		return ErrRunning
+	}
+	m.lives[s.ID] = l
+	m.mu.Unlock()
+
+	proc, err := claude.Start(claude.Spec{
+		Path: path, Args: args, Dir: s.Cwd,
+		Env: []string{
+			hooks.EnvSocket + "=" + m.cfg.SocketPath(),
+			hooks.EnvSession + "=" + s.ID,
+			hooks.EnvToken + "=" + token,
+		},
+	})
+	if err != nil {
+		m.mu.Lock()
+		delete(m.lives, s.ID)
+		m.mu.Unlock()
+		return fmt.Errorf("start claude: %w", err)
+	}
+	if _, err := m.store.UpdateSession(s.ID, func(x *store.Session) {
+		x.Started = true
+		x.LastActiveAt = time.Now()
+	}); err != nil {
+		log.Printf("session %s: %v", s.ID, err)
+	}
+	log.Printf("session %s: claude started (pid %d) in %s", s.ID, proc.Pid(), s.Cwd)
+	l.start(proc, firstPrompt)
+	return nil
+}
+
+func (m *Manager) get(id string) *live {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.lives[id]
+}
+
+// exited is called by a live session once claude has exited and the
+// transcript has been drained.
+func (m *Manager) exited(l *live) {
+	m.mu.Lock()
+	if m.lives[l.id] == l {
+		delete(m.lives, l.id)
+		m.seqs[l.id] = l.seqCache()
+	}
+	m.mu.Unlock()
+	if info, err := m.Info(l.id); err == nil {
+		m.n.SessionState(info)
+	}
+	if s, err := m.store.Session(l.id); err == nil && s.ProjectID != "" {
+		m.n.ProjectsChanged()
+	}
+}
+
+// Info describes a session as clients see it.
+func (m *Manager) Info(id string) (proto.SessionInfo, error) {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	if l := m.get(id); l != nil {
+		return l.info(s), nil
+	}
+	return m.stoppedInfo(s), nil
+}
+
+func (m *Manager) stoppedInfo(s store.Session) proto.SessionInfo {
+	info := baseInfo(s)
+	info.State = proto.StateExited
+	info.LastSeq = m.lastSeq(s)
+	return info
+}
+
+func baseInfo(s store.Session) proto.SessionInfo {
+	return proto.SessionInfo{
+		ID: s.ID, ProjectID: s.ProjectID, Scratch: s.Scratch(), Cwd: s.Cwd, Title: s.Title,
+		PermissionMode: s.PermissionMode, Model: s.Model, CreatedAt: s.CreatedAt,
+		LastActiveAt: s.LastActiveAt, Archived: s.Archived, TranscriptID: s.ClaudeID,
+	}
+}
+
+// lastSeq counts a stopped session's events, re-reading the transcript
+// only when it changed since the last count.
+func (m *Manager) lastSeq(s store.Session) int64 {
+	path := claude.TranscriptPath(s.Cwd, s.ClaudeID)
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	m.mu.Lock()
+	c, ok := m.seqs[s.ID]
+	m.mu.Unlock()
+	if ok && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
+		return c.lastSeq
+	}
+	evs, err := claude.ReadAll(path)
+	if err != nil {
+		return c.lastSeq
+	}
+	c = seqCache{size: fi.Size(), mod: fi.ModTime()}
+	if len(evs) > 0 {
+		c.lastSeq = evs[len(evs)-1].Seq
+	}
+	m.mu.Lock()
+	m.seqs[s.ID] = c
+	m.mu.Unlock()
+	return c.lastSeq
+}
+
+func (m *Manager) List(p proto.SessionListParams) []proto.SessionInfo {
+	var out []proto.SessionInfo
+	for _, s := range m.store.Sessions() {
+		if s.Archived && !p.Archived {
+			continue
+		}
+		if p.ProjectID != "" && s.ProjectID != p.ProjectID {
+			continue
+		}
+		if p.Scratch && !s.Scratch() {
+			continue
+		}
+		if l := m.get(s.ID); l != nil {
+			out = append(out, l.info(s))
+		} else {
+			out = append(out, m.stoppedInfo(s))
+		}
+	}
+	return out
+}
+
+// Running counts live sessions per project id.
+func (m *Manager) Running() map[string]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]int{}
+	for _, l := range m.lives {
+		out[l.projectID]++
+	}
+	return out
+}
+
+// Events returns the timeline after sinceSeq, at most limit events (the
+// newest ones) when limit > 0.
+func (m *Manager) Events(id string, sinceSeq int64, limit int) ([]proto.Event, error) {
+	evs, err := m.timeline(id)
+	if err != nil {
+		return nil, err
+	}
+	i := 0
+	for i < len(evs) && evs[i].Seq <= sinceSeq {
+		i++
+	}
+	evs = evs[i:]
+	if limit > 0 && len(evs) > limit {
+		evs = evs[len(evs)-limit:]
+	}
+	return evs, nil
+}
+
+// EventsBefore pages backwards through the timeline.
+func (m *Manager) EventsBefore(id string, beforeSeq int64, limit int) ([]proto.Event, error) {
+	evs, err := m.timeline(id)
+	if err != nil {
+		return nil, err
+	}
+	if beforeSeq > 0 {
+		j := len(evs)
+		for j > 0 && evs[j-1].Seq >= beforeSeq {
+			j--
+		}
+		evs = evs[:j]
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	if len(evs) > limit {
+		evs = evs[len(evs)-limit:]
+	}
+	return evs, nil
+}
+
+func (m *Manager) timeline(id string) ([]proto.Event, error) {
+	if l := m.get(id); l != nil {
+		return l.snapshot(), nil
+	}
+	s, err := m.store.Session(id)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	evs, err := claude.ReadAll(claude.TranscriptPath(s.Cwd, s.ClaudeID))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return evs, err
+}
+
+// Input sends a prompt (or slash command) to a running session.
+func (m *Manager) Input(id, text string, attachments []string) error {
+	l := m.get(id)
+	if l == nil {
+		return ErrStopped
+	}
+	for _, a := range attachments {
+		p, err := m.uploadPath(id, a)
+		if err != nil {
+			return err
+		}
+		text += "\n\nAttached file: " + p
+	}
+	return l.input(text)
+}
+
+func (m *Manager) Key(id, key string) error {
+	l := m.get(id)
+	if l == nil {
+		return ErrStopped
+	}
+	return l.proc.Key(key)
+}
+
+func (m *Manager) Interrupt(id string) error { return m.Key(id, "esc") }
+
+func (m *Manager) Kill(id string) error {
+	l := m.get(id)
+	if l == nil {
+		return ErrStopped
+	}
+	l.proc.Stop()
+	<-l.gone
+	return nil
+}
+
+func (m *Manager) Rename(id, title string) (proto.SessionInfo, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return proto.SessionInfo{}, errors.New("title is empty")
+	}
+	if _, err := m.store.UpdateSession(id, func(s *store.Session) {
+		s.Title, s.TitleSet = title, true
+	}); err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	return m.notifyState(id)
+}
+
+func (m *Manager) Archive(id string, archived bool) (proto.SessionInfo, error) {
+	if _, err := m.store.UpdateSession(id, func(s *store.Session) { s.Archived = archived }); err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	return m.notifyState(id)
+}
+
+func (m *Manager) notifyState(id string) (proto.SessionInfo, error) {
+	info, err := m.Info(id)
+	if err == nil {
+		m.n.SessionState(info)
+	}
+	return info, err
+}
+
+// Delete stops a session and forgets it. A scratch session's directory
+// and transcript go with it; a project session's transcript is Claude
+// Code's and stays.
+func (m *Manager) Delete(id string) error {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return ErrNotFound
+	}
+	if l := m.get(id); l != nil {
+		l.proc.Stop()
+		<-l.gone
+	}
+	if s.Scratch() {
+		m.removeScratch(s)
+	}
+	_ = os.RemoveAll(filepath.Join(m.cfg.SessionsDir(), id))
+	_ = os.RemoveAll(filepath.Join(m.cfg.UploadsDir(), id))
+	if err := m.store.DeleteSession(id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	delete(m.seqs, id)
+	m.mu.Unlock()
+	m.n.SessionRemoved(id)
+	if s.ProjectID != "" {
+		m.n.ProjectsChanged()
+	}
+	return nil
+}
+
+func (m *Manager) removeScratch(s store.Session) {
+	// Only ever delete inside the scratch root.
+	if rel, err := filepath.Rel(m.cfg.ScratchDir(), s.Cwd); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
+		_ = os.RemoveAll(s.Cwd)
+	} else if real, err := filepath.EvalSymlinks(m.cfg.ScratchDir()); err == nil {
+		if rel, err := filepath.Rel(real, s.Cwd); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
+			_ = os.RemoveAll(s.Cwd)
+		}
+	}
+	tdir := filepath.Join(claude.ProjectsRoot(), claude.ProjectKey(s.Cwd))
+	_ = os.Remove(filepath.Join(tdir, s.ClaudeID+".jsonl"))
+	_ = os.RemoveAll(filepath.Join(tdir, s.ClaudeID))
+	_ = os.Remove(tdir) // only succeeds when empty
+}
+
+// Promote turns a stopped scratch session into a project: its directory
+// moves to path (projectsDir/name by default) and its transcript follows,
+// so the session can still be resumed there.
+func (m *Manager) Promote(p proto.SessionPromoteParams) (proto.SessionInfo, error) {
+	s, err := m.store.Session(p.ID)
+	if err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	if !s.Scratch() {
+		return proto.SessionInfo{}, errors.New("session already belongs to a project")
+	}
+	if m.get(p.ID) != nil {
+		return proto.SessionInfo{}, ErrRunning
+	}
+	name := strings.TrimSpace(p.Name)
+	if name == "" || strings.ContainsAny(name, `/\`) {
+		return proto.SessionInfo{}, errors.New("invalid project name")
+	}
+	dest := p.Path
+	if dest == "" {
+		dest = filepath.Join(m.cfg.ProjectsDir, name)
+	}
+	dest, err = filepath.Abs(expandHome(dest))
+	if err != nil {
+		return proto.SessionInfo{}, err
+	}
+	if _, err := os.Stat(dest); err == nil {
+		return proto.SessionInfo{}, fmt.Errorf("%s already exists", dest)
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	if err := moveDir(s.Cwd, dest); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	if real, err := filepath.EvalSymlinks(dest); err == nil {
+		dest = real
+	}
+	oldT := filepath.Join(claude.ProjectsRoot(), claude.ProjectKey(s.Cwd))
+	newT := filepath.Join(claude.ProjectsRoot(), claude.ProjectKey(dest))
+	if err := os.MkdirAll(newT, 0o700); err == nil {
+		_ = os.Rename(filepath.Join(oldT, s.ClaudeID+".jsonl"), filepath.Join(newT, s.ClaudeID+".jsonl"))
+		_ = os.Rename(filepath.Join(oldT, s.ClaudeID), filepath.Join(newT, s.ClaudeID))
+		_ = os.Remove(oldT)
+	}
+	proj := store.Project{ID: uuid.NewString(), Name: name, Path: dest, CreatedAt: time.Now()}
+	if err := m.store.PutProject(proj); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	if _, err := m.store.UpdateSession(s.ID, func(x *store.Session) {
+		x.ProjectID, x.Cwd = proj.ID, dest
+	}); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	m.n.ProjectsChanged()
+	return m.notifyState(s.ID)
+}
+
+func moveDir(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	// Different filesystems: copy, then remove the original.
+	if out, err := exec.Command("cp", "-a", src, dst).CombinedOutput(); err != nil {
+		return fmt.Errorf("copy %s: %v: %s", src, err, out)
+	}
+	return os.RemoveAll(src)
+}
+
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, strings.TrimPrefix(p, "~"))
+	}
+	return p
+}
+
+// History lists the Claude Code sessions recorded for a project directory,
+// including ones started outside rcld.
+func (m *Manager) History(projectID string) ([]proto.HistoryEntry, error) {
+	proj, err := m.store.Project(projectID)
+	if err != nil {
+		return nil, err
+	}
+	sums, err := claude.Summarize(proj.Path)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, s := range m.store.Sessions() {
+		known[s.ClaudeID] = true
+	}
+	out := make([]proto.HistoryEntry, 0, len(sums))
+	for _, s := range sums {
+		out = append(out, proto.HistoryEntry{
+			ClaudeSessionID: s.ID, Title: s.Title, FirstPrompt: s.FirstPrompt,
+			ModifiedAt: s.ModTime, Size: s.Size, Known: known[s.ID],
+		})
+	}
+	return out, nil
+}
+
+// Import adopts a session from History so it can be resumed from rcld.
+func (m *Manager) Import(p proto.SessionImportParams) (proto.SessionInfo, error) {
+	proj, err := m.store.Project(p.ProjectID)
+	if err != nil {
+		return proto.SessionInfo{}, err
+	}
+	if _, err := uuid.Parse(p.ClaudeSessionID); err != nil {
+		return proto.SessionInfo{}, errors.New("invalid session id")
+	}
+	for _, s := range m.store.Sessions() {
+		if s.ClaudeID == p.ClaudeSessionID {
+			return m.Info(s.ID)
+		}
+	}
+	path := claude.TranscriptPath(proj.Path, p.ClaudeSessionID)
+	fi, err := os.Stat(path)
+	if err != nil {
+		return proto.SessionInfo{}, fmt.Errorf("transcript: %w", err)
+	}
+	title, _ := summaryTitle(path)
+	if title == "" {
+		title = "Imported session"
+	}
+	s := store.Session{
+		ID: uuid.NewString(), ClaudeID: p.ClaudeSessionID, ProjectID: proj.ID, Cwd: proj.Path,
+		Title: title, CreatedAt: fi.ModTime(), LastActiveAt: fi.ModTime(), Started: true,
+	}
+	if err := m.store.PutSession(s); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	return m.notifyState(s.ID)
+}
+
+func summaryTitle(path string) (string, error) {
+	evs, err := claude.ReadAll(path)
+	if err != nil {
+		return "", err
+	}
+	title, first := "", ""
+	for _, e := range evs {
+		if e.Kind == proto.KindTitle {
+			title = e.Text
+		}
+		if e.Kind == proto.KindUser && first == "" {
+			first = e.Text
+		}
+	}
+	if title == "" && first != "" {
+		title = firstLine(first, 60)
+	}
+	return title, nil
+}
+
+func firstLine(s string, n int) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// RespondPermission delivers a client's answer to a waiting hook.
+func (m *Manager) RespondPermission(p proto.PermissionRespondParams) error {
+	l := m.get(p.SessionID)
+	if l == nil {
+		return ErrStopped
+	}
+	return l.respond(p)
+}
+
+// Process gives the API access to a running session's terminal.
+func (m *Manager) Process(id string) (*claude.Process, error) {
+	l := m.get(id)
+	if l == nil {
+		return nil, ErrStopped
+	}
+	return l.proc, nil
+}
+
+// HandleHook serves hook and statusline calls arriving on the socket.
+func (m *Manager) HandleHook(ctx context.Context, req ipc.Request) (any, error) {
+	l := m.get(req.Session)
+	if l == nil || req.Token != l.token {
+		// A claude left over from a previous daemon, or a stranger.
+		return ipc.HookResult{}, nil
+	}
+	if req.Op == ipc.OpStatus {
+		l.setStatus(req.Payload)
+		return nil, nil
+	}
+	var p hooks.Payload
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return ipc.HookResult{}, nil
+	}
+	out := l.hook(ctx, req.Event, p, req.Payload)
+	return ipc.HookResult{Output: out}, nil
+}
+
+// SaveUpload stores a file a client sent for a session and returns its id.
+func (m *Manager) SaveUpload(sessionID, name string, data []byte) (proto.UploadPutResult, error) {
+	if _, err := m.store.Session(sessionID); err != nil {
+		return proto.UploadPutResult{}, ErrNotFound
+	}
+	name = filepath.Base(strings.TrimSpace(name))
+	if name == "" || name == "." || name == "/" {
+		name = "file"
+	}
+	dir := filepath.Join(m.cfg.UploadsDir(), sessionID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return proto.UploadPutResult{}, err
+	}
+	id := randHex(4) + "-" + name
+	path := filepath.Join(dir, id)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return proto.UploadPutResult{}, err
+	}
+	return proto.UploadPutResult{ID: id, Path: path}, nil
+}
+
+func (m *Manager) uploadPath(sessionID, id string) (string, error) {
+	if id != filepath.Base(id) || id == "." || id == ".." {
+		return "", errors.New("invalid attachment id")
+	}
+	p := filepath.Join(m.cfg.UploadsDir(), sessionID, id)
+	if _, err := os.Stat(p); err != nil {
+		return "", fmt.Errorf("attachment %s: %w", id, err)
+	}
+	return p, nil
+}
+
+// Cleanup deletes scratch sessions idle for longer than the retention
+// period. It runs at startup and then daily.
+func (m *Manager) Cleanup() {
+	days := m.cfg.ScratchRetentionDays
+	if days <= 0 {
+		return
+	}
+	cutoff := time.Now().AddDate(0, 0, -days)
+	for _, s := range m.store.Sessions() {
+		if s.Scratch() && s.LastActiveAt.Before(cutoff) && m.get(s.ID) == nil {
+			log.Printf("session %s: deleting scratch session idle since %s", s.ID, s.LastActiveAt.Format(time.DateOnly))
+			if err := m.Delete(s.ID); err != nil {
+				log.Printf("session %s: %v", s.ID, err)
+			}
+		}
+	}
+}
+
+func (m *Manager) RunCleanup(ctx context.Context) {
+	m.Cleanup()
+	t := time.NewTicker(24 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.Cleanup()
+		}
+	}
+}
+
+// Shutdown stops every running claude. Sessions resume on next start.
+func (m *Manager) Shutdown() {
+	m.mu.Lock()
+	ls := make([]*live, 0, len(m.lives))
+	for _, l := range m.lives {
+		ls = append(ls, l)
+	}
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, l := range ls {
+		wg.Add(1)
+		go func(l *live) {
+			defer wg.Done()
+			l.proc.Stop()
+			select {
+			case <-l.gone:
+			case <-time.After(5 * time.Second):
+			}
+		}(l)
+	}
+	wg.Wait()
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

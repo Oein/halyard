@@ -1,0 +1,210 @@
+// Package config loads rcld's settings and resolves its on-disk locations.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+)
+
+// Tunnel modes.
+const (
+	TunnelQuick  = "quick"  // cloudflared quick tunnel (*.trycloudflare.com)
+	TunnelNamed  = "named"  // cloudflared named tunnel with a fixed hostname
+	TunnelDirect = "direct" // no tunnel, listen on ListenAddr directly
+	TunnelNone   = "none"   // loopback only (development)
+)
+
+type Config struct {
+	// ListenAddr is where the HTTP/WebSocket server listens. In every mode
+	// but direct it should stay on loopback; the tunnel reaches it there.
+	ListenAddr string `json:"listenAddr"`
+
+	Tunnel Tunnel `json:"tunnel"`
+
+	// ClaudePath is the claude executable; empty means look it up in PATH.
+	ClaudePath string `json:"claudePath"`
+	// ProjectsDir is where project.clone puts new repositories.
+	ProjectsDir string `json:"projectsDir"`
+	// ScratchRetentionDays is how long an exited scratch session's
+	// directory is kept before it is deleted.
+	ScratchRetentionDays int `json:"scratchRetentionDays"`
+	// PermissionTimeoutSec is how long a PermissionRequest hook waits for a
+	// client before handing the prompt back to the terminal UI.
+	PermissionTimeoutSec int `json:"permissionTimeoutSec"`
+	// AutoTrust answers Claude Code's "do you trust this folder" dialog
+	// with yes. Registering a project already expresses that trust.
+	AutoTrust bool `json:"autoTrust"`
+
+	Rendezvous Rendezvous `json:"rendezvous"`
+	APNs       APNs       `json:"apns"`
+
+	dataDir   string
+	configDir string
+}
+
+type Tunnel struct {
+	Mode string `json:"mode"`
+	// CloudflaredPath is the cloudflared executable; empty means PATH, then
+	// the copy install.sh puts in the data directory.
+	CloudflaredPath string `json:"cloudflaredPath"`
+	// Token is a named tunnel's token (cloudflared tunnel token <name>).
+	Token string `json:"token"`
+	// Hostname is the public hostname routed to a named tunnel, or the
+	// address clients use in direct mode, e.g. "100.64.0.3:7878".
+	Hostname string `json:"hostname"`
+}
+
+// Rendezvous publishes the server's current URL so that clients can find
+// it after a quick tunnel restarts on a new address.
+type Rendezvous struct {
+	URL string `json:"url"` // e.g. https://rcl-rendezvous.example.workers.dev
+}
+
+type APNs struct {
+	KeyPath  string `json:"keyPath"` // AuthKey_XXXX.p8
+	KeyID    string `json:"keyId"`
+	TeamID   string `json:"teamId"`
+	BundleID string `json:"bundleId"`
+	Sandbox  bool   `json:"sandbox"`
+}
+
+func (a APNs) Enabled() bool {
+	return a.KeyPath != "" && a.KeyID != "" && a.TeamID != "" && a.BundleID != ""
+}
+
+func defaults() Config {
+	home, _ := os.UserHomeDir()
+	return Config{
+		ListenAddr:           "127.0.0.1:7878",
+		Tunnel:               Tunnel{Mode: TunnelQuick},
+		ProjectsDir:          filepath.Join(home, "projects"),
+		ScratchRetentionDays: 7,
+		PermissionTimeoutSec: 600,
+		AutoTrust:            true,
+	}
+}
+
+// ConfigDir is $XDG_CONFIG_HOME/rcld, overridable with RCLD_CONFIG_DIR.
+func ConfigDir() string {
+	if d := os.Getenv("RCLD_CONFIG_DIR"); d != "" {
+		return d
+	}
+	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
+		return filepath.Join(d, "rcld")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "rcld")
+}
+
+// DataDir is $XDG_DATA_HOME/rcld, overridable with RCLD_DATA_DIR.
+func DataDir() string {
+	if d := os.Getenv("RCLD_DATA_DIR"); d != "" {
+		return d
+	}
+	if d := os.Getenv("XDG_DATA_HOME"); d != "" {
+		return filepath.Join(d, "rcld")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "share", "rcld")
+}
+
+// Load reads config.json, writing the defaults there on first run.
+func Load() (*Config, error) {
+	c := defaults()
+	c.configDir = ConfigDir()
+	c.dataDir = DataDir()
+	path := filepath.Join(c.configDir, "config.json")
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := c.Save(); err != nil {
+			return nil, err
+		}
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(b, &c); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	for _, d := range []string{c.dataDir, c.ScratchDir(), c.SessionsDir(), c.UploadsDir()} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	return &c, nil
+}
+
+func (c *Config) Save() error {
+	if err := os.MkdirAll(c.configDir, 0o700); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(c, "", "  ")
+	return WriteFileAtomic(filepath.Join(c.configDir, "config.json"), append(b, '\n'), 0o600)
+}
+
+func (c *Config) Path() string        { return filepath.Join(c.configDir, "config.json") }
+func (c *Config) DataDir() string     { return c.dataDir }
+func (c *Config) ScratchDir() string  { return filepath.Join(c.dataDir, "scratch") }
+func (c *Config) SessionsDir() string { return filepath.Join(c.dataDir, "sessions") }
+func (c *Config) UploadsDir() string  { return filepath.Join(c.dataDir, "uploads") }
+func (c *Config) SocketPath() string  { return filepath.Join(c.dataDir, "rcld.sock") }
+func (c *Config) StatePath() string   { return filepath.Join(c.dataDir, "state.json") }
+func (c *Config) KeyPath() string     { return filepath.Join(c.configDir, "server_key.json") }
+
+func (c *Config) PermissionTimeout() time.Duration {
+	if c.PermissionTimeoutSec <= 0 {
+		return 10 * time.Minute
+	}
+	return time.Duration(c.PermissionTimeoutSec) * time.Second
+}
+
+// Claude resolves the claude executable.
+func (c *Config) Claude() (string, error) {
+	if c.ClaudePath != "" {
+		return c.ClaudePath, nil
+	}
+	return exec.LookPath("claude")
+}
+
+// Cloudflared resolves the cloudflared executable.
+func (c *Config) Cloudflared() (string, error) {
+	if c.Tunnel.CloudflaredPath != "" {
+		return c.Tunnel.CloudflaredPath, nil
+	}
+	if p, err := exec.LookPath("cloudflared"); err == nil {
+		return p, nil
+	}
+	p := filepath.Join(c.dataDir, "bin", "cloudflared")
+	if _, err := os.Stat(p); err == nil {
+		return p, nil
+	}
+	return "", errors.New("cloudflared not found; install it or set tunnel.cloudflaredPath")
+}
+
+// WriteFileAtomic writes via a temporary file and rename so readers never
+// see a partial file.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
