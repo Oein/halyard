@@ -75,6 +75,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (existing != null && listEquals(existing.serverKey, link.serverKey)) {
       existing
         ..url = link.url
+        ..rendezvous = link.rendezvous ?? existing.rendezvous
         ..paired = false;
       p = existing;
     } else {

@@ -30,6 +30,8 @@ void main() {
       jsonEncode({
         'listenAddr': '127.0.0.1:$port',
         'tunnel': {'mode': 'none'},
+      // No session is started here, so claude itself is never needed.
+      'claudePath': '/bin/true',
         'projectsDir': '${dir.path}/projects',
       }),
     );

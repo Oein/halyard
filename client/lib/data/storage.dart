@@ -23,7 +23,7 @@ class ServerProfile {
   String name;
   String url;
   final Uint8List serverKey;
-  final String? rendezvous;
+  String? rendezvous;
 
   /// True once a handshake succeeded, so the pairing code is spent.
   bool paired;
