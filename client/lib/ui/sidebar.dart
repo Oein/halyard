@@ -43,7 +43,7 @@ class _SidebarState extends State<Sidebar> {
         const PopupMenuItem(value: 'rename', height: 32, child: Text('이름 바꾸기…')),
         if (s.running)
           const PopupMenuItem(value: 'stop', height: 32, child: Text('Claude 멈추기'))
-        else
+        else if (!s.fresh)
           const PopupMenuItem(value: 'resume', height: 32, child: Text('재개')),
         PopupMenuItem(value: 'archive', height: 32, child: Text(s.archived ? '보관 해제' : '보관')),
         const PopupMenuDivider(),

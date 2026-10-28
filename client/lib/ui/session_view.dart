@@ -316,7 +316,10 @@ class _SessionViewState extends State<SessionView> {
               ),
             ),
           ),
-        if (info != null && !info.running) _stoppedBar(context, info) else _composer(context, info, compact),
+        if (info != null && !info.running && !info.fresh)
+          _stoppedBar(context, info)
+        else
+          _composer(context, info, compact),
       ],
     );
   }
@@ -379,7 +382,7 @@ class _SessionViewState extends State<SessionView> {
         const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
         if (ctl.running)
           const PopupMenuItem(value: 'stop', child: Text('Claude 멈추기'))
-        else
+        else if (!ctl.fresh)
           const PopupMenuItem(value: 'resume', child: Text('재개')),
         if (info?.scratch ?? false) const PopupMenuItem(value: 'promote', child: Text('프로젝트로 남기기…')),
         PopupMenuItem(value: 'archive', child: Text(info?.archived ?? false ? '보관 해제' : '보관')),
@@ -474,6 +477,7 @@ class _SessionViewState extends State<SessionView> {
 
   Widget _timeline(BuildContext context, List<TimelineItem> items, SessionInfo? info, bool compact) {
     if (ctl.loading) return const Center(child: CircularProgressIndicator());
+    if (items.isEmpty && (info?.fresh ?? false)) return _freshState(context, info!);
     if (items.isEmpty) {
       return EmptyState(
         icon: Icons.chat_bubble_outline,
@@ -509,6 +513,46 @@ class _SessionViewState extends State<SessionView> {
           ),
         );
       },
+    );
+  }
+
+  /// A session that has not started: Claude Code starts with the first
+  /// message, and the worktree can still be turned on or off.
+  Widget _freshState(BuildContext context, SessionInfo info) {
+    final p = Palette.of(context);
+    final project = widget.conn.projectById(info.projectId);
+    return EmptyState(
+      icon: Icons.chat_bubble_outline,
+      title: 'Claude에게 말을 걸어 보세요',
+      body: ctl.error ?? '첫 메시지를 보내면 ${project?.name ?? '임시 폴더'}에서 Claude Code가 시작됩니다.',
+      action: project != null && project.git
+          ? Container(
+              padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+              decoration: BoxDecoration(
+                color: p.panel,
+                border: Border.all(color: p.border),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.account_tree_outlined, size: 15, color: p.muted),
+                  const SizedBox(width: 8),
+                  const Text('워크트리에서 작업'),
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: '별도 브랜치의 작업 폴더에서 시작합니다 (claude -w)',
+                    child: Icon(Icons.help_outline, size: 13, color: p.idle),
+                  ),
+                  const SizedBox(width: 8),
+                  Transform.scale(
+                    scale: 0.8,
+                    child: Switch(value: info.wantWorktree, onChanged: (v) => guard(context, () => ctl.setWorktree(v))),
+                  ),
+                ],
+              ),
+            )
+          : null,
     );
   }
 
@@ -553,7 +597,7 @@ class _SessionViewState extends State<SessionView> {
     final bypass = mode == PermissionMode.bypass;
     return PopupMenuButton<String>(
       tooltip: '권한 모드 (⇧Tab)',
-      enabled: ctl.running && !_switchingMode,
+      enabled: (ctl.running || ctl.fresh) && !_switchingMode,
       onSelected: _setMode,
       offset: const Offset(0, -8),
       position: PopupMenuPosition.over,

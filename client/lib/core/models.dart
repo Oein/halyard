@@ -42,6 +42,9 @@ abstract final class SessionState {
   static const working = 'working';
   static const waiting = 'waiting';
   static const exited = 'exited';
+
+  /// Created but not started: Claude Code starts with the first message.
+  static const fresh = 'new';
 }
 
 class SessionInfo {
@@ -64,6 +67,7 @@ class SessionInfo {
     this.exitError,
     this.worktree,
     this.branch,
+    this.wantWorktree = false,
   });
 
   final String id;
@@ -85,9 +89,16 @@ class SessionInfo {
   final String? worktree;
   final String? branch;
 
+  /// A fresh session will get a worktree when it starts.
+  final bool wantWorktree;
+
   bool get bypass => permissionMode == 'bypassPermissions';
 
-  bool get running => state != SessionState.exited;
+  /// Claude Code is running in this session.
+  bool get running => state != SessionState.exited && state != SessionState.fresh;
+
+  /// Waiting for its first message to start.
+  bool get fresh => state == SessionState.fresh;
 
   factory SessionInfo.fromJson(Map<String, dynamic> j) => SessionInfo(
     id: j['id'] as String,
@@ -110,6 +121,7 @@ class SessionInfo {
     exitError: j['exitError'] as String?,
     worktree: j['worktree'] as String?,
     branch: j['branch'] as String?,
+    wantWorktree: j['wantWorktree'] as bool? ?? false,
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".

@@ -84,9 +84,8 @@ class _TerminalPanelState extends State<TerminalPanel> {
               widget.ctl.terminal,
               controller: _controller,
               autofocus: true,
-              // With a physical keyboard, also feeding the IME's composing
-              // text would type characters twice.
-              hardwareKeyboardOnly: !_touch,
+              // Input goes through the IME, so Korean and other composed
+              // text works (see the patch in packages/xterm).
               backgroundOpacity: 1,
               // Claude Code's own colours assume a dark terminal by default.
               theme: TerminalThemes.defaultTheme,

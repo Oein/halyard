@@ -11,7 +11,6 @@ import '../state/session_controller.dart';
 import 'add_project_dialog.dart';
 import 'desktop_chrome.dart';
 import 'inspector.dart';
-import 'new_session_dialog.dart';
 import 'pair_screen.dart';
 import 'palette.dart';
 import 'session_view.dart';
@@ -206,8 +205,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _newSession(Project? project, {bool scratch = false}) async {
     if (!conn.connected) return;
     if (!scratch) project ??= conn.projectById(conn.sessions[_selected]?.projectId);
-    final id = await showNewSessionDialog(context, conn, project: project);
-    if (id != null) _open(id);
+    // Opens straight into the conversation; Claude Code starts with the
+    // first message, in the project's default mode and worktree setting.
+    await guard(context, () async {
+      final s = await conn.createSession(projectId: project?.id, lazy: true);
+      if (mounted) _open(s.id);
+    });
   }
 
   Future<void> _addProject() async {

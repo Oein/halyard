@@ -29,6 +29,7 @@ class SessionController extends ChangeNotifier {
   List<PermissionRequest> get pending =>
       _pending.values.toList()..sort((a, b) => (a.createdAt ?? DateTime(0)).compareTo(b.createdAt ?? DateTime(0)));
   bool get running => info?.running ?? false;
+  bool get fresh => info?.fresh ?? false;
   bool get busy => info?.state == SessionState.working || info?.state == SessionState.waiting;
 
   /// Results by tool use id, so a tool call can render with its output.
@@ -149,8 +150,16 @@ class SessionController extends ChangeNotifier {
 
   // Actions.
 
-  Future<void> send(String text, {List<String> attachments = const []}) =>
-      _server.call('session.input', {'id': id, 'text': text, if (attachments.isNotEmpty) 'attachments': attachments});
+  /// Sends a message; the first one also starts a fresh session, which
+  /// can take a while (trusting the folder, making the worktree).
+  Future<void> send(String text, {List<String> attachments = const []}) => _server.call('session.input', {
+    'id': id,
+    'text': text,
+    if (attachments.isNotEmpty) 'attachments': attachments,
+  }, const Duration(minutes: 2));
+
+  /// Turns the worktree on or off before the session starts.
+  Future<void> setWorktree(bool on) => _server.call('session.setWorktree', {'id': id, 'on': on});
 
   Future<String> upload(String name, Uint8List data) async {
     final r = await _server.call('upload.put', {

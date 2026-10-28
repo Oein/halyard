@@ -26,6 +26,7 @@ class StatusIcon extends StatelessWidget {
     SessionState.waiting => '응답 필요',
     SessionState.idle => '대기',
     SessionState.starting => '시작 중',
+    SessionState.fresh => '새 세션',
     _ => '멈춤',
   };
 

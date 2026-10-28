@@ -280,6 +280,7 @@ class ServerConn extends ChangeNotifier {
     String? prompt,
     bool? worktree,
     String? worktreeName,
+    bool lazy = false,
   }) async {
     final r = await call('session.create', {
       if (projectId != null) 'projectId': projectId,
@@ -289,6 +290,7 @@ class ServerConn extends ChangeNotifier {
       if (prompt != null && prompt.isNotEmpty) 'prompt': prompt,
       'worktree': ?worktree,
       if (worktreeName != null && worktreeName.isNotEmpty) 'worktreeName': worktreeName,
+      if (lazy) 'lazy': true,
     }, const Duration(minutes: 2));
     final s = SessionInfo.fromJson(r as Map<String, dynamic>);
     sessions[s.id] = s;

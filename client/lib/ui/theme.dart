@@ -101,6 +101,7 @@ class Palette extends ThemeExtension<Palette> {
     SessionState.waiting => amber,
     SessionState.idle => green,
     SessionState.starting => accent,
+    SessionState.fresh => muted,
     _ => idle,
   };
 
