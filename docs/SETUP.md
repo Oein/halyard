@@ -1,0 +1,164 @@
+# 설치와 설정
+
+## 1. 서버 (Linux)
+
+### 준비물
+- Claude Code가 설치되어 있고 로그인되어 있어야 합니다. 서버에서 `claude`를 한 번 실행해 로그인해 두세요.
+- Go 1.24 이상 (소스에서 빌드할 때만 필요)
+- git (선택, 앱에서 저장소를 clone할 때 필요)
+
+### 설치
+
+```sh
+./scripts/install.sh
+```
+
+스크립트는 다음을 순서대로 합니다.
+1. `rcld`를 빌드해 `~/.local/bin/rcld`에 설치합니다.
+2. `cloudflared`가 없으면 `~/.local/share/rcld/bin/`에 내려받습니다. 직접 하려면 `rcld install-cloudflared`를 실행하세요.
+3. systemd 사용자 서비스를 등록하고 시작합니다. 직접 하려면 `rcld service install`을 실행하세요.
+4. `rcld doctor`로 설치 상태를 점검합니다.
+
+로그아웃한 뒤에도 서비스가 계속 돌게 하려면 다음을 실행하세요.
+
+```sh
+loginctl enable-linger $USER
+```
+
+서비스 없이 포그라운드로 실행하려면 `rcld serve`를 쓰면 됩니다.
+
+### 기기 페어링
+
+```sh
+rcld pair
+```
+
+QR 코드와 `rcl://pair?...` 링크가 나옵니다. 코드는 **5분 동안 한 번만** 쓸 수 있습니다. 앱에서 QR을 스캔하거나(iOS·macOS) 링크를 붙여 넣으세요(모든 플랫폼).
+
+페어링된 기기 관리:
+
+```sh
+rcld devices                 # 목록
+rcld devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊김)
+```
+
+### 설정 파일
+
+`~/.config/rcld/config.json`은 첫 실행 때 기본값으로 만들어집니다. 바꾼 뒤에는 `systemctl --user restart rcld`로 재시작하세요.
+
+```json
+{
+  "listenAddr": "127.0.0.1:7878",
+  "tunnel": { "mode": "quick" },
+  "projectsDir": "/home/me/projects",
+  "scratchRetentionDays": 7,
+  "permissionTimeoutSec": 600,
+  "autoTrust": true,
+  "rendezvous": { "url": "" },
+  "apns": {}
+}
+```
+
+| 키 | 설명 |
+|---|---|
+| `listenAddr` | HTTP/WebSocket 수신 주소. 터널을 쓸 때는 loopback(`127.0.0.1`)으로 두세요. |
+| `tunnel.mode` | `quick`, `named`, `direct`, `none` 중 하나. 아래 표 참고 |
+| `projectsDir` | 앱에서 clone하거나 scratch 세션을 "프로젝트로 전환"할 때 만들어지는 위치 |
+| `scratchRetentionDays` | 이 기간 동안 쓰지 않은 scratch 세션은 폴더째 삭제됩니다. `0`이면 삭제하지 않습니다. |
+| `permissionTimeoutSec` | 앱에서 권한 요청에 답하지 않을 때 기다리는 시간. 지나면 터미널 프롬프트로 넘깁니다. |
+| `autoTrust` | Claude Code의 "이 폴더를 신뢰합니까" 질문에 자동으로 '예'라고 답할지 여부. 프로젝트를 등록했다는 것 자체가 그 폴더를 신뢰한다는 뜻이므로 기본값은 켜짐입니다. |
+| `claudePath` | 비워 두면 `PATH`에서 `claude`를 찾습니다. |
+
+### 터널 모드
+
+| 모드 | 필요한 것 | 주소 | 이럴 때 쓰세요 |
+|---|---|---|---|
+| `quick` (기본) | 없음 | `https://<임의>.trycloudflare.com`. 재시작할 때마다 바뀜 | 바로 써 보고 싶을 때 |
+| `named` | Cloudflare 계정과 도메인 | 고정 (예: `rcl.example.com`) | 계속 운영할 때 (권장) |
+| `direct` | Tailscale이나 LAN | `http://100.x.y.z:7878` | 이미 VPN을 쓰고 있을 때 |
+| `none` | 없음 | `127.0.0.1`만 | 개발할 때 |
+
+**quick 터널의 주소가 바뀌면** 앱은 연결이 끊긴 상태가 됩니다. 이때는 둘 중 하나로 해결합니다.
+- 서버에서 `rcld pair`를 다시 실행하고 앱에서 링크를 다시 입력합니다. 이미 페어링된 기기라면 주소만 갱신됩니다.
+- rendezvous를 설정해 두면(아래 4번) 앱이 새 주소를 자동으로 찾아갑니다.
+
+**named 터널 설정 방법**
+1. Cloudflare 대시보드에서 Zero Trust → Networks → Tunnels → **Create a tunnel**을 선택하고 종류는 Cloudflared로 합니다.
+2. Public hostname을 `rcl.example.com`으로, Service를 `http://127.0.0.1:7878`로 지정합니다.
+3. 화면에 표시되는 토큰(`eyJ...`)을 복사합니다.
+4. 설정 파일에 다음을 넣습니다.
+   ```json
+   "tunnel": { "mode": "named", "token": "eyJ...", "hostname": "rcl.example.com" }
+   ```
+5. 재시작한 뒤 `rcld pair`를 실행합니다.
+
+Cloudflare Access 정책은 걸지 마세요. 앱은 브라우저 로그인 화면을 거칠 수 없습니다. 인증은 페어링 키와 Noise 핸드셰이크가 대신합니다.
+
+**direct 모드 (Tailscale 예시)**
+
+```json
+"listenAddr": "100.64.0.3:7878",
+"tunnel": { "mode": "direct", "hostname": "100.64.0.3:7878" }
+```
+
+## 2. 앱 빌드
+
+`client/` 폴더에서 빌드합니다. Flutter 3.47 이상이 필요합니다.
+
+| 플랫폼 | 명령 | 비고 |
+|---|---|---|
+| macOS | `flutter build macos` | Mac에서 빌드합니다. 카메라(QR 스캔)와 네트워크 entitlement는 이미 넣어 두었습니다. |
+| Windows | `flutter build windows` | Windows에서 빌드합니다. QR 스캔은 지원하지 않으니 링크를 붙여 넣으세요. |
+| iOS | `flutter build ios` 또는 Xcode에서 실행 | Apple Developer 서명이 필요합니다. `ios/Runner.xcworkspace`를 열고 Signing에서 Team을 지정하세요. |
+| Linux | `flutter build linux` | 개발용입니다. `libsecret-1-dev`가 필요합니다. |
+
+번들 ID 기본값은 `dev.remotecl.remoteCl`입니다. 본인 것으로 바꾸려면 Xcode의 Signing & Capabilities에서 수정하세요.
+
+## 3. iOS 푸시 알림 (선택)
+
+앱이 백그라운드에 있을 때도 "작업 완료", "권한 필요", "질문" 알림을 받으려면 설정합니다.
+
+1. Apple Developer → Keys에서 **APNs 키(.p8)** 를 만들고 Key ID와 Team ID를 메모합니다.
+2. Xcode의 Runner → Signing & Capabilities에서 **+ Capability → Push Notifications**를 추가합니다.
+3. `.p8` 파일을 서버로 복사합니다(예: `~/.config/rcld/AuthKey_ABC123.p8`). 그리고 설정 파일에 다음을 넣습니다.
+   ```json
+   "apns": {
+     "keyPath": "/home/me/.config/rcld/AuthKey_ABC123.p8",
+     "keyId": "ABC123",
+     "teamId": "TEAM123456",
+     "bundleId": "dev.remotecl.remoteCl"
+   }
+   ```
+   Xcode에서 실행한 디버그 빌드는 sandbox 토큰을 씁니다. 앱이 이를 자동으로 서버에 알립니다.
+4. rcld를 재시작한 뒤 앱을 실행하면 알림 권한을 묻습니다.
+
+알림은 **그 순간 앱이 서버에 연결되어 있지 않은 기기**에만 보냅니다.
+
+## 4. Rendezvous (선택)
+
+quick 터널을 쓰면서도 주소가 바뀔 때마다 다시 페어링하기 싫다면, 작은 Cloudflare Worker를 하나 배포합니다. 무료 플랜으로 충분합니다.
+
+```sh
+cd rendezvous
+npm install
+npx wrangler kv namespace create RCL      # 출력된 id를 wrangler.toml에 붙여넣기
+npx wrangler deploy                        # https://rcl-rendezvous.<you>.workers.dev
+```
+
+서버 설정 파일에 다음을 넣고 재시작한 뒤, 페어링을 한 번 다시 하세요. 페어링 링크에 rendezvous 주소가 들어갑니다.
+
+```json
+"rendezvous": { "url": "https://rcl-rendezvous.<you>.workers.dev" }
+```
+
+Worker는 서버 ID별로 현재 주소 하나만 저장합니다. 앱은 그 주소를 받아도 Noise 핸드셰이크로 서버 키를 확인한 뒤에야 사용합니다. 그래서 Worker를 신뢰할 필요는 없습니다.
+
+## 5. 문제 해결
+
+| 증상 | 확인할 것 |
+|---|---|
+| 앱에 "Offline"이 표시됨 | 서버에서 `rcld status`로 public URL을 확인합니다. quick 모드에서 주소가 바뀌었다면 다시 페어링하세요. |
+| "The server refused this device" | 기기가 해제(revoke)되었거나 페어링 코드가 만료되었습니다. `rcld pair`로 다시 페어링하세요. |
+| 세션이 계속 "Starting"에 머무름 | 앱의 터미널 화면을 열어 보세요. 로그인 요청 같은 대화상자가 떠 있을 수 있습니다. 서버에서 `claude`를 직접 한 번 실행해 로그인하세요. |
+| 권한 요청이 앱에 안 뜸 | 세션의 권한 모드가 `bypassPermissions`이거나 `auto`일 수 있습니다. `auto`에서는 Claude가 스스로 판단합니다. |
+| 전반적인 점검 | `rcld doctor`를 실행하세요. 로그는 `journalctl --user -u rcld -f`로 볼 수 있습니다. |

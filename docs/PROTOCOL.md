@@ -1,0 +1,129 @@
+# rcld 클라이언트 프로토콜 (v1)
+
+Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/`. 이 문서를 바꿀 때는 두 구현도 함께 고쳐야 합니다.
+
+## 1. 전송 계층
+
+1. 클라이언트가 `wss://<서버>/ws`(direct 모드에서는 `ws://`)에 WebSocket을 엽니다. 모든 프레임은 binary입니다.
+2. **Noise_IK_25519_ChaChaPoly_SHA256** 핸드셰이크를 합니다. prologue는 `remote-cl/noise/1`입니다.
+   - 클라이언트가 initiator이고, 서버의 정적 공개키는 페어링 링크(`k=`)로 미리 압니다.
+   - 메시지 1 (C→S, 프레임 1개): `e, es, s, ss` + payload `Hello`
+     ```json
+     {"name": "iPhone", "pair": "ABCDEFGHJK", "protocol": 1, "app": "remote-cl/ios"}
+     ```
+     `pair`는 처음 페어링할 때만 넣습니다.
+   - 메시지 2 (S→C, 프레임 1개): `e, ee, se` + payload `Welcome`
+     ```json
+     {"ok": true, "deviceId": "…", "serverId": "…", "name": "hostname"}
+     ```
+     거부할 때는 `{"ok": false, "error": "…"}`를 보내고 연결을 닫습니다.
+   - 서버는 등록된 기기 키이거나, 유효한 페어링 코드가 함께 온 경우에만 받아들입니다.
+3. 이후의 애플리케이션 메시지는 UTF-8 JSON입니다. 메시지 하나를 여러 청크로 나눠 보냅니다.
+   - 각 청크의 평문은 `[flag(1바이트)] + 데이터(최대 60000바이트)`이고, 이를 암호화해 WebSocket 프레임 하나에 담습니다.
+   - `flag`는 `0`이면 마지막 청크, `1`이면 뒤에 청크가 더 있다는 뜻입니다.
+   - 메시지 하나의 최대 크기는 64 MiB입니다.
+
+## 2. 메시지
+
+```jsonc
+// 요청 (C→S)
+{"id": 7, "method": "session.input", "params": {"id": "…", "text": "hello"}}
+// 응답 (S→C). result와 error 중 하나만 옵니다.
+{"id": 7, "result": {}}
+{"id": 7, "error": {"code": "not_found", "message": "session not found"}}
+// 푸시 (S→C). "event" 필드가 있으면 푸시입니다.
+{"event": "session.state", "data": {…}}
+```
+
+오류 코드는 `bad_request`, `not_found`, `conflict`(이미 실행 중이거나 멈춘 상태), `internal` 중 하나입니다.
+
+요청은 서버에서 동시에 처리됩니다. 예외로 `terminal.input`, `terminal.resize`, `session.key`, `session.interrupt`는 보낸 순서대로 처리됩니다.
+
+## 3. 메서드
+
+| 메서드 | params | result |
+|---|---|---|
+| `server.info` | — | `ServerInfo` |
+| `project.list` | — | `Project[]` |
+| `project.add` | `{path, name?, create?}` | `Project` (같은 경로가 이미 있으면 기존 것을 돌려줌) |
+| `project.clone` | `{url, name?}` | `Project` (`projectsDir/name`에 clone) |
+| `project.rename` | `{id, name}` | `Project` |
+| `project.remove` | `{id}` | `{}`. 디스크에서는 아무것도 지우지 않음. 실행 중인 세션이 있으면 거부 |
+| `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 rcld 밖에서 시작한 세션도 포함 |
+| `fs.list` | `{path, showHidden?}` | `{path, parent, entries:[{name, dir, git, size}]}` |
+| `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
+| `session.get` | `{id}` | `SessionInfo` |
+| `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션 |
+| `session.import` | `{projectId, claudeSessionId}` | `SessionInfo`. history에 있는 세션을 가져옴 |
+| `session.resume` | `{id}` | `SessionInfo` (`claude --resume`으로 실행) |
+| `session.kill` | `{id}` | `{}` |
+| `session.delete` | `{id}` | `{}`. scratch 세션이면 폴더도 삭제 |
+| `session.rename` | `{id, title}` | `SessionInfo` |
+| `session.archive` | `{id, archived}` | `SessionInfo` |
+| `session.promote` | `{id, name, path?}` | `SessionInfo`. 멈춰 있는 scratch 세션을 프로젝트로 전환 |
+| `session.subscribe` | `{id, sinceSeq}` | `{session, events}`. `sinceSeq`가 0이면 최근 300개만 |
+| `session.unsubscribe` | `{id}` | `{}` |
+| `session.events` | `{id, beforeSeq?, limit?}` | `Event[]` (과거 방향으로 페이지 조회) |
+| `session.input` | `{id, text, attachments?}` | `{}`. 프롬프트나 슬래시 커맨드 |
+| `session.interrupt` | `{id}` | `{}` (Esc 전송) |
+| `session.key` | `{id, key}` | `{}`. key는 `enter esc up down left right tab shift-tab backspace ctrl-c ctrl-d ctrl-l` 중 하나 |
+| `permission.respond` | 아래 참고 | `{}` |
+| `terminal.attach` | `{id, cols?, rows?}` | `{}`. 이후 `terminal.data` 푸시가 옴. 첫 푸시는 `reset: true` |
+| `terminal.detach` | `{id}` | `{}` |
+| `terminal.resize` | `{id, cols, rows}` | `{}` |
+| `terminal.input` | `{id, data(base64)}` | `{}` |
+| `upload.put` | `{sessionId, name, data(base64)}` | `{id, path}`. 20 MB 이하 |
+| `device.list` / `device.revoke {id}` / `device.rename {name}` | | |
+| `push.register` | `{token, sandbox}` | `{}` |
+
+### permission.respond
+
+```jsonc
+{
+  "sessionId": "…", "requestId": "…",
+  "behavior": "allow" | "deny" | "terminal",   // terminal: 답하지 않고 TUI 프롬프트로 넘김
+  "message": "거부 사유",                        // deny일 때 Claude에게 전달됨
+  "answers": {"질문 텍스트": "선택한 label"},     // AskUserQuestion. 다중 선택이면 ", "로 이어 붙임
+  "applySuggestion": 0,                          // 요청의 suggestions 중 하나 (예: 이후 편집 자동 허용)
+  "updatedInput": {…}                            // 도구 입력을 바꿔서 허용
+}
+```
+
+## 4. 푸시
+
+| event | data | 받는 대상 |
+|---|---|---|
+| `session.state` | `SessionInfo` | 모든 클라이언트 |
+| `session.event` | `{sessionId, events: Event[]}` | 해당 세션을 구독한 클라이언트 |
+| `session.removed` | `{id}` | 모든 클라이언트 |
+| `projects.changed` | `Project[]` | 모든 클라이언트 |
+| `permission.request` | `PermissionRequest` | 모든 클라이언트 |
+| `permission.resolved` | `{sessionId, requestId, behavior}` | 모든 클라이언트 |
+| `terminal.data` | `{sessionId, data(base64), reset?}` | attach한 클라이언트 |
+| `server.info` | `ServerInfo` | 모든 클라이언트 (public URL이 바뀔 때) |
+
+## 5. 타임라인 이벤트
+
+transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터 빈틈 없이 증가합니다. 같은 transcript를 다시 읽어도 같은 항목은 같은 `seq`를 받습니다. 그래서 클라이언트는 `sinceSeq`로 빠진 부분만 다시 받을 수 있습니다. `SessionInfo.transcriptId`가 바뀌면 캐시를 버리고 처음부터 받아야 합니다.
+
+| kind | 필드 |
+|---|---|
+| `user` | `text`, `images` |
+| `assistant_text` | `text`(markdown), `msgId` |
+| `thinking` | `text` (redacted된 빈 thinking은 생략) |
+| `tool_use` | `toolUseId`, `toolName`, `input`(16 KB를 넘는 문자열은 잘림), `truncated` |
+| `tool_result` | `toolUseId`, `text`(32 KB까지), `isError`, `truncated` |
+| `title` | `text` |
+| `interrupted` | `text` |
+| `command` / `command_output` | 슬래시 커맨드와 그 출력 |
+| `compact` | — |
+
+모든 이벤트에 `time`이 있고, 서브에이전트 이벤트에는 `sidechain`도 붙습니다.
+
+## 6. 세션 상태
+
+`starting` → `idle` ⇄ `working` → (`waiting`) → … → `exited`
+
+- 세션 상태는 훅으로 정합니다. `SessionStart`가 오면 `idle`, `UserPromptSubmit`이 오면 `working`, `PermissionRequest`가 오면 `waiting`, `Stop`이 오면 `idle`이 됩니다.
+- transcript에 interrupted 항목이 기록되면 `idle`이 됩니다.
+- 대기 중인 요청이 하나라도 남아 있으면 상태는 계속 `waiting`입니다.

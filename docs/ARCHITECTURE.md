@@ -1,114 +1,105 @@
-# remote-cl 아키텍처 (초안)
+# remote-cl 아키텍처
 
-원격 Linux 서버에서 실행 중인 Claude Code를 macOS / Windows / iOS 클라이언트에서 채팅형 UI로 사용한다.
+원격 Linux 서버에서 실행 중인 Claude Code를 macOS / Windows / iOS 클라이언트에서 채팅형 UI로 사용합니다.
 
-- 서버: Go 단일 바이너리 데몬 (`rcld`)
-- 클라이언트: Flutter (macOS, Windows, iOS)
-- 과금: Agent SDK / `claude -p`를 쓰지 않는다. 실제 대화형 `claude` TUI를 PTY에서 실행하므로 일반 터미널에서 쓸 때와 똑같이 구독 사용량으로 계산된다.
+- 서버: Go 단일 바이너리 데몬 `rcld` (`server/`)
+- 클라이언트: Flutter (`client/`)
+- 과금: Agent SDK / `claude -p`를 쓰지 않습니다. 대화형 `claude` TUI를 PTY에서 실행하므로, 터미널에서 직접 쓸 때와 똑같이 구독 사용량으로 계산됩니다.
 
-## 1. Claude Code 구동 방식 (Orca 방식 참고)
+## 1. Claude Code 구동 방식
 
-Orca(stablyai/orca)의 모바일 Chat UI는 "데스크톱 세션 위의 뷰"다. 별도 에이전트를 돌리지 않고 다음 세 가지를 조합한다.
+Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 두지 않고, 실제 TUI 위에 뷰를 얹습니다.
 
-| 채널 | 방향 | 용도 |
+| 채널 | 방향 | 구현 |
 |---|---|---|
-| PTY | 데몬 → claude | 실제 대화형 `claude` 프로세스 실행. 프롬프트 입력, ESC(중단), 키 입력 |
-| Hooks | claude → 데몬 | `SessionStart`, `UserPromptSubmit`, `Stop`, `PermissionRequest`, `Pre/PostToolUse`, `SubagentStart/Stop`, `PostCompact` 등 생명주기 이벤트 |
-| Transcript JSONL | claude → 데몬 | `SessionStart` 훅이 넘겨주는 `transcript_path`를 tail해서 user/assistant/tool_use/tool_result 블록을 구조화된 채팅 메시지로 변환 |
-| statusLine | claude → 데몬 | 모델, 컨텍스트, rate limit 정보 |
+| PTY | rcld → claude | `internal/claude/process.go`: `creack/pty`, 512 KB 스크롤백, bracketed paste, 키 입력 |
+| Hooks | claude → rcld | `internal/hooks`: 세션별 `settings.json`을 `claude --settings`로 전달. 훅 명령은 `rcld hook <Event>`이고, unix socket(0600)으로 데몬에 보냄 |
+| Transcript | claude → rcld | `internal/claude/transcript.go`: `~/.claude/projects/<cwd 키>/<id>.jsonl`을 250 ms 간격으로 읽어 이벤트로 바꿈 |
+| statusLine | claude → rcld | `rcld statusline`: 모델, 컨텍스트 사용량, rate limit을 `SessionInfo.status`로 전달 |
 
-Orca 대비 개선점:
+### 세션 실행
 
-- **전역 설정을 오염시키지 않는다.** Orca는 `~/.claude/settings.json`에 훅을 주입한다. 우리는 세션마다 `claude --settings <rcld가 생성한 json>`으로 훅을 넘겨서, 사용자가 직접 실행하는 claude에는 영향을 주지 않는다.
-- **권한 요청을 블로킹 훅으로 처리한다.** `PermissionRequest` 훅이 데몬의 unix socket에 요청하고 클라이언트 응답(allow/deny)을 기다렸다가 결정 JSON을 반환한다. TUI 화면을 키 입력으로 조작하지 않으므로 안정적이다. 타임아웃이 나면 훅이 응답 없이 종료되고 TUI의 기본 프롬프트로 넘어간다.
-- 훅 전송은 TCP 포트 + 토큰 방식 대신 `0600` 권한의 unix socket을 쓴다.
+1. 데몬이 uuid를 만들고 `claude --session-id <uuid> --settings <세션 설정 파일> [--permission-mode …] [--model …]`을 PTY에서 실행합니다. 재개할 때는 `--resume <uuid>`를 씁니다(세션 ID는 그대로 유지됩니다).
+2. 환경변수 `RCLD_SOCK`, `RCLD_SESSION`, `RCLD_TOKEN`을 넘깁니다. 훅은 이 토큰으로 자신이 어느 세션 소속인지 증명합니다.
+3. 상위 Claude Code 세션에서 상속된 변수(`CLAUDE_CODE_SESSION_ID` 등)는 제거합니다. 이 변수가 남아 있으면 claude가 transcript를 쓰지 않습니다.
+4. 사용자의 전역 `~/.claude/settings.json`은 건드리지 않습니다.
 
-입력 주입:
-- 프롬프트: bracketed paste(`ESC[200~ … ESC[201~`)로 보낸 뒤 `\r`
-- 중단: `ESC`
-- 슬래시 커맨드(`/compact`, `/model` 등)도 같은 경로로 보낸다
+### 권한 요청과 질문
 
-알려진 한계:
-- transcript는 메시지 단위로 기록되므로 토큰 단위 스트리밍은 불가능하다. 응답은 블록 단위로 나타난다. 진행 상태는 훅 이벤트와 PTY 활동으로 "생각 중…"을 표시한다.
-- AskUserQuestion 같은 TUI 전용 인터랙션은 PreToolUse 훅으로 감지하고 답변을 PTY 키 입력으로 보낸다. 실제 동작은 검증이 필요하다.
-- 비상용으로 클라이언트에 원시 터미널 뷰(xterm)를 제공한다. PTY 출력을 그대로 스트리밍한다.
+`PermissionRequest` 훅이 블로킹으로 동작합니다.
+- 훅 프로세스는 데몬의 응답을 기다립니다. 데몬은 클라이언트에 `permission.request`를 푸시하고, 답이 오면 다음 JSON을 돌려줍니다.
+  ```json
+  {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow|deny", …}}}
+  ```
+- **AskUserQuestion**도 같은 경로로 처리합니다. `decision.updatedInput.answers = {"질문": "선택지"}`로 답합니다(스파이크에서 확인했습니다).
+- `permission_suggestions`를 `updatedPermissions`로 돌려주면 "항상 허용"이 됩니다.
+- 클라이언트가 `terminal`로 답하거나 시간이 초과되면 `{}`를 반환합니다. 그러면 TUI의 기본 프롬프트가 뜹니다.
+- 사용자가 터미널에서 직접 답하거나 Esc를 누르면 claude가 훅을 끊습니다. 데몬은 소켓이 닫힌 것을 보고 요청을 정리합니다.
 
-## 2. 프로젝트 / 세션 모델
+### 화면 감지
 
-```
-Project  { id, name, path, createdAt }             // 서버의 git repo 또는 디렉터리 등록
-Session  { id, projectId|null, cwd, claudeSessionId, state, title, createdAt }
-```
+훅으로 알 수 없는 것은 **폴더 신뢰(trust) 대화상자** 하나뿐입니다.
+- `Screen`이 PTY 출력에서 이스케이프 시퀀스와 공백을 지우고 "Yes,Itrustthisfolder"라는 문구를 찾습니다.
+- 대화상자의 기본 선택은 "No, exit"입니다. 그래서 바로 Enter를 보내지 않고, 화면에서 `❯Yes`가 선택된 것을 확인한 뒤에만 Enter를 보냅니다.
+- `autoTrust`가 꺼져 있으면 클라이언트에 `kind: "trust"` 요청으로 묻습니다.
 
-- 여러 프로젝트를 등록하고 각 프로젝트에서 세션을 여러 개 동시에 실행할 수 있다.
-- **임시(scratch) 세션**: `projectId = null`. `~/.local/share/rcld/scratch/<id>/` 아래 빈 디렉터리에서 실행한다. 보존 기간(기본 7일)이 지나면 삭제한다. 나중에 "프로젝트로 승격"해서 디렉터리를 원하는 경로로 옮길 수 있다.
-- 세션 재개: transcript가 남아 있으므로 데몬이 재시작되면 `claude --resume <claudeSessionId>`로 다시 띄운다.
-- (추후) 프로젝트 안에서 git worktree를 세션별로 자동 생성하는 옵션
+### 입력
 
-상태 저장: SQLite (`modernc.org/sqlite`, cgo 없음)
+- 프롬프트는 `ESC[200~ … ESC[201~`(bracketed paste)로 보내고, 150 ms 뒤에 `\r`을 따로 보냅니다.
+- 한 줄짜리 슬래시 커맨드는 붙여넣기 대신 직접 타이핑합니다. 그래야 커맨드 메뉴가 인식합니다.
+- 중단은 Esc입니다.
 
-## 3. 네트워크: 포트 포워딩 없이 접속
+### 알려진 한계
 
-서버가 **아웃바운드로만** 연결하는 cloudflared 터널을 기본으로 쓴다. 데몬이 `cloudflared`를 하위 프로세스로 관리한다.
+- transcript는 메시지 블록 단위로 기록되므로 토큰 단위 스트리밍은 없습니다. 진행 상태는 세션 상태(working)로 보여줍니다.
+- 훅과 transcript 형식은 Claude Code 내부 형식입니다. 파서는 모르는 항목을 무시하도록 관대하게 만들었습니다. 무언가 깨지면 앱의 터미널 화면으로 직접 조작할 수 있습니다.
+- xterm.dart는 `ESC[>4;2m` 같은 private CSI 시퀀스를 SGR로 잘못 해석합니다. 그래서 클라이언트에서 미리 걸러냅니다.
 
-| 모드 | 설정 | URL | 비고 |
-|---|---|---|---|
-| `quick` (기본) | 계정 불필요 | `*.trycloudflare.com`, 재시작할 때마다 바뀜 | 바로 시작할 수 있다. URL이 바뀌면 재페어링 또는 아래 rendezvous가 필요하다 |
-| `named` | Cloudflare 계정 + 도메인, `cloudflared tunnel login` | 고정 (`rcl.example.com`) | 상시 운영 권장. Cloudflare Access 추가 가능 |
-| `direct` | 없음 | LAN/Tailscale IP:port | Tailscale 사용자용 |
+## 2. 프로젝트와 세션
 
-quick 모드에서 URL이 바뀌는 문제는 다음 순서로 대응한다.
-1. MVP: 서버 콘솔과 CLI(`rcld pair`)가 새 QR/URL을 출력한다.
-2. 추후: 무료 Cloudflare Worker + KV에 `serverId → 현재 URL`(서명된 레코드)을 게시하는 아주 작은 rendezvous를 둔다. 클라이언트는 serverId만 알면 된다.
+- 상태는 `~/.local/share/rcld/state.json` 하나에 저장합니다(원자적 쓰기). 레코드가 수십 개 수준이라 DB는 쓰지 않습니다.
+- 프로젝트는 서버의 디렉터리입니다. 등록할 때 디스크는 바꾸지 않고, 지울 때도 마찬가지입니다.
+- **scratch 세션**은 `~/.local/share/rcld/scratch/<id>/`에서 실행합니다.
+  - 마지막 활동 후 `scratchRetentionDays`가 지나면 폴더와 transcript를 삭제합니다.
+  - `session.promote`를 하면 폴더를 `projectsDir/<name>`으로 옮기고 transcript도 새 경로 키로 옮깁니다. 그래서 resume을 계속 쓸 수 있습니다.
+- `project.history`는 rcld 밖(서버에서 직접 실행한 claude 등)에서 만든 세션도 보여줍니다. `session.import`로 가져와 이어서 쓸 수 있습니다.
+- 데몬이 종료되면 모든 claude를 멈춥니다. 재시작한 뒤에는 앱에서 "Resume"으로 이어갑니다.
 
-### 보안
+## 3. 네트워크와 보안
 
-터널을 쓰면 인터넷에 공개되므로 TLS만으로는 충분하지 않다. Cloudflare가 TLS를 종단하기 때문이다.
+- 데몬은 loopback에서만 수신합니다(direct 모드 제외). cloudflared가 아웃바운드 연결로 외부에 노출합니다.
+  - `quick`: `*.trycloudflare.com`, 계정 불필요
+  - `named`: 토큰과 고정 호스트 이름
+- TLS는 Cloudflare에서 끝나므로 그 위에 **Noise IK**를 얹습니다.
+  - 서버 정적 키는 `~/.config/rcld/server_key.json`에 있습니다.
+  - 기기 키는 앱의 키체인에 있습니다.
+  - 페어링 코드는 5분 동안 한 번만 쓸 수 있고, 기기 공개키를 등록하는 데에만 씁니다.
+- quick 터널의 주소가 바뀌는 문제:
+  - (a) 다시 페어링합니다. 이미 페어링된 기기라면 주소만 갱신됩니다.
+  - (b) `rendezvous/` Worker를 둡니다. 서버가 `PUT /v1/servers/<serverId>`로 새 주소를 게시하고, 앱은 연결에 실패하면 `GET`으로 조회합니다. Noise가 서버 신원을 보장하므로 Worker를 신뢰할 필요는 없습니다. 쓰기 비밀값은 서버 개인키에서 HMAC으로 만들고, 처음 쓴 쪽이 그 ID를 차지합니다.
 
-- **페어링**: 서버가 Ed25519 키쌍을 만들고, QR에 `{url, serverPubKey, 1회용 페어링 코드(5분 만료)}`를 담는다. 클라이언트는 자기 키쌍을 만들어 공개키를 등록한다.
-- **E2E 암호화**: WebSocket 위에 Noise `IK` 핸드셰이크(`flynn/noise`, Dart는 `cryptography` 패키지)를 얹는다. Cloudflare는 암호문만 볼 수 있다. 등록되지 않은 디바이스 키는 핸드셰이크 단계에서 차단된다.
-- 디바이스 목록 조회와 폐기: `rcld devices list|revoke`
-- 데몬은 `127.0.0.1`에만 바인드한다(direct 모드는 예외).
+## 4. 푸시 알림
 
-## 4. 프로토콜
+- APNs `.p8` 키가 설정되어 있을 때만 켭니다(`internal/push`, ES256 JWT, HTTP/2).
+- 알림 대상은 Stop(작업 완료), PermissionRequest, 질문, trust 대화상자입니다.
+- 그 순간 연결되어 있는 기기에는 보내지 않습니다. 앱이 이미 화면에 보여주기 때문입니다.
 
-WebSocket 하나에 JSON 프레임(Noise로 암호화)을 주고받는다. 요청/응답은 `id`로 매칭하고, 서버 이벤트는 `seq`로 순서를 매긴다.
-
-```
-C→S  project.list / project.add / project.remove
-C→S  session.list / session.create {projectId|null} / session.resume / session.kill
-C→S  session.subscribe {sessionId, sinceSeq}     // 재접속 시 누락 이벤트 재전송
-C→S  session.input {text} / session.interrupt / session.key {seq}
-C→S  permission.respond {requestId, behavior: allow|deny, message?}
-C→S  terminal.attach / terminal.resize {cols, rows}
-S→C  event {sessionId, seq, kind: message|tool_use|tool_result|status|permission_request|stop|error, ...}
-S→C  terminal.data (base64)
-```
-
-## 5. iOS 특이사항
-
-- 백그라운드로 가면 WebSocket이 끊긴다. 포그라운드로 돌아오면 `sinceSeq`로 다시 동기화한다.
-- 작업 완료나 권한 요청 알림은 APNs가 필요하다. 데몬이 사용자 본인의 APNs `.p8` 키로 직접 발송한다(Apple Developer 계정 필요). 키가 없으면 알림을 끈다.
-
-## 6. 저장소 구조 (예정)
+## 5. 클라이언트 구조 (`client/lib`)
 
 ```
-server/                Go 데몬 rcld
-  cmd/rcld/
-  internal/pty/        creack/pty 기반 claude 프로세스 관리
-  internal/hooks/      훅 설정 생성 + unix socket 수신 (훅 스크립트도 rcld 자신: `rcld hook <event>`)
-  internal/transcript/ JSONL tail & 파서
-  internal/store/      SQLite
-  internal/tunnel/     cloudflared 관리
-  internal/secure/     페어링, Noise
-  internal/api/        WebSocket 프로토콜
-client/                Flutter 앱
-docs/
+core/        noise.dart (Noise IK initiator), connection.dart (WS + 청크 + RPC), models.dart
+data/        storage.dart (키체인. 안 될 때는 0600 파일로 대체)
+state/       app_state.dart (기기 키, 서버 목록), server_conn.dart (재접속, rendezvous, 푸시 라우팅),
+             session_controller.dart (타임라인, 재동기화, 대기 요청, 터미널)
+platform/    push.dart (iOS APNs, ios/Runner/AppDelegate.swift와 MethodChannel로 연결)
+ui/          home(사이드바 + 넓은 화면 분할), session_view(채팅 + 입력창), timeline(도구 카드, diff),
+             permission_card, terminal_screen(xterm), add_project, history, settings, pair
 ```
 
-## 7. 마일스톤
+화면 너비가 840 px 이상이면 사이드바와 채팅을 나란히 보여줍니다. 그보다 좁으면(iPhone) 화면을 쌓아서 이동합니다.
 
-1. **M1 — 서버 코어**: PTY로 claude 실행, `--settings` 훅 연결, transcript 파싱, 로컬 WebSocket(평문, localhost). CLI 테스트 클라이언트로 검증
-2. **M2 — Flutter 채팅 UI**: 프로젝트/세션 목록, 채팅, 권한 승인, scratch 세션 (macOS에서 먼저)
-3. **M3 — 원격**: cloudflared quick/named, QR 페어링, Noise E2E
-4. **M4 — 다듬기**: Windows/iOS 빌드, 터미널 뷰, APNs, rendezvous, worktree
+## 6. 테스트
+
+- `server/e2e`: 테스트 바이너리가 가짜 claude 역할을 합니다. trust 대화상자, `--settings` 훅 실행, transcript 쓰기를 흉내 냅니다. 이것과 실제 Noise WebSocket을 함께 써서 다음을 검증합니다: 페어링, 대화, 권한 거부, 중단, 재동기화, kill/resume, promote, 기록, 터미널, 업로드.
+- `client/test/interop_test.dart`: 실제 `rcld` 바이너리를 띄워 Dart Noise 구현과 Go 구현이 서로 통하는지 확인합니다.
+- `client/test/client_test.dart`: 모델, 타임라인 묶기, 권한 카드, 터미널 디코딩을 검증합니다.

@@ -1,0 +1,53 @@
+# remote-cl
+
+Linux 서버에서 실행 중인 **Claude Code**를 macOS · Windows · iOS 앱에서 채팅 화면으로 쓰는 도구입니다.
+
+- **API 크레딧을 쓰지 않습니다.** Agent SDK나 `claude -p`를 쓰지 않고, 서버에서 평소처럼 대화형 `claude`를 실행합니다. 사용량은 터미널에서 직접 쓸 때와 똑같이 구독 한도에서 차감됩니다.
+- **포트 포워딩이 필요 없습니다.** 서버가 cloudflared 터널로 바깥쪽 연결만 엽니다. Tailscale 같은 직접 연결도 지원합니다.
+- **종단 간 암호화를 합니다.** 앱과 서버 사이는 Noise 프로토콜(IK)로 암호화합니다. 중간의 터널(Cloudflare)은 내용을 볼 수 없습니다.
+- **여러 프로젝트와 임시 세션을 지원합니다.** 프로젝트마다 세션을 여러 개 동시에 돌릴 수 있고, 프로젝트 없이 바로 쓰는 scratch 세션도 있습니다. scratch 세션은 나중에 프로젝트로 전환할 수 있습니다.
+- **권한 요청과 질문에 앱에서 답합니다.** 도구 실행 허용·거부, AskUserQuestion 답변, "항상 허용" 규칙을 모두 앱에서 처리합니다.
+- **원시 터미널 화면도 있습니다.** 채팅 화면으로 안 되는 조작은 터미널 화면에서 직접 할 수 있습니다.
+
+```
+ ┌──────────── 앱 (Flutter) ────────────┐            ┌──────────────── Linux 서버 ─────────────────┐
+ │ macOS · Windows · iOS                │            │ rcld (Go)                                   │
+ │  채팅 · 권한 카드 · 터미널            │◀══ Noise ══▶│  ├─ PTY ── claude (대화형 TUI)              │
+ └──────────────────────────────────────┘  over WSS  │  ├─ hooks ◀─ rcld hook <Event>  (unix sock) │
+                     ▲                               │  ├─ transcript JSONL tail → 채팅 타임라인    │
+                     │      cloudflared 터널          │  └─ cloudflared (아웃바운드 전용)            │
+                     └────── *.trycloudflare.com ────┘                                             │
+                                                     └─────────────────────────────────────────────┘
+```
+
+## 빠른 시작
+
+서버(Linux):
+
+```sh
+git clone <this repo> remote-cl && cd remote-cl
+./scripts/install.sh          # rcld 빌드·설치, cloudflared 설치, systemd 사용자 서비스 등록
+rcld pair                     # QR 코드와 rcl:// 링크 출력 (5분간 유효)
+```
+
+앱: `client/`를 각 플랫폼용으로 빌드한 뒤 QR을 스캔하거나 링크를 붙여 넣습니다. 자세한 내용은 [docs/SETUP.md](docs/SETUP.md)에 있습니다.
+
+## 저장소 구성
+
+| 경로 | 내용 |
+|---|---|
+| `server/` | `rcld` 데몬 (Go). 세션 실행, 훅, transcript, API, 터널, 푸시 |
+| `client/` | Flutter 앱 (macOS, Windows, iOS. 개발용으로 Linux 데스크톱도 지원) |
+| `rendezvous/` | (선택) quick 터널 주소가 바뀌어도 앱이 서버를 다시 찾게 해 주는 Cloudflare Worker |
+| `docs/` | [ARCHITECTURE](docs/ARCHITECTURE.md) · [PROTOCOL](docs/PROTOCOL.md) · [SETUP](docs/SETUP.md) |
+| `scripts/install.sh` | 서버 설치 스크립트 |
+
+## 개발
+
+```sh
+make test          # Go 테스트(가짜 claude로 하는 종단 간 테스트 포함) + Flutter 테스트 + Dart↔Go 상호운용 테스트
+make rcld          # server/rcld 빌드
+make release       # linux/amd64, linux/arm64 바이너리를 dist/에 생성
+```
+
+테스트는 실제 `claude` 대신 가짜 claude(`server/e2e/fakeclaude_test.go`)를 씁니다. 그래서 테스트를 돌려도 구독 사용량이 들지 않습니다.
