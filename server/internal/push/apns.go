@@ -33,6 +33,9 @@ type APNs struct {
 	mu    sync.Mutex
 	jwt   string
 	jwtAt time.Time
+
+	// endpoint replaces Apple's hosts in tests.
+	endpoint string
 }
 
 // New returns nil, without error, when APNs is not configured.
@@ -100,6 +103,9 @@ func (a *APNs) Send(d store.Device, sessionID, title, body string) error {
 	host := "https://api.push.apple.com"
 	if a.cfg.Sandbox || d.APNsSandbox {
 		host = "https://api.sandbox.push.apple.com"
+	}
+	if a.endpoint != "" {
+		host = a.endpoint
 	}
 	payload, _ := json.Marshal(map[string]any{
 		"aps": map[string]any{
