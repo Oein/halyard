@@ -18,3 +18,4 @@ client/**/ephemeral/
 # Cloudflare Worker
 rendezvous/node_modules/
 rendezvous/.wrangler/
+client/test-link.json

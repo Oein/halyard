@@ -27,15 +27,22 @@ jobs:
         with:
           channel: stable
           cache: true
+      # A file, not a command-line define: on Windows, flutter.bat would
+      # split the link at its '&'s.
+      - name: Write the pairing link
+        shell: bash
+        env:
+          RCL_TEST_LINK: ${{ secrets.RCL_TEST_LINK }}
+        run: printf '{"RCL_TEST_LINK":"%s"}' "$RCL_TEST_LINK" > client/test-link.json
       - name: Run on macOS
         if: matrix.name == 'macos'
         working-directory: client
-        run: flutter test integration_test/app_test.dart -d macos --dart-define=RCL_TEST_LINK="${{ secrets.RCL_TEST_LINK }}"
+        run: flutter test integration_test/app_test.dart -d macos --dart-define-from-file=test-link.json
       - name: Run on Windows
         if: matrix.name == 'windows'
         working-directory: client
         shell: bash
-        run: flutter test integration_test/app_test.dart -d windows --dart-define=RCL_TEST_LINK="${{ secrets.RCL_TEST_LINK }}"
+        run: flutter test integration_test/app_test.dart -d windows --dart-define-from-file=test-link.json
       - name: Run on an iOS simulator
         if: matrix.name == 'ios-simulator'
         working-directory: client
@@ -45,4 +52,4 @@ jobs:
           d = json.load(sys.stdin)['devices']
           print(next(x['udid'] for k, v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
           xcrun simctl boot "$udid"
-          flutter test integration_test/app_test.dart -d "$udid" --dart-define=RCL_TEST_LINK="${{ secrets.RCL_TEST_LINK }}"
+          flutter test integration_test/app_test.dart -d "$udid" --dart-define-from-file=test-link.json
