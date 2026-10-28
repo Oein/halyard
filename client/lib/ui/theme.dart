@@ -121,6 +121,11 @@ TextStyle mono(BuildContext context, {double size = 12, Color? color, FontWeight
   fontWeight: weight,
 );
 
+/// Height every button, select and icon button shares, so a row of
+/// controls lines up. Dense rows (sidebar, tabs) use [smallControlHeight].
+double get controlHeight => isDesktop ? 28 : 40;
+double get smallControlHeight => isDesktop ? 22 : 32;
+
 ThemeData buildTheme(Brightness b) {
   final p = b == Brightness.dark ? Palette.dark : Palette.light;
   final scheme = ColorScheme(
@@ -258,7 +263,12 @@ ThemeData buildTheme(Brightness b) {
       isDense: true,
       filled: true,
       fillColor: p.bg,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      // A one-line field (14px text, 1.5 line height) is as tall as a
+      // button next to it.
+      visualDensity: VisualDensity.standard,
+      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: (controlHeight - 21) / 2),
+      prefixIconConstraints: BoxConstraints(minWidth: 32, minHeight: controlHeight),
+      suffixIconConstraints: BoxConstraints(minWidth: 32, minHeight: controlHeight),
       border: OutlineInputBorder(
         borderRadius: radius,
         borderSide: BorderSide(color: p.border),
@@ -276,9 +286,11 @@ ThemeData buildTheme(Brightness b) {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
+        // Sizes are exact: the density shrink would make them differ.
+        visualDensity: VisualDensity.standard,
         backgroundColor: p.accent,
         foregroundColor: p.onAccent,
-        minimumSize: const Size(0, 34),
+        minimumSize: Size(0, controlHeight),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         shape: RoundedRectangleBorder(borderRadius: radius),
         textStyle: const TextStyle(fontFamily: uiFont, fontWeight: FontWeight.w600, fontSize: 13),
@@ -286,9 +298,11 @@ ThemeData buildTheme(Brightness b) {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
+        // Sizes are exact: the density shrink would make them differ.
+        visualDensity: VisualDensity.standard,
         foregroundColor: p.text,
         side: BorderSide(color: p.border),
-        minimumSize: const Size(0, 34),
+        minimumSize: Size(0, controlHeight),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         shape: RoundedRectangleBorder(borderRadius: radius),
         textStyle: const TextStyle(fontFamily: uiFont, fontSize: 13),
@@ -296,14 +310,17 @@ ThemeData buildTheme(Brightness b) {
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
+        // Sizes are exact: the density shrink would make them differ.
+        visualDensity: VisualDensity.standard,
         foregroundColor: p.muted,
-        minimumSize: const Size(0, 34),
+        minimumSize: Size(0, controlHeight),
         shape: RoundedRectangleBorder(borderRadius: radius),
         textStyle: const TextStyle(fontFamily: uiFont, fontSize: 13),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
+        visualDensity: VisualDensity.standard,
         foregroundColor: p.muted,
         shape: RoundedRectangleBorder(borderRadius: radius),
       ),
@@ -323,6 +340,15 @@ ThemeData buildTheme(Brightness b) {
       ),
       checkColor: WidgetStatePropertyAll(p.onAccent),
       side: BorderSide(color: p.muted),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        // Its height is a fixed 40 less 4 per density step: -3 gives 28.
+        visualDensity: VisualDensity(vertical: (controlHeight - 40) / 4),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        textStyle: const TextStyle(fontFamily: uiFont, fontSize: 13),
+      ),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.onAccent : p.muted),

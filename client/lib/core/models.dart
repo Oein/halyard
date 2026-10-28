@@ -491,6 +491,35 @@ class GitHubRepo {
 }
 
 /// Claude Code's permission modes.
+/// A slash command offered when typing "/" in the composer.
+class SlashCommand {
+  const SlashCommand(this.name, this.description, {this.hint = '', this.source = '', this.terminal = false});
+
+  /// Without the slash.
+  final String name;
+  final String description;
+
+  /// Arguments it takes, e.g. `<path>`.
+  final String hint;
+
+  /// '' for Claude Code's own commands, else 'project' or 'user'.
+  final String source;
+
+  /// Answers with a screen shown only in the terminal.
+  final bool terminal;
+
+  /// Needs arguments before it can run.
+  bool get needsArgs => hint.startsWith('<');
+
+  factory SlashCommand.fromJson(Map<String, dynamic> j) => SlashCommand(
+    j['name'] as String,
+    j['description'] as String? ?? '',
+    hint: j['hint'] as String? ?? '',
+    source: j['source'] as String? ?? '',
+    terminal: j['terminal'] as bool? ?? false,
+  );
+}
+
 abstract final class PermissionMode {
   static const ask = 'default';
   static const acceptEdits = 'acceptEdits';

@@ -226,12 +226,15 @@ class IconBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Small icons sit in dense rows and get the small box.
+    final box = size < 16 ? smallControlHeight : controlHeight;
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
       icon: Icon(icon, size: size, color: color),
-      visualDensity: VisualDensity.compact,
-      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      visualDensity: VisualDensity.standard,
+      style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      constraints: BoxConstraints.tightFor(width: box, height: box),
       padding: EdgeInsets.zero,
     );
   }

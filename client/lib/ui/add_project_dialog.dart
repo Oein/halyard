@@ -309,6 +309,8 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
           ),
           const SizedBox(height: 10),
           Row(
+            // Line the button up with the field, not with its helper text.
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: TextField(

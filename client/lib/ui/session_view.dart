@@ -27,18 +27,6 @@ class SessionScreen extends StatelessWidget {
 // Drafts survive switching between sessions.
 final _drafts = <String, String>{};
 
-const slashCommands = <(String, String)>[
-  ('/compact', '대화를 요약해 컨텍스트를 비웁니다'),
-  ('/clear', '빈 컨텍스트로 새로 시작합니다'),
-  ('/context', '컨텍스트 사용량을 봅니다'),
-  ('/cost', '이 세션의 사용량을 봅니다'),
-  ('/model', '모델을 보거나 바꿉니다'),
-  ('/init', '이 프로젝트의 CLAUDE.md를 씁니다'),
-  ('/review', '현재 변경 사항을 리뷰합니다'),
-  ('/memory', '메모리 파일을 편집합니다'),
-  ('/status', '계정과 세션 상태를 봅니다'),
-];
-
 void openTerminal(BuildContext context, SessionController ctl) =>
     Navigator.push(context, MaterialPageRoute(builder: (_) => TerminalScreen(ctl: ctl)));
 
@@ -80,6 +68,16 @@ class _SessionViewState extends State<SessionView> {
   bool _switchingMode = false;
   double _terminalHeight = 320;
 
+  // Slash command suggestions, shown above the composer while the input
+  // is a lone "/word".
+  final _slashPortal = OverlayPortalController();
+  final _slashLink = LayerLink();
+  final _slashScroll = ScrollController();
+  List<SlashCommand> _commands = const [];
+  List<SlashCommand> _matches = const [];
+  int _slashIndex = 0;
+  String? _slashDismissed;
+
   void _terminal() {
     if (!ctl.running) return;
     if (widget.onToggleTerminal != null) {
@@ -92,14 +90,20 @@ class _SessionViewState extends State<SessionView> {
   @override
   void initState() {
     super.initState();
-    _input.addListener(() => _drafts[widget.sessionId] = _input.text);
+    _input.addListener(() {
+      _drafts[widget.sessionId] = _input.text;
+      _updateSlash();
+    });
+    _focus.addListener(_updateSlash);
     _focus.onKeyEvent = (node, event) {
+      if (_slashPortal.isShowing && !_input.value.composing.isValid) {
+        final r = _slashKey(event);
+        if (r != null) return r;
+      }
       if (event is! KeyDownEvent) return KeyEventResult.ignored;
       // Enter sends on desktop; Shift+Enter makes a new line.
       if (isDesktop && event.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed) {
-        // Text from the input method can still be on its way; let it land
-        // before reading the field, or the last characters are lost.
-        Timer(const Duration(milliseconds: 40), _send);
+        _sendWhenSettled();
         return KeyEventResult.handled;
       }
       if (event.logicalKey == LogicalKeyboardKey.escape && ctl.busy) {
@@ -118,8 +122,21 @@ class _SessionViewState extends State<SessionView> {
   void dispose() {
     _input.dispose();
     _focus.dispose();
+    _slashScroll.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// Text from the input method can still be on its way when Enter
+  /// arrives; send once the field has stopped changing, or the last
+  /// characters are lost.
+  void _sendWhenSettled([int waited = 0]) {
+    final before = _input.text;
+    Timer(const Duration(milliseconds: 40), () {
+      if (!mounted) return;
+      if (_input.text != before && waited < 240) return _sendWhenSettled(waited + 40);
+      _send();
+    });
   }
 
   Future<void> _send([String? text]) async {
@@ -131,10 +148,13 @@ class _SessionViewState extends State<SessionView> {
       return true;
     });
     if (!mounted) return;
+    if (ok == true) _maybeShowTerminal(t);
     setState(() {
       _sending = false;
       if (ok == true && text == null) {
-        _input.clear();
+        // Keep anything typed while it was being sent.
+        final rest = _input.text.startsWith(t) ? _input.text.substring(t.length).trimLeft() : _input.text;
+        _input.text = rest;
         _attachments.clear();
       }
     });
@@ -151,29 +171,147 @@ class _SessionViewState extends State<SessionView> {
     if (mounted) setState(() => _uploading = false);
   }
 
-  Future<void> _slash() async {
-    final cmd = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      constraints: const BoxConstraints(maxWidth: 560),
-      builder: (context) => ListView(
-        shrinkWrap: true,
-        children: [
-          for (final (c, d) in slashCommands)
-            ListTile(
-              title: Text(c, style: mono(context, size: 13)),
-              subtitle: Text(d),
-              onTap: () => Navigator.pop(context, c),
-            ),
-        ],
-      ),
-    );
-    if (cmd == null) return;
-    if (_input.text.trim().isEmpty) {
-      await _send(cmd);
-    } else {
-      _input.text = '$cmd ${_input.text}';
+  /// The "/" button: starts a command in an empty composer.
+  void _slash() {
+    if (_input.text.isEmpty) _input.text = '/';
+    _input.selection = TextSelection.collapsed(offset: _input.text.length);
+    _slashDismissed = null;
+    _focus.requestFocus();
+    _updateSlash();
+  }
+
+  static final _slashQuery = RegExp(r'^/(\S*)$');
+
+  /// Shows, filters or hides the suggestions for what is typed.
+  void _updateSlash() {
+    final m = _slashQuery.firstMatch(_input.text);
+    if (m == null || !_focus.hasFocus || _slashDismissed == _input.text) {
+      if (_slashPortal.isShowing) _slashPortal.hide();
+      return;
     }
+    if (_commands.isEmpty) {
+      ctl.commands().then((c) {
+        if (!mounted || c.isEmpty) return;
+        _commands = c;
+        _updateSlash();
+      }, onError: (_) {});
+      return;
+    }
+    final q = m.group(1)!.toLowerCase();
+    final starts = <SlashCommand>[], contains = <SlashCommand>[], described = <SlashCommand>[];
+    for (final c in _commands) {
+      final n = c.name.toLowerCase();
+      if (n.startsWith(q)) {
+        starts.add(c);
+      } else if (n.contains(q)) {
+        contains.add(c);
+      } else if (q.length > 1 && c.description.toLowerCase().contains(q)) {
+        described.add(c);
+      }
+    }
+    final matches = [...starts, ...contains, ...described];
+    // Typed out in full with nothing more to pick: get out of the way.
+    if (matches.isEmpty || (matches.length == 1 && matches.first.name.toLowerCase() == q)) {
+      if (_slashPortal.isShowing) _slashPortal.hide();
+      return;
+    }
+    setState(() {
+      _matches = matches;
+      _slashIndex = 0;
+    });
+    if (_slashScroll.hasClients) _slashScroll.jumpTo(0);
+    if (!_slashPortal.isShowing) _slashPortal.show();
+  }
+
+  KeyEventResult? _slashKey(KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return null;
+    final key = event.logicalKey;
+    void move(int by) {
+      setState(() => _slashIndex = (_slashIndex + by) % _matches.length);
+      _revealSlash();
+    }
+
+    if (key == LogicalKeyboardKey.arrowDown) {
+      move(1);
+    } else if (key == LogicalKeyboardKey.arrowUp) {
+      move(_matches.length - 1);
+    } else if (event is KeyRepeatEvent) {
+      return null;
+    } else if (key == LogicalKeyboardKey.tab) {
+      _pickSlash(_matches[_slashIndex], run: false);
+    } else if (key == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed) {
+      _pickSlash(_matches[_slashIndex], run: true);
+    } else if (key == LogicalKeyboardKey.escape) {
+      _slashDismissed = _input.text;
+      _slashPortal.hide();
+    } else {
+      return null;
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _revealSlash() {
+    if (!_slashScroll.hasClients) return;
+    const row = _SlashList.rowHeight;
+    final top = _slashIndex * row;
+    final pos = _slashScroll.position;
+    if (top < pos.pixels) {
+      _slashScroll.jumpTo(top);
+    } else if (top + row > pos.pixels + pos.viewportDimension) {
+      _slashScroll.jumpTo(top + row - pos.viewportDimension);
+    }
+  }
+
+  /// Completes the input to a command, or sends it when [run] and it
+  /// needs no arguments.
+  void _pickSlash(SlashCommand c, {required bool run}) {
+    _slashPortal.hide();
+    if (run && !c.needsArgs) {
+      _input.text = '/${c.name}';
+      _send();
+      return;
+    }
+    _input.text = '/${c.name} ';
+    _input.selection = TextSelection.collapsed(offset: _input.text.length);
+    _slashDismissed = _input.text;
+    _focus.requestFocus();
+  }
+
+  /// Hangs the suggestions above [composer], as wide as it.
+  Widget _withSlashList(Widget composer) => LayoutBuilder(
+    builder: (context, box) => OverlayPortal(
+      controller: _slashPortal,
+      overlayChildBuilder: (_) => Positioned(
+        left: 0,
+        top: 0,
+        child: CompositedTransformFollower(
+          link: _slashLink,
+          targetAnchor: Alignment.topLeft,
+          followerAnchor: Alignment.bottomLeft,
+          offset: const Offset(0, -6),
+          child: TextFieldTapRegion(
+            child: SizedBox(
+              width: box.maxWidth,
+              child: _SlashList(
+                commands: _matches,
+                selected: _slashIndex.clamp(0, _matches.length - 1),
+                controller: _slashScroll,
+                onHover: (i) => setState(() => _slashIndex = i),
+                onPick: (c) => _pickSlash(c, run: true),
+              ),
+            ),
+          ),
+        ),
+      ),
+      child: CompositedTransformTarget(link: _slashLink, child: composer),
+    ),
+  );
+
+  /// Commands that answer in the TUI open the terminal next to the chat.
+  void _maybeShowTerminal(String sent) {
+    if (!sent.startsWith('/') || widget.terminalOpen || widget.onToggleTerminal == null) return;
+    final name = sent.substring(1).split(RegExp(r'\s')).first;
+    if (_commands.any((c) => c.name == name && c.terminal)) widget.onToggleTerminal!();
   }
 
   Future<void> _setMode(String mode) async {
@@ -617,7 +755,7 @@ class _SessionViewState extends State<SessionView> {
         ),
       ],
       child: Container(
-        height: 28,
+        height: controlHeight,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: bypass ? p.redSoft : null,
@@ -661,110 +799,219 @@ class _SessionViewState extends State<SessionView> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 860),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-              decoration: BoxDecoration(
-                color: p.panel,
-                border: Border.all(color: p.border),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_attachments.isNotEmpty || _uploading)
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        for (final a in _attachments)
-                          InputChip(label: Text(a.$2), onDeleted: () => setState(() => _attachments.remove(a))),
-                        if (_uploading)
-                          const Padding(
-                            padding: EdgeInsets.all(8),
-                            child: SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                          ),
-                      ],
-                    ),
-                  TextField(
-                    controller: _input,
-                    focusNode: _focus,
-                    minLines: compact ? 1 : 2,
-                    maxLines: 10,
-                    textInputAction: TextInputAction.newline,
-                    keyboardType: TextInputType.multiline,
-                    decoration: InputDecoration(
-                      hintText: busy ? 'Claude가 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다' : 'Claude에게 메시지 — / 로 명령',
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                    ),
-                  ),
-                  LayoutBuilder(
-                    // Narrow windows lose the hints first, then labels, so
-                    // the buttons always stay on screen.
-                    builder: (context, box) {
-                      final w = box.maxWidth;
-                      return Row(
+            child: _withSlashList(
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                decoration: BoxDecoration(
+                  color: p.panel,
+                  border: Border.all(color: p.border),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_attachments.isNotEmpty || _uploading)
+                      Wrap(
+                        spacing: 6,
                         children: [
-                          IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
-                          const SizedBox(width: 2),
-                          if (w >= 460)
-                            OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(0, 28),
-                                padding: const EdgeInsets.symmetric(horizontal: 8),
-                              ),
-                              onPressed: _slash,
-                              child: Text('/명령', style: mono(context, color: p.muted)),
-                            )
-                          else
-                            IconBtn(icon: Icons.keyboard_command_key, tooltip: '슬래시 명령', onPressed: _slash),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Align(alignment: Alignment.centerLeft, child: _modeButton(context, info)),
-                          ),
-                          if (!compact && isDesktop && w >= 640) ...[
-                            Text('⇧⏎ 줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),
-                            const SizedBox(width: 8),
-                          ],
-                          if (busy) ...[
-                            if (w >= 520)
-                              OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 30)),
-                                onPressed: () => guard(context, ctl.interrupt),
-                                icon: const Icon(Icons.stop, size: 14),
-                                label: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Text('중단'),
-                                    if (!compact) ...[const SizedBox(width: 6), const Kbd('Esc')],
-                                  ],
-                                ),
+                          for (final a in _attachments)
+                            InputChip(label: Text(a.$2), onDeleted: () => setState(() => _attachments.remove(a))),
+                          if (_uploading)
+                            const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                            ),
+                        ],
+                      ),
+                    TextField(
+                      controller: _input,
+                      focusNode: _focus,
+                      minLines: compact ? 1 : 2,
+                      maxLines: 10,
+                      textInputAction: TextInputAction.newline,
+                      keyboardType: TextInputType.multiline,
+                      decoration: InputDecoration(
+                        hintText: busy ? 'Claude가 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다' : 'Claude에게 메시지 — / 로 명령',
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                      ),
+                    ),
+                    LayoutBuilder(
+                      // Narrow windows lose the hints first, then labels, so
+                      // the buttons always stay on screen.
+                      builder: (context, box) {
+                        final w = box.maxWidth;
+                        return Row(
+                          children: [
+                            IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
+                            const SizedBox(width: 2),
+                            if (w >= 460)
+                              OutlinedButton(
+                                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10)),
+                                onPressed: _slash,
+                                child: Text('/명령', style: mono(context, color: p.muted)),
                               )
                             else
-                              IconBtn(
-                                icon: Icons.stop,
-                                tooltip: '중단 (Esc)',
-                                onPressed: () => guard(context, ctl.interrupt),
-                              ),
+                              IconBtn(icon: Icons.keyboard_command_key, tooltip: '슬래시 명령', onPressed: _slash),
                             const SizedBox(width: 6),
+                            Expanded(
+                              child: Align(alignment: Alignment.centerLeft, child: _modeButton(context, info)),
+                            ),
+                            if (!compact && isDesktop && w >= 640) ...[
+                              Text('⇧⏎ 줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),
+                              const SizedBox(width: 8),
+                            ],
+                            if (busy) ...[
+                              if (w >= 520)
+                                OutlinedButton.icon(
+                                  onPressed: () => guard(context, ctl.interrupt),
+                                  icon: const Icon(Icons.stop, size: 14),
+                                  label: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Text('중단'),
+                                      if (!compact) ...[const SizedBox(width: 6), const Kbd('Esc')],
+                                    ],
+                                  ),
+                                )
+                              else
+                                IconBtn(
+                                  icon: Icons.stop,
+                                  tooltip: '중단 (Esc)',
+                                  onPressed: () => guard(context, ctl.interrupt),
+                                ),
+                              const SizedBox(width: 6),
+                            ],
+                            FilledButton(
+                              onPressed: _sending ? null : _send,
+                              child: _sending
+                                  ? const SizedBox.square(
+                                      dimension: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : Text(compact || w < 520 ? '보내기' : '보내기 ⏎'),
+                            ),
                           ],
-                          FilledButton(
-                            style: FilledButton.styleFrom(minimumSize: const Size(0, 30)),
-                            onPressed: _sending ? null : _send,
-                            child: _sending
-                                ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                                : Text(compact || w < 520 ? '보내기' : '보내기 ⏎'),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ],
+                        );
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The slash command suggestions.
+class _SlashList extends StatelessWidget {
+  const _SlashList({
+    required this.commands,
+    required this.selected,
+    required this.controller,
+    required this.onHover,
+    required this.onPick,
+  });
+  final List<SlashCommand> commands;
+  final int selected;
+  final ScrollController controller;
+  final ValueChanged<int> onHover;
+  final ValueChanged<SlashCommand> onPick;
+
+  static const rowHeight = 34.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Material(
+      color: p.panel2,
+      elevation: 8,
+      shadowColor: Colors.black54,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: p.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: rowHeight * 8 + 8),
+            child: ListView.builder(
+              controller: controller,
+              shrinkWrap: true,
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              itemExtent: rowHeight,
+              itemCount: commands.length,
+              itemBuilder: (context, i) => _row(context, p, commands[i], i == selected, i),
+            ),
+          ),
+          Container(
+            height: 26,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: p.border)),
+            ),
+            alignment: Alignment.centerLeft,
+            child: Text(
+              isDesktop ? '↑↓ 이동 · Tab 완성 · ⏎ 실행 · Esc 닫기' : '눌러서 실행',
+              style: TextStyle(fontSize: 11, color: p.muted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, Palette p, SlashCommand c, bool on, int i) {
+    final source = switch (c.source) {
+      'project' => '프로젝트',
+      'user' => '사용자',
+      _ => null,
+    };
+    return MouseRegion(
+      onEnter: (_) => onHover(i),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onPick(c),
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: BorderRadius.circular(6)),
+          child: Row(
+            children: [
+              Text('/${c.name}', style: mono(context, size: 13, color: on ? p.accent : p.text)),
+              if (c.hint.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Text(c.hint, style: mono(context, size: 12, color: p.idle)),
+              ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  c.description,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: p.muted),
+                ),
+              ),
+              if (c.terminal)
+                Tooltip(
+                  message: '결과가 터미널에 표시됩니다',
+                  child: Icon(Icons.terminal, size: 13, color: p.idle),
+                ),
+              if (source != null) ...[
+                const SizedBox(width: 8),
+                Pill(source, color: p.muted, background: p.panel, bold: false),
+              ],
+            ],
           ),
         ),
       ),

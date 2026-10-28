@@ -99,7 +99,6 @@ class _SidebarState extends State<Sidebar> {
             padding: const EdgeInsets.fromLTRB(8, 10, 8, 6),
             child: FilledButton(
               onPressed: conn.connected ? () => widget.onNewSession(null) : null,
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 32)),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

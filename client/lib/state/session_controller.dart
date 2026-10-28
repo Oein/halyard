@@ -159,6 +159,16 @@ class SessionController extends ChangeNotifier {
   }, const Duration(minutes: 2));
 
   /// Turns the worktree on or off before the session starts.
+  List<SlashCommand>? _commands;
+
+  /// Slash commands for this session: Claude Code's own, then the
+  /// project's and the user's custom commands and skills.
+  Future<List<SlashCommand>> commands() async {
+    if (_commands != null) return _commands!;
+    final r = await _server.call('session.commands', {'id': id}) as List;
+    return _commands = [for (final c in r) SlashCommand.fromJson(c as Map<String, dynamic>)];
+  }
+
   Future<void> setWorktree(bool on) => _server.call('session.setWorktree', {'id': id, 'on': on});
 
   Future<String> upload(String name, Uint8List data) async {
