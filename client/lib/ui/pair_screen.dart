@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../app.dart';
 import '../core/models.dart';
+import 'theme.dart';
 
 /// Adds a server by scanning the QR code from `rcld pair`, or pasting its
 /// rcl:// link.
@@ -58,7 +59,7 @@ class _PairScreenState extends State<PairScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Connect to a server')),
+      appBar: AppBar(title: const Text('서버에 연결')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
@@ -68,12 +69,12 @@ class _PairScreenState extends State<PairScreen> {
               if (widget.first) ...[
                 Text('remote-cl', style: t.textTheme.headlineMedium),
                 const SizedBox(height: 4),
-                Text('Use Claude Code running on your own Linux server.', style: t.textTheme.bodyLarge),
+                Text('내 Linux 서버에서 실행 중인 Claude Code를 씁니다.', style: t.textTheme.bodyLarge),
                 const SizedBox(height: 24),
               ],
-              _Step(n: 1, text: 'On the server, install and start rcld (see docs/SETUP.md).'),
-              _Step(n: 2, text: 'Run  rcld pair  there. It shows a QR code and an rcl:// link, valid for 5 minutes.'),
-              _Step(n: 3, text: _canScan ? 'Scan the code, or paste the link below.' : 'Paste the link below.'),
+              _Step(n: 1, text: '서버에 rcld를 설치하고 실행합니다 (docs/SETUP.md 참고).'),
+              _Step(n: 2, text: '서버에서 rcld pair를 실행하면 QR 코드와 rcl:// 링크가 나옵니다. 5분 동안 유효합니다.'),
+              _Step(n: 3, text: _canScan ? '코드를 스캔하거나 아래에 링크를 붙여 넣으세요.' : '아래에 링크를 붙여 넣으세요.'),
               const SizedBox(height: 16),
               if (_canScan) ...[
                 if (_scanning)
@@ -96,7 +97,7 @@ class _PairScreenState extends State<PairScreen> {
                   OutlinedButton.icon(
                     onPressed: () => setState(() => _scanning = true),
                     icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('Scan QR code'),
+                    label: const Text('QR 코드 스캔'),
                   ),
                 const SizedBox(height: 16),
               ],
@@ -105,7 +106,7 @@ class _PairScreenState extends State<PairScreen> {
                 minLines: 1,
                 maxLines: 4,
                 decoration: InputDecoration(
-                  labelText: 'Pairing link',
+                  labelText: '페어링 링크',
                   hintText: 'rcl://pair?…',
                   suffixIcon: IconButton(
                     tooltip: 'Paste',
@@ -120,10 +121,7 @@ class _PairScreenState extends State<PairScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: _name,
-                decoration: const InputDecoration(
-                  labelText: 'Name for this device',
-                  helperText: 'Shown in the server\'s device list',
-                ),
+                decoration: const InputDecoration(labelText: '이 기기의 이름', helperText: '서버의 기기 목록에 표시됩니다'),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 12),
@@ -134,13 +132,7 @@ class _PairScreenState extends State<PairScreen> {
                 onPressed: _busy ? null : () => _pair(_link.text),
                 child: _busy
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Text('Connect'),
-              ),
-              const SizedBox(height: 24),
-              Text(
-                'The link contains the server\'s public key. Everything between this app and the server is '
-                'end-to-end encrypted, so the tunnel in between cannot read it.',
-                style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                    : const Text('연결'),
               ),
             ],
           ),
@@ -165,8 +157,11 @@ class _Step extends StatelessWidget {
         children: [
           CircleAvatar(
             radius: 11,
-            backgroundColor: t.colorScheme.primaryContainer,
-            child: Text('$n', style: t.textTheme.labelSmall),
+            backgroundColor: Palette.of(context).accentSoft,
+            child: Text(
+              '$n',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Palette.of(context).accent),
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(child: Text(text, style: t.textTheme.bodyMedium)),

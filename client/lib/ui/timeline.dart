@@ -1,16 +1,19 @@
 // Renders a session's timeline: prompts, Claude's replies, and tool calls
-// paired with their results.
+// as compact log rows that expand to their input and output.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
-import '../app.dart';
 import '../core/models.dart';
+import 'theme.dart';
 
 sealed class TimelineItem {
   int get seq;
+
+  /// The first of Claude's items after a prompt, which carries the avatar.
+  bool lead = false;
 }
 
 class UserItem extends TimelineItem {
@@ -77,17 +80,29 @@ List<TimelineItem> buildItems(List<TimelineEvent> events, Map<String, TimelineEv
       case EventKind.toolResult:
         if (e.toolUseId == null || !shown.contains(e.toolUseId)) out.add(ToolItem(null, e));
       case EventKind.interrupted:
-        out.add(NoteItem(e, Icons.pan_tool_outlined, 'Interrupted'));
+        out.add(NoteItem(e, Icons.pan_tool_outlined, '중단됨'));
       case EventKind.command:
-        out.add(NoteItem(e, Icons.terminal, e.text));
+        out.add(NoteItem(e, Icons.chevron_right, e.text));
       case EventKind.commandOutput:
         out.add(OutputItem(e));
       case EventKind.compact:
-        out.add(NoteItem(e, Icons.compress, 'Context compacted'));
+        out.add(NoteItem(e, Icons.compress, '컨텍스트를 요약했습니다'));
+    }
+  }
+  var afterPrompt = true;
+  for (final it in out) {
+    switch (it) {
+      case UserItem() || NoteItem() || OutputItem():
+        afterPrompt = true;
+      default:
+        it.lead = afterPrompt;
+        afterPrompt = false;
     }
   }
   return out;
 }
+
+const _gutter = 38.0;
 
 class TimelineTile extends StatelessWidget {
   const TimelineTile(this.item, {super.key});
@@ -96,7 +111,7 @@ class TimelineTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final it = item;
-    final indent = switch (it) {
+    final sidechain = switch (it) {
       UserItem(:final e) ||
       TextItem(:final e) ||
       ThinkingItem(:final e) ||
@@ -104,52 +119,89 @@ class TimelineTile extends StatelessWidget {
       OutputItem(:final e) => e.sidechain,
       ToolItem(:final use, :final result) => (use ?? result)!.sidechain,
     };
-    final child = switch (it) {
-      UserItem() => _UserBubble(it.e),
+    final body = switch (it) {
+      UserItem() => _UserRow(it.e),
       TextItem() => _Markdown(it.e.text),
       ThinkingItem() => _Thinking(it.e),
-      ToolItem() => ToolCard(use: it.use, result: it.result),
+      ToolItem() => ToolRow(use: it.use, result: it.result),
       NoteItem() => _Note(icon: it.icon, text: it.text),
-      OutputItem() => _Output(it.e.text),
+      OutputItem() => _Block(it.e.text),
     };
+    if (it is UserItem) return Padding(padding: const EdgeInsets.only(top: 14, bottom: 4), child: body);
     return Padding(
-      padding: EdgeInsets.only(left: indent ? 24 : 0, top: 4, bottom: 4),
-      child: child,
+      padding: EdgeInsets.only(top: it.lead ? 12 : 4, bottom: 2, left: sidechain ? 20 : 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: _gutter,
+            child: it.lead ? const Align(alignment: Alignment.topLeft, child: _ClaudeAvatar()) : null,
+          ),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }
 
-class _UserBubble extends StatelessWidget {
-  const _UserBubble(this.e);
+class _ClaudeAvatar extends StatelessWidget {
+  const _ClaudeAvatar();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      width: 26,
+      height: 26,
+      decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(7)),
+      child: Icon(Icons.auto_awesome, size: 14, color: p.accent),
+    );
+  }
+}
+
+class _UserRow extends StatelessWidget {
+  const _UserRow(this.e);
   final TimelineEvent e;
 
   @override
   Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme;
-    return Align(
-      alignment: Alignment.centerRight,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
-        child: Container(
-          margin: const EdgeInsets.only(left: 48, top: 8),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(color: c.primaryContainer, borderRadius: BorderRadius.circular(16)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SelectableText(e.text, style: TextStyle(color: c.onPrimaryContainer)),
-              if (e.images > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    '🖼 ${e.images} image${e.images > 1 ? 's' : ''}',
-                    style: TextStyle(color: c.onPrimaryContainer, fontSize: 12),
-                  ),
-                ),
-            ],
+    final p = Palette.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: _gutter,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: Container(
+              width: 26,
+              height: 26,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: p.panel2,
+                border: Border.all(color: p.border),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                '나',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.muted),
+              ),
+            ),
           ),
         ),
-      ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(e.text),
+                if (e.images > 0) Text('이미지 ${e.images}개', style: TextStyle(fontSize: 12, color: p.muted)),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -161,22 +213,34 @@ class _Markdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
-    final codeBg = t.colorScheme.surfaceContainerHighest;
-    return MarkdownBody(
-      data: text,
-      selectable: true,
-      styleSheet: MarkdownStyleSheet.fromTheme(t).copyWith(
-        code: monoStyle(context, size: 13).copyWith(backgroundColor: codeBg),
-        codeblockDecoration: BoxDecoration(color: codeBg, borderRadius: BorderRadius.circular(8)),
-        codeblockPadding: const EdgeInsets.all(10),
-        blockquoteDecoration: BoxDecoration(
-          border: Border(left: BorderSide(color: t.colorScheme.outlineVariant, width: 3)),
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: MarkdownBody(
+        data: text,
+        selectable: true,
+        styleSheet: MarkdownStyleSheet.fromTheme(t).copyWith(
+          p: t.textTheme.bodyMedium,
+          code: mono(context, size: 12.5).copyWith(backgroundColor: p.panel2),
+          codeblockDecoration: BoxDecoration(
+            color: p.code,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: p.border),
+          ),
+          codeblockPadding: const EdgeInsets.all(10),
+          blockquoteDecoration: BoxDecoration(
+            border: Border(left: BorderSide(color: p.border, width: 3)),
+          ),
+          a: TextStyle(color: p.accent),
+          h1: t.textTheme.titleMedium?.copyWith(fontSize: 17),
+          h2: t.textTheme.titleMedium,
+          h3: t.textTheme.titleSmall,
         ),
+        onTapLink: (text, href, title) {
+          if (href != null) Clipboard.setData(ClipboardData(text: href));
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('링크를 복사했습니다')));
+        },
       ),
-      onTapLink: (text, href, title) {
-        if (href != null) Clipboard.setData(ClipboardData(text: href));
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link copied')));
-      },
     );
   }
 }
@@ -187,16 +251,19 @@ class _Thinking extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
+    final p = Palette.of(context);
     return _Expandable(
       header: Row(
         children: [
-          Icon(Icons.psychology_outlined, size: 16, color: t.colorScheme.outline),
+          Icon(Icons.psychology_outlined, size: 14, color: p.muted),
           const SizedBox(width: 6),
-          Text('Thinking', style: t.textTheme.labelMedium?.copyWith(color: t.colorScheme.outline)),
+          Text('생각', style: TextStyle(fontSize: 12, color: p.muted)),
         ],
       ),
-      body: Text(e.text, style: t.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+      body: Text(
+        e.text,
+        style: TextStyle(fontSize: 12, color: p.muted, fontStyle: FontStyle.italic),
+      ),
     );
   }
 }
@@ -208,47 +275,58 @@ class _Note extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    return Row(
-      children: [
-        Icon(icon, size: 14, color: t.colorScheme.outline),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(text, style: t.textTheme.labelMedium?.copyWith(color: t.colorScheme.outline)),
-        ),
-      ],
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          SizedBox(
+            width: _gutter,
+            child: Icon(icon, size: 14, color: p.muted),
+          ),
+          Flexible(
+            child: Text(text, style: mono(context, color: p.muted)),
+          ),
+        ],
+      ),
     );
   }
 }
 
-class _Output extends StatelessWidget {
-  const _Output(this.text);
+class _Block extends StatelessWidget {
+  const _Block(this.text);
   final String text;
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(color: t.colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)),
-      child: SelectableText(text, style: monoStyle(context)),
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: _gutter, top: 4),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: p.code,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: p.border),
+        ),
+        child: SelectableText(text, style: mono(context, color: p.muted)),
+      ),
     );
   }
 }
 
 class _Expandable extends StatefulWidget {
-  const _Expandable({required this.header, required this.body, this.initiallyOpen = false});
+  const _Expandable({required this.header, required this.body});
   final Widget header;
   final Widget body;
-  final bool initiallyOpen;
 
   @override
   State<_Expandable> createState() => _ExpandableState();
 }
 
 class _ExpandableState extends State<_Expandable> {
-  late bool _open = widget.initiallyOpen;
+  bool _open = false;
 
   @override
   Widget build(BuildContext context) {
@@ -258,17 +336,9 @@ class _ExpandableState extends State<_Expandable> {
         InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: () => setState(() => _open = !_open),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                Expanded(child: widget.header),
-                Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18),
-              ],
-            ),
-          ),
+          child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: widget.header),
         ),
-        if (_open) Padding(padding: const EdgeInsets.only(top: 4, bottom: 4), child: widget.body),
+        if (_open) Padding(padding: const EdgeInsets.only(bottom: 4), child: widget.body),
       ],
     );
   }
@@ -279,86 +349,175 @@ String toolSummary(String? name, Map<String, dynamic>? input) {
   final i = input ?? const {};
   String s(String k) => (i[k] ?? '').toString();
   final v = switch (name) {
-    'Bash' => s('description').isNotEmpty ? s('description') : s('command'),
+    'Bash' => s('command'),
     'Read' ||
     'Write' ||
     'Edit' ||
     'MultiEdit' ||
-    'NotebookEdit' => _shortPath(s('file_path').isNotEmpty ? s('file_path') : s('notebook_path')),
-    'Glob' || 'Grep' => s('pattern'),
+    'NotebookEdit' => shortPath(s('file_path').isNotEmpty ? s('file_path') : s('notebook_path')),
+    'Glob' || 'Grep' => '"${s('pattern')}"${s('path').isNotEmpty ? ' in ${shortPath(s('path'))}' : ''}',
     'WebFetch' => s('url'),
     'WebSearch' => s('query'),
     'Task' || 'Agent' => s('description'),
-    'TodoWrite' => '${(i['todos'] as List?)?.length ?? 0} items',
+    'TodoWrite' => '${(i['todos'] as List?)?.length ?? 0}개 항목',
     'AskUserQuestion' => ((i['questions'] as List?)?.firstOrNull as Map?)?['question']?.toString() ?? '',
     _ => i.values.whereType<String>().firstOrNull ?? '',
   };
   return v.replaceAll('\n', ' ');
 }
 
-String _shortPath(String p) {
+String shortPath(String p) {
   final parts = p.split('/');
-  return parts.length > 3 ? '…/${parts.sublist(parts.length - 2).join('/')}' : p;
+  return parts.length > 4 ? '…/${parts.sublist(parts.length - 3).join('/')}' : p;
 }
 
-IconData toolIcon(String? name) => switch (name) {
-  'Bash' => Icons.terminal,
-  'Read' => Icons.description_outlined,
-  'Write' => Icons.note_add_outlined,
-  'Edit' || 'MultiEdit' || 'NotebookEdit' => Icons.edit_outlined,
-  'Glob' || 'Grep' => Icons.search,
-  'WebFetch' || 'WebSearch' => Icons.public,
-  'Task' || 'Agent' => Icons.account_tree_outlined,
-  'TodoWrite' => Icons.checklist,
-  'AskUserQuestion' => Icons.help_outline,
-  _ => Icons.extension_outlined,
-};
+/// Lines added and removed by an edit, ignoring the unchanged head and tail.
+(int, int) diffCounts(String oldText, String newText) {
+  final a = oldText.split('\n'), b = newText.split('\n');
+  var head = 0;
+  while (head < a.length && head < b.length && a[head] == b[head]) {
+    head++;
+  }
+  var tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] == b[b.length - 1 - tail]) {
+    tail++;
+  }
+  return (b.length - head - tail, a.length - head - tail);
+}
 
-class ToolCard extends StatelessWidget {
-  const ToolCard({super.key, this.use, this.result});
+/// Lines a tool call adds and removes, for Edit, MultiEdit and Write.
+(int, int)? toolLineCounts(String? name, Map<String, dynamic>? input) {
+  final i = input ?? const {};
+  switch (name) {
+    case 'Edit':
+      return diffCounts('${i['old_string'] ?? ''}', '${i['new_string'] ?? ''}');
+    case 'MultiEdit':
+      var add = 0, del = 0;
+      for (final e in (i['edits'] as List? ?? const [])) {
+        if (e is Map) {
+          final (a, d) = diffCounts('${e['old_string'] ?? ''}', '${e['new_string'] ?? ''}');
+          add += a;
+          del += d;
+        }
+      }
+      return (add, del);
+    case 'Write':
+      final c = '${i['content'] ?? ''}';
+      return (c.isEmpty ? 0 : '\n'.allMatches(c).length + 1, 0);
+  }
+  return null;
+}
+
+/// A tool call as one log row; tapping shows its input and output.
+class ToolRow extends StatefulWidget {
+  const ToolRow({super.key, this.use, this.result});
   final TimelineEvent? use;
   final TimelineEvent? result;
 
   @override
+  State<ToolRow> createState() => _ToolRowState();
+}
+
+class _ToolRowState extends State<ToolRow> {
+  late bool _open = _defaultOpen();
+
+  bool _defaultOpen() {
+    final u = widget.use;
+    if (u == null) return false;
+    if (u.toolName == 'TodoWrite') return true;
+    if (u.toolName == 'Edit') return ('${u.input?['old_string'] ?? ''}').split('\n').length <= 12;
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final name = use?.toolName ?? 'Tool result';
+    final p = Palette.of(context);
+    final use = widget.use, result = widget.result;
     final failed = result?.isError ?? false;
-    final pending = use != null && result == null;
+    final running = use != null && result == null;
+    final counts = toolLineCounts(use?.toolName, use?.input);
+    final meta = switch (use?.toolName) {
+      'Read' ||
+      'Bash' ||
+      'Grep' ||
+      'Glob' when result != null && !failed => result.text.isEmpty ? '' : '${'\n'.allMatches(result.text).length + 1}줄',
+      _ => '',
+    };
     return Container(
+      margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
-        border: Border.all(color: failed ? t.colorScheme.error.withValues(alpha: 0.5) : t.colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: failed ? p.red.withValues(alpha: 0.4) : p.border),
+        borderRadius: BorderRadius.circular(8),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-      child: _Expandable(
-        initiallyOpen:
-            name == 'TodoWrite' || name == 'Edit' && (use?.input?['old_string']?.toString().length ?? 0) < 600,
-        header: Row(
-          children: [
-            Icon(toolIcon(use?.toolName), size: 16, color: failed ? t.colorScheme.error : t.colorScheme.primary),
-            const SizedBox(width: 8),
-            Text(name, style: t.textTheme.labelLarge),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                toolSummary(use?.toolName, use?.input),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: monoStyle(context, color: t.colorScheme.onSurfaceVariant),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: p.panel,
+            child: InkWell(
+              onTap: () => setState(() => _open = !_open),
+              child: SizedBox(
+                height: 32,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 14,
+                        child: running
+                            ? SizedBox.square(
+                                dimension: 11,
+                                child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent),
+                              )
+                            : Text(failed ? '✗' : '✓', style: mono(context, color: failed ? p.red : p.green)),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(use?.toolName ?? '결과', style: mono(context, color: p.muted)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          toolSummary(use?.toolName, use?.input),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: mono(context),
+                        ),
+                      ),
+                      if (counts != null && (counts.$1 > 0 || counts.$2 > 0)) ...[
+                        const SizedBox(width: 8),
+                        if (counts.$1 > 0) Text('+${counts.$1}', style: mono(context, color: p.green)),
+                        if (counts.$2 > 0) ...[
+                          const SizedBox(width: 4),
+                          Text('−${counts.$2}', style: mono(context, color: p.red)),
+                        ],
+                      ] else if (meta.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Text(meta, style: mono(context, color: p.muted)),
+                      ],
+                      const SizedBox(width: 6),
+                      Icon(_open ? Icons.expand_less : Icons.expand_more, size: 16, color: p.muted),
+                    ],
+                  ),
+                ),
               ),
             ),
-            if (pending) const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
-            if (failed) Icon(Icons.error_outline, size: 16, color: t.colorScheme.error),
-          ],
-        ),
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (use != null) ToolInputView(name: use!.toolName, input: use!.input ?? const {}),
-            if (result != null) ...[const SizedBox(height: 6), _ResultText(result!)],
-          ],
-        ),
+          ),
+          if (_open)
+            Container(
+              color: p.code,
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (use != null) ToolInputView(name: use.toolName, input: use.input ?? const {}),
+                  if (result != null && use?.toolName != 'TodoWrite') ...[
+                    if (use != null) const SizedBox(height: 8),
+                    _ResultText(result),
+                  ],
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -372,6 +531,7 @@ class ToolInputView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = Palette.of(context);
     String s(String k) => (input[k] ?? '').toString();
     switch (name) {
       case 'Bash':
@@ -409,29 +569,51 @@ class ToolInputView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             for (final todo in (input['todos'] as List? ?? const []))
-              if (todo is Map)
-                Row(
-                  children: [
-                    Icon(switch (todo['status']) {
-                      'completed' => Icons.check_box,
-                      'in_progress' => Icons.indeterminate_check_box_outlined,
-                      _ => Icons.check_box_outline_blank,
-                    }, size: 16),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '${todo['content'] ?? todo['activeForm'] ?? ''}',
-                        style: TextStyle(decoration: todo['status'] == 'completed' ? TextDecoration.lineThrough : null),
-                      ),
-                    ),
-                  ],
-                ),
+              if (todo is Map) TodoLine(todo),
           ],
         );
       case 'Task' || 'Agent':
-        return Text(s('prompt'), style: Theme.of(context).textTheme.bodySmall);
+        return Text(s('prompt'), style: TextStyle(fontSize: 12, color: p.muted));
     }
     return _Code(const JsonEncoder.withIndent('  ').convert(input), maxLines: 30);
+  }
+}
+
+/// One TodoWrite item: done, in progress or pending.
+class TodoLine extends StatelessWidget {
+  const TodoLine(this.todo, {super.key});
+  final Map todo;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final status = todo['status'];
+    final (glyph, color) = switch (status) {
+      'completed' => ('✓', p.green),
+      'in_progress' => ('◐', p.accent),
+      _ => ('○', p.muted),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 18,
+            child: Text(glyph, style: TextStyle(color: color)),
+          ),
+          Expanded(
+            child: Text(
+              '${todo['content'] ?? todo['activeForm'] ?? ''}',
+              style: TextStyle(
+                color: status == 'completed' ? p.muted : p.text,
+                decoration: status == 'completed' ? TextDecoration.lineThrough : null,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -441,8 +623,8 @@ class _Path extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 4),
-    child: SelectableText(path, style: monoStyle(context, color: Theme.of(context).colorScheme.primary)),
+    padding: const EdgeInsets.only(bottom: 6),
+    child: SelectableText(path, style: mono(context, color: Palette.of(context).accent)),
   );
 }
 
@@ -460,24 +642,22 @@ class _CodeState extends State<_Code> {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
     final lines = widget.text.split('\n');
     final cut = !_all && lines.length > widget.maxLines;
     final shown = cut ? lines.take(widget.maxLines).join('\n') : widget.text;
-    return Container(
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(color: t.colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(6)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SelectableText(shown, style: monoStyle(context)),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SelectableText(shown, style: mono(context)),
+        ),
+        if (cut)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: () => setState(() => _all = true), child: Text('${lines.length}줄 모두 보기')),
           ),
-          if (cut)
-            TextButton(onPressed: () => setState(() => _all = true), child: Text('Show all ${lines.length} lines')),
-        ],
-      ),
+      ],
     );
   }
 }
@@ -488,22 +668,21 @@ class _ResultText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final text = e.text.isEmpty ? '(no output)' : e.text;
+    final p = Palette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         DefaultTextStyle.merge(
-          style: TextStyle(color: e.isError ? t.colorScheme.error : null),
-          child: _Code(text, maxLines: 15),
+          style: TextStyle(color: e.isError ? p.red : p.muted),
+          child: _Code(e.text.isEmpty ? '(출력 없음)' : e.text, maxLines: 15),
         ),
-        if (e.truncated) Text('Output truncated by the server', style: t.textTheme.labelSmall),
+        if (e.truncated) Text('서버에서 출력을 잘랐습니다', style: TextStyle(fontSize: 11, color: p.muted)),
       ],
     );
   }
 }
 
-/// A minimal line diff: removed lines in red, added in green.
+/// A minimal line diff: removed lines on red, added on green.
 class DiffView extends StatelessWidget {
   const DiffView({super.key, required this.oldText, required this.newText});
   final String oldText;
@@ -511,11 +690,8 @@ class DiffView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final del = dark ? const Color(0x55F44336) : const Color(0x33F44336);
-    final add = dark ? const Color(0x554CAF50) : const Color(0x334CAF50);
+    final p = Palette.of(context);
     final a = oldText.split('\n'), b = newText.split('\n');
-    // Trim the common head and tail so only the change stands out.
     var head = 0;
     while (head < a.length && head < b.length && a[head] == b[head]) {
       head++;
@@ -524,40 +700,37 @@ class DiffView extends StatelessWidget {
     while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] == b[b.length - 1 - tail]) {
       tail++;
     }
-    final rows = <(String, Color?)>[
-      for (final l in a.sublist(0, head)) ('  $l', null),
-      for (final l in a.sublist(head, a.length - tail)) ('- $l', del),
-      for (final l in b.sublist(head, b.length - tail)) ('+ $l', add),
-      for (final l in a.sublist(a.length - tail)) ('  $l', null),
+    final rows = <(String, Color?, Color)>[
+      for (final l in a.sublist(0, head)) ('  $l', null, p.muted),
+      for (final l in a.sublist(head, a.length - tail)) ('- $l', p.delBg, p.text),
+      for (final l in b.sublist(head, b.length - tail)) ('+ $l', p.addBg, p.text),
+      for (final l in a.sublist(a.length - tail)) ('  $l', null, p.muted),
     ];
     final shown = rows.length > 60 ? rows.sublist(0, 60) : rows;
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
-      child: Container(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        child: LayoutBuilder(
-          builder: (context, box) => SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: ConstrainedBox(
-              // Rows span the full width even when the text is short.
-              constraints: BoxConstraints(minWidth: box.maxWidth),
-              child: IntrinsicWidth(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (line, color) in shown)
-                      Container(
-                        color: color,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Text(line, style: monoStyle(context)),
-                      ),
-                    if (rows.length > shown.length)
-                      Padding(
-                        padding: const EdgeInsets.all(6),
-                        child: Text('… ${rows.length - shown.length} more lines'),
-                      ),
-                  ],
-                ),
+      child: LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            // Rows span the full width even when the text is short.
+            constraints: BoxConstraints(minWidth: box.maxWidth),
+            child: IntrinsicWidth(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (line, bg, fg) in shown)
+                    Container(
+                      color: bg,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(line, style: mono(context, color: fg)),
+                    ),
+                  if (rows.length > shown.length)
+                    Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Text('… ${rows.length - shown.length}줄 더', style: TextStyle(color: p.muted)),
+                    ),
+                ],
               ),
             ),
           ),

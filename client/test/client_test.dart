@@ -10,6 +10,7 @@ import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/state/session_controller.dart';
 import 'package:remote_cl/ui/permission_card.dart';
+import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
 
 TimelineEvent ev(
@@ -68,9 +69,9 @@ void main() {
     });
 
     test('summarises tools', () {
-      expect(toolSummary('Bash', {'command': 'go test ./...', 'description': 'Run tests'}), 'Run tests');
-      expect(toolSummary('Edit', {'file_path': '/a/b/c/d.go'}), '…/c/d.go');
-      expect(toolSummary('Grep', {'pattern': 'TODO'}), 'TODO');
+      expect(toolSummary('Bash', {'command': 'go test ./...', 'description': 'Run tests'}), 'go test ./...');
+      expect(toolSummary('Edit', {'file_path': '/a/b/c/d/e.go'}), '…/c/d/e.go');
+      expect(toolSummary('Grep', {'pattern': 'TODO'}), '"TODO"');
     });
 
     testWidgets('renders every kind of item', (tester) async {
@@ -92,6 +93,7 @@ void main() {
       final results = {'e': events[2]};
       await tester.pumpWidget(
         MaterialApp(
+          theme: buildTheme(Brightness.dark),
           home: Scaffold(body: ListView(children: [for (final i in buildItems(events, results)) TimelineTile(i)])),
         ),
       );
@@ -99,14 +101,14 @@ void main() {
       expect(find.text('Edit'), findsOneWidget);
       expect(find.text('- b'), findsOneWidget);
       expect(find.text('+ c'), findsOneWidget);
-      expect(find.text('Interrupted'), findsOneWidget);
+      expect(find.text('중단됨'), findsOneWidget);
       expect(find.text('/compact'), findsOneWidget);
     });
   });
 
   group('permissions', () {
     test('labels suggestions', () {
-      expect(suggestionLabel({'type': 'setMode', 'mode': 'acceptEdits'}), 'Allow, and accept edits from now on');
+      expect(suggestionLabel({'type': 'setMode', 'mode': 'acceptEdits'}), '허용하고 이후 편집 자동 허용');
       expect(
         suggestionLabel({
           'type': 'addRules',
@@ -115,7 +117,7 @@ void main() {
             {'toolName': 'Bash', 'ruleContent': 'npm test:*'},
           ],
         }),
-        'Always allow: Bash(npm test:*)',
+        '항상 허용: Bash(npm test:*)',
       );
     });
 
@@ -153,6 +155,7 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
+          theme: buildTheme(Brightness.dark),
           home: Scaffold(
             body: ListView(
               children: [
@@ -165,11 +168,11 @@ void main() {
       );
       expect(find.text('Pick a fruit'), findsOneWidget);
       expect(find.text('Apple'), findsOneWidget);
-      expect(find.text('Allow Bash?'), findsOneWidget);
+      expect(find.text('Bash 실행을 허용할까요?'), findsOneWidget);
       expect(find.text(r'$ rm -rf build'), findsOneWidget);
-      expect(find.text('Allow, and accept edits from now on'), findsOneWidget);
+      expect(find.text('허용하고 이후 편집 자동 허용'), findsOneWidget);
       // The answer button only enables once something is picked.
-      final answer = find.widgetWithText(FilledButton, 'Answer');
+      final answer = find.widgetWithText(FilledButton, '답하기');
       expect(tester.widget<FilledButton>(answer).onPressed, isNull);
       await tester.tap(find.text('Banana'));
       await tester.pump();
@@ -224,15 +227,14 @@ void main() {
 
 class _SlowConn extends ServerConn {
   _SlowConn(DhKeyPair key)
-      : super(
-          profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
-          identity: key,
-          deviceName: 't',
-          onProfileChanged: () async {},
-        );
+    : super(
+        profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
+        identity: key,
+        deviceName: 't',
+        onProfileChanged: () async {},
+      );
   final reply = Completer<dynamic>();
 
   @override
   Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) => reply.future;
 }
-

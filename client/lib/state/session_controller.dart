@@ -161,6 +161,8 @@ class SessionController extends ChangeNotifier {
     return r['id'] as String;
   }
 
+  Future<void> setMode(String mode) =>
+      _server.call('session.setMode', {'id': id, 'mode': mode}, const Duration(seconds: 15));
   Future<void> interrupt() => _server.call('session.interrupt', {'id': id});
   Future<void> key(String key) => _server.call('session.key', {'id': id, 'key': key});
   Future<void> kill() => _server.call('session.kill', {'id': id});

@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/widgets.dart';
 
 import '../core/models.dart';
@@ -11,12 +12,13 @@ import '../data/storage.dart';
 import 'server_conn.dart';
 
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
-  AppState._(this._storage, this.identity, this.servers, this.deviceName);
+  AppState._(this._storage, this.identity, this.servers, this.deviceName, this.themeMode);
 
   final AppStorage _storage;
   final DhKeyPair identity;
   final List<ServerProfile> servers;
   String deviceName;
+  ThemeMode themeMode;
   ServerConn? conn;
 
   static Future<AppState> load() async {
@@ -24,7 +26,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final identity = await storage.identity();
     final servers = await storage.servers();
     final name = await storage.get('deviceName') ?? _defaultDeviceName();
-    final s = AppState._(storage, identity, servers, name);
+    final theme = switch (await storage.get('theme')) {
+      'light' => ThemeMode.light,
+      'system' => ThemeMode.system,
+      _ => ThemeMode.dark,
+    };
+    final s = AppState._(storage, identity, servers, name, theme);
     WidgetsBinding.instance.addObserver(s);
     final last = await storage.get('lastServer');
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
@@ -102,6 +109,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (next != null) _open(next);
     }
     await _saveServers();
+  }
+
+  Future<void> setThemeMode(ThemeMode m) async {
+    themeMode = m;
+    await _storage.set('theme', m.name);
+    notifyListeners();
   }
 
   Future<void> setDeviceName(String name) async {

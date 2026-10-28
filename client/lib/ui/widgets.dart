@@ -1,40 +1,237 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import 'theme.dart';
 
-/// A coloured dot plus label for a session's state.
-class StateBadge extends StatelessWidget {
-  const StateBadge(this.state, {super.key, this.compact = false});
+bool get isMac => !kIsWeb && (Platform.isMacOS || Platform.isIOS);
+bool get isDesktop => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+
+/// "⌘" on Apple platforms, "Ctrl+" elsewhere.
+String get modKey => isMac ? '⌘' : 'Ctrl+';
+
+/// A session's state as a shape, so it reads without relying on color:
+/// a spinner (working), "!" (needs you), a check (idle), a dashed ring
+/// (stopped).
+class StatusIcon extends StatelessWidget {
+  const StatusIcon(this.state, {super.key, this.size = 12});
   final String state;
-  final bool compact;
+  final double size;
 
-  static (Color, String, IconData) look(BuildContext context, String state) {
-    final c = Theme.of(context).colorScheme;
-    return switch (state) {
-      SessionState.working => (c.primary, 'Working', Icons.autorenew),
-      SessionState.waiting => (Colors.orange.shade700, 'Needs you', Icons.front_hand_outlined),
-      SessionState.idle => (Colors.green.shade600, 'Ready', Icons.check_circle_outline),
-      SessionState.starting => (c.tertiary, 'Starting', Icons.hourglass_top),
-      _ => (c.outline, 'Stopped', Icons.stop_circle_outlined),
-    };
-  }
+  static String label(String state) => switch (state) {
+    SessionState.working => '작업 중',
+    SessionState.waiting => '응답 필요',
+    SessionState.idle => '대기',
+    SessionState.starting => '시작 중',
+    _ => '멈춤',
+  };
 
   @override
   Widget build(BuildContext context) {
-    final (color, label, _) = look(context, state);
-    final dot = Container(
-      width: 8,
-      height: 8,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    final p = Palette.of(context);
+    Widget icon = CustomPaint(size: Size.square(size), painter: _StatusPainter(state, p));
+    if (state == SessionState.working || state == SessionState.starting) {
+      icon = _Spin(child: icon);
+    }
+    return Semantics(
+      label: label(state),
+      child: SizedBox.square(dimension: size, child: icon),
     );
-    if (compact) return Tooltip(message: label, child: dot);
+  }
+}
+
+class _Spin extends StatefulWidget {
+  const _Spin({required this.child});
+  final Widget child;
+  @override
+  State<_Spin> createState() => _SpinState();
+}
+
+class _SpinState extends State<_Spin> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat();
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(turns: _c, child: widget.child);
+}
+
+class _StatusPainter extends CustomPainter {
+  _StatusPainter(this.state, this.p);
+  final String state;
+  final Palette p;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+    final c = Offset(s / 2, s / 2);
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    switch (state) {
+      case SessionState.working || SessionState.starting:
+        stroke
+          ..strokeWidth = s * 0.15
+          ..color = p.accentSoft;
+        canvas.drawCircle(c, s * 0.375, stroke);
+        stroke.color = p.accent;
+        canvas.drawArc(Rect.fromCircle(center: c, radius: s * 0.375), -math.pi / 2, math.pi / 2, false, stroke);
+      case SessionState.waiting:
+        canvas.drawCircle(c, s / 2, Paint()..color = p.amber);
+        final ink = Paint()
+          ..color = p.bg
+          ..strokeWidth = s * 0.14
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(Offset(s / 2, s * 0.25), Offset(s / 2, s * 0.53), ink);
+        canvas.drawCircle(Offset(s / 2, s * 0.73), s * 0.075, Paint()..color = p.bg);
+      case SessionState.idle:
+        stroke
+          ..strokeWidth = s * 0.12
+          ..color = p.green;
+        canvas.drawCircle(c, s * 0.42, stroke);
+        final path = Path()
+          ..moveTo(s * 0.32, s * 0.51)
+          ..lineTo(s * 0.45, s * 0.63)
+          ..lineTo(s * 0.68, s * 0.38);
+        canvas.drawPath(path, stroke..strokeJoin = StrokeJoin.round);
+      default:
+        stroke
+          ..strokeWidth = s * 0.12
+          ..color = p.idle;
+        const dashes = 8;
+        for (var i = 0; i < dashes; i++) {
+          final a = i * 2 * math.pi / dashes;
+          canvas.drawArc(Rect.fromCircle(center: c, radius: s * 0.375), a, math.pi / dashes, false, stroke);
+        }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_StatusPainter old) => old.state != state || old.p != p;
+}
+
+/// A small rounded label.
+class Pill extends StatelessWidget {
+  const Pill(this.text, {super.key, required this.color, this.background, this.icon, this.bold = true});
+  final String text;
+  final Color color;
+  final Color? background;
+  final Widget? icon;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 20,
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      decoration: BoxDecoration(
+        color: background ?? color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[icon!, const SizedBox(width: 4)],
+          Text(
+            text,
+            style: TextStyle(
+              fontSize: 11,
+              height: 1.2,
+              color: color,
+              fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The red shield marking bypass mode.
+class BypassMark extends StatelessWidget {
+  const BypassMark({super.key, this.size = 12, this.color});
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '권한 건너뛰기(bypass) 모드',
+      child: Icon(Icons.shield, size: size, color: color ?? Palette.of(context).red),
+    );
+  }
+}
+
+/// A keyboard shortcut hint.
+class Kbd extends StatelessWidget {
+  const Kbd(this.keys, {super.key, this.color});
+  final String keys;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        border: Border.all(color: (color ?? p.muted).withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(keys, style: mono(context, size: 10.5, color: color ?? p.muted)),
+    );
+  }
+}
+
+/// An uppercase section heading.
+class SectionLabel extends StatelessWidget {
+  const SectionLabel(this.text, {super.key, this.color, this.trailing});
+  final String text;
+  final Color? color;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(color: color);
     return Row(
-      mainAxisSize: MainAxisSize.min,
       children: [
-        dot,
-        const SizedBox(width: 6),
-        Text(label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color)),
+        Expanded(child: Text(text, style: style)),
+        ?trailing,
       ],
+    );
+  }
+}
+
+/// A compact icon button with a tooltip.
+class IconBtn extends StatelessWidget {
+  const IconBtn({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.size = 16,
+    this.color,
+  });
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: size, color: color),
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      padding: EdgeInsets.zero,
     );
   }
 }
@@ -42,11 +239,17 @@ class StateBadge extends StatelessWidget {
 String relativeTime(DateTime? t) {
   if (t == null) return '';
   final d = DateTime.now().difference(t);
-  if (d.inSeconds < 60) return 'just now';
-  if (d.inMinutes < 60) return '${d.inMinutes}m ago';
-  if (d.inHours < 24) return '${d.inHours}h ago';
-  if (d.inDays < 7) return '${d.inDays}d ago';
-  return '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
+  if (d.inSeconds < 60) return '방금';
+  if (d.inMinutes < 60) return '${d.inMinutes}분';
+  if (d.inHours < 24) return '${d.inHours}시간';
+  if (d.inDays < 7) return '${d.inDays}일';
+  return '${t.month}/${t.day}';
+}
+
+/// "5분 전", or a date for older times.
+String ago(DateTime? t) {
+  final r = relativeTime(t);
+  return r.contains('/') || r == '방금' || r.isEmpty ? r : '$r 전';
 }
 
 Future<void> showError(BuildContext context, Object e) async {
@@ -70,21 +273,24 @@ Future<String?> promptText(
   String? initial,
   String? label,
   String? hint,
-  String confirm = 'OK',
+  String confirm = '확인',
 }) {
   final ctl = TextEditingController(text: initial);
   return showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text(title),
-      content: TextField(
-        controller: ctl,
-        autofocus: true,
-        decoration: InputDecoration(labelText: label, hintText: hint),
-        onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+      content: SizedBox(
+        width: 380,
+        child: TextField(
+          controller: ctl,
+          autofocus: true,
+          decoration: InputDecoration(labelText: label, hintText: hint),
+          onSubmitted: (v) => Navigator.pop(context, v.trim()),
+        ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
         FilledButton(onPressed: () => Navigator.pop(context, ctl.text.trim()), child: Text(confirm)),
       ],
     ),
@@ -95,23 +301,26 @@ Future<bool> confirmAction(
   BuildContext context, {
   required String title,
   required String body,
-  String confirm = 'OK',
+  String confirm = '확인',
   bool destructive = false,
 }) async {
   final r = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Text(title),
-      content: Text(body),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-        FilledButton(
-          style: destructive ? FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error) : null,
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(confirm),
-        ),
-      ],
-    ),
+    builder: (context) {
+      final p = Palette.of(context);
+      return AlertDialog(
+        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        content: SizedBox(width: 380, child: Text(body)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
+          FilledButton(
+            style: destructive ? FilledButton.styleFrom(backgroundColor: p.red, foregroundColor: p.onAccent) : null,
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(confirm),
+          ),
+        ],
+      );
+    },
   );
   return r ?? false;
 }
@@ -125,22 +334,26 @@ class EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
+    final p = Palette.of(context);
+    final t = Theme.of(context).textTheme;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 48, color: t.colorScheme.outline),
+            Icon(icon, size: 36, color: p.idle),
             const SizedBox(height: 12),
-            Text(title, style: t.textTheme.titleMedium, textAlign: TextAlign.center),
+            Text(title, style: t.titleMedium, textAlign: TextAlign.center),
             if (body != null) ...[
               const SizedBox(height: 6),
-              Text(
-                body!,
-                style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant),
-                textAlign: TextAlign.center,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Text(
+                  body!,
+                  style: t.bodyMedium?.copyWith(color: p.muted),
+                  textAlign: TextAlign.center,
+                ),
               ),
             ],
             if (action != null) ...[const SizedBox(height: 16), action!],

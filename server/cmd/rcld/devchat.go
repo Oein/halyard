@@ -35,6 +35,7 @@ func devChat(args []string) error {
 	project := fs.String("project", "", "start a session in this directory (registered as a project)")
 	sessionID := fs.String("session", "", "attach to an existing session (resumed if stopped)")
 	mode := fs.String("mode", "", "permission mode for a new session")
+	worktree := fs.String("worktree", "", "with -project: run the new session in a worktree with this name")
 	prompt := fs.String("p", "", "send this prompt, wait for the turn to finish, then exit")
 	yes := fs.Bool("yes", false, "allow every permission request (and pick the first answer to questions)")
 	kill := fs.Bool("kill", false, "with -p: stop the session afterwards")
@@ -76,6 +77,10 @@ func devChat(args []string) error {
 		}
 	default:
 		params := proto.SessionCreateParams{PermissionMode: *mode}
+		if *worktree != "" {
+			on := true
+			params.Worktree, params.WorktreeName = &on, *worktree
+		}
 		if *project != "" {
 			var p proto.Project
 			if err := c.Call(ctx, "project.add", proto.ProjectAddParams{Path: *project}, &p); err != nil {

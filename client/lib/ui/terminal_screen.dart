@@ -5,8 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:xterm/xterm.dart';
 
-import '../app.dart';
 import '../state/session_controller.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 /// The raw Claude Code TUI, for anything the chat view cannot do.
@@ -63,8 +63,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
               hardwareKeyboardOnly: !_touch,
               backgroundOpacity: 1,
               // Claude Code's own colours assume a dark terminal by default.
-            theme: TerminalThemes.defaultTheme,
-              textStyle: const TerminalStyle(fontSize: 13, fontFamily: monoFamily, fontFamilyFallback: monoFallback),
+              theme: TerminalThemes.defaultTheme,
+              textStyle: const TerminalStyle(fontSize: 13, fontFamily: monoFont, fontFamilyFallback: monoFallback),
               padding: const EdgeInsets.all(6),
             ),
           ),

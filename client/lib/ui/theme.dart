@@ -1,0 +1,287 @@
+// The app's look: a small set of color tokens (dark by default) and the
+// Inter / JetBrains Mono type, shared by every screen.
+import 'package:flutter/material.dart';
+
+import '../core/models.dart';
+
+const uiFont = 'Inter';
+const monoFont = 'JetBrainsMono';
+// Inter has no Hangul; fall back to each platform's own Korean font.
+const fontFallback = ['Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'sans-serif'];
+const monoFallback = ['Menlo', 'Consolas', 'Apple SD Gothic Neo', 'Malgun Gothic', 'monospace'];
+
+@immutable
+class Palette extends ThemeExtension<Palette> {
+  const Palette({
+    required this.bg,
+    required this.panel,
+    required this.panel2,
+    required this.border,
+    required this.code,
+    required this.text,
+    required this.muted,
+    required this.idle,
+    required this.accent,
+    required this.onAccent,
+    required this.accentSoft,
+    required this.accentLine,
+    required this.green,
+    required this.red,
+    required this.redSoft,
+    required this.amber,
+    required this.amberSoft,
+    required this.amberLine,
+    required this.addBg,
+    required this.delBg,
+    required this.select,
+    required this.hover,
+  });
+
+  final Color bg, panel, panel2, border, code, text, muted, idle;
+  final Color accent, onAccent, accentSoft, accentLine;
+  final Color green, red, redSoft, amber, amberSoft, amberLine;
+  final Color addBg, delBg, select, hover;
+
+  static const dark = Palette(
+    bg: Color(0xFF0D0E10),
+    panel: Color(0xFF131518),
+    panel2: Color(0xFF1A1D21),
+    border: Color(0xFF262A30),
+    code: Color(0xFF0A0B0D),
+    text: Color(0xFFE7E9EC),
+    muted: Color(0xFF9AA1AB),
+    idle: Color(0xFF6B727C),
+    accent: Color(0xFF8AA4FF),
+    onAccent: Color(0xFF0D0E10),
+    accentSoft: Color(0x248AA4FF),
+    accentLine: Color(0x598AA4FF),
+    green: Color(0xFF4ADE80),
+    red: Color(0xFFF87171),
+    redSoft: Color(0x14F87171),
+    amber: Color(0xFFF5B544),
+    amberSoft: Color(0x14F5B544),
+    amberLine: Color(0x59F5B544),
+    addBg: Color(0x1F4ADE80),
+    delBg: Color(0x1FF87171),
+    select: Color(0xFF1E2228),
+    hover: Color(0xFF181B1F),
+  );
+
+  static const light = Palette(
+    bg: Color(0xFFF6F7F9),
+    panel: Color(0xFFFFFFFF),
+    panel2: Color(0xFFEEF0F3),
+    border: Color(0xFFE1E4E9),
+    code: Color(0xFFF2F4F7),
+    text: Color(0xFF16181B),
+    muted: Color(0xFF555C67),
+    idle: Color(0xFF8A919B),
+    accent: Color(0xFF3B5BDB),
+    onAccent: Color(0xFFFFFFFF),
+    accentSoft: Color(0x1A3B5BDB),
+    accentLine: Color(0x593B5BDB),
+    green: Color(0xFF15803D),
+    red: Color(0xFFB91C1C),
+    redSoft: Color(0x0FB91C1C),
+    amber: Color(0xFFB45309),
+    amberSoft: Color(0x0FB45309),
+    amberLine: Color(0x59B45309),
+    addBg: Color(0x1A15803D),
+    delBg: Color(0x17B91C1C),
+    select: Color(0xFFE8ECF6),
+    hover: Color(0xFFF1F3F6),
+  );
+
+  static Palette of(BuildContext context) => Theme.of(context).extension<Palette>()!;
+
+  /// Color for a session state.
+  Color stateColor(String state) => switch (state) {
+    SessionState.working => accent,
+    SessionState.waiting => amber,
+    SessionState.idle => green,
+    SessionState.starting => accent,
+    _ => idle,
+  };
+
+  @override
+  Palette copyWith() => this;
+
+  @override
+  Palette lerp(ThemeExtension<Palette>? other, double t) => t < 0.5 ? this : (other as Palette? ?? this);
+}
+
+TextStyle mono(BuildContext context, {double size = 12, Color? color, FontWeight? weight}) => TextStyle(
+  fontFamily: monoFont,
+  fontFamilyFallback: monoFallback,
+  fontSize: size,
+  height: 1.5,
+  color: color ?? Palette.of(context).text,
+  fontWeight: weight,
+);
+
+ThemeData buildTheme(Brightness b) {
+  final p = b == Brightness.dark ? Palette.dark : Palette.light;
+  final scheme = ColorScheme(
+    brightness: b,
+    primary: p.accent,
+    onPrimary: p.onAccent,
+    secondary: p.accent,
+    onSecondary: p.onAccent,
+    error: p.red,
+    onError: p.onAccent,
+    surface: p.panel,
+    onSurface: p.text,
+    onSurfaceVariant: p.muted,
+    outline: p.border,
+    outlineVariant: p.border,
+    surfaceContainerLowest: p.bg,
+    surfaceContainerLow: p.panel,
+    surfaceContainer: p.panel,
+    surfaceContainerHigh: p.panel2,
+    surfaceContainerHighest: p.panel2,
+    tertiary: p.amber,
+    onTertiary: p.onAccent,
+  );
+  final base = ThemeData(useMaterial3: true, colorScheme: scheme, brightness: b);
+  final text = base.textTheme.apply(
+    fontFamily: uiFont,
+    fontFamilyFallback: fontFallback,
+    bodyColor: p.text,
+    displayColor: p.text,
+  );
+  final radius = BorderRadius.circular(8);
+  return base.copyWith(
+    extensions: [p],
+    scaffoldBackgroundColor: p.bg,
+    canvasColor: p.bg,
+    textTheme: text.copyWith(
+      bodyMedium: text.bodyMedium?.copyWith(fontSize: 13, height: 1.5),
+      bodyLarge: text.bodyLarge?.copyWith(fontSize: 14, height: 1.5),
+      bodySmall: text.bodySmall?.copyWith(fontSize: 12, color: p.muted),
+      titleMedium: text.titleMedium?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
+      titleSmall: text.titleSmall?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+      labelSmall: text.labelSmall?.copyWith(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.6,
+        color: p.muted,
+      ),
+    ),
+    dividerTheme: DividerThemeData(color: p.border, space: 1, thickness: 1),
+    appBarTheme: AppBarTheme(
+      backgroundColor: p.panel,
+      foregroundColor: p.text,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      centerTitle: false,
+      shape: Border(bottom: BorderSide(color: p.border)),
+      titleTextStyle: text.titleMedium?.copyWith(fontSize: 15, fontWeight: FontWeight.w600, color: p.text),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: p.panel,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: p.border),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: p.panel,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: p.border),
+      ),
+      textStyle: text.bodyMedium?.copyWith(fontSize: 13),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(backgroundColor: p.panel, surfaceTintColor: Colors.transparent),
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: p.panel2,
+      contentTextStyle: TextStyle(color: p.text, fontFamily: uiFont),
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: p.border),
+      ),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      isDense: true,
+      filled: true,
+      fillColor: p.bg,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      border: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: p.border),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: p.border),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: p.accent),
+      ),
+      labelStyle: TextStyle(color: p.muted, fontSize: 12),
+      hintStyle: TextStyle(color: p.muted),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: p.accent,
+        foregroundColor: p.onAccent,
+        minimumSize: const Size(0, 34),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        textStyle: const TextStyle(fontFamily: uiFont, fontWeight: FontWeight.w600, fontSize: 13),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: p.text,
+        side: BorderSide(color: p.border),
+        minimumSize: const Size(0, 34),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        textStyle: const TextStyle(fontFamily: uiFont, fontSize: 13),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: p.muted,
+        minimumSize: const Size(0, 34),
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        textStyle: const TextStyle(fontFamily: uiFont, fontSize: 13),
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        foregroundColor: p.muted,
+        shape: RoundedRectangleBorder(borderRadius: radius),
+      ),
+    ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: p.panel2,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: p.border),
+      ),
+      textStyle: TextStyle(color: p.text, fontSize: 12, fontFamily: uiFont),
+      waitDuration: const Duration(milliseconds: 400),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.selected) ? p.accent : Colors.transparent,
+      ),
+      checkColor: WidgetStatePropertyAll(p.onAccent),
+      side: BorderSide(color: p.muted),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.onAccent : p.muted),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.accent : p.panel2),
+      trackOutlineColor: WidgetStatePropertyAll(p.border),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: p.accent, linearTrackColor: p.panel2),
+    scrollbarTheme: ScrollbarThemeData(
+      thumbColor: WidgetStatePropertyAll(p.border),
+      thickness: const WidgetStatePropertyAll(6),
+    ),
+    listTileTheme: ListTileThemeData(dense: true, iconColor: p.muted, textColor: p.text),
+  );
+}

@@ -2,35 +2,60 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../state/session_controller.dart';
+import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
 
-/// A pending permission request, AskUserQuestion, or folder trust prompt.
+/// A pending permission request, AskUserQuestion, or folder trust prompt,
+/// docked above the composer.
 class PermissionCard extends StatelessWidget {
-  const PermissionCard({super.key, required this.ctl, required this.req});
+  const PermissionCard({super.key, required this.ctl, required this.req, this.compact = false});
   final SessionController ctl;
   final PermissionRequest req;
 
+  /// Phone layout: full-width buttons.
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    return Card(
-      margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-      color: t.colorScheme.tertiaryContainer.withValues(alpha: 0.55),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: t.colorScheme.tertiary.withValues(alpha: 0.5)),
+    final p = Palette.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(p.amberSoft, p.panel),
+        border: Border.all(color: p.amberLine),
+        borderRadius: BorderRadius.circular(10),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: switch (req.kind) {
-          'question' => _QuestionForm(ctl: ctl, req: req),
-          'trust' => _Trust(ctl: ctl, req: req),
-          _ => _ToolPermission(ctl: ctl, req: req),
-        },
-      ),
+      child: switch (req.kind) {
+        'question' => _QuestionForm(ctl: ctl, req: req),
+        'trust' => _Trust(ctl: ctl, req: req),
+        _ => _ToolPermission(ctl: ctl, req: req, compact: compact),
+      },
     );
   }
+}
+
+Widget _title(BuildContext context, IconData icon, String text, [String? sub]) {
+  final p = Palette.of(context);
+  return Row(
+    children: [
+      Icon(icon, size: 16, color: p.amber),
+      const SizedBox(width: 8),
+      Flexible(
+        child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600)),
+      ),
+      if (sub != null) ...[
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            sub,
+            style: TextStyle(color: p.muted),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    ],
+  );
 }
 
 class _Trust extends StatelessWidget {
@@ -43,20 +68,20 @@ class _Trust extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Trust this folder?', style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 4),
-        Text('Claude Code will be able to read, edit and run files in ${ctl.info?.cwd ?? 'this folder'}.'),
+        _title(context, Icons.folder_open_outlined, '이 폴더를 신뢰할까요?'),
+        const SizedBox(height: 6),
+        Text('Claude Code가 ${ctl.info?.cwd ?? '이 폴더'}의 파일을 읽고, 고치고, 실행할 수 있게 됩니다.'),
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
           children: [
             FilledButton(
               onPressed: () => guard(context, () => ctl.respond(req, behavior: 'allow')),
-              child: const Text('Trust'),
+              child: const Text('신뢰'),
             ),
             OutlinedButton(
               onPressed: () => guard(context, () => ctl.respond(req, behavior: 'deny')),
-              child: const Text('Exit'),
+              child: const Text('종료'),
             ),
           ],
         ),
@@ -70,28 +95,28 @@ String suggestionLabel(Map<String, dynamic> s) {
   switch (s['type']) {
     case 'setMode':
       return switch (s['mode']) {
-        'acceptEdits' => 'Allow, and accept edits from now on',
-        'bypassPermissions' => 'Allow, and stop asking',
-        'plan' => 'Allow, then plan mode',
-        final m => 'Allow, then switch to $m',
+        'acceptEdits' => '허용하고 이후 편집 자동 허용',
+        'bypassPermissions' => '허용하고 더 묻지 않기',
+        'plan' => '허용하고 계획 모드로',
+        final m => '허용하고 $m 모드로',
       };
     case 'addRules':
       final rules = [
         for (final r in (s['rules'] as List? ?? const []))
           if (r is Map) r['ruleContent'] != null ? '${r['toolName']}(${r['ruleContent']})' : '${r['toolName']}',
       ];
-      final where = s['destination'] == 'session' ? ' this session' : '';
-      return 'Always allow${where.isEmpty ? '' : where}: ${rules.join(', ')}';
+      return '항상 허용: ${rules.join(', ')}';
     case 'addDirectories':
-      return 'Allow access to ${(s['directories'] as List? ?? const []).join(', ')}';
+      return '${(s['directories'] as List? ?? const []).join(', ')} 접근 허용';
   }
-  return 'Allow and remember';
+  return '허용하고 기억하기';
 }
 
 class _ToolPermission extends StatefulWidget {
-  const _ToolPermission({required this.ctl, required this.req});
+  const _ToolPermission({required this.ctl, required this.req, required this.compact});
   final SessionController ctl;
   final PermissionRequest req;
+  final bool compact;
 
   @override
   State<_ToolPermission> createState() => _ToolPermissionState();
@@ -113,23 +138,41 @@ class _ToolPermissionState extends State<_ToolPermission> {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
+    final p = Palette.of(context);
     final r = widget.req;
+    final title = switch (r.toolName) {
+      'Bash' => 'Bash 실행을 허용할까요?',
+      'Edit' || 'MultiEdit' || 'Write' => '파일 수정을 허용할까요?',
+      'WebFetch' || 'WebSearch' => '웹 접근을 허용할까요?',
+      final t => '${t ?? '도구'} 사용을 허용할까요?',
+    };
+    final allow = FilledButton(
+      onPressed: _busy ? null : () => _respond('allow'),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('허용'),
+          if (!widget.compact && isDesktop) ...[const SizedBox(width: 6), Kbd('$modKey⏎', color: p.onAccent)],
+        ],
+      ),
+    );
+    final deny = OutlinedButton(
+      onPressed: _busy ? null : () => setState(() => _denying = true),
+      child: const Text('거부…'),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Icon(toolIcon(r.toolName), size: 18, color: t.colorScheme.tertiary),
-            const SizedBox(width: 8),
-            Expanded(child: Text('Allow ${r.toolName ?? 'this tool'}?', style: t.textTheme.titleSmall)),
-          ],
-        ),
+        _title(context, Icons.lock_outline, title, widget.ctl.info?.title),
         const SizedBox(height: 8),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 260),
-          child: SingleChildScrollView(
-            child: ToolInputView(name: r.toolName, input: r.input ?? const {}),
+          constraints: const BoxConstraints(maxHeight: 240),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: p.code, borderRadius: BorderRadius.circular(6)),
+            child: SingleChildScrollView(
+              child: ToolInputView(name: r.toolName, input: r.input ?? const {}),
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -137,41 +180,48 @@ class _ToolPermissionState extends State<_ToolPermission> {
           TextField(
             controller: _reason,
             autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Tell Claude why, or what to do instead (optional)',
-              isDense: true,
-            ),
+            decoration: const InputDecoration(hintText: 'Claude에게 이유나 대신 할 일을 알려주세요 (선택)'),
             onSubmitted: (v) => _respond('deny', message: v),
           ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
-            runSpacing: 8,
             children: [
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: t.colorScheme.error),
+                style: FilledButton.styleFrom(backgroundColor: p.red),
                 onPressed: _busy ? null : () => _respond('deny', message: _reason.text),
-                child: const Text('Deny'),
+                child: const Text('거부'),
               ),
-              TextButton(onPressed: () => setState(() => _denying = false), child: const Text('Back')),
+              TextButton(onPressed: () => setState(() => _denying = false), child: const Text('뒤로')),
             ],
           ),
+        ] else if (widget.compact) ...[
+          Row(
+            children: [
+              Expanded(child: SizedBox(height: 44, child: deny)),
+              const SizedBox(width: 8),
+              Expanded(child: SizedBox(height: 44, child: allow)),
+            ],
+          ),
+          for (final (i, s) in r.suggestions.indexed)
+            TextButton(
+              onPressed: _busy ? null : () => _respond('allow', suggestion: i),
+              child: Text(suggestionLabel(s)),
+            ),
+          TextButton(onPressed: _busy ? null : () => _respond('terminal'), child: const Text('터미널에서 답하기')),
         ] else
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              FilledButton(onPressed: _busy ? null : () => _respond('allow'), child: const Text('Allow')),
+              allow,
               for (final (i, s) in r.suggestions.indexed)
                 OutlinedButton(
                   onPressed: _busy ? null : () => _respond('allow', suggestion: i),
                   child: Text(suggestionLabel(s)),
                 ),
-              OutlinedButton(
-                onPressed: _busy ? null : () => setState(() => _denying = true),
-                child: const Text('Deny…'),
-              ),
-              TextButton(onPressed: _busy ? null : () => _respond('terminal'), child: const Text('Answer in terminal')),
+              deny,
+              TextButton(onPressed: _busy ? null : () => _respond('terminal'), child: const Text('터미널에서 답하기')),
             ],
           ),
       ],
@@ -208,24 +258,18 @@ class _QuestionFormState extends State<_QuestionForm> {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
+    final p = Palette.of(context);
     final qs = widget.req.questions;
     final answers = _answers(qs);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Icon(Icons.help_outline, size: 18, color: t.colorScheme.tertiary),
-            const SizedBox(width: 8),
-            Text('Claude is asking', style: t.textTheme.titleSmall),
-          ],
-        ),
+        _title(context, Icons.help_outline, 'Claude의 질문', widget.ctl.info?.title),
         for (final q in qs) ...[
           const SizedBox(height: 12),
-          if (q.header.isNotEmpty) Text(q.header.toUpperCase(), style: t.textTheme.labelSmall),
-          Text(q.question, style: t.textTheme.bodyLarge),
-          const SizedBox(height: 6),
+          if (q.header.isNotEmpty) Text(q.header.toUpperCase(), style: Theme.of(context).textTheme.labelSmall),
+          Text(q.question, style: const TextStyle(fontSize: 14)),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -233,9 +277,13 @@ class _QuestionFormState extends State<_QuestionForm> {
               for (final o in q.options)
                 Tooltip(
                   message: o.description,
-                  child: FilterChip(
+                  child: ChoiceChip(
                     label: Text(o.label),
                     selected: _picked[q.question]?.contains(o.label) ?? false,
+                    showCheckmark: q.multiSelect,
+                    selectedColor: p.accentSoft,
+                    backgroundColor: p.panel,
+                    side: BorderSide(color: p.border),
                     onSelected: (on) => setState(() {
                       final set = _picked.putIfAbsent(q.question, () => {});
                       if (!q.multiSelect) set.clear();
@@ -249,12 +297,12 @@ class _QuestionFormState extends State<_QuestionForm> {
             if (o.description.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text(o.description, style: t.textTheme.bodySmall),
+                child: Text(o.description, style: TextStyle(fontSize: 12, color: p.muted)),
               ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           TextField(
             controller: _otherFor(q.question),
-            decoration: const InputDecoration(labelText: 'Other answer', isDense: true),
+            decoration: const InputDecoration(hintText: '직접 답하기'),
             onChanged: (_) => setState(() {}),
           ),
         ],
@@ -270,7 +318,7 @@ class _QuestionFormState extends State<_QuestionForm> {
                       await guard(context, () => widget.ctl.respond(widget.req, behavior: 'allow', answers: answers));
                       if (mounted) setState(() => _busy = false);
                     },
-              child: const Text('Answer'),
+              child: const Text('답하기'),
             ),
             TextButton(
               onPressed: _busy
@@ -279,7 +327,7 @@ class _QuestionFormState extends State<_QuestionForm> {
                       context,
                       () => widget.ctl.respond(widget.req, behavior: 'deny', message: 'The user declined to answer.'),
                     ),
-              child: const Text('Skip'),
+              child: const Text('건너뛰기'),
             ),
           ],
         ),

@@ -8,12 +8,22 @@ DateTime? _time(Object? v) {
 }
 
 class Project {
-  Project({required this.id, required this.name, required this.path, this.createdAt, this.running = 0});
+  Project({
+    required this.id,
+    required this.name,
+    required this.path,
+    this.createdAt,
+    this.running = 0,
+    this.git = false,
+    this.alwaysWorktree = false,
+  });
   final String id;
   final String name;
   final String path;
   final DateTime? createdAt;
   final int running;
+  final bool git;
+  final bool alwaysWorktree;
 
   factory Project.fromJson(Map<String, dynamic> j) => Project(
     id: j['id'] as String,
@@ -21,6 +31,8 @@ class Project {
     path: j['path'] as String? ?? '',
     createdAt: _time(j['createdAt']),
     running: j['running'] as int? ?? 0,
+    git: j['git'] as bool? ?? false,
+    alwaysWorktree: j['alwaysWorktree'] as bool? ?? false,
   );
 }
 
@@ -50,6 +62,8 @@ class SessionInfo {
     this.status,
     this.pending = const [],
     this.exitError,
+    this.worktree,
+    this.branch,
   });
 
   final String id;
@@ -68,6 +82,10 @@ class SessionInfo {
   final Map<String, dynamic>? status;
   final List<PermissionRequest> pending;
   final String? exitError;
+  final String? worktree;
+  final String? branch;
+
+  bool get bypass => permissionMode == 'bypassPermissions';
 
   bool get running => state != SessionState.exited;
 
@@ -90,6 +108,8 @@ class SessionInfo {
       for (final p in (j['pending'] as List? ?? const [])) PermissionRequest.fromJson(p as Map<String, dynamic>),
     ],
     exitError: j['exitError'] as String?,
+    worktree: j['worktree'] as String?,
+    branch: j['branch'] as String?,
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".
@@ -97,6 +117,13 @@ class SessionInfo {
 
   /// Context window use in percent, from the statusline.
   double? get contextPercent => ((status?['context_window'] as Map?)?['used_percentage'] as num?)?.toDouble();
+
+  /// Context window size in tokens, from the statusline.
+  int? get contextSize => ((status?['context_window'] as Map?)?['context_window_size'] as num?)?.toInt();
+
+  /// Lines added and removed in this session, from the statusline.
+  int get linesAdded => ((status?['cost'] as Map?)?['total_lines_added'] as num?)?.toInt() ?? 0;
+  int get linesRemoved => ((status?['cost'] as Map?)?['total_lines_removed'] as num?)?.toInt() ?? 0;
 }
 
 abstract final class EventKind {
@@ -402,4 +429,81 @@ class RpcException implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+class GitHubStatus {
+  GitHubStatus({required this.loggedIn, this.login, this.error});
+  final bool loggedIn;
+  final String? login;
+  final String? error;
+
+  factory GitHubStatus.fromJson(Map<String, dynamic> j) => GitHubStatus(
+    loggedIn: j['loggedIn'] as bool? ?? false,
+    login: j['login'] as String?,
+    error: j['error'] as String?,
+  );
+}
+
+class GitHubRepo {
+  GitHubRepo({
+    required this.fullName,
+    required this.name,
+    required this.owner,
+    required this.private,
+    this.description,
+    this.language,
+    this.updatedAt,
+    this.projectId,
+  });
+  final String fullName;
+  final String name;
+  final String owner;
+  final bool private;
+  final String? description;
+  final String? language;
+  final DateTime? updatedAt;
+
+  /// The project already cloned from this repository, if any.
+  final String? projectId;
+
+  factory GitHubRepo.fromJson(Map<String, dynamic> j) => GitHubRepo(
+    fullName: j['fullName'] as String,
+    name: j['name'] as String? ?? '',
+    owner: j['owner'] as String? ?? '',
+    private: j['private'] as bool? ?? false,
+    description: j['description'] as String?,
+    language: j['language'] as String?,
+    updatedAt: _time(j['updatedAt']),
+    projectId: (j['projectId'] as String?)?.isEmpty ?? true ? null : j['projectId'] as String,
+  );
+}
+
+/// Claude Code's permission modes.
+abstract final class PermissionMode {
+  static const ask = 'default';
+  static const acceptEdits = 'acceptEdits';
+  static const plan = 'plan';
+  static const bypass = 'bypassPermissions';
+  static const auto = 'auto';
+
+  /// The ordinary modes, in menu order; bypass is listed apart.
+  static const regular = [ask, acceptEdits, plan, auto];
+
+  static String label(String? mode) => switch (mode) {
+    ask => '매번 묻기',
+    acceptEdits => '편집 자동 허용',
+    plan => '계획 모드',
+    auto => '자동',
+    bypass => '권한 건너뛰기',
+    _ => '기본값',
+  };
+
+  static String describe(String mode) => switch (mode) {
+    ask => '편집과 명령마다 허용을 묻습니다',
+    acceptEdits => '파일 편집은 묻지 않고, 명령은 묻습니다',
+    plan => '읽기만 하면서 계획을 세웁니다',
+    auto => 'Claude가 위험도를 보고 판단합니다',
+    bypass => '모든 도구를 묻지 않고 실행합니다. 격리된 환경에서만 쓰세요.',
+    _ => '',
+  };
 }

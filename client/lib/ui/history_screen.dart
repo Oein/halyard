@@ -32,25 +32,25 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('History · ${widget.project.name}')),
+      appBar: AppBar(title: Text('지난 세션 · ${widget.project.name}')),
       body: FutureBuilder(
         future: _future,
         builder: (context, snap) {
           if (snap.hasError) {
             return EmptyState(
               icon: Icons.error_outline,
-              title: 'Could not load history',
+              title: '기록을 불러오지 못했습니다',
               body: '${snap.error}',
               action: TextButton(
                 onPressed: () => setState(() => _future = widget.conn.history(widget.project.id)),
-                child: const Text('Retry'),
+                child: const Text('다시 시도'),
               ),
             );
           }
           final list = snap.data;
           if (list == null) return const Center(child: CircularProgressIndicator());
           if (list.isEmpty) {
-            return const EmptyState(icon: Icons.history, title: 'No Claude Code sessions in this folder yet');
+            return const EmptyState(icon: Icons.history, title: '이 폴더에서 실행한 Claude Code 세션이 없습니다');
           }
           return ListView.separated(
             itemCount: list.length,
@@ -71,7 +71,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: h.known ? const Chip(label: Text('in app')) : const Icon(Icons.chevron_right),
+                trailing: h.known ? const Text('앱에 있음') : const Icon(Icons.chevron_right),
                 onTap: () => _open(h),
               );
             },

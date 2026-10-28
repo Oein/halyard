@@ -1,0 +1,523 @@
+// Adding a project: clone a GitHub repository with the server's gh login,
+// pick a folder on the server, or clone any git URL.
+import 'package:flutter/material.dart';
+
+import '../core/models.dart';
+import '../state/server_conn.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+class AddedProject {
+  AddedProject(this.project, this.startSession);
+  final Project project;
+  final bool startSession;
+}
+
+Future<AddedProject?> showAddProjectDialog(BuildContext context, ServerConn conn) {
+  return showDialog<AddedProject>(
+    context: context,
+    builder: (_) => _AddProjectDialog(conn: conn),
+  );
+}
+
+class _AddProjectDialog extends StatefulWidget {
+  const _AddProjectDialog({required this.conn});
+  final ServerConn conn;
+
+  @override
+  State<_AddProjectDialog> createState() => _AddProjectDialogState();
+}
+
+class _AddProjectDialogState extends State<_AddProjectDialog> {
+  bool _startSession = true;
+
+  void _done(Project p) => Navigator.pop(context, AddedProject(p, _startSession));
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final size = MediaQuery.sizeOf(context);
+    return Dialog(
+      insetPadding: const EdgeInsets.all(16),
+      child: SizedBox(
+        width: 720,
+        height: size.height < 700 ? size.height - 32 : 640,
+        child: DefaultTabController(
+          length: 3,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 10, 0),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text('프로젝트 추가', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                    ),
+                    IconBtn(icon: Icons.close, tooltip: '닫기', onPressed: () => Navigator.pop(context)),
+                  ],
+                ),
+              ),
+              TabBar(
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
+                labelColor: p.text,
+                unselectedLabelColor: p.muted,
+                indicatorColor: p.accent,
+                dividerColor: p.border,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                tabs: const [
+                  Tab(text: 'GitHub'),
+                  Tab(text: '서버 폴더'),
+                  Tab(text: 'Git URL'),
+                ],
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    _GitHubTab(conn: widget.conn, onDone: _done),
+                    _FolderTab(conn: widget.conn, onDone: _done),
+                    _UrlTab(conn: widget.conn, onDone: _done),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 4, 20, 10),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: p.border)),
+                ),
+                child: CheckboxListTile(
+                  value: _startSession,
+                  onChanged: (v) => setState(() => _startSession = v ?? false),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('추가한 뒤 바로 새 세션 시작'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GitHubTab extends StatefulWidget {
+  const _GitHubTab({required this.conn, required this.onDone});
+  final ServerConn conn;
+  final void Function(Project) onDone;
+
+  @override
+  State<_GitHubTab> createState() => _GitHubTabState();
+}
+
+class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMixin {
+  GitHubStatus? _status;
+  List<GitHubRepo>? _repos;
+  String? _error;
+  final _query = TextEditingController();
+  final _name = TextEditingController();
+  GitHubRepo? _picked;
+  bool _busy = false;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _error = null;
+      _repos = null;
+    });
+    try {
+      final st = await widget.conn.githubStatus();
+      if (!mounted) return;
+      setState(() => _status = st);
+      if (!st.loggedIn) return;
+      final repos = await widget.conn.githubRepos();
+      if (mounted) setState(() => _repos = repos);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _clone() async {
+    final r = _picked;
+    if (r == null) return;
+    setState(() => _busy = true);
+    final proj = await guard(context, () => widget.conn.cloneProject(repo: r.fullName, name: _name.text.trim()));
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (proj != null) widget.onDone(proj);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final p = Palette.of(context);
+    final st = _status;
+    if (_error != null) {
+      return EmptyState(
+        icon: Icons.error_outline,
+        title: 'GitHub 정보를 가져오지 못했습니다',
+        body: _error,
+        action: OutlinedButton(onPressed: _load, child: const Text('다시 시도')),
+      );
+    }
+    if (st == null) return const Center(child: CircularProgressIndicator());
+    if (!st.loggedIn) {
+      return EmptyState(
+        icon: Icons.key_off_outlined,
+        title: '서버의 gh가 로그인되어 있지 않습니다',
+        body: '서버에서 gh auth login을 실행한 뒤 다시 시도하세요.\n${st.error ?? ''}',
+        action: OutlinedButton(onPressed: _load, child: const Text('다시 확인')),
+      );
+    }
+    final q = _query.text.trim().toLowerCase();
+    final repos = (_repos ?? const <GitHubRepo>[])
+        .where(
+          (r) => q.isEmpty || r.fullName.toLowerCase().contains(q) || (r.description ?? '').toLowerCase().contains(q),
+        )
+        .toList();
+    final dest =
+        '${widget.conn.info?.projectsDir ?? '~/projects'}/${_name.text.isEmpty ? (_picked?.name ?? '…') : _name.text}';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 13,
+                backgroundColor: p.accentSoft,
+                child: Text(
+                  st.login!.substring(0, 1).toUpperCase(),
+                  style: TextStyle(fontSize: 12, color: p.accent, fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('서버의 gh 로그인 사용 · ${st.login}', style: const TextStyle(fontWeight: FontWeight.w500)),
+                    Text('앱은 토큰을 따로 받지 않습니다', style: TextStyle(fontSize: 12, color: p.muted)),
+                  ],
+                ),
+              ),
+              TextButton(onPressed: _load, child: const Text('새로고침')),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _query,
+            autofocus: true,
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: '저장소 검색'),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: p.border),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: _repos == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView.separated(
+                      itemCount: repos.length,
+                      separatorBuilder: (_, _) => const Divider(),
+                      itemBuilder: (context, i) {
+                        final r = repos[i];
+                        final added = r.projectId != null;
+                        final picked = _picked?.fullName == r.fullName;
+                        return Material(
+                          color: picked ? p.select : Colors.transparent,
+                          child: InkWell(
+                            onTap: added
+                                ? null
+                                : () => setState(() {
+                                    _picked = r;
+                                    _name.text = r.name;
+                                  }),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.book_outlined, size: 15, color: p.muted),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text.rich(
+                                                TextSpan(
+                                                  children: [
+                                                    TextSpan(
+                                                      text: '${r.owner}/',
+                                                      style: TextStyle(color: p.muted),
+                                                    ),
+                                                    TextSpan(
+                                                      text: r.name,
+                                                      style: const TextStyle(fontWeight: FontWeight.w600),
+                                                    ),
+                                                  ],
+                                                ),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            if (r.private) ...[
+                                              const SizedBox(width: 6),
+                                              Pill('비공개', color: p.muted, background: p.panel2, bold: false),
+                                            ],
+                                          ],
+                                        ),
+                                        Text(
+                                          [
+                                            ?r.language,
+                                            if (r.updatedAt != null) '${ago(r.updatedAt)} 업데이트',
+                                            ?r.description,
+                                          ].where((s) => s.isNotEmpty).join(' · '),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 12, color: p.muted),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (added) Text('이미 추가됨', style: TextStyle(fontSize: 12, color: p.green)),
+                                  if (picked) Icon(Icons.check_circle, size: 18, color: p.accent),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _name,
+                  enabled: _picked != null,
+                  style: mono(context, size: 12.5),
+                  decoration: InputDecoration(
+                    labelText: '폴더 이름',
+                    helperText: dest.replaceFirst(widget.conn.info?.home ?? '\u0000', '~'),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: 12),
+              FilledButton(
+                onPressed: _picked == null || _busy ? null : _clone,
+                child: _busy
+                    ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Text('clone하고 추가'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
+class _FolderTab extends StatefulWidget {
+  const _FolderTab({required this.conn, required this.onDone});
+  final ServerConn conn;
+  final void Function(Project) onDone;
+
+  @override
+  State<_FolderTab> createState() => _FolderTabState();
+}
+
+class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMixin {
+  FsListing? _listing;
+  String? _error;
+  bool _hidden = false;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _go(widget.conn.info?.projectsDir ?? '~', fallback: '~');
+  }
+
+  Future<void> _go(String path, {String? fallback}) async {
+    try {
+      final l = await widget.conn.listDir(path, hidden: _hidden);
+      if (!mounted) return;
+      setState(() {
+        _listing = l;
+        _error = null;
+      });
+    } catch (e) {
+      if (fallback != null) return _go(fallback);
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _add(String path, {bool create = false}) async {
+    final p = await guard(context, () => widget.conn.addProject(path, create: create));
+    if (p != null && mounted) widget.onDone(p);
+  }
+
+  Future<void> _newFolder() async {
+    final l = _listing;
+    if (l == null) return;
+    final name = await promptText(context, title: '새 프로젝트 폴더', label: '폴더 이름', hint: 'my-app', confirm: '만들기');
+    if (name == null || name.isEmpty || name.contains('/')) return;
+    await _add('${l.path}/$name', create: true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final p = Palette.of(context);
+    final l = _listing;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              IconBtn(
+                icon: Icons.arrow_upward,
+                tooltip: '상위 폴더',
+                onPressed: l?.parent == null ? null : () => _go(l!.parent!),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(l?.path ?? '', style: mono(context), overflow: TextOverflow.ellipsis),
+              ),
+              IconBtn(
+                icon: _hidden ? Icons.visibility : Icons.visibility_off_outlined,
+                tooltip: _hidden ? '숨김 폴더 감추기' : '숨김 폴더 보기',
+                onPressed: () {
+                  setState(() => _hidden = !_hidden);
+                  if (l != null) _go(l.path);
+                },
+              ),
+            ],
+          ),
+          if (_error != null) Text(_error!, style: TextStyle(color: p.red)),
+          const SizedBox(height: 6),
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: p.border),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: l == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView(
+                      children: [
+                        for (final e in l.entries.where((e) => e.dir))
+                          ListTile(
+                            leading: Icon(e.git ? Icons.source_outlined : Icons.folder_outlined, size: 18),
+                            title: Text(e.name),
+                            subtitle: e.git ? const Text('git 저장소') : null,
+                            onTap: () => _go('${l.path == '/' ? '' : l.path}/${e.name}'),
+                            trailing: TextButton(onPressed: () => _add('${l.path}/${e.name}'), child: const Text('추가')),
+                          ),
+                      ],
+                    ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _newFolder,
+                icon: const Icon(Icons.create_new_folder_outlined, size: 16),
+                label: const Text('새 폴더'),
+              ),
+              const Spacer(),
+              FilledButton(onPressed: l == null ? null : () => _add(l.path), child: const Text('이 폴더 추가')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UrlTab extends StatefulWidget {
+  const _UrlTab({required this.conn, required this.onDone});
+  final ServerConn conn;
+  final void Function(Project) onDone;
+
+  @override
+  State<_UrlTab> createState() => _UrlTabState();
+}
+
+class _UrlTabState extends State<_UrlTab> {
+  final _url = TextEditingController();
+  final _name = TextEditingController();
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+      children: [
+        TextField(
+          controller: _url,
+          decoration: const InputDecoration(labelText: '저장소 URL', hintText: 'https://… 또는 git@…'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _name,
+          decoration: InputDecoration(
+            labelText: '폴더 이름 (선택)',
+            helperText: '${widget.conn.info?.projectsDir ?? '~/projects'} 아래에 clone합니다',
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text('서버의 git 인증(SSH 키, credential helper)으로 clone합니다.', style: TextStyle(fontSize: 12, color: p.muted)),
+        const SizedBox(height: 16),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton(
+            onPressed: _busy
+                ? null
+                : () async {
+                    setState(() => _busy = true);
+                    final proj = await guard(
+                      context,
+                      () => widget.conn.cloneProject(url: _url.text.trim(), name: _name.text.trim()),
+                    );
+                    if (!mounted) return;
+                    setState(() => _busy = false);
+                    if (proj != null) widget.onDone(proj);
+                  },
+            child: _busy
+                ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Text('clone하고 추가'),
+          ),
+        ),
+      ],
+    );
+  }
+}

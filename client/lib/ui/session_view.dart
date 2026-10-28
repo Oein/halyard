@@ -1,20 +1,20 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
+import 'inspector.dart';
 import 'permission_card.dart';
 import 'terminal_screen.dart';
+import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
 
-/// Full-screen session, for narrow layouts.
+/// Full-screen session, for phones.
 class SessionScreen extends StatelessWidget {
   const SessionScreen({super.key, required this.conn, required this.sessionId});
   final ServerConn conn;
@@ -28,24 +28,36 @@ class SessionScreen extends StatelessWidget {
 final _drafts = <String, String>{};
 
 const slashCommands = <(String, String)>[
-  ('/compact', 'Summarise the conversation to free up context'),
-  ('/clear', 'Start over with an empty context'),
-  ('/context', 'Show context window use'),
-  ('/cost', 'Show usage for this session'),
-  ('/model', 'Show or change the model'),
-  ('/init', 'Write a CLAUDE.md for this project'),
-  ('/review', 'Review the current changes'),
-  ('/memory', 'Edit memory files'),
-  ('/status', 'Show account and session status'),
+  ('/compact', '대화를 요약해 컨텍스트를 비웁니다'),
+  ('/clear', '빈 컨텍스트로 새로 시작합니다'),
+  ('/context', '컨텍스트 사용량을 봅니다'),
+  ('/cost', '이 세션의 사용량을 봅니다'),
+  ('/model', '모델을 보거나 바꿉니다'),
+  ('/init', '이 프로젝트의 CLAUDE.md를 씁니다'),
+  ('/review', '현재 변경 사항을 리뷰합니다'),
+  ('/memory', '메모리 파일을 편집합니다'),
+  ('/status', '계정과 세션 상태를 봅니다'),
 ];
 
+void openTerminal(BuildContext context, SessionController ctl) =>
+    Navigator.push(context, MaterialPageRoute(builder: (_) => TerminalScreen(ctl: ctl)));
+
 class SessionView extends StatefulWidget {
-  const SessionView({super.key, required this.conn, required this.sessionId, this.embedded = false});
+  const SessionView({
+    super.key,
+    required this.conn,
+    required this.sessionId,
+    this.embedded = false,
+    this.inspectorShown = false,
+    this.onToggleInspector,
+  });
   final ServerConn conn;
   final String sessionId;
 
-  /// Shown beside the sidebar rather than as its own route.
+  /// Shown inside the desktop shell rather than as its own route.
   final bool embedded;
+  final bool inspectorShown;
+  final VoidCallback? onToggleInspector;
 
   @override
   State<SessionView> createState() => _SessionViewState();
@@ -59,20 +71,23 @@ class _SessionViewState extends State<SessionView> {
   final List<(String id, String name)> _attachments = [];
   bool _uploading = false;
   bool _sending = false;
-
-  static bool get _desktop => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+  bool _switchingMode = false;
 
   @override
   void initState() {
     super.initState();
     _input.addListener(() => _drafts[widget.sessionId] = _input.text);
     _focus.onKeyEvent = (node, event) {
+      if (event is! KeyDownEvent) return KeyEventResult.ignored;
       // Enter sends on desktop; Shift+Enter makes a new line.
-      if (_desktop &&
-          event is KeyDownEvent &&
-          event.logicalKey == LogicalKeyboardKey.enter &&
-          !HardwareKeyboard.instance.isShiftPressed) {
-        _send();
+      if (isDesktop && event.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed) {
+        // Text from the input method can still be on its way; let it land
+        // before reading the field, or the last characters are lost.
+        Timer(const Duration(milliseconds: 40), _send);
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.escape && ctl.busy) {
+        guard(context, ctl.interrupt);
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -80,6 +95,7 @@ class _SessionViewState extends State<SessionView> {
     _scroll.addListener(() {
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 300) ctl.loadOlder();
     });
+    if (isDesktop) WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
 
   @override
@@ -123,11 +139,16 @@ class _SessionViewState extends State<SessionView> {
     final cmd = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 560),
       builder: (context) => ListView(
         shrinkWrap: true,
         children: [
           for (final (c, d) in slashCommands)
-            ListTile(title: Text(c), subtitle: Text(d), onTap: () => Navigator.pop(context, c)),
+            ListTile(
+              title: Text(c, style: mono(context, size: 13)),
+              subtitle: Text(d),
+              onTap: () => Navigator.pop(context, c),
+            ),
         ],
       ),
     );
@@ -139,15 +160,29 @@ class _SessionViewState extends State<SessionView> {
     }
   }
 
+  Future<void> _setMode(String mode) async {
+    if (mode == PermissionMode.bypass) {
+      final ok = await confirmAction(
+        context,
+        title: '권한 건너뛰기를 켤까요?',
+        body: 'Claude가 모든 도구를 묻지 않고 실행합니다. 이 서버의 파일을 지우거나 명령을 마음대로 실행할 수 있으니, 격리된 환경에서만 쓰세요.',
+        confirm: '켜기',
+        destructive: true,
+      );
+      if (!ok || !mounted) return;
+    }
+    setState(() => _switchingMode = true);
+    await guard(context, () => ctl.setMode(mode));
+    if (mounted) setState(() => _switchingMode = false);
+  }
+
   Future<void> _menu(String v) async {
     final info = ctl.info;
     switch (v) {
       case 'terminal':
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => TerminalScreen(ctl: ctl)));
-      case 'mode':
-        await guard(context, () => ctl.key('shift-tab'));
+        openTerminal(context, ctl);
       case 'rename':
-        final t = await promptText(context, title: 'Rename session', initial: info?.title);
+        final t = await promptText(context, title: '세션 이름 바꾸기', initial: info?.title);
         if (t != null && t.isNotEmpty && mounted) await guard(context, () => ctl.rename(t));
       case 'stop':
         await guard(context, ctl.kill);
@@ -156,10 +191,10 @@ class _SessionViewState extends State<SessionView> {
       case 'promote':
         final name = await promptText(
           context,
-          title: 'Keep as a project',
-          label: 'Project name',
-          hint: 'Moves the folder to the server\'s projects directory',
-          confirm: 'Keep',
+          title: '프로젝트로 남기기',
+          label: '프로젝트 이름',
+          hint: '폴더를 서버의 프로젝트 폴더로 옮깁니다',
+          confirm: '남기기',
         );
         if (name == null || name.isEmpty || !mounted) return;
         await guard(context, () async {
@@ -171,11 +206,13 @@ class _SessionViewState extends State<SessionView> {
       case 'delete':
         final ok = await confirmAction(
           context,
-          title: 'Delete this session?',
+          title: '이 세션을 삭제할까요?',
           body: info?.scratch ?? false
-              ? 'The scratch folder and its files are deleted too.'
-              : 'It is removed from remote-cl. Claude Code\'s own history in the project stays.',
-          confirm: 'Delete',
+              ? '임시 폴더와 그 안의 파일도 함께 삭제됩니다.'
+              : info?.worktree != null
+              ? 'worktree 폴더를 정리합니다. 브랜치 ${info!.branch}는 남겨 둡니다.'
+              : 'remote-cl에서 사라집니다. 프로젝트에 남은 Claude Code 기록은 그대로입니다.',
+          confirm: '삭제',
           destructive: true,
         );
         if (!ok || !mounted) return;
@@ -187,130 +224,234 @@ class _SessionViewState extends State<SessionView> {
     }
   }
 
+  void _allowFirst() {
+    final r = ctl.pending.where((r) => r.kind == 'tool').firstOrNull;
+    if (r != null) guard(context, () => ctl.respond(r, behavior: 'allow'));
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge([ctl, widget.conn]),
-      builder: (context, _) {
-        final info = ctl.info ?? widget.conn.sessions[widget.sessionId];
-        final t = Theme.of(context);
-        if (ctl.removed) {
-          return const Scaffold(
-            body: EmptyState(icon: Icons.delete_outline, title: 'This session was deleted'),
+    return CallbackShortcuts(
+      bindings: {
+        SingleActivator(LogicalKeyboardKey.enter, meta: isMac, control: !isMac): _allowFirst,
+        SingleActivator(LogicalKeyboardKey.backquote, meta: isMac, control: !isMac): () {
+          if (ctl.running) openTerminal(context, ctl);
+        },
+      },
+      child: ListenableBuilder(
+        listenable: Listenable.merge([ctl, widget.conn]),
+        builder: (context, _) {
+          final p = Palette.of(context);
+          final info = ctl.info ?? widget.conn.sessions[widget.sessionId];
+          if (ctl.removed) {
+            return const Scaffold(
+              body: EmptyState(icon: Icons.delete_outline, title: '삭제된 세션입니다'),
+            );
+          }
+          final compact = MediaQuery.sizeOf(context).width < 600;
+          final items = buildItems(ctl.events, ctl.results);
+          return Scaffold(
+            backgroundColor: p.bg,
+            appBar: widget.embedded ? null : _phoneBar(context, info),
+            body: Column(
+              children: [
+                if (widget.embedded) _header(context, info),
+                Expanded(child: _timeline(context, items, info, compact)),
+                if (info?.state == SessionState.working) const LinearProgressIndicator(minHeight: 2),
+                for (final r in ctl.pending)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 8, compact ? 10 : 24, 0),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: 860, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+                        child: SingleChildScrollView(
+                          child: PermissionCard(key: ValueKey(r.requestId), ctl: ctl, req: r, compact: compact),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (info != null && !info.running) _stoppedBar(context, info) else _composer(context, info, compact),
+              ],
+            ),
           );
-        }
-        final items = buildItems(ctl.events, ctl.results);
-        return Scaffold(
-          appBar: AppBar(
-            automaticallyImplyLeading: !widget.embedded,
-            title: Column(
+        },
+      ),
+    );
+  }
+
+  PreferredSizeWidget _phoneBar(BuildContext context, SessionInfo? info) {
+    final p = Palette.of(context);
+    final state = info?.state ?? SessionState.exited;
+    return AppBar(
+      titleSpacing: 0,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(info?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+          Row(
+            children: [
+              StatusIcon(state, size: 10),
+              const SizedBox(width: 6),
+              Text(StatusIcon.label(state), style: TextStyle(fontSize: 12, color: p.stateColor(state))),
+              if (info?.bypass ?? false) ...[const SizedBox(width: 8), const BypassMark(size: 11)],
+              if (info?.branch != null) ...[
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    info!.branch!,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context, size: 11, color: p.muted),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+      actions: [
+        IconBtn(icon: Icons.terminal, tooltip: '터미널', onPressed: ctl.running ? () => openTerminal(context, ctl) : null),
+        IconBtn(icon: Icons.info_outline, tooltip: '세션 정보', onPressed: () => _showInspectorSheet(context)),
+        _moreMenu(info),
+      ],
+    );
+  }
+
+  void _showInspectorSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.7,
+        child: Inspector(ctl: ctl),
+      ),
+    );
+  }
+
+  Widget _moreMenu(SessionInfo? info) {
+    return PopupMenuButton<String>(
+      tooltip: '더보기',
+      icon: const Icon(Icons.more_horiz, size: 18),
+      onSelected: _menu,
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
+        if (ctl.running)
+          const PopupMenuItem(value: 'stop', child: Text('Claude 멈추기'))
+        else
+          const PopupMenuItem(value: 'resume', child: Text('재개')),
+        if (info?.scratch ?? false) const PopupMenuItem(value: 'promote', child: Text('프로젝트로 남기기…')),
+        PopupMenuItem(value: 'archive', child: Text(info?.archived ?? false ? '보관 해제' : '보관')),
+        const PopupMenuDivider(),
+        const PopupMenuItem(value: 'delete', child: Text('삭제')),
+      ],
+    );
+  }
+
+  Widget _header(BuildContext context, SessionInfo? info) {
+    final p = Palette.of(context);
+    final state = info?.state ?? SessionState.exited;
+    final project = widget.conn.projectById(info?.projectId);
+    final crumb = [
+      project?.name ?? '임시 세션',
+      ?info?.branch,
+      if (info != null) info.cwd.replaceFirst(widget.conn.info?.home ?? '\u0000', '~'),
+    ].join(' · ');
+    return Container(
+      padding: const EdgeInsets.fromLTRB(24, 12, 12, 12),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: p.border)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(info?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
-                Row(
-                  children: [
-                    StateBadge(info?.state ?? SessionState.exited),
-                    if (info?.modelName != null) ...[
-                      const SizedBox(width: 10),
-                      Text(info!.modelName!, style: t.textTheme.labelSmall),
-                    ],
-                    if (info?.contextPercent != null) ...[
-                      const SizedBox(width: 10),
-                      Text('ctx ${info!.contextPercent!.round()}%', style: t.textTheme.labelSmall),
-                    ],
-                  ],
+                Text(
+                  info?.title ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  crumb,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: mono(context, color: p.muted),
                 ),
               ],
             ),
-            actions: [
-              IconButton(
-                tooltip: 'Terminal',
-                icon: const Icon(Icons.terminal),
-                onPressed: ctl.running ? () => _menu('terminal') : null,
-              ),
-              PopupMenuButton<String>(
-                onSelected: _menu,
-                itemBuilder: (_) => [
-                  if (ctl.running) const PopupMenuItem(value: 'mode', child: Text('Cycle permission mode (⇧Tab)')),
-                  const PopupMenuItem(value: 'rename', child: Text('Rename')),
-                  if (ctl.running)
-                    const PopupMenuItem(value: 'stop', child: Text('Stop Claude'))
-                  else
-                    const PopupMenuItem(value: 'resume', child: Text('Resume')),
-                  if (info?.scratch ?? false) const PopupMenuItem(value: 'promote', child: Text('Keep as a project…')),
-                  PopupMenuItem(value: 'archive', child: Text(info?.archived ?? false ? 'Unarchive' : 'Archive')),
-                  const PopupMenuItem(value: 'delete', child: Text('Delete')),
-                ],
-              ),
-            ],
           ),
-          body: Column(
-            children: [
-              if (info != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      info.cwd,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.textTheme.labelSmall?.copyWith(color: t.colorScheme.outline),
-                    ),
-                  ),
-                ),
-              const Divider(),
-              Expanded(
-                child: ctl.loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : items.isEmpty
-                    ? EmptyState(
-                        icon: Icons.chat_bubble_outline,
-                        title: info?.state == SessionState.starting
-                            ? 'Starting Claude Code…'
-                            : 'Say something to Claude',
-                        body: ctl.error,
-                      )
-                    : ListView.builder(
-                        controller: _scroll,
-                        reverse: true,
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                        itemCount: items.length + (ctl.hasOlder ? 1 : 0),
-                        itemBuilder: (context, i) {
-                          if (i == items.length) {
-                            return Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: ctl.loadingOlder
-                                    ? const CircularProgressIndicator()
-                                    : TextButton(onPressed: ctl.loadOlder, child: const Text('Load earlier messages')),
-                              ),
-                            );
-                          }
-                          final item = items[items.length - 1 - i];
-                          return Align(
-                            alignment: Alignment.topCenter,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 860),
-                              child: SizedBox(
-                                width: double.infinity,
-                                child: TimelineTile(item, key: ValueKey(item.seq)),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-              if (info?.state == SessionState.working) const LinearProgressIndicator(minHeight: 2),
-              for (final r in ctl.pending)
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
-                  child: SingleChildScrollView(
-                    child: PermissionCard(key: ValueKey(r.requestId), ctl: ctl, req: r),
-                  ),
-                ),
-              if (info != null && !info.running) _stoppedBar(context, info) else _composer(context, info),
-            ],
+          const SizedBox(width: 12),
+          Pill(StatusIcon.label(state), color: p.stateColor(state), icon: StatusIcon(state, size: 11)),
+          if (info?.bypass ?? false) ...[
+            const SizedBox(width: 6),
+            Pill(
+              'bypass',
+              color: p.onAccent,
+              background: p.red,
+              icon: Icon(Icons.shield, size: 11, color: p.onAccent),
+            ),
+          ],
+          if (info?.modelName != null) ...[
+            const SizedBox(width: 6),
+            Pill(info!.modelName!, color: p.muted, background: p.panel2, bold: false),
+          ],
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: ctl.running ? () => openTerminal(context, ctl) : null,
+            icon: const Icon(Icons.terminal, size: 15),
+            label: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [const Text('터미널'), const SizedBox(width: 6), Kbd('$modKey`')],
+            ),
+          ),
+          if (widget.onToggleInspector != null)
+            IconBtn(
+              icon: widget.inspectorShown ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+              tooltip: widget.inspectorShown ? '정보 패널 숨기기' : '정보 패널 보기',
+              onPressed: widget.onToggleInspector,
+            ),
+          _moreMenu(info),
+        ],
+      ),
+    );
+  }
+
+  Widget _timeline(BuildContext context, List<TimelineItem> items, SessionInfo? info, bool compact) {
+    if (ctl.loading) return const Center(child: CircularProgressIndicator());
+    if (items.isEmpty) {
+      return EmptyState(
+        icon: Icons.chat_bubble_outline,
+        title: info?.state == SessionState.starting ? 'Claude Code를 시작하는 중…' : 'Claude에게 말을 걸어 보세요',
+        body: ctl.error,
+      );
+    }
+    return ListView.builder(
+      controller: _scroll,
+      reverse: true,
+      padding: EdgeInsets.fromLTRB(compact ? 12 : 24, 12, compact ? 12 : 24, 16),
+      itemCount: items.length + (ctl.hasOlder ? 1 : 0),
+      itemBuilder: (context, i) {
+        if (i == items.length) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: ctl.loadingOlder
+                  ? const CircularProgressIndicator()
+                  : TextButton(onPressed: ctl.loadOlder, child: const Text('이전 메시지 불러오기')),
+            ),
+          );
+        }
+        final item = items[items.length - 1 - i];
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860),
+            child: SizedBox(
+              width: double.infinity,
+              child: TimelineTile(item, key: ValueKey(item.seq)),
+            ),
           ),
         );
       },
@@ -318,28 +459,33 @@ class _SessionViewState extends State<SessionView> {
   }
 
   Widget _stoppedBar(BuildContext context, SessionInfo info) {
-    final t = Theme.of(context);
+    final p = Palette.of(context);
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.all(12),
-        color: t.colorScheme.surfaceContainer,
+        margin: const EdgeInsets.fromLTRB(24, 10, 24, 16),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: const BoxConstraints(maxWidth: 860),
+        decoration: BoxDecoration(
+          color: p.panel,
+          border: Border.all(color: p.border),
+          borderRadius: BorderRadius.circular(12),
+        ),
         child: Row(
           children: [
-            Icon(Icons.pause_circle_outline, color: t.colorScheme.outline),
+            StatusIcon(SessionState.exited, size: 14),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 info.exitError?.isNotEmpty ?? false
-                    ? 'Claude exited: ${info.exitError}'
-                    : 'Claude is not running in this session.',
-                style: t.textTheme.bodyMedium,
+                    ? 'Claude가 종료됐습니다: ${info.exitError}'
+                    : '이 세션에서 Claude가 실행 중이 아닙니다.',
               ),
             ),
             FilledButton.icon(
               onPressed: () => guard(context, ctl.resume),
-              icon: const Icon(Icons.play_arrow),
-              label: const Text('Resume'),
+              icon: const Icon(Icons.play_arrow, size: 16),
+              label: const Text('재개'),
             ),
           ],
         ),
@@ -347,74 +493,200 @@ class _SessionViewState extends State<SessionView> {
     );
   }
 
-  Widget _composer(BuildContext context, SessionInfo? info) {
-    final t = Theme.of(context);
+  Widget _modeButton(BuildContext context, SessionInfo? info) {
+    final p = Palette.of(context);
+    final mode = info?.permissionMode;
+    final bypass = mode == PermissionMode.bypass;
+    return PopupMenuButton<String>(
+      tooltip: '권한 모드 (⇧Tab)',
+      enabled: ctl.running && !_switchingMode,
+      onSelected: _setMode,
+      offset: const Offset(0, -8),
+      position: PopupMenuPosition.over,
+      constraints: const BoxConstraints(minWidth: 300, maxWidth: 340),
+      itemBuilder: (context) => [
+        for (final m in PermissionMode.regular)
+          PopupMenuItem(
+            value: m,
+            child: _ModeItem(mode: m, current: mode == m),
+          ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: PermissionMode.bypass,
+          child: _ModeItem(mode: PermissionMode.bypass, current: bypass, danger: true),
+        ),
+      ],
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: bypass ? p.redSoft : null,
+          border: Border.all(color: bypass ? p.red : p.border),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (bypass) ...[Icon(Icons.shield, size: 12, color: p.red), const SizedBox(width: 5)],
+            if (_switchingMode)
+              const SizedBox.square(dimension: 10, child: CircularProgressIndicator(strokeWidth: 1.5))
+            else
+              Text(
+                PermissionMode.label(mode),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: bypass ? p.red : p.text,
+                  fontWeight: bypass ? FontWeight.w600 : null,
+                ),
+              ),
+            const SizedBox(width: 4),
+            Icon(Icons.expand_more, size: 14, color: p.muted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _composer(BuildContext context, SessionInfo? info, bool compact) {
+    final p = Palette.of(context);
     final busy = ctl.busy;
     return SafeArea(
       top: false,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: t.dividerColor)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_attachments.isNotEmpty || _uploading)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final a in _attachments)
-                      InputChip(label: Text(a.$2), onDeleted: () => setState(() => _attachments.remove(a))),
-                    if (_uploading)
-                      const Padding(
-                        padding: EdgeInsets.all(8),
-                        child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                      ),
-                  ],
-                ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 10, compact ? 10 : 24, compact ? 8 : 16),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+              decoration: BoxDecoration(
+                color: p.panel,
+                border: Border.all(color: p.border),
+                borderRadius: BorderRadius.circular(12),
               ),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                IconButton(tooltip: 'Attach a file', icon: const Icon(Icons.attach_file), onPressed: _attach),
-                IconButton(tooltip: 'Slash commands', icon: const Icon(Icons.keyboard_command_key), onPressed: _slash),
-                Expanded(
-                  child: TextField(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_attachments.isNotEmpty || _uploading)
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final a in _attachments)
+                          InputChip(label: Text(a.$2), onDeleted: () => setState(() => _attachments.remove(a))),
+                        if (_uploading)
+                          const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                          ),
+                      ],
+                    ),
+                  TextField(
                     controller: _input,
                     focusNode: _focus,
-                    minLines: 1,
-                    maxLines: 8,
+                    minLines: compact ? 1 : 2,
+                    maxLines: 10,
                     textInputAction: TextInputAction.newline,
                     keyboardType: TextInputType.multiline,
                     decoration: InputDecoration(
-                      hintText: busy ? 'Claude is working — messages are queued' : 'Message Claude',
-                      isDense: true,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(20)),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      hintText: busy ? 'Claude가 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다' : 'Claude에게 메시지 — / 로 명령',
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 6),
                     ),
                   ),
-                ),
-                const SizedBox(width: 4),
-                if (busy)
-                  IconButton.filledTonal(
-                    tooltip: 'Interrupt (Esc)',
-                    icon: const Icon(Icons.stop),
-                    onPressed: () => guard(context, ctl.interrupt),
+                  Row(
+                    children: [
+                      IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
+                      const SizedBox(width: 2),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 28),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: _slash,
+                        child: Text('/명령', style: mono(context, color: p.muted)),
+                      ),
+                      const SizedBox(width: 6),
+                      _modeButton(context, info),
+                      const Spacer(),
+                      if (!compact && isDesktop) ...[
+                        Text('⇧⏎ 줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),
+                        const SizedBox(width: 8),
+                      ],
+                      if (busy) ...[
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 30)),
+                          onPressed: () => guard(context, ctl.interrupt),
+                          icon: const Icon(Icons.stop, size: 14),
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('중단'),
+                              if (!compact) ...[const SizedBox(width: 6), const Kbd('Esc')],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      FilledButton(
+                        style: FilledButton.styleFrom(minimumSize: const Size(0, 30)),
+                        onPressed: _sending ? null : _send,
+                        child: _sending
+                            ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                            : Text(compact ? '보내기' : '보내기 ⏎'),
+                      ),
+                    ],
                   ),
-                IconButton.filled(
-                  tooltip: 'Send',
-                  icon: _sending
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.arrow_upward),
-                  onPressed: _sending ? null : _send,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ModeItem extends StatelessWidget {
+  const _ModeItem({required this.mode, required this.current, this.danger = false});
+  final String mode;
+  final bool current;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 20,
+            child: danger
+                ? Icon(Icons.shield_outlined, size: 15, color: p.red)
+                : current
+                ? Icon(Icons.check, size: 15, color: p.accent)
+                : null,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  PermissionMode.label(mode) + (danger ? ' (bypass)' : ''),
+                  style: TextStyle(fontWeight: FontWeight.w500, color: danger ? p.red : p.text),
                 ),
+                Text(PermissionMode.describe(mode), style: TextStyle(fontSize: 12, color: p.muted)),
               ],
             ),
-          ],
-        ),
+          ),
+          if (danger && current) Icon(Icons.check, size: 15, color: p.red),
+        ],
       ),
     );
   }

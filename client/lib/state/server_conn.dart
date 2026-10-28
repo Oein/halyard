@@ -278,6 +278,8 @@ class ServerConn extends ChangeNotifier {
     String? permissionMode,
     String? model,
     String? prompt,
+    bool? worktree,
+    String? worktreeName,
   }) async {
     final r = await call('session.create', {
       if (projectId != null) 'projectId': projectId,
@@ -285,7 +287,9 @@ class ServerConn extends ChangeNotifier {
       if (permissionMode != null && permissionMode.isNotEmpty) 'permissionMode': permissionMode,
       if (model != null && model.isNotEmpty) 'model': model,
       if (prompt != null && prompt.isNotEmpty) 'prompt': prompt,
-    });
+      'worktree': ?worktree,
+      if (worktreeName != null && worktreeName.isNotEmpty) 'worktreeName': worktreeName,
+    }, const Duration(minutes: 2));
     final s = SessionInfo.fromJson(r as Map<String, dynamic>);
     sessions[s.id] = s;
     notifyListeners();
@@ -297,13 +301,28 @@ class ServerConn extends ChangeNotifier {
     return Project.fromJson(r as Map<String, dynamic>);
   }
 
-  Future<Project> cloneProject(String url, {String? name}) async {
+  Future<Project> cloneProject({String? url, String? repo, String? name}) async {
     final r = await call('project.clone', {
-      'url': url,
+      'url': ?url,
+      'repo': ?repo,
       if (name != null && name.isNotEmpty) 'name': name,
     }, const Duration(minutes: 11));
     return Project.fromJson(r as Map<String, dynamic>);
   }
+
+  Future<Project> updateProject(String id, {String? name, bool? alwaysWorktree}) async {
+    final r = await call('project.update', {'id': id, 'name': ?name, 'alwaysWorktree': ?alwaysWorktree});
+    return Project.fromJson(r as Map<String, dynamic>);
+  }
+
+  Future<GitHubStatus> githubStatus() async =>
+      GitHubStatus.fromJson(await call('github.status') as Map<String, dynamic>);
+
+  Future<List<GitHubRepo>> githubRepos() async => [
+    for (final r in await call('github.repos') as List) GitHubRepo.fromJson(r as Map<String, dynamic>),
+  ];
+
+  Project? projectById(String? id) => id == null ? null : projects.where((p) => p.id == id).firstOrNull;
 
   Future<FsListing> listDir(String path, {bool hidden = false}) async =>
       FsListing.fromJson(await call('fs.list', {'path': path, 'showHidden': hidden}) as Map<String, dynamic>);

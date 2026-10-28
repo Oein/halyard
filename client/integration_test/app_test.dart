@@ -30,7 +30,12 @@ void main() {
     await app.setDeviceName('ci ${Platform.operatingSystem}');
     await app.pair(PairLink.parse(link));
     final shot = GlobalKey();
-    await tester.pumpWidget(RepaintBoundary(key: shot, child: RemoteClApp(state: app)));
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: shot,
+        child: RemoteClApp(state: app),
+      ),
+    );
 
     Future<void> until(String what, bool Function() done, {int seconds = 90}) async {
       for (var i = 0; i < seconds * 4; i++) {
@@ -52,9 +57,13 @@ void main() {
     await until('Claude\'s reply', () => find.textContaining('Fixed the pagination bug').evaluate().isNotEmpty);
     // The prompt bubble may be scrolled out of view; check the timeline.
     final evs = conn.controller(s.id).events;
-    expect(evs.any((e) => e.kind == EventKind.user && e.text == prompt), isTrue,
-        reason: [for (final e in evs) '${e.seq}:${e.kind}:${e.text.length > 30 ? e.text.substring(0, 30) : e.text}'].join(' | '));
-    expect(find.text('TodoWrite'), findsOneWidget);
+    expect(
+      evs.any((e) => e.kind == EventKind.user && e.text == prompt),
+      isTrue,
+      reason: [for (final e in evs) '${e.seq}:${e.kind}:${e.text.length > 30 ? e.text.substring(0, 30) : e.text}']
+          .join(' | '),
+    );
+    expect(evs.any((e) => e.kind == EventKind.toolUse && e.toolName == 'TodoWrite'), isTrue);
     await tester.pump(const Duration(seconds: 1));
 
     // Leave a screenshot on the server, next to the session it shows.
