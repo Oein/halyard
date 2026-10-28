@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -202,4 +203,36 @@ void main() {
     expect(cell.toString().trim(), 'plain');
     expect(cell.getAttributes(0) & 0x7fff, 0, reason: 'no underline or dim on the first cell');
   });
+
+  test('live events arriving before the subscribe reply do not hide older ones', () async {
+    final conn = _SlowConn(await DhKeyPair.generate());
+    final ctl = SessionController(conn, 's', null);
+    final sync = ctl.resync();
+    // The reply is still pending when a newer event is pushed.
+    ctl.addEvents([ev(3, EventKind.assistantText, text: 'c')]);
+    conn.reply.complete({
+      'session': {'id': 's', 'state': 'working', 'transcriptId': 's'},
+      'events': [
+        {'seq': 1, 'kind': 'user', 'text': 'a'},
+        {'seq': 2, 'kind': 'assistant_text', 'text': 'b'},
+      ],
+    });
+    await sync;
+    expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
+  });
 }
+
+class _SlowConn extends ServerConn {
+  _SlowConn(DhKeyPair key)
+      : super(
+          profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
+          identity: key,
+          deviceName: 't',
+          onProfileChanged: () async {},
+        );
+  final reply = Completer<dynamic>();
+
+  @override
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) => reply.future;
+}
+

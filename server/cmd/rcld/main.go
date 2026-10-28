@@ -15,7 +15,7 @@ const usage = `rcld — remote-cl server for Claude Code
 
 Usage:
   rcld serve                 run the server (foreground)
-  rcld pair                  show a QR code to pair a new device
+  rcld pair [-ttl 5m -uses 1] show a QR code to pair new devices
   rcld devices [revoke ID]   list paired devices, or revoke one
   rcld status                show what the running server is doing
   rcld doctor                check that everything rcld needs is in place

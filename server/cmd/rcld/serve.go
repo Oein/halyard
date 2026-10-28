@@ -144,7 +144,11 @@ type pairing struct {
 }
 
 func newPairing(cfg *config.Config, hub *api.Hub) pairing {
-	code, exp := hub.Pairer.NewCode()
+	return newPairingFor(cfg, hub, secure.PairingTTL, 1)
+}
+
+func newPairingFor(cfg *config.Config, hub *api.Hub, ttl time.Duration, uses int) pairing {
+	code, exp := hub.Pairer.NewCodeFor(ttl, uses)
 	host, _ := os.Hostname()
 	u := secure.PairURI{
 		URL: hub.PublicURL(), PublicKey: hub.Key.Public, Code: code, Name: host,
@@ -173,7 +177,20 @@ func control(ctx context.Context, req ipc.Request, cfg *config.Config, hub *api.
 		if hub.PublicURL() == "" {
 			return nil, errors.New("the tunnel has no public URL yet; try again in a few seconds")
 		}
-		return newPairing(cfg, hub), nil
+		ttl, uses := secure.PairingTTL, 1
+		if req.Arg != "" {
+			// "ttl,uses", from rcld pair -ttl/-uses.
+			var t string
+			if _, err := fmt.Sscanf(strings.Replace(req.Arg, ",", " ", 1), "%s %d", &t, &uses); err != nil {
+				return nil, fmt.Errorf("bad pairing options %q", req.Arg)
+			}
+			d, err := time.ParseDuration(t)
+			if err != nil || d <= 0 || d > 24*time.Hour || uses < 1 || uses > 20 {
+				return nil, errors.New("pairing codes may last up to 24h and pair up to 20 devices")
+			}
+			ttl = d
+		}
+		return newPairingFor(cfg, hub, ttl, uses), nil
 	case ipc.OpDevices:
 		return hub.Store.Devices(), nil
 	case ipc.OpRevoke:

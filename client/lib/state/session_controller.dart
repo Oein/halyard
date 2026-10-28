@@ -34,33 +34,44 @@ class SessionController extends ChangeNotifier {
   /// Results by tool use id, so a tool call can render with its output.
   final Map<String, TimelineEvent> results = {};
 
+  // While a subscribe is in flight, live events are held back: applied
+  // before the snapshot, a newer event would make the snapshot's older ones
+  // look like duplicates.
+  bool _syncing = false;
+  final List<TimelineEvent> _held = [];
+
   /// (Re)subscribes, fetching only what is missing.
   Future<void> resync() async {
+    if (_syncing) return;
+    _syncing = true;
     loading = events.isEmpty;
     error = null;
     notifyListeners();
     try {
-      final since = events.isEmpty ? 0 : events.last.seq;
-      final r = await _server.call('session.subscribe', {'id': id, 'sinceSeq': since}) as Map<String, dynamic>;
-      final s = SessionInfo.fromJson(r['session'] as Map<String, dynamic>);
-      final evs = [for (final e in r['events'] as List) TimelineEvent.fromJson(e as Map<String, dynamic>)];
-      if (s.transcriptId != _transcriptId || (evs.isNotEmpty && events.isNotEmpty && evs.first.seq != since + 1)) {
-        // A different transcript, or our copy is not a prefix of it.
-        events.clear();
-        results.clear();
-        if (since != 0) {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final since = events.isEmpty ? 0 : events.last.seq;
+        final r = await _server.call('session.subscribe', {'id': id, 'sinceSeq': since}) as Map<String, dynamic>;
+        final s = SessionInfo.fromJson(r['session'] as Map<String, dynamic>);
+        final evs = [for (final e in r['events'] as List) TimelineEvent.fromJson(e as Map<String, dynamic>)];
+        if (s.transcriptId != _transcriptId || (evs.isNotEmpty && events.isNotEmpty && evs.first.seq != since + 1)) {
+          // A different transcript, or our copy is not a prefix of it.
+          events.clear();
+          results.clear();
           _transcriptId = s.transcriptId;
-          loading = false;
-          return await resync();
+          if (since != 0) continue; // fetch it from the start
         }
+        updateInfo(s);
+        _append(evs);
+        break;
       }
-      _transcriptId = s.transcriptId;
-      updateInfo(s);
-      addEvents(evs);
     } catch (e) {
       error = e.toString();
     } finally {
+      _syncing = false;
       loading = false;
+      final held = List.of(_held);
+      _held.clear();
+      if (held.isNotEmpty) addEvents(held);
       notifyListeners();
     }
   }
@@ -88,7 +99,16 @@ class SessionController extends ChangeNotifier {
     if (e.kind == EventKind.toolResult && e.toolUseId != null) results[e.toolUseId!] = e;
   }
 
+  /// Adds live events from the server.
   void addEvents(List<TimelineEvent> evs) {
+    if (_syncing) {
+      _held.addAll(evs);
+      return;
+    }
+    _append(evs);
+  }
+
+  void _append(List<TimelineEvent> evs) {
     var changed = false;
     for (final e in evs) {
       if (events.isNotEmpty && e.seq <= events.last.seq) continue; // duplicate

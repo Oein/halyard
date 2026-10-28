@@ -93,42 +93,61 @@ const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 type Pairer struct {
 	mu    sync.Mutex
-	codes map[string]time.Time
+	codes map[string]*grant
 }
 
-func NewPairer() *Pairer { return &Pairer{codes: map[string]time.Time{}} }
+type grant struct {
+	expires time.Time
+	uses    int
+}
 
-// NewCode issues a code valid for PairingTTL.
-func (p *Pairer) NewCode() (string, time.Time) {
+func NewPairer() *Pairer { return &Pairer{codes: map[string]*grant{}} }
+
+// NewCode issues a single-use code valid for PairingTTL.
+func (p *Pairer) NewCode() (string, time.Time) { return p.NewCodeFor(PairingTTL, 1) }
+
+// NewCodeFor issues a code valid for ttl that pairs up to uses devices,
+// for setting up several devices (or test runners) from one link.
+func (p *Pairer) NewCodeFor(ttl time.Duration, uses int) (string, time.Time) {
+	if uses < 1 {
+		uses = 1
+	}
 	b := make([]byte, 10)
 	_, _ = rand.Read(b)
 	for i := range b {
 		b[i] = codeAlphabet[int(b[i])%len(codeAlphabet)]
 	}
 	code := string(b)
-	exp := time.Now().Add(PairingTTL)
+	exp := time.Now().Add(ttl)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for c, e := range p.codes {
-		if time.Now().After(e) {
+	for c, g := range p.codes {
+		if time.Now().After(g.expires) {
 			delete(p.codes, c)
 		}
 	}
-	p.codes[code] = exp
+	p.codes[code] = &grant{expires: exp, uses: uses}
 	return code, exp
 }
 
-// Redeem consumes a code, reporting whether it was valid.
+// Redeem uses up one pairing of a code, reporting whether it was valid.
 func (p *Pairer) Redeem(code string) bool {
 	code = strings.ToUpper(strings.TrimSpace(strings.ReplaceAll(code, "-", "")))
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	exp, ok := p.codes[code]
+	g, ok := p.codes[code]
 	if !ok {
 		return false
 	}
-	delete(p.codes, code)
-	return time.Now().Before(exp)
+	if time.Now().After(g.expires) {
+		delete(p.codes, code)
+		return false
+	}
+	g.uses--
+	if g.uses <= 0 {
+		delete(p.codes, code)
+	}
+	return true
 }
 
 // PairURI is what the QR code holds.

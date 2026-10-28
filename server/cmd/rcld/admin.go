@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/ipc"
 	"remotecl/server/internal/proto"
+	"remotecl/server/internal/secure"
 	"remotecl/server/internal/store"
 )
 
@@ -44,8 +46,16 @@ func call(op, arg string, out any) error {
 }
 
 func pair(args []string) error {
+	fs := flag.NewFlagSet("pair", flag.ExitOnError)
+	ttl := fs.Duration("ttl", secure.PairingTTL, "how long the code stays valid (max 24h)")
+	uses := fs.Int("uses", 1, "how many devices the code may pair (max 20)")
+	fs.Parse(args)
+	arg := ""
+	if *ttl != secure.PairingTTL || *uses != 1 {
+		arg = fmt.Sprintf("%s,%d", *ttl, *uses)
+	}
 	var p pairing
-	if err := call(ipc.OpPair, "", &p); err != nil {
+	if err := call(ipc.OpPair, arg, &p); err != nil {
 		return err
 	}
 	printPairing(p)
@@ -59,7 +69,7 @@ func printPairing(p pairing) {
 		BlackWhiteChar: qrterminal.BLACK_WHITE, WhiteBlackChar: qrterminal.WHITE_BLACK, QuietZone: 2,
 	})
 	fmt.Printf("\nOr paste this link into the app:\n%s\n\n", p.URI)
-	fmt.Printf("Server URL: %s\nCode %s expires at %s (single use).\n", p.URL, p.Code, p.Expires.Format("15:04:05"))
+	fmt.Printf("Server URL: %s\nCode %s expires at %s.\n", p.URL, p.Code, p.Expires.Format("15:04:05"))
 }
 
 func devices(args []string) error {

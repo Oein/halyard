@@ -122,9 +122,13 @@ func TestPairer(t *testing.T) {
 	if p.Redeem(code) {
 		t.Fatal("code reused")
 	}
-	p.codes["OLD"] = time.Now().Add(-time.Second)
+	p.codes["OLD"] = &grant{expires: time.Now().Add(-time.Second), uses: 1}
 	if p.Redeem("old") {
 		t.Fatal("expired code accepted")
+	}
+	multi, _ := p.NewCodeFor(time.Hour, 2)
+	if !p.Redeem(multi) || !p.Redeem(multi) || p.Redeem(multi) {
+		t.Fatal("a two-use code should pair exactly two devices")
 	}
 }
 
