@@ -54,3 +54,16 @@ func TestDecide(t *testing.T) {
 		t.Fatal("terminal should hand back to the TUI")
 	}
 }
+
+func TestWorktreeName(t *testing.T) {
+	for _, c := range []struct{ asked, title, prompt, want string }{
+		{"", "Fix login bug!", "", "fix-login-bug"},
+		{"My_Branch", "x", "", "my-branch"},
+		{"", "로그인 버그", "fix the login page please, it breaks on Safari and Firefox", "fix-the-login-page-please-it-breaks-on-s"},
+		{"", "버그", "고쳐줘", "session-12345678"},
+	} {
+		if got := worktreeName(c.asked, c.title, c.prompt, "12345678-aaaa"); got != c.want {
+			t.Errorf("worktreeName(%q,%q,%q) = %q, want %q", c.asked, c.title, c.prompt, got, c.want)
+		}
+	}
+}

@@ -17,20 +17,50 @@ import (
 
 // fakeClaude imitates the parts of Claude Code's TUI that rcld relies on:
 // the folder trust dialog, hooks from the --settings file, a transcript,
-// bracketed-paste prompts and Esc. Prompts containing "perm" ask for
-// permission to run a Bash command first.
+// bracketed-paste prompts, Esc, the permission-mode footer and Shift+Tab,
+// and --worktree (a real git worktree under .claude/worktrees, refused in
+// an untrusted folder). Prompts containing "perm" ask for permission to
+// run a Bash command first.
 func fakeClaude(args []string) {
-	var id, settingsPath string
-	resume := false
-	for i := 0; i < len(args)-1; i++ {
+	var id, settingsPath, worktree string
+	mode := "default"
+	resume, allowBypass := false, false
+	for i := 0; i < len(args); i++ {
+		next := ""
+		if i+1 < len(args) {
+			next = args[i+1]
+		}
 		switch args[i] {
 		case "--session-id":
-			id = args[i+1]
+			id = next
 		case "--resume":
-			id, resume = args[i+1], true
+			id, resume = next, true
 		case "--settings":
-			settingsPath = args[i+1]
+			settingsPath = next
+		case "--worktree":
+			worktree = next
+		case "--permission-mode":
+			mode = next
+		case "--allow-dangerously-skip-permissions":
+			allowBypass = true
 		}
+	}
+	if id == "" {
+		id = "00000000-0000-4000-8000-000000000000"
+	}
+	cwd, _ := os.Getwd()
+	if worktree != "" {
+		if !claude.Trusted(cwd) {
+			fmt.Println("Error creating worktree: Workspace trust not yet accepted.")
+			os.Exit(1)
+		}
+		wt := filepath.Join(cwd, ".claude", "worktrees", worktree)
+		if out, err := exec.Command("git", "-C", cwd, "worktree", "add", "-b", "worktree-"+worktree, wt).CombinedOutput(); err != nil {
+			fmt.Printf("git worktree add: %v %s\n", err, out)
+			os.Exit(1)
+		}
+		os.Chdir(wt)
+		cwd = wt
 	}
 	var settings struct {
 		Hooks map[string][]struct {
@@ -41,7 +71,6 @@ func fakeClaude(args []string) {
 	}
 	b, _ := os.ReadFile(settingsPath)
 	_ = json.Unmarshal(b, &settings)
-	cwd, _ := os.Getwd()
 	transcript := claude.TranscriptPath(cwd, id)
 	_ = os.MkdirAll(filepath.Dir(transcript), 0o700)
 
@@ -88,7 +117,7 @@ func fakeClaude(args []string) {
 		}
 	}()
 
-	if os.Getenv("FAKE_TRUST") == "1" && !resume {
+	if os.Getenv("FAKE_TRUST") == "1" && !resume && !claude.Trusted(cwd) {
 		draw := func(yes bool) {
 			a, b := "❯", " "
 			if yes {
@@ -113,14 +142,21 @@ func fakeClaude(args []string) {
 					if !yes {
 						os.Exit(1)
 					}
+					markTrusted(cwd)
 					break dialog
 				}
 			}
 		}
 	}
 
-	hook("SessionStart", map[string]any{"source": map[bool]string{true: "resume", false: "startup"}[resume]})
-	fmt.Print("\x1b[2J\x1b[H> ")
+	hook("SessionStart", map[string]any{"source": map[bool]string{true: "resume", false: "startup"}[resume], "permission_mode": mode})
+	footers := map[string]string{
+		"default": "⏸ manual mode on", "acceptEdits": "⏵⏵ accept edits on", "plan": "⏸ plan mode on",
+		"bypassPermissions": "⏵⏵ bypass permissions on", "auto": "⏵⏵ auto mode on",
+	}
+	cycle := []string{"default", "acceptEdits", "plan", "bypassPermissions", "auto"}
+	footer := func() { fmt.Printf("\x1b[2J\x1b[H> \r\n\r\n  %s (shift+tab to cycle)\r\n", footers[mode]) }
+	footer()
 	if !resume {
 		write(map[string]any{"type": "ai-title", "aiTitle": "Fake session"})
 	}
@@ -132,6 +168,18 @@ func fakeClaude(args []string) {
 		s := string(chunk)
 		for len(s) > 0 {
 			switch {
+			case !pasting && strings.HasPrefix(s, "\x1b[Z"):
+				s = s[3:]
+				for i, m := range cycle {
+					if m == mode {
+						mode = cycle[(i+1)%len(cycle)]
+						if mode == "bypassPermissions" && !allowBypass {
+							mode = "auto"
+						}
+						break
+					}
+				}
+				footer()
 			case strings.HasPrefix(s, "\x1b[200~"):
 				pasting, s = true, s[6:]
 			case strings.HasPrefix(s, "\x1b[201~"):
@@ -197,4 +245,22 @@ func fakeClaude(args []string) {
 			}
 		}
 	}
+}
+
+// markTrusted records dir as trusted the way Claude Code does.
+func markTrusted(dir string) {
+	path := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), ".claude.json")
+	cfg := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &cfg)
+	}
+	projects, _ := cfg["projects"].(map[string]any)
+	if projects == nil {
+		projects = map[string]any{}
+	}
+	projects[dir] = map[string]any{"hasTrustDialogAccepted": true}
+	cfg["projects"] = projects
+	b, _ := json.Marshal(cfg)
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path, b, 0o600)
 }

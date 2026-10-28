@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -349,4 +351,82 @@ func TestUploadAttachment(t *testing.T) {
 	}
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "see", Attachments: []string{up.ID}})
 	await(t, c, "echo with attachment", eventKind(s.ID, proto.KindAssistantText, "echo: see\n\nAttached file: "+up.Path))
+}
+
+func TestWorktreeSessionsAndModes(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	repo := filepath.Join(t.TempDir(), "app")
+	for _, args := range [][]string{{"init", "-q", "-b", "main", repo}, {"-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: repo})
+	if !p.Git {
+		t.Fatal("project should be detected as a git repository")
+	}
+	on := true
+	p = call[proto.Project](t, c, "project.update", proto.ProjectUpdateParams{ID: p.ID, AlwaysWorktree: &on})
+	if !p.AlwaysWorktree {
+		t.Fatal("alwaysWorktree not saved")
+	}
+
+	// The folder was never trusted: rcld trusts it first, since claude -w
+	// refuses untrusted folders.
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Title: "Fix login bug!"})
+	if s.Worktree != "fix-login-bug" || s.Branch != "worktree-fix-login-bug" {
+		t.Fatalf("worktree %q branch %q", s.Worktree, s.Branch)
+	}
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	wt := filepath.Join(repo, ".claude", "worktrees", "fix-login-bug")
+	if real, err := filepath.EvalSymlinks(wt); err == nil {
+		wt = real
+	}
+	s = call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID})
+	if s.Cwd != wt {
+		t.Fatalf("cwd %s, want the worktree %s", s.Cwd, wt)
+	}
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hi"})
+	await(t, c, "echo in worktree", eventKind(s.ID, proto.KindAssistantText, "echo: hi"))
+
+	// Modes: read from the footer, switched with Shift+Tab, bypass included.
+	if s.PermissionMode != "default" {
+		t.Fatalf("mode %q, want default", s.PermissionMode)
+	}
+	call[struct{}](t, c, "session.setMode", proto.SessionSetModeParams{ID: s.ID, Mode: "bypassPermissions"})
+	if m := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}).PermissionMode; m != "bypassPermissions" {
+		t.Fatalf("mode %q after switching to bypass", m)
+	}
+	call[struct{}](t, c, "session.setMode", proto.SessionSetModeParams{ID: s.ID, Mode: "plan"})
+	if m := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}).PermissionMode; m != "plan" {
+		t.Fatalf("mode %q after switching to plan", m)
+	}
+
+	// Resume runs in the worktree, in the mode it was left in.
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	call[proto.SessionInfo](t, c, "session.resume", proto.IDParams{ID: s.ID})
+	await(t, c, "idle after resume", stateIs(s.ID, proto.StateIdle))
+	s = call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID})
+	if s.Cwd != wt || s.PermissionMode != "plan" {
+		t.Fatalf("after resume: cwd %s mode %s", s.Cwd, s.PermissionMode)
+	}
+
+	// Deleting removes the worktree but keeps its branch.
+	call[struct{}](t, c, "session.delete", proto.IDParams{ID: s.ID})
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Fatalf("worktree still there: %v", err)
+	}
+	out, _ := exec.Command("git", "-C", repo, "branch", "--list", "worktree-fix-login-bug").Output()
+	if !strings.Contains(string(out), "worktree-fix-login-bug") {
+		t.Fatal("the worktree's branch should be kept")
+	}
+
+	// A session can opt out of the project's default.
+	off := false
+	plain := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Worktree: &off})
+	if plain.Worktree != "" {
+		t.Fatal("opted-out session got a worktree")
+	}
 }

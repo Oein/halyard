@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -97,6 +98,19 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 		PermissionMode: p.PermissionMode, Model: p.Model,
 		CreatedAt: now, LastActiveAt: now,
 	}
+	if p.ProjectID != "" {
+		proj, _ := m.store.Project(p.ProjectID)
+		use := proj.AlwaysWorktree
+		if p.Worktree != nil {
+			use = *p.Worktree
+		}
+		if use {
+			if !isGitRepo(cwd) {
+				return proto.SessionInfo{}, errors.New("a worktree needs the project to be a git repository")
+			}
+			s.Worktree = worktreeName(p.WorktreeName, p.Title, p.Prompt, id)
+		}
+	}
 	if s.Title == "" {
 		if s.Scratch() {
 			s.Title = "Scratch " + now.Format("01-02 15:04")
@@ -147,14 +161,28 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	if err != nil {
 		return err
 	}
+	env := []string{}
+	if os.Geteuid() == 0 {
+		// Claude Code refuses bypass mode as root unless told it is in a
+		// sandbox.
+		env = append(env, "IS_SANDBOX=1")
+	}
 	token := randHex(16)
-	args := []string{"--settings", settings}
+	// Bypass stays reachable through Shift+Tab, so the app can switch to it.
+	args := []string{"--settings", settings, "--allow-dangerously-skip-permissions"}
 	if s.Started {
 		args = append(args, "--resume", s.ClaudeID)
 	} else {
 		args = append(args, "--session-id", s.ClaudeID)
 		if s.TitleSet {
 			args = append(args, "--name", s.Title)
+		}
+		if s.Worktree != "" {
+			// claude -w refuses folders whose trust was never accepted.
+			if err := claude.EnsureTrusted(path, s.Cwd, env); err != nil {
+				return fmt.Errorf("trusting %s: %w", s.Cwd, err)
+			}
+			args = append(args, "--worktree", s.Worktree)
 		}
 	}
 	if s.PermissionMode != "" {
@@ -175,11 +203,11 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 
 	proc, err := claude.Start(claude.Spec{
 		Path: path, Args: args, Dir: s.Cwd,
-		Env: []string{
-			hooks.EnvSocket + "=" + m.cfg.SocketPath(),
-			hooks.EnvSession + "=" + s.ID,
-			hooks.EnvToken + "=" + token,
-		},
+		Env: append(env,
+			hooks.EnvSocket+"="+m.cfg.SocketPath(),
+			hooks.EnvSession+"="+s.ID,
+			hooks.EnvToken+"="+token,
+		),
 	})
 	if err != nil {
 		m.mu.Lock()
@@ -241,7 +269,12 @@ func (m *Manager) stoppedInfo(s store.Session) proto.SessionInfo {
 }
 
 func baseInfo(s store.Session) proto.SessionInfo {
+	branch := ""
+	if s.Worktree != "" {
+		branch = "worktree-" + s.Worktree
+	}
 	return proto.SessionInfo{
+		Worktree: s.Worktree, Branch: branch,
 		ID: s.ID, ProjectID: s.ProjectID, Scratch: s.Scratch(), Cwd: s.Cwd, Title: s.Title,
 		PermissionMode: s.PermissionMode, Model: s.Model, CreatedAt: s.CreatedAt,
 		LastActiveAt: s.LastActiveAt, Archived: s.Archived, TranscriptID: s.ClaudeID,
@@ -442,6 +475,9 @@ func (m *Manager) Delete(id string) error {
 	if s.Scratch() {
 		m.removeScratch(s)
 	}
+	if s.WorktreePath != "" {
+		m.removeWorktree(s)
+	}
 	_ = os.RemoveAll(filepath.Join(m.cfg.SessionsDir(), id))
 	_ = os.RemoveAll(filepath.Join(m.cfg.UploadsDir(), id))
 	if err := m.store.DeleteSession(id); err != nil {
@@ -470,6 +506,49 @@ func (m *Manager) removeScratch(s store.Session) {
 	_ = os.Remove(filepath.Join(tdir, s.ClaudeID+".jsonl"))
 	_ = os.RemoveAll(filepath.Join(tdir, s.ClaudeID))
 	_ = os.Remove(tdir) // only succeeds when empty
+}
+
+// removeWorktree deletes a session's worktree folder. Its branch stays,
+// with whatever was committed on it.
+func (m *Manager) removeWorktree(s store.Session) {
+	proj, err := m.store.Project(s.ProjectID)
+	if err != nil {
+		return
+	}
+	out, err := exec.Command("git", "-C", proj.Path, "worktree", "remove", "--force", "--force", s.WorktreePath).CombinedOutput()
+	if err != nil {
+		log.Printf("session %s: git worktree remove: %v: %s", s.ID, err, strings.TrimSpace(string(out)))
+	}
+}
+
+// SetMode switches a running session's permission mode.
+func (m *Manager) SetMode(id, mode string) error {
+	l := m.get(id)
+	if l == nil {
+		return ErrStopped
+	}
+	return l.setMode(mode)
+}
+
+func isGitRepo(dir string) bool {
+	return exec.Command("git", "-C", dir, "rev-parse", "--git-dir").Run() == nil
+}
+
+var slugChars = regexp.MustCompile(`[^a-z0-9]+`)
+
+// worktreeName picks a worktree name: the one asked for, else one made
+// from the title or first prompt, else from the session id.
+func worktreeName(asked, title, prompt, id string) string {
+	for _, s := range []string{asked, title, prompt} {
+		slug := strings.Trim(slugChars.ReplaceAllString(strings.ToLower(s), "-"), "-")
+		if len(slug) > 40 {
+			slug = strings.TrimRight(slug[:40], "-")
+		}
+		if len(slug) >= 3 {
+			return slug
+		}
+	}
+	return "session-" + id[:8]
 }
 
 // Promote turns a stopped scratch session into a project: its directory

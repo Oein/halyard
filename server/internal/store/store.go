@@ -20,6 +20,8 @@ type Project struct {
 	Name      string    `json:"name"`
 	Path      string    `json:"path"`
 	CreatedAt time.Time `json:"createdAt"`
+	// AlwaysWorktree starts every new session in its own worktree.
+	AlwaysWorktree bool `json:"alwaysWorktree,omitempty"`
 }
 
 type Session struct {
@@ -43,6 +45,10 @@ type Session struct {
 	Started bool `json:"started"`
 	// Archived sessions are hidden from the default list.
 	Archived bool `json:"archived,omitempty"`
+	// Worktree is the claude -w name; WorktreePath where it was created
+	// (also Cwd, once claude has started in it).
+	Worktree     string `json:"worktree,omitempty"`
+	WorktreePath string `json:"worktreePath,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }

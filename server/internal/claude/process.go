@@ -288,6 +288,30 @@ func (p *Process) Stop() {
 type Screen struct {
 	text   []byte // normalized output since the last detection
 	recent []byte // the last few KB of normalized output
+	mode   string // permission mode from the footer, "" until seen
+}
+
+// modeMarkers are the footer texts for each permission mode, whitespace
+// removed. Shift+Tab cycles default → acceptEdits → plan →
+// bypassPermissions (when allowed) → auto.
+var modeMarkers = map[string]string{
+	"manualmodeon":        "default",
+	"accepteditson":       "acceptEdits",
+	"planmodeon":          "plan",
+	"bypasspermissionson": "bypassPermissions",
+	"automodeon":          "auto",
+}
+
+// Mode is the permission mode the footer last showed.
+func (s *Screen) Mode() string { return s.mode }
+
+func (s *Screen) scanMode(tail string) {
+	best := -1
+	for marker, mode := range modeMarkers {
+		if i := strings.LastIndex(tail, marker); i > best {
+			best, s.mode = i, mode
+		}
+	}
 }
 
 var (
@@ -313,6 +337,12 @@ func (s *Screen) Feed(b []byte) bool {
 	if len(s.recent) > 8<<10 {
 		s.recent = append([]byte(nil), s.recent[len(s.recent)-4<<10:]...)
 	}
+	// The footer can arrive split across chunks; look a little further back.
+	from := len(s.recent) - len(clean) - 32
+	if from < 0 {
+		from = 0
+	}
+	s.scanMode(strings.ToLower(string(s.recent[from:])))
 	if strings.Contains(string(s.text), trustMarker) {
 		s.text = s.text[:0]
 		return true

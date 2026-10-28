@@ -110,20 +110,31 @@ type Project struct {
 	CreatedAt time.Time `json:"createdAt"`
 	// Running is the number of live sessions in the project.
 	Running int `json:"running"`
+	// Git is true when the project is a git repository, so sessions can
+	// get their own worktree.
+	Git bool `json:"git"`
+	// AlwaysWorktree starts every new session in its own worktree.
+	AlwaysWorktree bool `json:"alwaysWorktree,omitempty"`
 }
 
 type SessionInfo struct {
-	ID             string    `json:"id"`
-	ProjectID      string    `json:"projectId,omitempty"`
-	Scratch        bool      `json:"scratch"`
-	Cwd            string    `json:"cwd"`
-	Title          string    `json:"title"`
-	State          string    `json:"state"`
+	ID        string `json:"id"`
+	ProjectID string `json:"projectId,omitempty"`
+	Scratch   bool   `json:"scratch"`
+	Cwd       string `json:"cwd"`
+	Title     string `json:"title"`
+	State     string `json:"state"`
+	// PermissionMode is the live mode while claude runs (default,
+	// acceptEdits, plan, auto, bypassPermissions), else the last one seen.
 	PermissionMode string    `json:"permissionMode,omitempty"`
 	Model          string    `json:"model,omitempty"`
 	CreatedAt      time.Time `json:"createdAt"`
 	LastActiveAt   time.Time `json:"lastActiveAt"`
 	Archived       bool      `json:"archived,omitempty"`
+	// Worktree is the session's worktree name when it runs in one; its
+	// branch is "worktree-<name>".
+	Worktree string `json:"worktree,omitempty"`
+	Branch   string `json:"branch,omitempty"`
 	// TranscriptID identifies the transcript events are numbered in. When
 	// it changes, cached events are stale and must be fetched again.
 	TranscriptID string `json:"transcriptId"`
@@ -186,7 +197,10 @@ type ProjectAddParams struct {
 }
 
 type ProjectCloneParams struct {
-	URL  string `json:"url"`
+	// Repo is "owner/name", cloned with the server's gh login; URL is any
+	// git URL. Give one of them.
+	Repo string `json:"repo,omitempty"`
+	URL  string `json:"url,omitempty"`
 	Name string `json:"name,omitempty"` // directory under projectsDir
 }
 
@@ -226,6 +240,40 @@ type SessionCreateParams struct {
 	Model          string `json:"model,omitempty"`
 	// Prompt, when set, is sent as the first message once claude is ready.
 	Prompt string `json:"prompt,omitempty"`
+	// Worktree runs the session in its own git worktree (claude -w).
+	// Unset means the project's AlwaysWorktree setting.
+	Worktree *bool `json:"worktree,omitempty"`
+	// WorktreeName names it; empty means one made from the title or prompt.
+	WorktreeName string `json:"worktreeName,omitempty"`
+}
+
+type SessionSetModeParams struct {
+	ID   string `json:"id"`
+	Mode string `json:"mode"`
+}
+
+type ProjectUpdateParams struct {
+	ID             string  `json:"id"`
+	Name           *string `json:"name,omitempty"`
+	AlwaysWorktree *bool   `json:"alwaysWorktree,omitempty"`
+}
+
+type GitHubStatus struct {
+	LoggedIn bool   `json:"loggedIn"`
+	Login    string `json:"login,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+type GitHubRepo struct {
+	FullName    string    `json:"fullName"`
+	Name        string    `json:"name"`
+	Owner       string    `json:"owner"`
+	Private     bool      `json:"private"`
+	Description string    `json:"description,omitempty"`
+	Language    string    `json:"language,omitempty"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+	// ProjectID is set when a registered project is a clone of it.
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // SessionImportParams adopts a Claude Code session that was started

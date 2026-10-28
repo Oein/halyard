@@ -19,3 +19,6 @@ client/**/ephemeral/
 rendezvous/node_modules/
 rendezvous/.wrangler/
 client/test-link.json
+
+# Design canvas scratch files
+/.design/

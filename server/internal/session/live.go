@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"sync"
@@ -42,6 +43,7 @@ type live struct {
 	exitErr    string
 	screen     claude.Screen
 	trusted    bool
+	mode       string // live permission mode, from the footer or hooks
 
 	stateTimer *time.Timer
 	lastState  time.Time
@@ -173,6 +175,10 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 func (l *live) watchScreen(b []byte) {
 	l.mu.Lock()
 	hit := l.screen.Feed(b)
+	if m := l.screen.Mode(); m != "" && m != l.mode {
+		l.mode = m
+		go l.modeChanged(m)
+	}
 	if !hit || l.trusted {
 		l.mu.Unlock()
 		return
@@ -203,20 +209,52 @@ func (l *live) watchScreen(b []byte) {
 // and Enter is only pressed once the screen shows "Yes" selected: Enter on
 // the default option would exit claude.
 func (l *live) acceptTrust() {
-	time.Sleep(700 * time.Millisecond)
-	for attempt := 0; attempt < 5; attempt++ {
+	ok := l.proc.AcceptTrust(func() bool {
 		l.mu.Lock()
-		selected := l.screen.TrustYesSelected()
-		l.mu.Unlock()
-		if selected {
-			time.Sleep(150 * time.Millisecond)
-			_ = l.proc.Key("enter")
-			return
-		}
-		_ = l.proc.Key("down")
-		time.Sleep(500 * time.Millisecond)
+		defer l.mu.Unlock()
+		return l.screen.TrustYesSelected()
+	})
+	if !ok {
+		log.Printf("session %s: could not select \"Yes\" in the trust dialog; answer it in the terminal view", l.id)
 	}
-	log.Printf("session %s: could not select \"Yes\" in the trust dialog; answer it in the terminal view", l.id)
+}
+
+// modeChanged records a new permission mode, so clients see it and a
+// resume starts in it.
+func (l *live) modeChanged(mode string) {
+	if _, err := l.m.store.UpdateSession(l.id, func(s *store.Session) { s.PermissionMode = mode }); err != nil {
+		log.Printf("session %s: %v", l.id, err)
+	}
+	l.broadcastSoon()
+}
+
+func (l *live) currentMode() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.mode
+}
+
+// validModes are the modes Shift+Tab cycles through.
+var validModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "bypassPermissions": true, "auto": true}
+
+// setMode presses Shift+Tab until the footer shows mode.
+func (l *live) setMode(mode string) error {
+	if !validModes[mode] {
+		return fmt.Errorf("unknown permission mode %q", mode)
+	}
+	for i := 0; i < 8; i++ {
+		cur := l.currentMode()
+		if cur == mode {
+			return nil
+		}
+		if err := l.proc.Key("shift-tab"); err != nil {
+			return err
+		}
+		for j := 0; j < 40 && l.currentMode() == cur; j++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	return fmt.Errorf("could not switch to %s", mode)
 }
 
 func (l *live) addPendingLocked(req proto.PermissionRequest) *pending {
@@ -259,11 +297,21 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 		}
 		claudeID := l.claudeID
 		l.trusted = true
+		if l.mode == "" && p.PermissionMode != "" {
+			l.mode = p.PermissionMode
+		}
 		l.mu.Unlock()
-		if changed {
-			if _, err := l.m.store.UpdateSession(l.id, func(s *store.Session) { s.ClaudeID = claudeID }); err != nil {
-				log.Printf("session %s: %v", l.id, err)
+		// claude -w moves the session into its worktree; resume there.
+		if _, err := l.m.store.UpdateSession(l.id, func(s *store.Session) {
+			s.ClaudeID = claudeID
+			if p.Cwd != "" && p.Cwd != s.Cwd {
+				s.Cwd = p.Cwd
+				if s.Worktree != "" {
+					s.WorktreePath = p.Cwd
+				}
 			}
+		}); err != nil {
+			log.Printf("session %s: %v", l.id, err)
 		}
 		// The prompt is drawn a moment after the hook runs.
 		time.AfterFunc(800*time.Millisecond, l.markReady)
@@ -516,6 +564,9 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	defer l.mu.Unlock()
 	info.State = l.state
 	info.TranscriptID = l.claudeID
+	if l.mode != "" {
+		info.PermissionMode = l.mode
+	}
 	if n := len(l.events); n > 0 {
 		info.LastSeq = l.events[n-1].Seq
 	}

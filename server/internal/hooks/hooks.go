@@ -67,8 +67,11 @@ func WriteSettings(dir, self string, permissionTimeout time.Duration) (string, e
 		hooks[ev] = []any{entry}
 	}
 	settings := map[string]any{
-		"hooks":      hooks,
-		"statusLine": map[string]any{"type": "command", "command": q + " statusline", "padding": 0},
+		// Sessions may switch to bypass mode from the app; its one-time
+		// confirmation dialog cannot be answered from there.
+		"skipDangerousModePermissionPrompt": true,
+		"hooks":                             hooks,
+		"statusLine":                        map[string]any{"type": "command", "command": q + " statusline", "padding": 0},
 	}
 	b, _ := json.MarshalIndent(settings, "", "  ")
 	path := filepath.Join(dir, "settings.json")

@@ -198,6 +198,23 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.CloneProject(c.ctx, p)
+	case "project.update":
+		p, err := decode[proto.ProjectUpdateParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.UpdateProject(p)
+	case "github.status":
+		return session.GitHubStatus(c.ctx), nil
+	case "github.repos":
+		repos, err := m.GitHubRepos(c.ctx)
+		return orEmpty(repos), err
+	case "session.setMode":
+		p, err := decode[proto.SessionSetModeParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, m.SetMode(p.ID, p.Mode)
 	case "project.rename":
 		p, err := decode[proto.ProjectRenameParams](req.Params)
 		if err != nil {

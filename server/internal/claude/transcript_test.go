@@ -115,3 +115,28 @@ func TestScreenTrust(t *testing.T) {
 		t.Fatal("yes should be selected")
 	}
 }
+
+func TestScreenMode(t *testing.T) {
+	var s Screen
+	if s.Mode() != "" {
+		t.Fatal("no mode before a footer")
+	}
+	for footer, want := range map[string]string{
+		"\x1b[2m  ⏸ manual mode on · ← for agents":                         "default",
+		"  ⏵⏵ accept edits on (shift+tab to cycle)":                        "acceptEdits",
+		"  ⏸ plan mode on (shift+tab to cycle)":                            "plan",
+		"  ⏵⏵ bypass\x1b[1Cpermissions\x1b[1Con (shift+tab to cycle)":      "bypassPermissions",
+		"  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents\r\n❯ hello": "auto",
+	} {
+		s.Feed([]byte(footer))
+		if s.Mode() != want {
+			t.Errorf("%q: mode %q, want %q", footer, s.Mode(), want)
+		}
+	}
+	// A footer split across two chunks is still seen.
+	s.Feed([]byte("  ⏸ plan mo"))
+	s.Feed([]byte("de on"))
+	if s.Mode() != "plan" {
+		t.Errorf("split footer: %q", s.Mode())
+	}
+}

@@ -22,7 +22,7 @@ func (m *Manager) Projects() []proto.Project {
 	ps := m.store.Projects()
 	out := make([]proto.Project, 0, len(ps))
 	for _, p := range ps {
-		out = append(out, proto.Project{ID: p.ID, Name: p.Name, Path: p.Path, CreatedAt: p.CreatedAt, Running: running[p.ID]})
+		out = append(out, m.projectInfo(p, running))
 	}
 	return out
 }
@@ -67,18 +67,59 @@ func (m *Manager) AddProject(p proto.ProjectAddParams) (proto.Project, error) {
 }
 
 func (m *Manager) project(p store.Project) proto.Project {
-	return proto.Project{ID: p.ID, Name: p.Name, Path: p.Path, CreatedAt: p.CreatedAt, Running: m.Running()[p.ID]}
+	return m.projectInfo(p, m.Running())
 }
 
-// CloneProject clones a git repository into projectsDir and registers it.
+func (m *Manager) projectInfo(p store.Project, running map[string]int) proto.Project {
+	_, err := os.Stat(filepath.Join(p.Path, ".git"))
+	return proto.Project{
+		ID: p.ID, Name: p.Name, Path: p.Path, CreatedAt: p.CreatedAt, Running: running[p.ID],
+		Git: err == nil, AlwaysWorktree: p.AlwaysWorktree,
+	}
+}
+
+// UpdateProject renames a project or changes its worktree default.
+func (m *Manager) UpdateProject(u proto.ProjectUpdateParams) (proto.Project, error) {
+	p, err := m.store.Project(u.ID)
+	if err != nil {
+		return proto.Project{}, err
+	}
+	if u.Name != nil {
+		name := strings.TrimSpace(*u.Name)
+		if name == "" {
+			return proto.Project{}, errors.New("name is empty")
+		}
+		p.Name = name
+	}
+	if u.AlwaysWorktree != nil {
+		p.AlwaysWorktree = *u.AlwaysWorktree
+	}
+	if err := m.store.PutProject(p); err != nil {
+		return proto.Project{}, err
+	}
+	m.n.ProjectsChanged()
+	return m.project(p), nil
+}
+
+// CloneProject clones a repository into projectsDir and registers it:
+// a GitHub "owner/name" through the server's gh login, or any git URL.
 func (m *Manager) CloneProject(ctx context.Context, p proto.ProjectCloneParams) (proto.Project, error) {
-	url := strings.TrimSpace(p.URL)
-	if url == "" || strings.HasPrefix(url, "-") {
+	repo, url := strings.TrimSpace(p.Repo), strings.TrimSpace(p.URL)
+	switch {
+	case repo != "":
+		if !ghRepoName.MatchString(repo) {
+			return proto.Project{}, errors.New("repo must look like owner/name")
+		}
+	case url == "" || strings.HasPrefix(url, "-"):
 		return proto.Project{}, errors.New("invalid repository url")
 	}
 	name := strings.TrimSpace(p.Name)
 	if name == "" {
-		name = strings.TrimSuffix(filepath.Base(strings.TrimRight(url, "/")), ".git")
+		src := url
+		if repo != "" {
+			src = repo
+		}
+		name = strings.TrimSuffix(filepath.Base(strings.TrimRight(src, "/")), ".git")
 	}
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 		return proto.Project{}, errors.New("invalid project name")
@@ -92,10 +133,15 @@ func (m *Manager) CloneProject(ctx context.Context, p proto.ProjectCloneParams) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "clone", "--", url, dest)
+	var cmd *exec.Cmd
+	if repo != "" {
+		cmd = exec.CommandContext(ctx, "gh", "repo", "clone", repo, dest)
+	} else {
+		cmd = exec.CommandContext(ctx, "git", "clone", "--", url, dest)
+	}
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return proto.Project{}, fmt.Errorf("git clone: %v: %s", err, strings.TrimSpace(string(out)))
+		return proto.Project{}, fmt.Errorf("clone: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return m.AddProject(proto.ProjectAddParams{Path: dest, Name: name})
 }
