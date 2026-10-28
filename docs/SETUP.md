@@ -35,7 +35,7 @@ loginctl enable-linger $USER
 rcld pair
 ```
 
-QR 코드와 `rcl://pair?...` 링크가 나옵니다. 코드는 **5분 동안 한 번만** 쓸 수 있습니다. 앱에서 QR을 스캔하거나(iOS·macOS) 링크를 붙여 넣으세요(모든 플랫폼).
+QR 코드와 `rcl://pair?...` 링크가 나옵니다. 코드는 기본적으로 **5분 동안 한 번만** 쓸 수 있습니다. 여러 기기를 한 번에 연결하려면 `rcld pair -uses 3 -ttl 30m`처럼 횟수와 유효 시간을 늘릴 수 있습니다(최대 20대, 24시간). 앱에서 QR을 스캔하거나(iOS·macOS) 링크를 붙여 넣으세요(모든 플랫폼).
 
 페어링된 기기 관리:
 
@@ -102,6 +102,31 @@ Cloudflare Access 정책은 걸지 마세요. 앱은 브라우저 로그인 화�
 "listenAddr": "100.64.0.3:7878",
 "tunnel": { "mode": "direct", "hostname": "100.64.0.3:7878" }
 ```
+
+### GitHub 연동
+
+앱의 "프로젝트 추가 → GitHub" 탭은 **서버의 `gh` 로그인**을 그대로 씁니다. 서버에서 한 번 로그인해 두세요.
+
+```sh
+gh auth login
+```
+
+앱은 GitHub 토큰을 받거나 저장하지 않습니다. 목록 조회(`gh repo list`)와 clone(`gh repo clone`)을 모두 서버가 합니다.
+
+### workspace (worktree)
+
+새 세션을 "격리된 workspace"로 시작하면 rcld가 `claude -w <이름>`으로 실행합니다.
+- worktree는 `<프로젝트>/.claude/worktrees/<이름>`에 생기고, 브랜치 이름은 `worktree-<이름>`입니다. 분기 기준은 지금 체크아웃된 브랜치입니다.
+- `claude -w`는 신뢰한 적 없는 폴더에서는 실행되지 않습니다. 그래서 rcld가 처음에 그 폴더의 신뢰를 먼저 처리합니다(`autoTrust`가 켜져 있을 때).
+- 세션을 삭제하면 worktree 폴더는 지우고 브랜치는 남깁니다.
+- `.claude/worktrees/`가 git 상태에 보이지 않게 하려면 프로젝트의 `.gitignore`에 추가하세요.
+
+### 권한 건너뛰기 (bypass)
+
+모든 세션은 `--allow-dangerously-skip-permissions`로 시작합니다. 그래서 앱에서 언제든 bypass로 바꿀 수 있습니다.
+- rcld가 root로 실행 중이면 claude에 `IS_SANDBOX=1`을 붙입니다. Claude Code가 root에서 bypass를 거부하지 않게 하기 위해서입니다.
+- 처음 bypass를 켤 때 뜨는 확인 창은 세션별 설정으로 건너뜁니다. 대신 앱이 직접 경고합니다.
+- bypass에서는 Claude가 묻지 않고 모든 명령을 실행합니다. 격리된 서버나 컨테이너에서만 쓰세요.
 
 ## 2. 앱 빌드
 

@@ -46,14 +46,18 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `server.info` | — | `ServerInfo` |
 | `project.list` | — | `Project[]` |
 | `project.add` | `{path, name?, create?}` | `Project` (같은 경로가 이미 있으면 기존 것을 돌려줌) |
-| `project.clone` | `{url, name?}` | `Project` (`projectsDir/name`에 clone) |
+| `project.clone` | `{repo?, url?, name?}` | `Project`. `repo`(`owner/name`)는 서버의 `gh`로, `url`은 git으로 `projectsDir/name`에 clone |
+| `project.update` | `{id, name?, alwaysWorktree?}` | `Project` |
+| `github.status` | — | `{loggedIn, login?, error?}` (서버의 `gh` 로그인) |
+| `github.repos` | — | `GitHubRepo[]` `{fullName, name, owner, private, description, language, updatedAt, projectId?}`. `projectId`는 이미 clone된 프로젝트 |
 | `project.rename` | `{id, name}` | `Project` |
 | `project.remove` | `{id}` | `{}`. 디스크에서는 아무것도 지우지 않음. 실행 중인 세션이 있으면 거부 |
 | `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 rcld 밖에서 시작한 세션도 포함 |
 | `fs.list` | `{path, showHidden?}` | `{path, parent, entries:[{name, dir, git, size}]}` |
 | `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
 | `session.get` | `{id}` | `SessionInfo` |
-| `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션 |
+| `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름 |
+| `session.setMode` | `{id, mode}` | `{}`. `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions` 중 하나. 화면 하단 표시가 그 모드가 될 때까지 Shift+Tab을 보냄 |
 | `session.import` | `{projectId, claudeSessionId}` | `SessionInfo`. history에 있는 세션을 가져옴 |
 | `session.resume` | `{id}` | `SessionInfo` (`claude --resume`으로 실행) |
 | `session.kill` | `{id}` | `{}` |
@@ -123,6 +127,8 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 ## 6. 세션 상태
 
 `starting` → `idle` ⇄ `working` → (`waiting`) → … → `exited`
+
+`SessionInfo.permissionMode`는 실행 중에는 TUI 하단 표시에서 읽은 실제 모드이고, 멈춘 세션은 마지막으로 본 모드입니다. 재개하면 그 모드로 시작합니다. worktree 세션은 `worktree`(이름)와 `branch`(`worktree-<이름>`)를 가지며, `cwd`는 worktree 경로입니다.
 
 - 세션 상태는 훅으로 정합니다. `SessionStart`가 오면 `idle`, `UserPromptSubmit`이 오면 `working`, `PermissionRequest`가 오면 `waiting`, `Stop`이 오면 `idle`이 됩니다.
 - transcript에 interrupted 항목이 기록되면 `idle`이 됩니다.

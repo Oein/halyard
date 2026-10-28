@@ -43,6 +43,19 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 - 대화상자의 기본 선택은 "No, exit"입니다. 그래서 바로 Enter를 보내지 않고, 화면에서 `❯Yes`가 선택된 것을 확인한 뒤에만 Enter를 보냅니다.
 - `autoTrust`가 꺼져 있으면 클라이언트에 `kind: "trust"` 요청으로 묻습니다.
 
+### 권한 모드와 bypass
+
+- 화면 하단 표시(`⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`, `⏵⏵ bypass permissions on`, `⏵⏵ auto mode on`)를 `Screen`이 계속 읽어 현재 모드를 압니다.
+- `session.setMode`는 표시가 원하는 모드가 될 때까지 Shift+Tab을 보냅니다. 순환 순서는 default → acceptEdits → plan → bypass → auto입니다.
+- bypass를 순환에 넣으려고 모든 세션을 `--allow-dangerously-skip-permissions`로 시작합니다. root일 때는 `IS_SANDBOX=1`을 붙이고, 세션 설정에 `skipDangerousModePermissionPrompt`를 넣습니다.
+
+### worktree 세션
+
+- `claude --worktree <이름>`으로 시작하면 Claude Code가 `<프로젝트>/.claude/worktrees/<이름>`과 `worktree-<이름>` 브랜치를 만듭니다.
+- `-w`는 신뢰하지 않은 폴더를 거부합니다. 그래서 rcld가 `~/.claude.json`의 신뢰 기록을 확인하고, 없으면 claude를 한 번 띄워 trust 대화상자를 수락합니다(`claude.EnsureTrusted`).
+- SessionStart 훅의 `cwd`로 세션 경로를 worktree로 바꿉니다. 재개는 그 안에서 `--resume`으로 합니다.
+- 세션을 삭제하면 `git worktree remove --force --force`로 폴더를 지우고 브랜치는 남깁니다.
+
 ### 입력
 
 - 프롬프트는 `ESC[200~ … ESC[201~`(bracketed paste)로 보내고, 150 ms 뒤에 `\r`을 따로 보냅니다.
