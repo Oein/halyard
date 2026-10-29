@@ -171,6 +171,19 @@ class SessionController extends ChangeNotifier {
 
   Future<void> setWorktree(bool on) => _server.call('session.setWorktree', {'id': id, 'on': on});
 
+  final Map<String, Future<Uint8List>> _files = {};
+
+  /// A file attached to this session, fetched once.
+  Future<Uint8List> download(String file) => _files[file] ??= () async {
+    try {
+      final r = await _server.call('upload.get', {'sessionId': id, 'id': file}, const Duration(minutes: 2)) as Map;
+      return base64Decode(r['data'] as String);
+    } catch (_) {
+      _files.remove(file);
+      rethrow;
+    }
+  }();
+
   Future<String> upload(String name, Uint8List data) async {
     final r = await _server.call('upload.put', {
       'sessionId': id,

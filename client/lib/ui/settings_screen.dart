@@ -66,7 +66,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const _Section('이 서버'),
               _Card(
                 children: [
-                  _Row('이름', conn.profile.name),
+                  ListTile(
+                    title: const Text('이름'),
+                    subtitle: Text(conn.profile.label),
+                    trailing: const Icon(Icons.edit_outlined, size: 16),
+                    enabled: conn.connected,
+                    onTap: () async {
+                      final n = await promptText(context, title: '서버 이름', initial: conn.profile.label);
+                      if (n == null || !context.mounted) return;
+                      await guard(context, () => conn.renameServer(n));
+                    },
+                  ),
                   _Row('주소', conn.profile.url, selectable: true, monospace: true),
                   if (info != null) ...[
                     _Row('rcld', info.version),

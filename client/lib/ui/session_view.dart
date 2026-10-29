@@ -9,6 +9,7 @@ import 'package:pasteboard/pasteboard.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
+import 'attachments.dart';
 import 'inspector.dart';
 import 'permission_card.dart';
 import 'terminal_screen.dart';
@@ -451,7 +452,9 @@ class _SessionViewState extends State<SessionView> {
             body: Column(
               children: [
                 if (widget.embedded) _header(context, info),
-                Expanded(child: _conversation(context, items, info, compact)),
+                Expanded(
+                  child: AttachmentScope(load: ctl.download, child: _conversation(context, items, info, compact)),
+                ),
                 if (widget.terminalOpen && info != null && info.running) ...[
                   MouseRegion(
                     cursor: SystemMouseCursors.resizeRow,
@@ -862,7 +865,11 @@ class _SessionViewState extends State<SessionView> {
                         spacing: 6,
                         children: [
                           for (final a in _attachments)
-                            InputChip(label: Text(a.$2), onDeleted: () => setState(() => _attachments.remove(a))),
+                            FileChip(
+                              name: a.$2,
+                              load: () => ctl.download(a.$1),
+                              onDeleted: () => setState(() => _attachments.remove(a)),
+                            ),
                           if (_uploading)
                             const Padding(
                               padding: EdgeInsets.all(8),

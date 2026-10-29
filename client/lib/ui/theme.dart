@@ -215,6 +215,12 @@ ThemeData buildTheme(Brightness b) {
       ),
     ),
     dividerTheme: DividerThemeData(color: p.border, space: 1, thickness: 1),
+    // Selected text reads as selected: the accent, clearly visible on both themes.
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: p.accent,
+      selectionColor: p.accent.withValues(alpha: 0.4),
+      selectionHandleColor: p.accent,
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: p.panel,
       foregroundColor: p.text,

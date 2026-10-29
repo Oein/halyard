@@ -200,6 +200,9 @@ class ServerConn extends ChangeNotifier {
     _scheduleRetry();
   }
 
+  /// Names the server for every device; an empty name means its hostname.
+  Future<void> renameServer(String name) => call('server.rename', {'name': name});
+
   Future<void> refresh() async {
     final ps = await call('project.list') as List;
     projects = [for (final p in ps) Project.fromJson(p as Map<String, dynamic>)];
@@ -256,10 +259,16 @@ class ServerConn extends ChangeNotifier {
       case 'server.info':
         info = ServerInfo.fromJson(d as Map<String, dynamic>);
         final u = info!.publicUrl;
+        var changed = false;
         if (u != null && u.isNotEmpty && u != profile.url && u.startsWith('https://')) {
           profile.url = u;
-          unawaited(onProfileChanged());
+          changed = true;
         }
+        if (info!.hostname.isNotEmpty && info!.hostname != profile.name) {
+          profile.name = info!.hostname;
+          changed = true;
+        }
+        if (changed) unawaited(onProfileChanged());
         notifyListeners();
     }
   }

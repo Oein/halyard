@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import '../core/models.dart';
+import 'attachments.dart';
 import 'theme.dart';
 
 sealed class TimelineItem {
@@ -178,6 +179,7 @@ class _UserRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final (text, files) = splitAttachments(e.text);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -207,7 +209,12 @@ class _UserRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SelectableText(e.text, style: queued ? TextStyle(color: p.muted) : null),
+                if (text.isNotEmpty) SelectableText(text, style: queued ? TextStyle(color: p.muted) : null),
+                if (files.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsets.only(top: text.isEmpty ? 0 : 6),
+                    child: AttachmentStrip(files),
+                  ),
                 if (queued)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),

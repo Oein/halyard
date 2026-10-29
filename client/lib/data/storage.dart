@@ -32,7 +32,8 @@ class ServerProfile {
   /// The rcld the app runs on this computer (LocalServer).
   final bool local;
 
-  String get label => local ? '이 Mac' : name;
+  /// The local server is "이 Mac" until its owner names it.
+  String get label => local && (name.isEmpty || name == Platform.localHostname) ? '이 Mac' : name;
 
   Map<String, dynamic> toJson() => {
     'serverId': serverId,

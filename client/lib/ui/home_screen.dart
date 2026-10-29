@@ -326,11 +326,22 @@ class _HomeScreenState extends State<HomeScreen> {
     // Where each server is, in grey after its name: the button and the
     // menu show the same.
     String where(ServerProfile s) => s.local ? '로컬' : Uri.tryParse(s.url)?.host ?? '';
+    // The name comes first; a long address gives way.
     Widget item(String name, String where) => Row(
       children: [
-        Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 180),
+          child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
         const SizedBox(width: 6),
-        Text(where, maxLines: 1, style: TextStyle(color: p.muted)),
+        Flexible(
+          child: Text(
+            where,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: p.muted),
+          ),
+        ),
       ],
     );
     return Row(
@@ -351,7 +362,11 @@ class _HomeScreenState extends State<HomeScreen> {
             },
             itemBuilder: (_) => [
               if (LocalServer.supported) ...[
-                CheckedPopupMenuItem(value: 'local', checked: conn.profile.local, child: item('이 Mac', '로컬')),
+                CheckedPopupMenuItem(
+                  value: 'local',
+                  checked: conn.profile.local,
+                  child: item(app.localServer?.label ?? '이 Mac', '로컬'),
+                ),
                 if (app.remoteServers.isNotEmpty) const PopupMenuDivider(),
               ],
               for (final s in app.remoteServers)
