@@ -49,6 +49,7 @@ func pair(args []string) error {
 	fs := flag.NewFlagSet("pair", flag.ExitOnError)
 	ttl := fs.Duration("ttl", secure.PairingTTL, "how long the code stays valid (max 24h)")
 	uses := fs.Int("uses", 1, "how many devices the code may pair (max 20)")
+	link := fs.Bool("link", false, "print only the rcl:// link (for the app's local server)")
 	fs.Parse(args)
 	arg := ""
 	if *ttl != secure.PairingTTL || *uses != 1 {
@@ -57,6 +58,10 @@ func pair(args []string) error {
 	var p pairing
 	if err := call(ipc.OpPair, arg, &p); err != nil {
 		return err
+	}
+	if *link {
+		fmt.Println(p.URI)
+		return nil
 	}
 	printPairing(p)
 	return nil

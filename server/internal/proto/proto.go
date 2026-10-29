@@ -87,6 +87,8 @@ const (
 	KindCommand       = "command"        // Text: "/compact args"
 	KindCommandOutput = "command_output" // Text
 	KindCompact       = "compact"        // context was compacted
+	KindQueued        = "queued"         // Text: typed while Claude was busy
+	KindUnqueued      = "unqueued"       // Text: left the queue, sent or dropped
 )
 
 type SessionEvent struct {

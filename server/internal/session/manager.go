@@ -620,6 +620,24 @@ var slugChars = regexp.MustCompile(`[^a-z0-9]+`)
 
 // worktreeName picks a worktree name: the one asked for, else one made
 // from the title or first prompt, else from the session id.
+// defaultTitle reports whether title is one Create made up.
+func defaultTitle(title string) bool {
+	return title == "New session" || strings.HasPrefix(title, "Scratch ")
+}
+
+// promptTitle makes a session title from the first line of a message.
+func promptTitle(prompt string) string {
+	for _, line := range strings.Split(prompt, "\n") {
+		if line = strings.Join(strings.Fields(line), " "); line != "" {
+			if r := []rune(line); len(r) > 40 {
+				line = strings.TrimSpace(string(r[:40])) + "…"
+			}
+			return line
+		}
+	}
+	return ""
+}
+
 func worktreeName(asked, title, prompt, id string) string {
 	for _, s := range []string{asked, title, prompt} {
 		slug := strings.Trim(slugChars.ReplaceAllString(strings.ToLower(s), "-"), "-")

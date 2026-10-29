@@ -142,12 +142,16 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 		return
 	}
 	l.events = append(l.events, evs...)
-	title := ""
+	title, prompt := "", ""
 	interrupted := false
 	for _, e := range evs {
 		switch e.Kind {
 		case proto.KindTitle:
 			title = e.Text
+		case proto.KindUser:
+			if !e.Sidechain && prompt == "" {
+				prompt = e.Text
+			}
 		case proto.KindAssistantText:
 			if !e.Sidechain {
 				l.lastText = e.Text
@@ -164,6 +168,17 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 				s.Title = title
 			}
 		}); err == nil {
+			l.broadcast()
+		}
+	} else if t := promptTitle(prompt); t != "" {
+		// Claude Code gives no ai-title in some folders (scratch ones among
+		// them), so the first message names the session until it does.
+		changed := false
+		if _, err := l.m.store.UpdateSession(l.id, func(s *store.Session) {
+			if !s.TitleSet && defaultTitle(s.Title) {
+				s.Title, changed = t, true
+			}
+		}); err == nil && changed {
 			l.broadcast()
 		}
 	}

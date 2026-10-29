@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -50,6 +51,14 @@ func TranscriptPath(cwd, id string) string {
 type Parser struct {
 	seq       int64
 	lastTitle string
+	queue     []queued // Claude Code's input queue, oldest first
+}
+
+// queued is a message waiting in Claude Code's input queue. Only what the
+// user typed is shown; task notifications queue up too.
+type queued struct {
+	text  string
+	shown bool
 }
 
 // line is the subset of a transcript entry the parser reads.
@@ -63,6 +72,17 @@ type line struct {
 	Summary     string          `json:"summary"`
 	Content     json.RawMessage `json:"content"`
 	Message     json.RawMessage `json:"message"`
+	Operation   string          `json:"operation"`
+	Attachment  *attachment     `json:"attachment"`
+}
+
+type attachment struct {
+	Type        string          `json:"type"`
+	Prompt      json.RawMessage `json:"prompt"`
+	CommandMode string          `json:"commandMode"`
+	Origin      *struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
 }
 
 type message struct {
@@ -127,6 +147,14 @@ func (p *Parser) Parse(raw []byte) []proto.Event {
 				l.IsMeta = false
 				p.parseUserText(l, text, 0, emit)
 			}
+		}
+	case "queue-operation":
+		p.parseQueue(l, emit)
+	case "attachment":
+		// A queued message Claude took in the middle of a turn.
+		a := l.Attachment
+		if a != nil && a.Type == "queued_command" && a.CommandMode == "prompt" && (a.Origin == nil || a.Origin.Kind == "human") {
+			p.parseUser(l, message{Content: a.Prompt}, emit)
 		}
 	case "user":
 		var m message
@@ -195,6 +223,32 @@ func (p *Parser) parseUser(l line, m message, emit func(proto.Event)) {
 	}
 	if len(texts) > 0 || images > 0 {
 		p.parseUserText(l, strings.Join(texts, "\n"), images, emit)
+	}
+}
+
+func (p *Parser) parseQueue(l line, emit func(proto.Event)) {
+	var text string
+	_ = json.Unmarshal(l.Content, &text)
+	switch l.Operation {
+	case "enqueue":
+		shown := strings.TrimSpace(text) != "" && !strings.HasPrefix(text, "<")
+		p.queue = append(p.queue, queued{text, shown})
+		if shown {
+			emit(proto.Event{Kind: proto.KindQueued, Text: text})
+		}
+	case "dequeue", "remove":
+		i := 0
+		if l.Operation == "remove" {
+			i = slices.IndexFunc(p.queue, func(q queued) bool { return q.text == text })
+		}
+		if i < 0 || i >= len(p.queue) {
+			return
+		}
+		q := p.queue[i]
+		p.queue = slices.Delete(p.queue, i, i+1)
+		if q.shown {
+			emit(proto.Event{Kind: proto.KindUnqueued, Text: q.text})
+		}
 	}
 }
 
