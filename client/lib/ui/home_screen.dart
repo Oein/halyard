@@ -122,6 +122,18 @@ class _HomeScreenState extends State<HomeScreen> {
           onSelected: running ? _cmd(() => _toggleTerminal(_selected!)) : null,
         ),
         null,
+        // Ctrl+Tab on every platform, as in browsers.
+        Command(
+          '다음 탭',
+          shortcut: const SingleActivator(LogicalKeyboardKey.tab, control: true),
+          onSelected: _tabs.length > 1 ? _cmd(() => _cycleTab(1)) : null,
+        ),
+        Command(
+          '이전 탭',
+          shortcut: const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true),
+          onSelected: _tabs.length > 1 ? _cmd(() => _cycleTab(-1)) : null,
+        ),
+        null,
         CommandMenu('테마', [
           Command('다크', onSelected: () => app.setThemeMode(ThemeMode.dark)),
           Command('라이트', onSelected: () => app.setThemeMode(ThemeMode.light)),
@@ -202,6 +214,12 @@ class _HomeScreenState extends State<HomeScreen> {
       _discardIfFresh(id);
       if (_selected == id) _selected = _tabs.isEmpty ? null : _tabs[(i - 1).clamp(0, _tabs.length - 1)];
     });
+  }
+
+  void _cycleTab(int step) {
+    if (_tabs.length < 2) return;
+    final i = _tabs.indexOf(_selected ?? '');
+    setState(() => _selected = _tabs[(i + step) % _tabs.length]);
   }
 
   void _closeOthers(String id) => setState(() {

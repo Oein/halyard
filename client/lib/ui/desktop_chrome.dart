@@ -75,6 +75,7 @@ String shortcutLabel(SingleActivator a) {
     LogicalKeyboardKey.enter => '⏎',
     LogicalKeyboardKey.backspace => '⌫',
     LogicalKeyboardKey.f2 => 'F2',
+    LogicalKeyboardKey.tab => isMac ? '⇥' : 'Tab',
     _ => k.keyLabel.toUpperCase(),
   };
   return parts.join() + name;
