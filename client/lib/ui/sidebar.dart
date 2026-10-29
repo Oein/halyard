@@ -112,7 +112,7 @@ class _SidebarState extends State<Sidebar> {
     final v = await showMenu<String>(
       popUpAnimationStyle: AnimationStyle.noAnimation,
       context: context,
-      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      position: menuAt(context, at),
       items: [
         if (_pickedSessions.any((s) => s.running))
           const PopupMenuItem(value: 'stop', height: 32, child: Text('Claude 멈추기')),
@@ -163,7 +163,7 @@ class _SidebarState extends State<Sidebar> {
     final v = await showMenu<String>(
       popUpAnimationStyle: AnimationStyle.noAnimation,
       context: context,
-      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      position: menuAt(context, at),
       items: [
         const PopupMenuItem(value: 'open', height: 32, child: Text('열기')),
         const PopupMenuItem(value: 'rename', height: 32, child: Text('이름 바꾸기…')),
@@ -642,7 +642,7 @@ class _ProjectRow extends StatelessWidget {
         final v = await showMenu<String>(
           popUpAnimationStyle: AnimationStyle.noAnimation,
           context: context,
-          position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+          position: menuAt(context, at),
           items: [
             const PopupMenuItem(value: 'new', height: 32, child: Text('새 세션…')),
             const PopupMenuItem(value: 'files', height: 32, child: Text('파일 보기…')),

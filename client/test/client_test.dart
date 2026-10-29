@@ -9,6 +9,7 @@ import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/state/session_controller.dart';
+import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
@@ -238,6 +239,44 @@ void main() {
     });
     await sync;
     expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
+  });
+
+  testWidgets('zoom lays out a smaller window and maps taps and menus into it', (tester) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Size? seen;
+    var tapped = false;
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => Zoom(zoom: 2, child: child!),
+        home: Builder(
+          builder: (context) {
+            ctx = context;
+            seen = MediaQuery.sizeOf(context);
+            return Stack(
+              children: [
+                Positioned(
+                  left: 50,
+                  top: 50,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => tapped = true,
+                    child: const SizedBox(width: 10, height: 10),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    expect(seen, const Size(400, 300));
+    await tester.tapAt(const Offset(110, 110)); // (55, 55) before zooming
+    expect(tapped, isTrue);
+    final r = menuAt(ctx, const Offset(200, 100));
+    expect((r.left, r.top), (100.0, 50.0));
   });
 
   test('pasted text splits out of a prompt', () {

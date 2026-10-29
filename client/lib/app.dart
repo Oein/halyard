@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'state/app_state.dart';
 import 'ui/desktop_chrome.dart';
@@ -30,7 +31,20 @@ class RemoteClApp extends StatelessWidget {
           theme: buildTheme(Brightness.light),
           darkTheme: buildTheme(Brightness.dark),
           themeMode: state.themeMode,
-          builder: (context, child) => desktopFrame(child!),
+          builder: (context, child) => desktopFrame(
+            // ⌘⇧= is what "⌘+" means on most keyboards; the menu's ⌘= covers
+            // the rest, and the numeric keypad works too.
+            CallbackShortcuts(
+              bindings: {
+                for (final shift in [false, true]) mod(LogicalKeyboardKey.equal, shift: shift): () => state.stepZoom(1),
+                mod(LogicalKeyboardKey.numpadAdd): () => state.stepZoom(1),
+                mod(LogicalKeyboardKey.minus): () => state.stepZoom(-1),
+                mod(LogicalKeyboardKey.numpadSubtract): () => state.stepZoom(-1),
+                mod(LogicalKeyboardKey.digit0): () => state.stepZoom(0),
+              },
+              child: Zoom(zoom: state.zoom, child: child!),
+            ),
+          ),
           home: const _Root(),
         ),
       ),

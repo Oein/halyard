@@ -34,6 +34,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _ => ThemeMode.dark,
     };
     final s = AppState._(storage, identity, servers, name, theme);
+    s.zoom = double.tryParse(await storage.get('zoom') ?? '') ?? 1;
     WidgetsBinding.instance.addObserver(s);
     final last = await storage.get('lastServer');
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
@@ -139,6 +140,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (next != null) _open(next);
     }
     await _saveServers();
+  }
+
+  /// How much larger than normal the whole UI is drawn (⌘+ / ⌘-).
+  double zoom = 1;
+  static const _zooms = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+
+  /// One step larger (+1) or smaller (-1), as browsers step; 0 resets.
+  Future<void> stepZoom(int dir) async {
+    final i = _zooms.indexWhere((z) => z >= zoom - 0.001);
+    final at = i < 0 ? _zooms.length - 1 : i;
+    zoom = dir == 0 ? 1 : _zooms[(at + dir).clamp(0, _zooms.length - 1)];
+    notifyListeners();
+    await _storage.set('zoom', '$zoom');
   }
 
   Future<void> setThemeMode(ThemeMode m) async {

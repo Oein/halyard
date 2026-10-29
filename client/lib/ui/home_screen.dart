@@ -134,6 +134,14 @@ class _HomeScreenState extends State<HomeScreen> {
           onSelected: _tabs.length > 1 ? _cmd(() => _cycleTab(-1)) : null,
         ),
         null,
+        Command('확대', shortcut: mod(LogicalKeyboardKey.equal), onSelected: () => app.stepZoom(1)),
+        Command('축소', shortcut: mod(LogicalKeyboardKey.minus), onSelected: () => app.stepZoom(-1)),
+        Command(
+          '실제 크기',
+          shortcut: mod(LogicalKeyboardKey.digit0),
+          onSelected: app.zoom == 1 ? null : () => app.stepZoom(0),
+        ),
+        null,
         CommandMenu('테마', [
           Command('다크', onSelected: () => app.setThemeMode(ThemeMode.dark)),
           Command('라이트', onSelected: () => app.setThemeMode(ThemeMode.light)),
@@ -614,7 +622,7 @@ class _Tabs extends StatelessWidget {
     final v = await showMenu<String>(
       popUpAnimationStyle: AnimationStyle.noAnimation,
       context: context,
-      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      position: menuAt(context, at),
       items: const [
         PopupMenuItem(value: 'close', height: 32, child: Text('닫기')),
         PopupMenuItem(value: 'others', height: 32, child: Text('다른 탭 닫기')),

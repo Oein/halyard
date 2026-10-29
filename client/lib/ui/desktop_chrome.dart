@@ -39,6 +39,49 @@ Widget desktopFrame(Widget child) {
   return child;
 }
 
+/// Draws [child] [zoom] times its normal size, the whole UI at once, like
+/// a browser's zoom: the layout sees a window 1/zoom as large.
+class Zoom extends StatelessWidget {
+  const Zoom({super.key, required this.zoom, required this.child});
+  final double zoom;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (zoom == 1) return child;
+    final mq = MediaQuery.of(context);
+    return MediaQuery(
+      data: mq.copyWith(
+        size: mq.size / zoom,
+        devicePixelRatio: mq.devicePixelRatio * zoom,
+        padding: mq.padding / zoom,
+        viewPadding: mq.viewPadding / zoom,
+        viewInsets: mq.viewInsets / zoom,
+      ),
+      child: Transform.scale(
+        scale: zoom,
+        alignment: Alignment.topLeft,
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          minWidth: mq.size.width / zoom,
+          maxWidth: mq.size.width / zoom,
+          minHeight: mq.size.height / zoom,
+          maxHeight: mq.size.height / zoom,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Where a context menu opened at screen point [global] goes: menus live in
+/// the (possibly zoomed) overlay, not in screen coordinates.
+RelativeRect menuAt(BuildContext context, Offset global) {
+  final box = Overlay.of(context).context.findRenderObject() as RenderBox?;
+  final at = box?.globalToLocal(global) ?? global;
+  return RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy);
+}
+
 /// One menu command.
 class Command {
   const Command(this.label, {this.shortcut, this.onSelected, this.danger = false});
@@ -71,6 +114,8 @@ String shortcutLabel(SingleActivator a) {
   final k = a.trigger;
   final name = switch (k) {
     LogicalKeyboardKey.comma => ',',
+    LogicalKeyboardKey.equal => '+',
+    LogicalKeyboardKey.minus => '-',
     LogicalKeyboardKey.backquote => '`',
     LogicalKeyboardKey.enter => '⏎',
     LogicalKeyboardKey.backspace => '⌫',
