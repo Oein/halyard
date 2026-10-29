@@ -17,8 +17,11 @@ sealed class TimelineItem {
 }
 
 class UserItem extends TimelineItem {
-  UserItem(this.e);
+  UserItem(this.e, {this.queued = false});
   final TimelineEvent e;
+
+  /// Typed while Claude was busy; it waits in Claude Code's queue.
+  final bool queued;
   @override
   int get seq => e.seq;
 }
@@ -62,9 +65,10 @@ class OutputItem extends TimelineItem {
 }
 
 /// Groups events into display items, in order.
-List<TimelineItem> buildItems(List<TimelineEvent> events, Map<String, TimelineEvent> results) {
+List<TimelineItem> buildItems(List<TimelineEvent> events, Map<String, TimelineEvent> results, {bool running = true}) {
   final out = <TimelineItem>[];
   final shown = <String>{};
+  final queue = <TimelineEvent>[];
   for (final e in events) {
     switch (e.kind) {
       case EventKind.user:
@@ -87,8 +91,15 @@ List<TimelineItem> buildItems(List<TimelineEvent> events, Map<String, TimelineEv
         out.add(OutputItem(e));
       case EventKind.compact:
         out.add(NoteItem(e, Icons.compress, '컨텍스트를 요약했습니다'));
+      case EventKind.queued:
+        queue.add(e);
+      case EventKind.unqueued:
+        final i = queue.indexWhere((q) => q.text == e.text);
+        if (i >= 0) queue.removeAt(i);
     }
   }
+  // Still waiting: shown after everything else, until Claude takes them.
+  if (running) out.addAll(queue.map((e) => UserItem(e, queued: true)));
   var afterPrompt = true;
   for (final it in out) {
     switch (it) {
@@ -120,7 +131,7 @@ class TimelineTile extends StatelessWidget {
       ToolItem(:final use, :final result) => (use ?? result)!.sidechain,
     };
     final body = switch (it) {
-      UserItem() => _UserRow(it.e),
+      UserItem() => _UserRow(it.e, queued: it.queued),
       TextItem() => _Markdown(it.e.text),
       ThinkingItem() => _Thinking(it.e),
       ToolItem() => ToolRow(use: it.use, result: it.result),
@@ -160,8 +171,9 @@ class _ClaudeAvatar extends StatelessWidget {
 }
 
 class _UserRow extends StatelessWidget {
-  const _UserRow(this.e);
+  const _UserRow(this.e, {this.queued = false});
   final TimelineEvent e;
+  final bool queued;
 
   @override
   Widget build(BuildContext context) {
@@ -195,7 +207,18 @@ class _UserRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SelectableText(e.text),
+                SelectableText(e.text, style: queued ? TextStyle(color: p.muted) : null),
+                if (queued)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Row(
+                      children: [
+                        Icon(Icons.schedule, size: 12, color: p.muted),
+                        const SizedBox(width: 4),
+                        Text('대기 중 · Claude가 이어서 읽습니다', style: TextStyle(fontSize: 11, color: p.muted)),
+                      ],
+                    ),
+                  ),
                 if (e.images > 0) Text('이미지 ${e.images}개', style: TextStyle(fontSize: 12, color: p.muted)),
               ],
             ),

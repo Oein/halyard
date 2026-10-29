@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../app.dart';
 import '../core/models.dart';
+import '../state/local_server.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -57,6 +58,24 @@ class _PairScreenState extends State<PairScreen> {
     if (mounted && !widget.first) Navigator.pop(context);
   }
 
+  Future<void> _useLocal() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final app = AppScope.read(context);
+    final name = _name.text.trim();
+    try {
+      if (name.isNotEmpty && name != app.deviceName) await app.setDeviceName(name);
+      await app.useLocal();
+      if (mounted && !widget.first) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
@@ -77,6 +96,18 @@ class _PairScreenState extends State<PairScreen> {
                 const SizedBox(height: 4),
                 Text('내 Linux 서버에서 실행 중인 Claude Code를 씁니다.', style: t.textTheme.bodyLarge),
                 const SizedBox(height: 24),
+              ],
+              if (LocalServer.supported && widget.first) ...[
+                FilledButton.tonalIcon(
+                  onPressed: _busy ? null : _useLocal,
+                  icon: const Icon(Icons.laptop_mac, size: 18),
+                  label: const Text('이 Mac에서 실행'),
+                ),
+                const SizedBox(height: 6),
+                Text('앱에 들어 있는 rcld를 이 Mac에서 띄워 바로 연결합니다. 앱을 닫아도 세션은 계속 돕니다.', style: t.textTheme.bodySmall),
+                const SizedBox(height: 20),
+                Text('다른 서버에 연결', style: t.textTheme.titleSmall),
+                const SizedBox(height: 4),
               ],
               _Step(n: 1, text: '서버에 rcld를 설치하고 실행합니다 (docs/SETUP.md 참고).'),
               _Step(n: 2, text: '서버에서 rcld pair를 실행하면 QR 코드와 rcl:// 링크가 나옵니다. 5분 동안 유효합니다.'),

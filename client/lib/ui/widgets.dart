@@ -217,12 +217,16 @@ class IconBtn extends StatelessWidget {
     required this.onPressed,
     this.size = 16,
     this.color,
+    this.mirrored = false,
   });
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
   final double size;
   final Color? color;
+
+  /// Flipped left to right, e.g. view_sidebar for a panel on the left.
+  final bool mirrored;
 
   @override
   Widget build(BuildContext context) {
@@ -231,7 +235,10 @@ class IconBtn extends StatelessWidget {
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
-      icon: Icon(icon, size: size, color: color),
+      icon: Transform.flip(
+        flipX: mirrored,
+        child: Icon(icon, size: size, color: color),
+      ),
       visualDensity: VisualDensity.standard,
       style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
       constraints: BoxConstraints.tightFor(width: box, height: box),

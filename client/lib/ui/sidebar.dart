@@ -1,6 +1,10 @@
 // The left column: new session, sessions waiting for an answer, the
 // project tree and scratch sessions — each with its state at a glance.
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app.dart';
 import '../core/models.dart';
@@ -17,12 +21,14 @@ class Sidebar extends StatefulWidget {
     required this.selected,
     required this.onOpen,
     required this.onNewSession,
+    required this.onNewScratch,
     required this.onAddProject,
   });
   final ServerConn conn;
   final String? selected;
   final void Function(String id) onOpen;
   final void Function(Project? project) onNewSession;
+  final VoidCallback onNewScratch;
   final VoidCallback onAddProject;
 
   @override
@@ -32,6 +38,123 @@ class Sidebar extends StatefulWidget {
 class _SidebarState extends State<Sidebar> {
   // Projects the user folded or unfolded; others follow their activity.
   final Map<String, bool> _open = {};
+
+  // Sessions picked for a bulk action: ⌘/Ctrl-click toggles, Shift-click
+  // and dragging across rows pick a range, a long press starts on phones.
+  final Set<String> _picked = {};
+  String? _anchor;
+  String? _dragFrom;
+
+  /// Session rows top to bottom, as last built; ranges follow it.
+  List<String> _order = [];
+
+  static bool get _toggleKey =>
+      Platform.isMacOS ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
+
+  void _pickRange(String from, String to) {
+    final a = _order.indexOf(from), b = _order.indexOf(to);
+    if (a < 0 || b < 0) return;
+    _picked
+      ..clear()
+      ..addAll(_order.sublist(a < b ? a : b, (a < b ? b : a) + 1));
+  }
+
+  void _tap(String id) {
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      setState(() => _pickRange(_anchor ?? widget.selected ?? id, id));
+    } else if (_toggleKey || (!isDesktop && _picked.isNotEmpty)) {
+      setState(() {
+        if (_picked.isEmpty && widget.selected != null && isDesktop) _picked.add(widget.selected!);
+        if (!_picked.remove(id)) _picked.add(id);
+        _anchor = id;
+      });
+    } else {
+      setState(() {
+        _picked.clear();
+        _anchor = id;
+      });
+      widget.onOpen(id);
+    }
+  }
+
+  Widget _row(SessionInfo s) => Listener(
+    onPointerDown: (e) {
+      if (e.kind == PointerDeviceKind.mouse && e.buttons == kPrimaryMouseButton && !_toggleKey) _dragFrom = s.id;
+    },
+    child: MouseRegion(
+      onEnter: (e) {
+        if (_dragFrom != null && e.buttons == kPrimaryMouseButton) {
+          setState(() {
+            _pickRange(_dragFrom!, s.id);
+            _anchor = _dragFrom;
+          });
+        }
+      },
+      child: SessionRow(
+        s: s,
+        selected: s.id == widget.selected,
+        picked: _picked.contains(s.id),
+        onTap: () => _tap(s.id),
+        onLongPress: isDesktop ? null : () => setState(() => _picked.add(s.id)),
+        onMenu: (at) => _picked.length > 1 && _picked.contains(s.id) ? _bulkMenu(at) : _sessionMenu(s, at),
+      ),
+    ),
+  );
+
+  List<SessionInfo> get _pickedSessions => [
+    for (final id in _order)
+      if (_picked.contains(id) && widget.conn.sessions[id] != null) widget.conn.sessions[id]!,
+  ];
+
+  Future<void> _bulkMenu(Offset at) async {
+    final v = await showMenu<String>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: [
+        if (_pickedSessions.any((s) => s.running))
+          const PopupMenuItem(value: 'stop', height: 32, child: Text('Claude 멈추기')),
+        const PopupMenuItem(value: 'archive', height: 32, child: Text('보관')),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'delete',
+          height: 32,
+          child: Text('삭제…', style: TextStyle(color: Palette.of(context).red)),
+        ),
+      ],
+    );
+    if (v != null) await _bulk(v);
+  }
+
+  Future<void> _bulk(String action) async {
+    final list = _pickedSessions;
+    if (list.isEmpty) return;
+    if (action == 'delete') {
+      final ok = await confirmAction(
+        context,
+        title: '세션 ${list.length}개를 삭제할까요?',
+        body: list.any((s) => s.scratch) ? '임시 세션은 임시 폴더와 그 안의 파일도 함께 삭제됩니다.' : 'remote-cl 목록에서 지웁니다.',
+        confirm: '삭제',
+        destructive: true,
+      );
+      if (!ok) return;
+    }
+    if (!mounted) return;
+    await guard(context, () async {
+      for (final s in list) {
+        final ctl = widget.conn.controller(s.id);
+        switch (action) {
+          case 'stop':
+            if (s.running) await ctl.kill();
+          case 'archive':
+            if (!s.archived) await ctl.archive(true);
+          case 'delete':
+            await ctl.delete();
+        }
+      }
+    });
+    if (mounted) setState(_picked.clear);
+  }
 
   Future<void> _sessionMenu(SessionInfo s, Offset at) async {
     final ctl = widget.conn.controller(s.id);
@@ -80,6 +203,33 @@ class _SidebarState extends State<Sidebar> {
     }
   }
 
+  Widget _bulkBar(BuildContext context) {
+    final p = Palette.of(context);
+    final running = _pickedSessions.any((s) => s.running);
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => setState(_picked.clear)},
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        decoration: BoxDecoration(
+          color: p.panel2,
+          border: Border(top: BorderSide(color: p.border)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text('${_picked.length}개 선택됨', style: const TextStyle(fontWeight: FontWeight.w500)),
+            ),
+            if (running)
+              IconBtn(icon: Icons.stop_circle_outlined, tooltip: 'Claude 멈추기', onPressed: () => _bulk('stop')),
+            IconBtn(icon: Icons.archive_outlined, tooltip: '보관', onPressed: () => _bulk('archive')),
+            IconBtn(icon: Icons.delete_outline, tooltip: '삭제…', color: p.red, onPressed: () => _bulk('delete')),
+            IconBtn(icon: Icons.close, tooltip: '선택 해제', onPressed: () => setState(_picked.clear)),
+          ],
+        ),
+      ),
+    );
+  }
+
   bool _isOpen(Project p, List<SessionInfo> sessions) =>
       _open[p.id] ?? (sessions.any((s) => s.running) || sessions.any((s) => s.id == widget.selected));
 
@@ -90,6 +240,12 @@ class _SidebarState extends State<Sidebar> {
     final waiting = conn.waitingSessions;
     final scratch = conn.sessionsOf(null);
     final app = AppScope.of(context);
+    _order = [
+      for (final pr in conn.projects)
+        if (_isOpen(pr, conn.sessionsOf(pr.id))) ...conn.sessionsOf(pr.id).map((s) => s.id),
+      ...scratch.map((s) => s.id),
+    ];
+    _picked.removeWhere((id) => !_order.contains(id));
     return Container(
       color: p.panel,
       child: Column(
@@ -111,101 +267,94 @@ class _SidebarState extends State<Sidebar> {
             ),
           ),
           Expanded(
-            child: RefreshIndicator(
-              onRefresh: () => guard(context, conn.refresh),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
-                children: [
-                  if (waiting.isNotEmpty) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                      child: SectionLabel('응답 필요 · ${waiting.length}', color: p.amber),
-                    ),
-                    for (final s in waiting) _NeedsYou(conn: conn, s: s, onTap: () => widget.onOpen(s.id)),
-                    const SizedBox(height: 8),
-                  ],
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(6, 4, 0, 2),
-                    child: SectionLabel(
-                      '프로젝트',
-                      trailing: IconBtn(
-                        icon: Icons.add,
-                        tooltip: '프로젝트 추가',
-                        size: 15,
-                        onPressed: conn.connected ? widget.onAddProject : null,
-                      ),
-                    ),
-                  ),
-                  if (conn.projects.isEmpty && conn.connected)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
-                      child: Text(
-                        '서버의 폴더를 추가하거나 GitHub 저장소를 clone하세요.',
-                        style: TextStyle(fontSize: 12, color: p.muted),
-                      ),
-                    ),
-                  for (final pr in conn.projects) ...[
-                    _ProjectRow(
-                      conn: conn,
-                      project: pr,
-                      open: _isOpen(pr, conn.sessionsOf(pr.id)),
-                      onToggle: (v) => setState(() => _open[pr.id] = v),
-                      onNew: () => widget.onNewSession(pr),
-                      onOpenSession: widget.onOpen,
-                    ),
-                    if (_isOpen(pr, conn.sessionsOf(pr.id)))
+            child: Listener(
+              onPointerUp: (_) => _dragFrom = null,
+              onPointerCancel: (_) => _dragFrom = null,
+              child: RefreshIndicator(
+                onRefresh: () => guard(context, conn.refresh),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
+                  children: [
+                    if (waiting.isNotEmpty) ...[
                       Padding(
-                        padding: const EdgeInsets.only(left: 12),
-                        child: Column(
-                          children: [
-                            if (conn.sessionsOf(pr.id).isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(10, 2, 6, 6),
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text('세션 없음', style: TextStyle(fontSize: 12, color: p.muted)),
-                                ),
-                              ),
-                            for (final s in conn.sessionsOf(pr.id))
-                              SessionRow(
-                                s: s,
-                                selected: s.id == widget.selected,
-                                onTap: () => widget.onOpen(s.id),
-                                onMenu: (at) => _sessionMenu(s, at),
-                              ),
-                          ],
+                        padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                        child: SectionLabel('응답 필요 · ${waiting.length}', color: p.amber),
+                      ),
+                      for (final s in waiting) _NeedsYou(conn: conn, s: s, onTap: () => widget.onOpen(s.id)),
+                      const SizedBox(height: 8),
+                    ],
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 4, 0, 2),
+                      child: SectionLabel(
+                        '프로젝트',
+                        trailing: IconBtn(
+                          icon: Icons.add,
+                          tooltip: '프로젝트 추가',
+                          size: 15,
+                          onPressed: conn.connected ? widget.onAddProject : null,
                         ),
                       ),
-                  ],
-                  const SizedBox(height: 10),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(6, 4, 0, 2),
-                    child: SectionLabel(
-                      '임시 세션',
-                      trailing: IconBtn(
-                        icon: Icons.add,
-                        tooltip: '새 임시 세션',
-                        size: 15,
-                        onPressed: conn.connected ? () => widget.onNewSession(null) : null,
+                    ),
+                    if (conn.projects.isEmpty && conn.connected)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                        child: Text(
+                          '서버의 폴더를 추가하거나 GitHub 저장소를 clone하세요.',
+                          style: TextStyle(fontSize: 12, color: p.muted),
+                        ),
+                      ),
+                    for (final pr in conn.projects) ...[
+                      _ProjectRow(
+                        conn: conn,
+                        project: pr,
+                        open: _isOpen(pr, conn.sessionsOf(pr.id)),
+                        onToggle: (v) => setState(() => _open[pr.id] = v),
+                        onNew: () => widget.onNewSession(pr),
+                        onOpenSession: widget.onOpen,
+                      ),
+                      if (_isOpen(pr, conn.sessionsOf(pr.id)))
+                        Padding(
+                          padding: const EdgeInsets.only(left: 12),
+                          child: Column(
+                            children: [
+                              if (conn.sessionsOf(pr.id).isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(10, 2, 6, 6),
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text('세션 없음', style: TextStyle(fontSize: 12, color: p.muted)),
+                                  ),
+                                ),
+                              for (final s in conn.sessionsOf(pr.id)) _row(s),
+                            ],
+                          ),
+                        ),
+                    ],
+                    const SizedBox(height: 10),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 4, 0, 2),
+                      child: SectionLabel(
+                        '임시 세션',
+                        trailing: IconBtn(
+                          icon: Icons.add,
+                          tooltip: '새 임시 세션',
+                          size: 15,
+                          onPressed: conn.connected ? widget.onNewScratch : null,
+                        ),
                       ),
                     ),
-                  ),
-                  if (scratch.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
-                      child: Text('프로젝트 없이 임시 폴더에서 바로 시작합니다.', style: TextStyle(fontSize: 12, color: p.muted)),
-                    ),
-                  for (final s in scratch)
-                    SessionRow(
-                      s: s,
-                      selected: s.id == widget.selected,
-                      onTap: () => widget.onOpen(s.id),
-                      onMenu: (at) => _sessionMenu(s, at),
-                    ),
-                ],
+                    if (scratch.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                        child: Text('프로젝트 없이 임시 폴더에서 바로 시작합니다.', style: TextStyle(fontSize: 12, color: p.muted)),
+                      ),
+                    for (final s in scratch) _row(s),
+                  ],
+                ),
               ),
             ),
           ),
+          if (_picked.length > 1 || (!isDesktop && _picked.isNotEmpty)) _bulkBar(context),
           Container(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
             decoration: BoxDecoration(
@@ -295,10 +444,22 @@ class _NeedsYou extends StatelessWidget {
 
 /// A session in the tree: state icon, title, and its state or age.
 class SessionRow extends StatelessWidget {
-  const SessionRow({super.key, required this.s, required this.selected, required this.onTap, this.onMenu});
+  const SessionRow({
+    super.key,
+    required this.s,
+    required this.selected,
+    required this.onTap,
+    this.picked = false,
+    this.onLongPress,
+    this.onMenu,
+  });
   final SessionInfo s;
   final bool selected;
   final VoidCallback onTap;
+
+  /// Part of a multi-selection.
+  final bool picked;
+  final VoidCallback? onLongPress;
 
   /// Right-click: a context menu at that point.
   final void Function(Offset at)? onMenu;
@@ -316,12 +477,13 @@ class SessionRow extends StatelessWidget {
       _ => Text(relativeTime(s.lastActiveAt), style: TextStyle(fontSize: 11, color: p.muted)),
     };
     return Material(
-      color: selected ? p.select : Colors.transparent,
+      color: picked ? p.accentSoft : (selected ? p.select : Colors.transparent),
       borderRadius: BorderRadius.circular(5),
       child: InkWell(
         borderRadius: BorderRadius.circular(5),
         hoverColor: p.hover,
         onTap: onTap,
+        onLongPress: onLongPress,
         onSecondaryTapUp: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
         child: SizedBox(
           height: 26,

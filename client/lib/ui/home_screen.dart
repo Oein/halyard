@@ -6,6 +6,8 @@ import 'package:window_manager/window_manager.dart';
 
 import '../app.dart';
 import '../core/models.dart';
+import '../data/storage.dart';
+import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
 import 'add_project_dialog.dart';
@@ -180,8 +182,16 @@ class _HomeScreenState extends State<HomeScreen> {
         MaterialPageRoute(
           builder: (_) => SessionScreen(conn: conn, sessionId: id),
         ),
-      ).whenComplete(() => _phoneOpen = null);
+      ).whenComplete(() {
+        _phoneOpen = null;
+        _discardIfFresh(id);
+      });
     }
+  }
+
+  // A session nobody has talked to yet leaves no trace once its tab closes.
+  void _discardIfFresh(String id) {
+    if (conn.sessions[id]?.fresh ?? false) unawaited(conn.call('session.delete', {'id': id}).catchError((_) {}));
   }
 
   void _close(String id) {
@@ -189,11 +199,13 @@ class _HomeScreenState extends State<HomeScreen> {
       final i = _tabs.indexOf(id);
       _tabs.remove(id);
       _terminals.remove(id);
+      _discardIfFresh(id);
       if (_selected == id) _selected = _tabs.isEmpty ? null : _tabs[(i - 1).clamp(0, _tabs.length - 1)];
     });
   }
 
   void _closeOthers(String id) => setState(() {
+    _tabs.where((t) => t != id).forEach(_discardIfFresh);
     _tabs.removeWhere((t) => t != id);
     _terminals.removeWhere((t) => t != id);
     _selected = id;
@@ -276,6 +288,7 @@ class _HomeScreenState extends State<HomeScreen> {
           selected: _isWide ? _selected : null,
           onOpen: _open,
           onNewSession: _newSession,
+          onNewScratch: () => _newSession(null, scratch: true),
           onAddProject: _addProject,
         );
         if (!_isWide) {
@@ -310,7 +323,16 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _titleCenter(BuildContext context) {
     final p = Palette.of(context);
     final app = AppScope.of(context);
-    final tunnel = Uri.tryParse(conn.profile.url)?.host ?? '';
+    // Where each server is, in grey after its name: the button and the
+    // menu show the same.
+    String where(ServerProfile s) => s.local ? '로컬' : Uri.tryParse(s.url)?.host ?? '';
+    Widget item(String name, String where) => Row(
+      children: [
+        Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+        const SizedBox(width: 6),
+        Text(where, maxLines: 1, style: TextStyle(color: p.muted)),
+      ],
+    );
     return Row(
       children: [
         Flexible(
@@ -321,16 +343,22 @@ class _HomeScreenState extends State<HomeScreen> {
             onSelected: (v) {
               if (v == '+') {
                 showPanel(context, const PairScreen(), width: 620, height: 600);
+              } else if (v == 'local') {
+                guard(context, app.useLocal);
               } else {
                 app.select(app.servers.firstWhere((s) => s.serverId == v));
               }
             },
             itemBuilder: (_) => [
-              for (final s in app.servers)
+              if (LocalServer.supported) ...[
+                CheckedPopupMenuItem(value: 'local', checked: conn.profile.local, child: item('이 Mac', '로컬')),
+                if (app.remoteServers.isNotEmpty) const PopupMenuDivider(),
+              ],
+              for (final s in app.remoteServers)
                 CheckedPopupMenuItem(
                   value: s.serverId,
                   checked: s.serverId == conn.profile.serverId,
-                  child: Text(s.name),
+                  child: item(s.name, where(s)),
                 ),
               const PopupMenuDivider(),
               const PopupMenuItem(value: '+', child: Text('서버 추가…')),
@@ -349,11 +377,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 7),
                   // The name matters more than the tunnel address, which
                   // gives way first.
-                  Flexible(flex: 2, child: Text(conn.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  Flexible(flex: 2, child: Text(conn.profile.label, maxLines: 1, overflow: TextOverflow.ellipsis)),
                   const SizedBox(width: 5),
                   Flexible(
                     child: Text(
-                      '· $tunnel',
+                      '· ${where(conn.profile)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: p.muted),
@@ -422,6 +450,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       IconBtn(
         icon: _sidebar ? Icons.view_sidebar_outlined : Icons.view_sidebar,
+        mirrored: true,
         tooltip: '사이드바 (${modKey}B)',
         onPressed: () => setState(() => _sidebar = !_sidebar),
       ),
@@ -435,7 +464,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           _LinkDot(conn.status),
           const SizedBox(width: 8),
-          Flexible(child: Text(conn.profile.name, overflow: TextOverflow.ellipsis)),
+          Flexible(child: Text(conn.profile.label, overflow: TextOverflow.ellipsis)),
         ],
       ),
       actions: [

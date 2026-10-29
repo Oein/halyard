@@ -42,6 +42,10 @@ class ServerConn extends ChangeNotifier {
   bool _connecting = false;
   int _attempt = 0;
   Timer? _retry;
+
+  /// Whether the app is in front. A server the user is looking at is
+  /// retried every couple of seconds instead of backing off.
+  bool focused = true;
   StreamSubscription<Push>? _sub;
 
   /// Fired for permission requests, for sessions the user is not looking at.
@@ -140,7 +144,7 @@ class ServerConn extends ChangeNotifier {
   void _scheduleRetry() {
     if (_disposed) return;
     _attempt++;
-    final secs = min(30, pow(2, min(_attempt, 5)).toInt());
+    final secs = focused ? 2 : min(30, pow(2, min(_attempt, 5)).toInt());
     _retry = Timer(Duration(seconds: secs), _connect);
   }
 

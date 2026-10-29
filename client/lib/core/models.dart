@@ -149,6 +149,8 @@ abstract final class EventKind {
   static const command = 'command';
   static const commandOutput = 'command_output';
   static const compact = 'compact';
+  static const queued = 'queued';
+  static const unqueued = 'unqueued';
 }
 
 class TimelineEvent {

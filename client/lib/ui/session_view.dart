@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:pasteboard/pasteboard.dart';
 
 import '../core/models.dart';
 import '../state/server_conn.dart';
@@ -106,6 +108,13 @@ class _SessionViewState extends State<SessionView> {
         _sendWhenSettled();
         return KeyEventResult.handled;
       }
+      final paste = Platform.isMacOS
+          ? HardwareKeyboard.instance.isMetaPressed
+          : HardwareKeyboard.instance.isControlPressed;
+      if (paste && event.logicalKey == LogicalKeyboardKey.keyV && !HardwareKeyboard.instance.isShiftPressed) {
+        _paste();
+        return KeyEventResult.handled;
+      }
       if (event.logicalKey == LogicalKeyboardKey.escape && ctl.busy) {
         guard(context, ctl.interrupt);
         return KeyEventResult.handled;
@@ -163,12 +172,49 @@ class _SessionViewState extends State<SessionView> {
   Future<void> _attach() async {
     final files = await FilePicker.pickFiles();
     if (files.isEmpty || !mounted) return;
+    await _upload([for (final f in files) (f.name, f.readAsBytes)]);
+  }
+
+  Future<void> _upload(List<(String name, Future<Uint8List> Function() read)> files) async {
     setState(() => _uploading = true);
-    for (final f in files) {
-      final id = await guard(context, () async => ctl.upload(f.name, await f.readAsBytes()));
-      if (id != null) _attachments.add((id, f.name));
+    for (final (name, read) in files) {
+      final id = await guard(context, () async => ctl.upload(name, await read()));
+      if (id != null) _attachments.add((id, name));
     }
     if (mounted) setState(() => _uploading = false);
+  }
+
+  /// Pastes copied files and images as attachments, and text as text.
+  Future<void> _paste() async {
+    var files = const <String>[];
+    Uint8List? image;
+    try {
+      files = await Pasteboard.files();
+      if (files.isEmpty) image = await Pasteboard.image;
+    } catch (_) {
+      // Not every platform has these; text still pastes.
+    }
+    if (!mounted) return;
+    if (files.isNotEmpty) {
+      await _upload([for (final f in files) (f.split(Platform.pathSeparator).last, File(f).readAsBytes)]);
+      return;
+    }
+    if (image != null) {
+      final n = DateTime.now();
+      final stamp = [n.hour, n.minute, n.second].map((v) => '$v'.padLeft(2, '0')).join();
+      await _upload([('pasted-$stamp.png', () async => image!)]);
+      return;
+    }
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (text == null || text.isEmpty) return;
+    final v = _input.value;
+    final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+    _input.value = v
+        .replaced(sel, text)
+        .copyWith(
+          selection: TextSelection.collapsed(offset: sel.start + text.length),
+          composing: TextRange.empty,
+        );
   }
 
   /// The "/" button: starts a command in an empty composer.
@@ -398,7 +444,7 @@ class _SessionViewState extends State<SessionView> {
             );
           }
           final compact = MediaQuery.sizeOf(context).width < 600;
-          final items = buildItems(ctl.events, ctl.results);
+          final items = buildItems(ctl.events, ctl.results, running: info?.running ?? false);
           return Scaffold(
             backgroundColor: p.bg,
             appBar: widget.embedded ? null : _phoneBar(context, info),
@@ -831,6 +877,20 @@ class _SessionViewState extends State<SessionView> {
                       maxLines: 10,
                       textInputAction: TextInputAction.newline,
                       keyboardType: TextInputType.multiline,
+                      contextMenuBuilder: (context, state) => AdaptiveTextSelectionToolbar.buttonItems(
+                        anchors: state.contextMenuAnchors,
+                        buttonItems: [
+                          for (final b in state.contextMenuButtonItems)
+                            b.type == ContextMenuButtonType.paste
+                                ? b.copyWith(
+                                    onPressed: () {
+                                      state.hideToolbar();
+                                      _paste();
+                                    },
+                                  )
+                                : b,
+                        ],
+                      ),
                       decoration: InputDecoration(
                         hintText: busy ? 'Claude가 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다' : 'Claude에게 메시지 — / 로 명령',
                         filled: false,

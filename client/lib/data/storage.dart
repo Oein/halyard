@@ -16,6 +16,7 @@ class ServerProfile {
     required this.serverKey,
     this.rendezvous,
     this.paired = false,
+    this.local = false,
   });
 
   /// Stable id derived from the server key; also the rendezvous key.
@@ -28,6 +29,11 @@ class ServerProfile {
   /// True once a handshake succeeded, so the pairing code is spent.
   bool paired;
 
+  /// The rcld the app runs on this computer (LocalServer).
+  final bool local;
+
+  String get label => local ? '이 Mac' : name;
+
   Map<String, dynamic> toJson() => {
     'serverId': serverId,
     'name': name,
@@ -35,6 +41,7 @@ class ServerProfile {
     'serverKey': base64Encode(serverKey),
     if (rendezvous != null) 'rendezvous': rendezvous,
     'paired': paired,
+    if (local) 'local': true,
   };
 
   factory ServerProfile.fromJson(Map<String, dynamic> j) => ServerProfile(
@@ -44,6 +51,7 @@ class ServerProfile {
     serverKey: base64Decode(j['serverKey'] as String),
     rendezvous: j['rendezvous'] as String?,
     paired: j['paired'] as bool? ?? false,
+    local: j['local'] as bool? ?? false,
   );
 }
 

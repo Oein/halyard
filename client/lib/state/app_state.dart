@@ -1,5 +1,6 @@
 // Everything the app keeps across screens: this device's identity, the
 // paired servers, and the connection to the one in use.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import '../core/models.dart';
 import '../core/noise.dart';
 import '../data/storage.dart';
+import 'local_server.dart';
 import 'server_conn.dart';
 
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
@@ -52,6 +54,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _open(ServerProfile p, {String? pairCode}) {
+    // After a reboot the local rcld is gone; the connection keeps retrying
+    // until it is back.
+    if (p.local) unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local rcld: $e')));
     conn?.dispose();
     conn = ServerConn(
       profile: p,
@@ -69,6 +74,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// The paired rcld on this computer, if the user has used it.
+  ServerProfile? get localServer => servers.where((s) => s.local && s.paired).firstOrNull;
+
+  /// Other servers, without the local one (menus list that one first).
+  List<ServerProfile> get remoteServers => [
+    for (final s in servers)
+      if (!s.local) s,
+  ];
+
   void select(ServerProfile p) {
     if (conn?.profile.serverId == p.serverId) return;
     _open(p);
@@ -76,10 +90,25 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Adds the server from a pairing link and connects to it. The pairing
   /// code is spent by the first successful handshake.
-  Future<void> pair(PairLink link) async {
+  /// Starts the rcld bundled with the app and connects to it, pairing on
+  /// first use.
+  Future<void> useLocal() async {
+    final known = localServer;
+    if (known != null) return select(known);
+    final link = await LocalServer.start();
+    final existing = servers.where((s) => s.serverId == link.serverId).firstOrNull;
+    if (existing != null && existing.paired && existing.local) {
+      _open(existing);
+      await _storage.set('lastServer', existing.serverId);
+      return;
+    }
+    await pair(link, local: true);
+  }
+
+  Future<void> pair(PairLink link, {bool local = false}) async {
     final existing = servers.where((s) => s.serverId == link.serverId && link.serverId.isNotEmpty).firstOrNull;
     final ServerProfile p;
-    if (existing != null && listEquals(existing.serverKey, link.serverKey)) {
+    if (existing != null && existing.local == local && listEquals(existing.serverKey, link.serverKey)) {
       existing
         ..url = link.url
         ..rendezvous = link.rendezvous ?? existing.rendezvous
@@ -92,6 +121,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         url: link.url,
         serverKey: link.serverKey,
         rendezvous: link.rendezvous,
+        local: local,
       );
       servers.removeWhere((s) => s.serverId == p.serverId && p.serverId.isNotEmpty);
       servers.add(p);
@@ -125,6 +155,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) conn?.wake();
+    conn?.focused = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.resumed) {
+      if (conn?.profile.local ?? false) {
+        unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local rcld: $e')));
+      }
+      conn?.wake();
+    }
   }
 }

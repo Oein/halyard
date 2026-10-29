@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../core/models.dart';
+import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
 import 'pair_screen.dart';
@@ -148,8 +149,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         size: 18,
                         color: s.serverId == conn.profile.serverId ? p.accent : null,
                       ),
-                      title: Text(s.name),
-                      subtitle: Text(s.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      title: Text(s.label),
+                      subtitle: Text(s.local ? '앱에 들어 있는 rcld' : s.url, maxLines: 1, overflow: TextOverflow.ellipsis),
                       onTap: () {
                         app.select(s);
                         Navigator.pop(context);
@@ -170,6 +171,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           if (context.mounted) Navigator.pop(context);
                         },
                       ),
+                    ),
+                  if (LocalServer.supported && app.localServer == null)
+                    ListTile(
+                      leading: const Icon(Icons.laptop_mac, size: 18),
+                      title: const Text('이 Mac에서 실행'),
+                      subtitle: const Text('앱에 들어 있는 rcld를 띄워 연결합니다'),
+                      onTap: () async {
+                        await guard(context, app.useLocal);
+                        if (context.mounted) Navigator.pop(context);
+                      },
                     ),
                   ListTile(
                     leading: const Icon(Icons.add, size: 18),

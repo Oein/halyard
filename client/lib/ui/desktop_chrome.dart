@@ -281,13 +281,10 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
     final row = Row(
       children: [
         // macOS draws the traffic lights over this space.
-        SizedBox(width: mac ? 78 : 10),
+        SizedBox(width: mac ? 88 : 12),
         Icon(Icons.terminal_rounded, size: 15, color: p.accent),
         const SizedBox(width: 6),
-        if (!mac && desktop && widget.menus.isNotEmpty)
-          InBarMenu(menus: widget.menus)
-        else
-          const Text('remote-cl', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        if (!mac && desktop && widget.menus.isNotEmpty) InBarMenu(menus: widget.menus),
         const SizedBox(width: 10),
         Expanded(child: widget.center ?? const SizedBox()),
         ...widget.trailing,
