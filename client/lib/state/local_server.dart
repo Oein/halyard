@@ -4,6 +4,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import '../core/models.dart';
 
 abstract final class LocalServer {
@@ -47,9 +49,13 @@ abstract final class LocalServer {
     }
   }
 
+  static Future<void>? _starting;
+
   /// Starts rcld unless it is already up. It keeps running after the app
   /// quits, so sessions survive.
-  static Future<void> ensureRunning() async {
+  static Future<void> ensureRunning() => _starting ??= _ensureRunning().whenComplete(() => _starting = null);
+
+  static Future<void> _ensureRunning() async {
     if (!supported || await running()) return;
     if (!File(binary).existsSync()) throw const LocalServerException('이 빌드에는 rcld가 들어 있지 않습니다.');
     await _writeConfig();
@@ -69,9 +75,54 @@ abstract final class LocalServer {
     throw LocalServerException('rcld가 시작되지 않았습니다. $log를 확인하세요.');
   }
 
+  static Timer? _watch;
+
+  /// Keeps rcld up while the app is open: if it stops (it crashed, or was
+  /// killed), it is started again within a few seconds.
+  static void watch() {
+    if (!supported || _watch != null) return;
+    _watch = Timer.periodic(const Duration(seconds: 5), (_) => _check());
+    _check();
+  }
+
+  static void unwatch() {
+    _watch?.cancel();
+    _watch = null;
+  }
+
+  static Future<void> _check() async {
+    if (_starting != null || await _listening()) return;
+    try {
+      await ensureRunning();
+    } catch (e) {
+      debugPrint('local rcld: $e');
+    }
+  }
+
+  /// Whether something accepts connections on rcld's port; cheaper than
+  /// running `rcld status` every few seconds.
+  static Future<bool> _listening() async {
+    try {
+      final cfg = jsonDecode(await _config.readAsString()) as Map<String, dynamic>;
+      final addr = cfg['listenAddr'] as String;
+      final i = addr.lastIndexOf(':');
+      final s = await Socket.connect(
+        addr.substring(0, i),
+        int.parse(addr.substring(i + 1)),
+        timeout: const Duration(seconds: 1),
+      );
+      s.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static File get _config => File([_root, 'config', 'config.json'].join('/'));
+
   /// Loopback only, on a port picked once and kept.
   static Future<void> _writeConfig() async {
-    final f = File([_root, 'config', 'config.json'].join('/'));
+    final f = _config;
     if (f.existsSync()) return;
     final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final port = s.port;

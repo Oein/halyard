@@ -39,6 +39,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final last = await storage.get('lastServer');
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
     if (pick != null) s._open(pick);
+    s._watchLocal();
     return s;
   }
 
@@ -72,8 +73,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _saveServers() async {
     await _storage.saveServers(servers);
+    _watchLocal();
     notifyListeners();
   }
+
+  /// Once this computer's rcld is in use, it stays up while the app is
+  /// open, whichever server is shown.
+  void _watchLocal() => localServer != null ? LocalServer.watch() : LocalServer.unwatch();
 
   /// The paired rcld on this computer, if the user has used it.
   ServerProfile? get localServer => servers.where((s) => s.local && s.paired).firstOrNull;
