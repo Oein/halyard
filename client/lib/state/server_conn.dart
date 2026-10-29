@@ -61,6 +61,11 @@ class ServerConn extends ChangeNotifier {
     return l;
   }
 
+  /// Archived sessions of every project, most recent first.
+  List<SessionInfo> get archivedSessions =>
+      sessions.values.where((s) => s.archived).toList()
+        ..sort((a, b) => (b.lastActiveAt ?? DateTime(0)).compareTo(a.lastActiveAt ?? DateTime(0)));
+
   List<SessionInfo> get waitingSessions => sessions.values.where((s) => s.state == SessionState.waiting).toList();
 
   void start() => _connect();

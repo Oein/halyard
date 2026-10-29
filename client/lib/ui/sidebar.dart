@@ -38,6 +38,7 @@ class Sidebar extends StatefulWidget {
 class _SidebarState extends State<Sidebar> {
   // Projects the user folded or unfolded; others follow their activity.
   final Map<String, bool> _open = {};
+  bool _showArchived = false;
 
   // Sessions picked for a bulk action: ⌘/Ctrl-click toggles, Shift-click
   // and dragging across rows pick a range, a long press starts on phones.
@@ -239,6 +240,7 @@ class _SidebarState extends State<Sidebar> {
     final conn = widget.conn;
     final waiting = conn.waitingSessions;
     final scratch = conn.sessionsOf(null);
+    final archived = conn.archivedSessions;
     final app = AppScope.of(context);
     _order = [
       for (final pr in conn.projects)
@@ -349,6 +351,37 @@ class _SidebarState extends State<Sidebar> {
                         child: Text('프로젝트 없이 임시 폴더에서 바로 시작합니다.', style: TextStyle(fontSize: 12, color: p.muted)),
                       ),
                     for (final s in scratch) _row(s),
+                    if (archived.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(5),
+                        onTap: () => setState(() => _showArchived = !_showArchived),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                          child: Row(
+                            children: [
+                              Expanded(child: SectionLabel('보관함 · ${archived.length}')),
+                              Icon(_showArchived ? Icons.expand_less : Icons.expand_more, size: 15, color: p.muted),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_showArchived)
+                        for (final s in archived)
+                          SessionRow(
+                            s: s,
+                            selected: s.id == widget.selected,
+                            onTap: () => widget.onOpen(s.id),
+                            onMenu: (at) => _sessionMenu(s, at),
+                            subtitle: s.scratch ? '임시' : conn.projectById(s.projectId)?.name,
+                            action: IconBtn(
+                              icon: Icons.unarchive_outlined,
+                              tooltip: '보관 해제',
+                              size: 14,
+                              onPressed: () => guard(context, () => conn.controller(s.id).archive(false)),
+                            ),
+                          ),
+                    ],
                   ],
                 ),
               ),
@@ -452,6 +485,8 @@ class SessionRow extends StatelessWidget {
     this.picked = false,
     this.onLongPress,
     this.onMenu,
+    this.subtitle,
+    this.action,
   });
   final SessionInfo s;
   final bool selected;
@@ -463,6 +498,12 @@ class SessionRow extends StatelessWidget {
 
   /// Right-click: a context menu at that point.
   final void Function(Offset at)? onMenu;
+
+  /// Where the session lives, shown after the title (archived sessions).
+  final String? subtitle;
+
+  /// A button at the end of the row.
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -501,6 +542,19 @@ class SessionRow extends StatelessWidget {
                     style: TextStyle(color: stopped ? p.muted : p.text),
                   ),
                 ),
+                if (subtitle != null) ...[
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 90),
+                    child: Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: p.muted),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
                 if (s.worktree != null) ...[
                   Tooltip(
@@ -510,6 +564,7 @@ class SessionRow extends StatelessWidget {
                   const SizedBox(width: 4),
                 ],
                 trailing,
+                if (action != null) ...[const SizedBox(width: 2), action!],
               ],
             ),
           ),
