@@ -159,8 +159,7 @@ class _PreviewState extends State<_Preview> {
 
   Future<void> _openOutside() async {
     final f = await _temp(await _data);
-    final cmd = Platform.isMacOS ? 'open' : (Platform.isWindows ? 'explorer' : 'xdg-open');
-    await Process.run(cmd, [f.path]);
+    await openExternal(f.path);
   }
 
   static bool get _canOpenOutside => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);

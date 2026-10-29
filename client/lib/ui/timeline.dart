@@ -1,6 +1,7 @@
 // Renders a session's timeline: prompts, Claude's replies, and tool calls
 // as compact log rows that expand to their input and output.
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -448,8 +449,22 @@ class _Markdown extends StatelessWidget {
         ),
         builders: {'pre': _CodeBlockBuilder()},
         onTapLink: (text, href, title) {
-          if (href != null) Clipboard.setData(ClipboardData(text: href));
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('링크를 복사했습니다')));
+          if (href == null) return;
+          final uri = Uri.tryParse(href);
+          final web = uri != null && const {'http', 'https', 'mailto'}.contains(uri.scheme);
+          final mod = Platform.isMacOS
+              ? HardwareKeyboard.instance.isMetaPressed
+              : HardwareKeyboard.instance.isControlPressed;
+          // ⌘/Ctrl-click opens, as in editors; a plain click copies.
+          if (isDesktop && web && mod) {
+            guard(context, () => openExternal(href));
+            return;
+          }
+          Clipboard.setData(ClipboardData(text: href));
+          showToast(
+            context,
+            isDesktop && web ? '링크를 복사했습니다 · ${Platform.isMacOS ? '⌘' : 'Ctrl'}+클릭하면 열립니다' : '링크를 복사했습니다',
+          );
         },
       ),
     );

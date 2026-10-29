@@ -10,6 +10,16 @@ import 'theme.dart';
 bool get isMac => !kIsWeb && (Platform.isMacOS || Platform.isIOS);
 bool get isDesktop => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
 
+/// Opens a file or URL with the system's default app (desktop only).
+Future<void> openExternal(String target) async {
+  if (Platform.isWindows) {
+    // explorer mangles some URLs; this hands them to the default browser.
+    await Process.run('rundll32', ['url.dll,FileProtocolHandler', target]);
+  } else {
+    await Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [target]);
+  }
+}
+
 /// "⌘" on Apple platforms, "Ctrl+" elsewhere.
 String get modKey => isMac ? '⌘' : 'Ctrl+';
 
