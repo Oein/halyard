@@ -67,3 +67,9 @@ func TestWorktreeName(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptTitleSkipsPasteTags(t *testing.T) {
+	if got := promptTitle("<pasted_content id=\"9eb5\">\nfix this error\n</pasted_content>"); got != "fix this error" {
+		t.Fatalf("got %q", got)
+	}
+}

@@ -272,7 +272,14 @@ class _UserRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (text.isNotEmpty) SelectableText(text, style: queued ? TextStyle(color: p.muted) : null),
+                for (final (i, part) in splitPasted(text).indexed)
+                  switch (part) {
+                    (final t, false) => SelectableText(t, style: queued ? TextStyle(color: p.muted) : null),
+                    (final t, true) => Padding(
+                      padding: EdgeInsets.only(top: i == 0 ? 0 : 4, bottom: 4),
+                      child: _Pasted(t),
+                    ),
+                  },
                 if (files.isNotEmpty)
                   Padding(
                     padding: EdgeInsets.only(top: text.isEmpty ? 0 : 6),
@@ -295,6 +302,66 @@ class _UserRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+final _pasted = RegExp(r'<pasted_content(?:\s[^>]*)?>\n?([\s\S]*?)\n?</pasted_content>');
+
+/// Splits a prompt into what was typed and what was pasted (true), which
+/// Claude Code wraps in `<pasted_content>` tags.
+List<(String, bool)> splitPasted(String text) {
+  final out = <(String, bool)>[];
+  var at = 0;
+  void typed(String s) {
+    s = s.trim();
+    if (s.isNotEmpty) out.add((s, false));
+  }
+
+  for (final m in _pasted.allMatches(text)) {
+    typed(text.substring(at, m.start));
+    out.add((m.group(1)!, true));
+    at = m.end;
+  }
+  typed(text.substring(at));
+  return out;
+}
+
+/// Pasted text, folded to one line until opened.
+class _Pasted extends StatelessWidget {
+  const _Pasted(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final lines = '\n'.allMatches(text).length + 1;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.panel2,
+        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      child: _Expandable(
+        header: Row(
+          children: [
+            Icon(Icons.content_paste, size: 13, color: p.muted),
+            const SizedBox(width: 6),
+            Text('붙여넣은 텍스트 · $lines줄', style: TextStyle(fontSize: 12, color: p.muted)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text.trim().split('\n').first,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: mono(context, color: p.muted),
+              ),
+            ),
+          ],
+        ),
+        body: SelectableText(text, style: mono(context)),
+      ),
     );
   }
 }

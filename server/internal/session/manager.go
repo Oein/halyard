@@ -632,8 +632,11 @@ func defaultTitle(title string) bool {
 }
 
 // promptTitle makes a session title from the first line of a message.
+// pastedTag matches the tags Claude Code wraps pasted text in.
+var pastedTag = regexp.MustCompile(`</?pasted_content[^>]*>`)
+
 func promptTitle(prompt string) string {
-	for _, line := range strings.Split(prompt, "\n") {
+	for _, line := range strings.Split(pastedTag.ReplaceAllString(prompt, ""), "\n") {
 		if line = strings.Join(strings.Fields(line), " "); line != "" {
 			if r := []rune(line); len(r) > 40 {
 				line = strings.TrimSpace(string(r[:40])) + "…"

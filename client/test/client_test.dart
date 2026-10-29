@@ -240,6 +240,15 @@ void main() {
     expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
   });
 
+  test('pasted text splits out of a prompt', () {
+    expect(splitPasted('look at this\n<pasted_content id="9eb5">\nline 1\nline 2\n</pasted_content>\nthanks'), [
+      ('look at this', false),
+      ('line 1\nline 2', true),
+      ('thanks', false),
+    ]);
+    expect(splitPasted('plain'), [('plain', false)]);
+  });
+
   test('files go up and come down in pieces', () async {
     final stored = BytesBuilder();
     var calls = 0;
