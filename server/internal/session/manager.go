@@ -164,7 +164,12 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		return err
 	}
 	dir := filepath.Join(m.cfg.SessionsDir(), s.ID)
-	settings, err := hooks.WriteSettings(dir, m.self, m.cfg.PermissionTimeout())
+	// Files the user attached are theirs to show Claude: no need to ask.
+	uploads, err := filepath.Abs(filepath.Join(m.cfg.UploadsDir(), s.ID))
+	if err != nil {
+		return err
+	}
+	settings, err := hooks.WriteSettings(dir, m.self, m.cfg.PermissionTimeout(), uploads)
 	if err != nil {
 		return err
 	}

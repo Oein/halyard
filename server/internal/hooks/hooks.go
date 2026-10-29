@@ -45,8 +45,9 @@ var Events = []string{
 var toolEvents = map[string]bool{"PreToolUse": true, "PermissionRequest": true}
 
 // WriteSettings writes the session's settings file and returns its path.
-// self is the absolute path of the rcld executable.
-func WriteSettings(dir, self string, permissionTimeout time.Duration) (string, error) {
+// self is the absolute path of the rcld executable. Claude may read the
+// folders in readable (absolute paths) without asking.
+func WriteSettings(dir, self string, permissionTimeout time.Duration, readable ...string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -72,6 +73,14 @@ func WriteSettings(dir, self string, permissionTimeout time.Duration) (string, e
 		"skipDangerousModePermissionPrompt": true,
 		"hooks":                             hooks,
 		"statusLine":                        map[string]any{"type": "command", "command": q + " statusline", "padding": 0},
+	}
+	if len(readable) > 0 {
+		var allow []string
+		for _, d := range readable {
+			// "//" marks an absolute path in permission rules.
+			allow = append(allow, "Read(/"+filepath.ToSlash(d)+"/**)")
+		}
+		settings["permissions"] = map[string]any{"allow": allow}
 	}
 	b, _ := json.MarshalIndent(settings, "", "  ")
 	path := filepath.Join(dir, "settings.json")
