@@ -112,6 +112,9 @@ var (
 	bashInput     = regexp.MustCompile(`(?s)^\s*<bash-input>(.*?)</bash-input>`)
 	bashStdout    = regexp.MustCompile(`(?s)<bash-stdout>(.*?)</bash-stdout>`)
 	bashStderr    = regexp.MustCompile(`(?s)<bash-stderr>(.*?)</bash-stderr>`)
+	taskNote      = regexp.MustCompile(`(?s)^\s*<task-notification>(.*?)</task-notification>`)
+	taskSummary   = regexp.MustCompile(`(?s)<summary>(.*?)</summary>`)
+	taskStatus    = regexp.MustCompile(`(?s)<status>(.*?)</status>`)
 	ansi          = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 )
 
@@ -272,6 +275,21 @@ func (p *Parser) parseUserText(l line, s string, images int, emit func(proto.Eve
 		if out != "" {
 			emit(proto.Event{Kind: proto.KindCommandOutput, Text: cut(out, maxResultText)})
 		}
+	case taskNote.MatchString(s):
+		// Claude Code telling Claude that a background command or agent
+		// finished; shown as a note rather than as something the user said.
+		body := taskNote.FindStringSubmatch(s)[1]
+		text, status := "", ""
+		if m := taskSummary.FindStringSubmatch(body); m != nil {
+			text = strings.TrimSpace(html.UnescapeString(m[1]))
+		}
+		if m := taskStatus.FindStringSubmatch(body); m != nil {
+			status = strings.TrimSpace(m[1])
+		}
+		if text == "" {
+			text = "백그라운드 작업 " + status
+		}
+		emit(proto.Event{Kind: proto.KindTask, Text: text, IsError: status == "failed" || status == "killed"})
 	case l.IsSummary:
 		emit(proto.Event{Kind: proto.KindSummary, Text: s})
 	case bashInput.MatchString(s):

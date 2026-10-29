@@ -93,6 +93,7 @@ const (
 	KindSummary       = "summary"        // Text: what compaction kept of the earlier conversation
 	KindShell         = "shell"          // Text: a command the user ran with "!"
 	KindShellOutput   = "shell_output"   // Text: its stdout and stderr
+	KindTask          = "task"           // Text: a background task finished; IsError if it failed
 )
 
 type SessionEvent struct {

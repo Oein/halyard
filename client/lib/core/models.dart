@@ -154,6 +154,7 @@ abstract final class EventKind {
   static const summary = 'summary';
   static const shell = 'shell';
   static const shellOutput = 'shell_output';
+  static const task = 'task';
 }
 
 /// A /btw side question: answered off to the side, outside the

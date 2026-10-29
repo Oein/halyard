@@ -141,6 +141,8 @@ List<TimelineItem> buildItems(
         }
       case EventKind.compact:
         out.add(NoteItem(e, Icons.compress, '컨텍스트를 요약했습니다'));
+      case EventKind.task:
+        out.add(NoteItem(e, e.isError ? Icons.error_outline : Icons.task_alt, e.text));
       case EventKind.summary:
         // The summary stands in for the compaction note before it.
         if (out.lastOrNull case NoteItem(:final e) when e.kind == EventKind.compact) out.removeLast();

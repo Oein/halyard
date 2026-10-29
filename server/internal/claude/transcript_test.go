@@ -57,6 +57,7 @@ func TestParseCommandsAndInterrupts(t *testing.T) {
 		`{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued"}}`,
 		`{"type":"user","message":{"role":"user","content":"<bash-input>ls && pwd</bash-input>"}}`,
 		`{"type":"user","message":{"role":"user","content":"<bash-stdout>a &amp; b</bash-stdout><bash-stderr></bash-stderr>"}}`,
+		`{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command \"build\" failed</summary>\n</task-notification>"}}`,
 		`not json`,
 	}
 	var got []proto.Event
@@ -72,6 +73,7 @@ func TestParseCommandsAndInterrupts(t *testing.T) {
 		{proto.KindSummary, "This session is being continued"},
 		{proto.KindShell, "ls && pwd"},
 		{proto.KindShellOutput, "a & b"},
+		{proto.KindTask, `Background command "build" failed`},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d events: %+v", len(got), got)
