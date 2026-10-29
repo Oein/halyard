@@ -117,6 +117,7 @@ class _FileStore implements KeyValueStore {
     final dir = await getApplicationSupportDirectory();
     await dir.create(recursive: true);
     final f = File('${dir.path}/remote-cl.json');
+    if (Platform.isMacOS && !await f.exists()) await _fromSandbox(dir, f);
     var data = <String, String>{};
     if (await f.exists()) {
       try {
@@ -124,6 +125,20 @@ class _FileStore implements KeyValueStore {
       } catch (_) {}
     }
     return _FileStore(f, data);
+  }
+
+  /// Earlier macOS builds were sandboxed and kept this file in the app's
+  /// container; bring it over so paired servers survive the move.
+  static Future<void> _fromSandbox(Directory dir, File f) async {
+    final home = Platform.environment['HOME'] ?? '';
+    if (home.isEmpty || !dir.path.startsWith(home) || dir.path.contains('/Library/Containers/')) return;
+    final bundle = dir.path.split('/').last;
+    final old = File('$home/Library/Containers/$bundle/Data${dir.path.substring(home.length)}/remote-cl.json');
+    try {
+      if (await old.exists()) await old.copy(f.path);
+    } catch (e) {
+      debugPrint('could not copy sandboxed settings: $e');
+    }
   }
 
   Future<void> _saving = Future.value();
