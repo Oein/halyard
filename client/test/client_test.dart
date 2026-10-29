@@ -239,6 +239,48 @@ void main() {
     await sync;
     expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
   });
+
+  test('/clear switching to a new transcript replaces the timeline', () async {
+    var transcript = 'old';
+    var events = [
+      {'seq': 1, 'kind': 'user', 'text': 'a'},
+      {'seq': 2, 'kind': 'assistant_text', 'text': 'b'},
+    ];
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      final since = (params as Map)['sinceSeq'] as int;
+      return {
+        'session': {'id': 's', 'state': 'idle', 'transcriptId': transcript},
+        'events': events.where((e) => (e['seq'] as int) > since).toList(),
+      };
+    });
+    final ctl = SessionController(conn, 's', null);
+    await ctl.resync();
+    expect(ctl.events.map((e) => e.text), ['a', 'b']);
+
+    transcript = 'new';
+    events = [
+      {'seq': 1, 'kind': 'user', 'text': 'c'},
+    ];
+    ctl.addEvents([ev(1, EventKind.user, text: 'c')]); // dropped: seq 1 looks old
+    ctl.updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle', 'transcriptId': 'new'}));
+    await pumpEventQueue();
+    expect(ctl.events.map((e) => e.text), ['c']);
+  });
+}
+
+class _FnConn extends ServerConn {
+  _FnConn(DhKeyPair key, this.fn)
+    : super(
+        profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
+        identity: key,
+        deviceName: 't',
+        onProfileChanged: () async {},
+      );
+  final dynamic Function(String method, Object? params) fn;
+
+  @override
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async =>
+      fn(method, params);
 }
 
 class _SlowConn extends ServerConn {

@@ -138,6 +138,9 @@ class SessionController extends ChangeNotifier {
   }
 
   void updateInfo(SessionInfo s) {
+    // /clear (or a resume) moved the session to a new transcript, numbered
+    // from 1 again: the live events would all look like duplicates.
+    if (!_syncing && _transcriptId.isNotEmpty && s.transcriptId != _transcriptId) unawaited(resync());
     info = s;
     _pending
       ..clear()
