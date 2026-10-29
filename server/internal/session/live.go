@@ -44,6 +44,7 @@ type live struct {
 	screen     claude.Screen
 	trusted    bool
 	mode       string // live permission mode, from the footer or hooks
+	btw        *btwWait
 
 	stateTimer *time.Timer
 	lastState  time.Time
@@ -190,6 +191,7 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 func (l *live) watchScreen(b []byte) {
 	l.mu.Lock()
 	hit := l.screen.Feed(b)
+	l.btwOutputLocked(b)
 	if m := l.screen.Mode(); m != "" && m != l.mode {
 		l.mode = m
 		go l.modeChanged(m)
@@ -510,6 +512,9 @@ func (l *live) input(text string) error {
 		return ErrStopped
 	case <-time.After(60 * time.Second):
 		return errors.New("claude did not become ready")
+	}
+	if q, ok := isBtw(text); ok {
+		l.startBtw(q)
 	}
 	return l.proc.SendText(text)
 }

@@ -68,7 +68,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.rename` | `{id, title}` | `SessionInfo` |
 | `session.archive` | `{id, archived}` | `SessionInfo` |
 | `session.promote` | `{id, name, path?}` | `SessionInfo`. 멈춰 있는 scratch 세션을 프로젝트로 전환 |
-| `session.subscribe` | `{id, sinceSeq}` | `{session, events}`. `sinceSeq`가 0이면 최근 300개만 |
+| `session.subscribe` | `{id, sinceSeq}` | `{session, events, btws}`. `sinceSeq`가 0이면 최근 300개만. `btws`는 그 세션의 `/btw` 질문 전부 |
 | `session.unsubscribe` | `{id}` | `{}` |
 | `session.events` | `{id, beforeSeq?, limit?}` | `Event[]` (과거 방향으로 페이지 조회) |
 | `session.input` | `{id, text, attachments?}` | `{}`. 프롬프트나 슬래시 커맨드 |
@@ -109,6 +109,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `permission.resolved` | `{sessionId, requestId, behavior}` | 모든 클라이언트 |
 | `terminal.data` | `{sessionId, data(base64), reset?}` | attach한 클라이언트 |
 | `server.info` | `ServerInfo` | 모든 클라이언트 (public URL이 바뀔 때) |
+| `session.btw` | `{sessionId, btw:{id, question, answer, state, time}}` | 구독자. `state`는 `asking`·`done`·`failed`. Claude Code는 `/btw`를 transcript에 쓰지 않으므로 rcld가 오버레이의 "c to copy"(OSC 52)로 답을 받아 기록한다 |
 
 ## 5. 타임라인 이벤트
 

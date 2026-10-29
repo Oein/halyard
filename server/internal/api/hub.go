@@ -223,6 +223,15 @@ func (h *Hub) SessionEvents(id string, evs []proto.Event) {
 	})
 }
 
+func (h *Hub) SessionBtw(id string, b proto.Btw) {
+	msg := proto.SessionBtw{SessionID: id, Btw: b}
+	h.each(func(c *client) {
+		if c.subscribed(id) {
+			c.push(proto.PushSessionBtw, msg)
+		}
+	})
+}
+
 func (h *Hub) SessionRemoved(id string) {
 	h.each(func(c *client) { c.push(proto.PushSessionRemoved, map[string]string{"id": id}) })
 }

@@ -38,6 +38,7 @@ type Notifier interface {
 	ProjectsChanged()
 	Permission(req proto.PermissionRequest)
 	PermissionResolved(sessionID, requestID, behavior string)
+	SessionBtw(sessionID string, b proto.Btw)
 	// Alert is for push notifications: the session finished a turn or
 	// needs an answer.
 	Alert(sessionID, title, body string)

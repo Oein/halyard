@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"remotecl/server/internal/config"
+	"remotecl/server/internal/proto"
 )
 
 type Project struct {
@@ -52,6 +53,8 @@ type Session struct {
 	// WantWorktree asks for a worktree when claude first starts; its name
 	// comes from the first message unless Worktree is already set.
 	WantWorktree bool `json:"wantWorktree,omitempty"`
+	// Btws are the session's /btw side questions, oldest first.
+	Btws []proto.Btw `json:"btws,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }

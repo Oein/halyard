@@ -55,6 +55,7 @@ const (
 	PushPermissionResolved = "permission.resolved" // {"sessionId","requestId","behavior"}
 	PushTerminalData       = "terminal.data"       // TerminalData, attached only
 	PushServerInfo         = "server.info"         // ServerInfo, when it changes (e.g. URL)
+	PushSessionBtw         = "session.btw"         // SessionBtw, subscribers only
 )
 
 // Event is one entry of a session's chat timeline, derived from Claude
@@ -346,6 +347,28 @@ type SessionSubscribeParams struct {
 type SessionSubscribeResult struct {
 	Session SessionInfo `json:"session"`
 	Events  []Event     `json:"events"`
+	Btws    []Btw       `json:"btws"`
+}
+
+// Btw is a /btw side question. Claude Code answers it in an overlay and
+// keeps it out of the conversation and the transcript, so rcld records it.
+type Btw struct {
+	ID       string    `json:"id"`
+	Question string    `json:"question"`
+	Answer   string    `json:"answer,omitempty"` // markdown
+	State    string    `json:"state"`            // BtwAsking, BtwDone or BtwFailed
+	Time     time.Time `json:"time"`
+}
+
+const (
+	BtwAsking = "asking"
+	BtwDone   = "done"
+	BtwFailed = "failed"
+)
+
+type SessionBtw struct {
+	SessionID string `json:"sessionId"`
+	Btw       Btw    `json:"btw"`
 }
 
 type SessionEventsParams struct {

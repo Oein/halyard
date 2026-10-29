@@ -335,7 +335,7 @@ func (c *client) handle(req proto.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return proto.SessionSubscribeResult{Session: info, Events: orEmpty(evs)}, nil
+		return proto.SessionSubscribeResult{Session: info, Events: orEmpty(evs), Btws: orEmpty(m.Btws(p.ID))}, nil
 	case "session.unsubscribe":
 		p, err := decode[proto.IDParams](req.Params)
 		if err != nil {

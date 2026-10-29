@@ -289,6 +289,7 @@ type Screen struct {
 	text   []byte // normalized output since the last detection
 	recent []byte // the last few KB of normalized output
 	mode   string // permission mode from the footer, "" until seen
+	btw    []byte // normalized output since WatchBtw, while watching
 }
 
 // modeMarkers are the footer texts for each permission mode, whitespace
@@ -333,6 +334,12 @@ func (s *Screen) Feed(b []byte) bool {
 	if len(s.text) > 8<<10 {
 		s.text = append([]byte(nil), s.text[len(s.text)-4<<10:]...)
 	}
+	if s.btw != nil {
+		s.btw = append(s.btw, clean...)
+		if len(s.btw) > 8<<10 {
+			s.btw = append([]byte{}, s.btw[len(s.btw)-4<<10:]...)
+		}
+	}
 	s.recent = append(s.recent, clean...)
 	if len(s.recent) > 8<<10 {
 		s.recent = append([]byte(nil), s.recent[len(s.recent)-4<<10:]...)
@@ -348,6 +355,22 @@ func (s *Screen) Feed(b []byte) bool {
 		return true
 	}
 	return false
+}
+
+// btwReady is the /btw overlay's footer once the answer is in; while
+// Claude is still answering it shows only "Esc to close".
+const btwReady = "ctocopy·ftofork"
+
+// WatchBtw starts looking for a finished /btw answer.
+func (s *Screen) WatchBtw() { s.btw = []byte{} }
+
+// BtwReady reports, once, that the /btw overlay shows its answer.
+func (s *Screen) BtwReady() bool {
+	if s.btw == nil || !strings.Contains(string(s.btw), btwReady) {
+		return false
+	}
+	s.btw = nil
+	return true
 }
 
 // TrustYesSelected reports whether the latest drawing of the trust dialog
