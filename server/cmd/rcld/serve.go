@@ -149,9 +149,8 @@ func newPairing(cfg *config.Config, hub *api.Hub) pairing {
 
 func newPairingFor(cfg *config.Config, hub *api.Hub, ttl time.Duration, uses int) pairing {
 	code, exp := hub.Pairer.NewCodeFor(ttl, uses)
-	host, _ := os.Hostname()
 	u := secure.PairURI{
-		URL: hub.PublicURL(), PublicKey: hub.Key.Public, Code: code, Name: host,
+		URL: hub.PublicURL(), PublicKey: hub.Key.Public, Code: code, Name: hub.Name(),
 		ServerID: hub.ServerID(), Rendezvous: cfg.Rendezvous.URL,
 	}
 	return pairing{URI: u.String(), Code: code, URL: u.URL, Expires: exp}

@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,11 +65,29 @@ func (h *Hub) PublicURL() string {
 	return h.publicURL
 }
 
-func (h *Hub) info(c *client) proto.ServerInfo {
+// Name is the server's name: the one its owner set, else the hostname.
+func (h *Hub) Name() string {
+	if n := h.Store.ServerName(); n != "" {
+		return n
+	}
 	host, _ := os.Hostname()
+	return host
+}
+
+// Rename sets the server's name ("" goes back to the hostname) and tells
+// every client.
+func (h *Hub) Rename(name string) error {
+	if err := h.Store.SetServerName(strings.TrimSpace(name)); err != nil {
+		return err
+	}
+	h.each(func(c *client) { c.push(proto.PushServerInfo, h.info(c)) })
+	return nil
+}
+
+func (h *Hub) info(c *client) proto.ServerInfo {
 	home, _ := os.UserHomeDir()
 	return proto.ServerInfo{
-		Version: h.Version, ProtocolVersion: proto.ProtocolVersion, Hostname: host,
+		Version: h.Version, ProtocolVersion: proto.ProtocolVersion, Hostname: h.Name(),
 		PublicURL: h.PublicURL(), ClaudeVersion: h.ClaudeVersion, DeviceID: c.device.ID,
 		Home: home, ProjectsDir: h.ProjectsDir, PushEnabled: h.Push != nil && h.Push.Enabled(),
 	}
@@ -114,8 +133,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 			return secure.Welcome{Error: msg}
 		}
 		device = d
-		host, _ := os.Hostname()
-		return secure.Welcome{OK: true, DeviceID: d.ID, ServerID: h.ServerID(), Name: host}
+		return secure.Welcome{OK: true, DeviceID: d.ID, ServerID: h.ServerID(), Name: h.Name()}
 	})
 	hcancel()
 	if err != nil {

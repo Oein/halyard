@@ -414,6 +414,16 @@ type UploadPutResult struct {
 	Path string `json:"path"`
 }
 
+// UploadGetParams names a file attached to a session, for previews.
+type UploadGetParams struct {
+	SessionID string `json:"sessionId"`
+	ID        string `json:"id"`
+}
+
+type UploadGetResult struct {
+	Data []byte `json:"data"`
+}
+
 type DeviceInfo struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
@@ -429,5 +439,10 @@ type PushRegisterParams struct {
 }
 
 type DeviceRenameParams struct {
+	Name string `json:"name"`
+}
+
+// ServerRenameParams names the server; an empty name means its hostname.
+type ServerRenameParams struct {
 	Name string `json:"name"`
 }

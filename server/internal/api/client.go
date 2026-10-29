@@ -431,6 +431,16 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, bad("file is larger than 20 MB")
 		}
 		return m.SaveUpload(p.SessionID, p.Name, p.Data)
+	case "upload.get":
+		p, err := decode[proto.UploadGetParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		b, err := m.ReadUpload(p.SessionID, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		return proto.UploadGetResult{Data: b}, nil
 
 	case "device.list":
 		var out []proto.DeviceInfo
@@ -453,6 +463,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 			time.AfterFunc(500*time.Millisecond, c.cancel)
 		}
 		return empty{}, nil
+	case "server.rename":
+		p, err := decode[proto.ServerRenameParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, h.Rename(p.Name)
 	case "device.rename":
 		p, err := decode[proto.DeviceRenameParams](req.Params)
 		if err != nil {

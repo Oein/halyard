@@ -872,6 +872,18 @@ func (m *Manager) SaveUpload(sessionID, name string, data []byte) (proto.UploadP
 	return proto.UploadPutResult{ID: id, Path: path}, nil
 }
 
+// ReadUpload returns a file attached to a session.
+func (m *Manager) ReadUpload(sessionID, id string) ([]byte, error) {
+	if _, err := m.store.Session(sessionID); err != nil {
+		return nil, ErrNotFound
+	}
+	p, err := m.uploadPath(sessionID, id)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(p)
+}
+
 func (m *Manager) uploadPath(sessionID, id string) (string, error) {
 	if id != filepath.Base(id) || id == "." || id == ".." {
 		return "", errors.New("invalid attachment id")

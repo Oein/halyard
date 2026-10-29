@@ -71,6 +71,8 @@ type state struct {
 	Projects map[string]*Project `json:"projects"`
 	Sessions map[string]*Session `json:"sessions"`
 	Devices  map[string]*Device  `json:"devices"`
+	// Name is what the owner calls this server; empty means its hostname.
+	Name string `json:"name,omitempty"`
 }
 
 type Store struct {
@@ -209,6 +211,20 @@ func (s *Store) DeleteSession(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.st.Sessions, id)
+	return s.saveLocked()
+}
+
+// ServerName is the name the owner gave this server, or "".
+func (s *Store) ServerName() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.Name
+}
+
+func (s *Store) SetServerName(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.Name = name
 	return s.saveLocked()
 }
 

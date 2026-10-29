@@ -43,7 +43,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 
 | 메서드 | params | result |
 |---|---|---|
-| `server.info` | — | `ServerInfo` |
+| `server.info` | — | `ServerInfo`. `hostname`은 서버 이름(정했으면 그 이름, 아니면 호스트 이름) |
+| `server.rename` | `{name}` | `{}`. 빈 이름이면 호스트 이름으로 돌아감. 모든 클라이언트에 `server.info` push |
 | `project.list` | — | `Project[]` |
 | `project.add` | `{path, name?, create?}` | `Project` (같은 경로가 이미 있으면 기존 것을 돌려줌) |
 | `project.clone` | `{repo?, url?, name?}` | `Project`. `repo`(`owner/name`)는 서버의 `gh`로, `url`은 git으로 `projectsDir/name`에 clone |
@@ -79,6 +80,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `terminal.resize` | `{id, cols, rows}` | `{}` |
 | `terminal.input` | `{id, data(base64)}` | `{}` |
 | `upload.put` | `{sessionId, name, data(base64)}` | `{id, path}`. 20 MB 이하 |
+| `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |
 | `device.list` / `device.revoke {id}` / `device.rename {name}` | | |
 | `push.register` | `{token, sandbox}` | `{}` |
 
