@@ -69,6 +69,24 @@ class NoteItem extends TimelineItem {
   int get seq => e.seq;
 }
 
+/// What compaction kept of the earlier conversation; folded by default.
+class SummaryItem extends TimelineItem {
+  SummaryItem(this.e);
+  final TimelineEvent e;
+  @override
+  int get seq => e.seq;
+}
+
+/// A slash command or a `!` shell command, with its output folded under it.
+class RunItem extends TimelineItem {
+  RunItem(this.e, {required this.shell});
+  final TimelineEvent e;
+  final bool shell;
+  TimelineEvent? output;
+  @override
+  int get seq => e.seq;
+}
+
 class OutputItem extends TimelineItem {
   OutputItem(this.e);
   final TimelineEvent e;
@@ -112,12 +130,21 @@ List<TimelineItem> buildItems(
         if (e.toolUseId == null || !shown.contains(e.toolUseId)) out.add(ToolItem(null, e));
       case EventKind.interrupted:
         out.add(NoteItem(e, Icons.pan_tool_outlined, '중단됨'));
-      case EventKind.command:
-        out.add(NoteItem(e, Icons.chevron_right, e.text));
-      case EventKind.commandOutput:
-        out.add(OutputItem(e));
+      case EventKind.command || EventKind.shell:
+        out.add(RunItem(e, shell: e.kind == EventKind.shell));
+      case EventKind.commandOutput || EventKind.shellOutput:
+        final last = out.lastOrNull;
+        if (last is RunItem && last.output == null) {
+          last.output = e;
+        } else {
+          out.add(OutputItem(e));
+        }
       case EventKind.compact:
         out.add(NoteItem(e, Icons.compress, '컨텍스트를 요약했습니다'));
+      case EventKind.summary:
+        // The summary stands in for the compaction note before it.
+        if (out.lastOrNull case NoteItem(:final e) when e.kind == EventKind.compact) out.removeLast();
+        out.add(SummaryItem(e));
       case EventKind.queued:
         queue.add(e);
       case EventKind.unqueued:
@@ -131,7 +158,7 @@ List<TimelineItem> buildItems(
   var afterPrompt = true;
   for (final it in out) {
     switch (it) {
-      case UserItem() || NoteItem() || OutputItem() || BtwItem():
+      case UserItem() || NoteItem() || OutputItem() || BtwItem() || SummaryItem() || RunItem():
         afterPrompt = true;
       default:
         it.lead = afterPrompt;
@@ -155,6 +182,8 @@ class TimelineTile extends StatelessWidget {
       TextItem(:final e) ||
       ThinkingItem(:final e) ||
       NoteItem(:final e) ||
+      SummaryItem(:final e) ||
+      RunItem(:final e) ||
       OutputItem(:final e) => e.sidechain,
       ToolItem(:final use, :final result) => (use ?? result)!.sidechain,
       BtwItem() => false,
@@ -165,6 +194,8 @@ class TimelineTile extends StatelessWidget {
       ThinkingItem() => _Thinking(it.e),
       ToolItem() => ToolRow(use: it.use, result: it.result),
       NoteItem() => _Note(icon: it.icon, text: it.text),
+      SummaryItem() => _Summary(it.e),
+      RunItem() => _Run(it),
       OutputItem() => _Block(it.e.text),
       BtwItem() => _BtwCard(it.b),
     };
@@ -479,6 +510,71 @@ class _Note extends StatelessWidget {
             child: Text(text, style: mono(context, color: p.muted)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _Summary extends StatelessWidget {
+  const _Summary(this.e);
+  final TimelineEvent e;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return _Expandable(
+      header: Row(
+        children: [
+          SizedBox(
+            width: _gutter,
+            child: Icon(Icons.compress, size: 14, color: p.muted),
+          ),
+          Text('컨텍스트를 요약했습니다', style: mono(context, color: p.muted)),
+          const SizedBox(width: 6),
+          Text('요약 보기', style: TextStyle(fontSize: 12, color: p.accent)),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.only(left: _gutter),
+        child: _Markdown(e.text),
+      ),
+    );
+  }
+}
+
+class _Run extends StatelessWidget {
+  const _Run(this.it);
+  final RunItem it;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final header = Row(
+      children: [
+        SizedBox(
+          width: _gutter,
+          child: it.shell
+              ? Text('!', style: mono(context, color: p.accent))
+              : Icon(Icons.chevron_right, size: 14, color: p.muted),
+        ),
+        Expanded(
+          child: Text(
+            it.e.text.split('\n').first,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: mono(context, color: p.muted),
+          ),
+        ),
+      ],
+    );
+    final out = it.output;
+    final multiline = it.e.text.contains('\n');
+    if (out == null && !multiline) return Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: header);
+    return _Expandable(
+      header: header,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [if (multiline) _Block(it.e.text), if (out != null) _Block(out.text.isEmpty ? '(출력 없음)' : out.text)],
       ),
     );
   }

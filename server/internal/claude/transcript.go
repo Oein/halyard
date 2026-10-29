@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"os"
 	"path/filepath"
@@ -67,6 +68,7 @@ type line struct {
 	Subtype     string          `json:"subtype"`
 	IsSidechain bool            `json:"isSidechain"`
 	IsMeta      bool            `json:"isMeta"`
+	IsSummary   bool            `json:"isCompactSummary"`
 	Timestamp   time.Time       `json:"timestamp"`
 	AITitle     string          `json:"aiTitle"`
 	Summary     string          `json:"summary"`
@@ -107,6 +109,9 @@ var (
 	commandName   = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>`)
 	commandArgs   = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
 	commandStdout = regexp.MustCompile(`(?s)<local-command-stdout>(.*?)</local-command-stdout>`)
+	bashInput     = regexp.MustCompile(`(?s)^\s*<bash-input>(.*?)</bash-input>`)
+	bashStdout    = regexp.MustCompile(`(?s)<bash-stdout>(.*?)</bash-stdout>`)
+	bashStderr    = regexp.MustCompile(`(?s)<bash-stderr>(.*?)</bash-stderr>`)
 	ansi          = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 )
 
@@ -267,6 +272,21 @@ func (p *Parser) parseUserText(l line, s string, images int, emit func(proto.Eve
 		if out != "" {
 			emit(proto.Event{Kind: proto.KindCommandOutput, Text: cut(out, maxResultText)})
 		}
+	case l.IsSummary:
+		emit(proto.Event{Kind: proto.KindSummary, Text: s})
+	case bashInput.MatchString(s):
+		emit(proto.Event{Kind: proto.KindShell, Text: strings.TrimSpace(bashInput.FindStringSubmatch(s)[1])})
+	case bashStdout.MatchString(s) || bashStderr.MatchString(s):
+		// Claude Code escapes the output as HTML.
+		tag := func(re *regexp.Regexp) string {
+			if m := re.FindStringSubmatch(s); m != nil {
+				return strings.TrimSpace(ansi.ReplaceAllString(html.UnescapeString(m[1]), ""))
+			}
+			return ""
+		}
+		out, errOut := tag(bashStdout), tag(bashStderr)
+		text := strings.TrimSpace(out + "\n" + errOut)
+		emit(proto.Event{Kind: proto.KindShellOutput, Text: cut(text, maxResultText)})
 	case l.IsMeta:
 		// Context Claude Code injects for the model, not something the
 		// user said.

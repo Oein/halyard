@@ -126,6 +126,8 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 | `interrupted` | `text` |
 | `command` / `command_output` | 슬래시 커맨드와 그 출력 |
 | `compact` | — |
+| `summary` | `text`. 요약 뒤 이어지는 대화에 Claude Code가 넣은 이전 대화 요약 |
+| `shell` / `shell_output` | `text`. 사용자가 `!`로 실행한 명령과 그 출력(stdout, stderr 합침) |
 | `queued` / `unqueued` | `text`. Claude가 일하는 동안 입력해 대기열에 든 메시지, 그리고 대기열에서 빠짐(보냈거나 버림) |
 
 모든 이벤트에 `time`이 있고, 서브에이전트 이벤트에는 `sidechain`도 붙습니다.

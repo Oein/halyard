@@ -54,6 +54,9 @@ func TestParseCommandsAndInterrupts(t *testing.T) {
 		`{"type":"user","isMeta":true,"message":{"role":"user","content":"Caveat: hidden"}}`,
 		`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"look"},{"type":"image","source":{}}]}}`,
 		`{"type":"system","subtype":"compact_boundary"}`,
+		`{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued"}}`,
+		`{"type":"user","message":{"role":"user","content":"<bash-input>ls && pwd</bash-input>"}}`,
+		`{"type":"user","message":{"role":"user","content":"<bash-stdout>a &amp; b</bash-stdout><bash-stderr></bash-stderr>"}}`,
 		`not json`,
 	}
 	var got []proto.Event
@@ -66,6 +69,9 @@ func TestParseCommandsAndInterrupts(t *testing.T) {
 		{proto.KindInterrupted, "Request interrupted by user"},
 		{proto.KindUser, "look"},
 		{proto.KindCompact, ""},
+		{proto.KindSummary, "This session is being continued"},
+		{proto.KindShell, "ls && pwd"},
+		{proto.KindShellOutput, "a & b"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d events: %+v", len(got), got)

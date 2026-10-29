@@ -90,6 +90,9 @@ const (
 	KindCompact       = "compact"        // context was compacted
 	KindQueued        = "queued"         // Text: typed while Claude was busy
 	KindUnqueued      = "unqueued"       // Text: left the queue, sent or dropped
+	KindSummary       = "summary"        // Text: what compaction kept of the earlier conversation
+	KindShell         = "shell"          // Text: a command the user ran with "!"
+	KindShellOutput   = "shell_output"   // Text: its stdout and stderr
 )
 
 type SessionEvent struct {

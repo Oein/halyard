@@ -9,6 +9,7 @@ import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/state/session_controller.dart';
+import 'package:remote_cl/ui/timeline.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
@@ -31,6 +32,22 @@ Future<ServerConn> fakeConn() async => ServerConn(
 );
 
 void main() {
+  test('compaction summaries and command output fold into one row', () {
+    var seq = 0;
+    TimelineEvent ev(String kind, [String text = '']) => TimelineEvent(seq: ++seq, kind: kind, text: text);
+    final items = buildItems([
+      ev(EventKind.compact),
+      ev(EventKind.summary, 'earlier'),
+      ev(EventKind.shell, 'ls'),
+      ev(EventKind.shellOutput, 'a b'),
+      ev(EventKind.command, '/context'),
+      ev(EventKind.commandOutput, 'usage'),
+    ], {});
+    expect(items.map((i) => i.runtimeType), [SummaryItem, RunItem, RunItem]);
+    expect((items[1] as RunItem).output?.text, 'a b');
+    expect((items[2] as RunItem).shell, isFalse);
+  });
+
   group('PairLink', () {
     test('parses the link rcld prints', () {
       final key = base64Url.encode(List.filled(32, 7)).replaceAll('=', '');

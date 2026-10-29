@@ -151,6 +151,9 @@ abstract final class EventKind {
   static const compact = 'compact';
   static const queued = 'queued';
   static const unqueued = 'unqueued';
+  static const summary = 'summary';
+  static const shell = 'shell';
+  static const shellOutput = 'shell_output';
 }
 
 /// A /btw side question: answered off to the side, outside the
