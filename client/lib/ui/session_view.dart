@@ -412,7 +412,7 @@ class _SessionViewState extends State<SessionView> {
               ? '임시 폴더와 그 안의 파일도 함께 삭제됩니다.'
               : info?.worktree != null
               ? 'worktree 폴더를 정리합니다. 브랜치 ${info!.branch}는 남겨 둡니다.'
-              : 'remote-cl에서 사라집니다. 프로젝트에 남은 Claude Code 기록은 그대로입니다.',
+              : 'Halyard에서 사라집니다. 프로젝트에 남은 Claude Code 기록은 그대로입니다.',
           confirm: '삭제',
           destructive: true,
         );

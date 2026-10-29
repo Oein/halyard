@@ -92,7 +92,13 @@ class _PairScreenState extends State<PairScreen> {
             padding: const EdgeInsets.all(20),
             children: [
               if (widget.first) ...[
-                Text('remote-cl', style: t.textTheme.headlineMedium),
+                Row(
+                  children: [
+                    Image.asset('assets/icon.png', width: 48, height: 48),
+                    const SizedBox(width: 10),
+                    Text('Halyard', style: t.textTheme.headlineMedium),
+                  ],
+                ),
                 const SizedBox(height: 4),
                 Text('내 Linux 서버에서 실행 중인 Claude Code를 씁니다.', style: t.textTheme.bodyLarge),
                 const SizedBox(height: 24),

@@ -34,6 +34,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icon.png
 
   # Bundled so the app looks the same everywhere (SIL OFL, see the .txt files).
   fonts:

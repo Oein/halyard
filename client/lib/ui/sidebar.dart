@@ -133,7 +133,7 @@ class _SidebarState extends State<Sidebar> {
       final ok = await confirmAction(
         context,
         title: '세션 ${list.length}개를 삭제할까요?',
-        body: list.any((s) => s.scratch) ? '임시 세션은 임시 폴더와 그 안의 파일도 함께 삭제됩니다.' : 'remote-cl 목록에서 지웁니다.',
+        body: list.any((s) => s.scratch) ? '임시 세션은 임시 폴더와 그 안의 파일도 함께 삭제됩니다.' : 'Halyard 목록에서 지웁니다.',
         confirm: '삭제',
         destructive: true,
       );
@@ -195,7 +195,7 @@ class _SidebarState extends State<Sidebar> {
         final ok = await confirmAction(
           context,
           title: '이 세션을 삭제할까요?',
-          body: s.scratch ? '임시 폴더와 그 안의 파일도 함께 삭제됩니다.' : 'remote-cl 목록에서 지웁니다.',
+          body: s.scratch ? '임시 폴더와 그 안의 파일도 함께 삭제됩니다.' : 'Halyard 목록에서 지웁니다.',
           confirm: '삭제',
           destructive: true,
         );
@@ -556,7 +556,7 @@ class _ProjectRow extends StatelessWidget {
         final ok = await confirmAction(
           context,
           title: '${project.name}를 목록에서 뺄까요?',
-          body: 'remote-cl에서 프로젝트와 세션 목록만 사라집니다. 서버의 폴더와 Claude Code 기록은 그대로 남습니다.',
+          body: 'Halyard에서 프로젝트와 세션 목록만 사라집니다. 서버의 폴더와 Claude Code 기록은 그대로 남습니다.',
           confirm: '빼기',
           destructive: true,
         );

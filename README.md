@@ -1,6 +1,6 @@
 # remote-cl
 
-Linux 서버에서 실행 중인 **Claude Code**를 macOS · Windows · iOS 앱에서 채팅 화면으로 쓰는 도구입니다.
+Linux 서버에서 실행 중인 **Claude Code**를 macOS · Windows · iOS 앱 **Halyard**에서 채팅 화면으로 쓰는 도구입니다.
 
 - **API 크레딧을 쓰지 않습니다.** Agent SDK나 `claude -p`를 쓰지 않고, 서버에서 평소처럼 대화형 `claude`를 실행합니다. 사용량은 터미널에서 직접 쓸 때와 똑같이 구독 한도에서 차감됩니다.
 - **포트 포워딩이 필요 없습니다.** 서버가 cloudflared 터널로 바깥쪽 연결만 엽니다. Tailscale 같은 직접 연결도 지원합니다.
@@ -41,7 +41,7 @@ rcld pair                     # QR 코드와 rcl:// 링크 출력 (5분간 유�
 | 경로 | 내용 |
 |---|---|
 | `server/` | `rcld` 데몬 (Go). 세션 실행, 훅, transcript, API, 터널, 푸시 |
-| `client/` | Flutter 앱 (macOS, Windows, iOS. 개발용으로 Linux 데스크톱도 지원) |
+| `client/` | Flutter 앱 Halyard (macOS, Windows, iOS. 개발용으로 Linux 데스크톱도 지원) |
 | `rendezvous/` | (선택) quick 터널 주소가 바뀌어도 앱이 서버를 다시 찾게 해 주는 Cloudflare Worker |
 | `docs/` | [ARCHITECTURE](docs/ARCHITECTURE.md) · [PROTOCOL](docs/PROTOCOL.md) · [SETUP](docs/SETUP.md) |
 | `scripts/install.sh` | 서버 설치 스크립트 |

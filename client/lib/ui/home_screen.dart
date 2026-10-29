@@ -171,7 +171,7 @@ class _HomeScreenState extends State<HomeScreen> {
         null,
         Command('삭제…', danger: true, onSelected: ctl == null ? null : _cmd(() => _delete(ctl))),
       ]),
-      CommandMenu('도움말', [Command('remote-cl 정보', onSelected: _cmd(_about))]),
+      CommandMenu('도움말', [Command('Halyard 정보', onSelected: _cmd(_about))]),
     ];
   }
 
@@ -252,7 +252,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _about() => showAboutDialog(
     context: context,
-    applicationName: 'remote-cl',
+    applicationName: 'Halyard',
+    applicationIcon: Image.asset('assets/icon.png', width: 56, height: 56),
     applicationVersion: conn.info == null ? null : 'rcld ${conn.info!.version}',
     applicationLegalese: '내 서버의 Claude Code를 원격으로 씁니다.',
   );
@@ -266,7 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final ok = await confirmAction(
       context,
       title: '이 세션을 삭제할까요?',
-      body: ctl.info?.worktree != null ? 'worktree 폴더를 정리합니다. 브랜치는 남겨 둡니다.' : 'remote-cl 목록에서 지웁니다.',
+      body: ctl.info?.worktree != null ? 'worktree 폴더를 정리합니다. 브랜치는 남겨 둡니다.' : 'Halyard 목록에서 지웁니다.',
       confirm: '삭제',
       destructive: true,
     );

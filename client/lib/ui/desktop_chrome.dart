@@ -22,7 +22,7 @@ Future<void> initDesktopWindow() async {
     size: Size(1440, 900),
     minimumSize: Size(1000, 640),
     center: true,
-    title: 'remote-cl',
+    title: 'Halyard',
     titleBarStyle: TitleBarStyle.hidden,
     backgroundColor: Color(0xFF0D0E10),
   );
@@ -141,10 +141,10 @@ class MacMenuBar extends StatelessWidget {
     return PlatformMenuBar(
       menus: [
         PlatformMenu(
-          label: 'remote-cl',
+          label: 'Halyard',
           menus: [
             PlatformMenuItemGroup(
-              members: [PlatformMenuItem(label: 'remote-cl 정보', onSelected: onAbout)],
+              members: [PlatformMenuItem(label: 'Halyard 정보', onSelected: onAbout)],
             ),
             PlatformMenuItemGroup(
               members: [

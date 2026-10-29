@@ -9,7 +9,6 @@ import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/state/session_controller.dart';
-import 'package:remote_cl/ui/timeline.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
