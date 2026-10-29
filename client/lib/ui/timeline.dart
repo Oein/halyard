@@ -49,6 +49,15 @@ class ToolItem extends TimelineItem {
   int get seq => (use ?? result)!.seq;
 }
 
+class BtwItem extends TimelineItem {
+  BtwItem(this.b, this.seq);
+  final Btw b;
+
+  /// Negative, so it never collides with an event's seq in widget keys.
+  @override
+  final int seq;
+}
+
 class NoteItem extends TimelineItem {
   NoteItem(this.e, this.icon, this.text);
   final TimelineEvent e;
@@ -66,11 +75,26 @@ class OutputItem extends TimelineItem {
 }
 
 /// Groups events into display items, in order.
-List<TimelineItem> buildItems(List<TimelineEvent> events, Map<String, TimelineEvent> results, {bool running = true}) {
+List<TimelineItem> buildItems(
+  List<TimelineEvent> events,
+  Map<String, TimelineEvent> results, {
+  List<Btw> btws = const [],
+  bool running = true,
+}) {
   final out = <TimelineItem>[];
   final shown = <String>{};
   final queue = <TimelineEvent>[];
+  // Side questions go where they were asked, by time.
+  var nextBtw = 0;
+  void btwsBefore(DateTime? t) {
+    while (nextBtw < btws.length && (t == null || (btws[nextBtw].time?.isBefore(t) ?? false))) {
+      out.add(BtwItem(btws[nextBtw], -1 - nextBtw));
+      nextBtw++;
+    }
+  }
+
   for (final e in events) {
+    if (e.time != null) btwsBefore(e.time);
     switch (e.kind) {
       case EventKind.user:
         out.add(UserItem(e));
@@ -99,12 +123,13 @@ List<TimelineItem> buildItems(List<TimelineEvent> events, Map<String, TimelineEv
         if (i >= 0) queue.removeAt(i);
     }
   }
+  btwsBefore(null);
   // Still waiting: shown after everything else, until Claude takes them.
   if (running) out.addAll(queue.map((e) => UserItem(e, queued: true)));
   var afterPrompt = true;
   for (final it in out) {
     switch (it) {
-      case UserItem() || NoteItem() || OutputItem():
+      case UserItem() || NoteItem() || OutputItem() || BtwItem():
         afterPrompt = true;
       default:
         it.lead = afterPrompt;
@@ -130,6 +155,7 @@ class TimelineTile extends StatelessWidget {
       NoteItem(:final e) ||
       OutputItem(:final e) => e.sidechain,
       ToolItem(:final use, :final result) => (use ?? result)!.sidechain,
+      BtwItem() => false,
     };
     final body = switch (it) {
       UserItem() => _UserRow(it.e, queued: it.queued),
@@ -138,7 +164,9 @@ class TimelineTile extends StatelessWidget {
       ToolItem() => ToolRow(use: it.use, result: it.result),
       NoteItem() => _Note(icon: it.icon, text: it.text),
       OutputItem() => _Block(it.e.text),
+      BtwItem() => _BtwCard(it.b),
     };
+    if (it is BtwItem) return Padding(padding: const EdgeInsets.only(top: 14, bottom: 4), child: body);
     if (it is UserItem) return Padding(padding: const EdgeInsets.only(top: 14, bottom: 4), child: body);
     return Padding(
       padding: EdgeInsets.only(top: it.lead ? 12 : 4, bottom: 2, left: sidechain ? 20 : 0),
@@ -232,6 +260,56 @@ class _UserRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// A /btw side question and its answer, set apart from the conversation.
+class _BtwCard extends StatelessWidget {
+  const _BtwCard(this.b);
+  final Btw b;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: _gutter),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        decoration: BoxDecoration(
+          color: p.panel2,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: p.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.chat_bubble_outline, size: 13, color: p.muted),
+                const SizedBox(width: 6),
+                Text('/btw · 대화에 남지 않는 질문', style: TextStyle(fontSize: 11, color: p.muted)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SelectableText(b.question, style: const TextStyle(fontWeight: FontWeight.w500)),
+            const SizedBox(height: 6),
+            if (b.asking)
+              Row(
+                children: [
+                  const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+                  const SizedBox(width: 8),
+                  Text('답하는 중…', style: TextStyle(fontSize: 12, color: p.muted)),
+                ],
+              )
+            else if (b.failed)
+              Text('답을 받지 못했습니다. 터미널에서 확인하세요.', style: TextStyle(fontSize: 12, color: p.muted))
+            else
+              _Markdown(b.answer),
+          ],
+        ),
+      ),
     );
   }
 }

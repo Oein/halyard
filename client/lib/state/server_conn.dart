@@ -256,6 +256,9 @@ class ServerConn extends ChangeNotifier {
       case 'terminal.data':
         final t = TerminalData.fromJson(d as Map<String, dynamic>);
         _controllers[t.sessionId]?.onTerminalData(t);
+      case 'session.btw':
+        final m = d as Map<String, dynamic>;
+        _controllers[m['sessionId']]?.updateBtw(Btw.fromJson(m['btw'] as Map<String, dynamic>));
       case 'server.info':
         info = ServerInfo.fromJson(d as Map<String, dynamic>);
         final u = info!.publicUrl;

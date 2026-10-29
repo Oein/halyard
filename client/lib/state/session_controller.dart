@@ -35,6 +35,15 @@ class SessionController extends ChangeNotifier {
   /// Results by tool use id, so a tool call can render with its output.
   final Map<String, TimelineEvent> results = {};
 
+  /// /btw side questions, oldest first.
+  final List<Btw> btws = [];
+
+  void updateBtw(Btw b) {
+    final i = btws.indexWhere((x) => x.id == b.id);
+    i < 0 ? btws.add(b) : btws[i] = b;
+    notifyListeners();
+  }
+
   // While a subscribe is in flight, live events are held back: applied
   // before the snapshot, a newer event would make the snapshot's older ones
   // look like duplicates.
@@ -62,6 +71,9 @@ class SessionController extends ChangeNotifier {
           if (since != 0) continue; // fetch it from the start
         }
         updateInfo(s);
+        btws
+          ..clear()
+          ..addAll([for (final b in r['btws'] as List? ?? const []) Btw.fromJson(b as Map<String, dynamic>)]);
         _append(evs);
         break;
       }

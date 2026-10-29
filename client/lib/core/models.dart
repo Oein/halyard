@@ -153,6 +153,28 @@ abstract final class EventKind {
   static const unqueued = 'unqueued';
 }
 
+/// A /btw side question: answered off to the side, outside the
+/// conversation Claude remembers.
+class Btw {
+  Btw({required this.id, required this.question, this.answer = '', required this.state, this.time});
+  final String id;
+  final String question;
+  final String answer;
+  final String state; // asking, done, failed
+  final DateTime? time;
+
+  bool get asking => state == 'asking';
+  bool get failed => state == 'failed';
+
+  factory Btw.fromJson(Map<String, dynamic> j) => Btw(
+    id: j['id'] as String,
+    question: j['question'] as String? ?? '',
+    answer: j['answer'] as String? ?? '',
+    state: j['state'] as String? ?? 'asking',
+    time: _time(j['time']),
+  );
+}
+
 class TimelineEvent {
   TimelineEvent({
     required this.seq,
