@@ -10,6 +10,7 @@ import '../app.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
+import 'files_screen.dart';
 import 'history_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -592,6 +593,13 @@ class _ProjectRow extends StatelessWidget {
 
   Future<void> _menu(BuildContext context, String v) async {
     switch (v) {
+      case 'files':
+        await showPanel<void>(
+          context,
+          FilesScreen(conn: conn, root: project.path, title: project.name),
+          width: 760,
+          height: 640,
+        );
       case 'history':
         final id = await showPanel<String>(
           context,
@@ -637,6 +645,7 @@ class _ProjectRow extends StatelessWidget {
           position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
           items: [
             const PopupMenuItem(value: 'new', height: 32, child: Text('새 세션…')),
+            const PopupMenuItem(value: 'files', height: 32, child: Text('파일 보기…')),
             const PopupMenuItem(value: 'history', height: 32, child: Text('지난 Claude Code 세션…')),
             if (project.git)
               CheckedPopupMenuItem(

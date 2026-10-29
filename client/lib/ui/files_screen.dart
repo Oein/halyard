@@ -1,0 +1,291 @@
+// Browses a project's folder on the server: preview files, download them,
+// and upload files into the folder being shown.
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import '../core/models.dart';
+import '../state/server_conn.dart';
+import 'attachments.dart';
+import 'desktop_chrome.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+class FilesScreen extends StatefulWidget {
+  const FilesScreen({super.key, required this.conn, required this.root, required this.title});
+  final ServerConn conn;
+
+  /// The folder to start in; the browser does not go above it.
+  final String root;
+  final String title;
+
+  @override
+  State<FilesScreen> createState() => _FilesScreenState();
+}
+
+class _FilesScreenState extends State<FilesScreen> {
+  late String _path = widget.root;
+  FsListing? _listing;
+  Object? _error;
+  bool _hidden = false;
+
+  /// What is being transferred, and how far along it is.
+  String? _busy;
+  double? _progress;
+
+  /// Larger files download before they open; past this, only download.
+  static const _previewLimit = 32 << 20;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load([String? path]) async {
+    setState(() => _error = null);
+    try {
+      final l = await widget.conn.listDir(path ?? _path, hidden: _hidden);
+      if (!mounted) return;
+      setState(() {
+        _path = l.path;
+        _listing = l;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  String _join(String name) => _path.endsWith('/') ? '$_path$name' : '$_path/$name';
+
+  bool get _atRoot => _path == widget.root || !_path.startsWith(widget.root);
+
+  void _setBusy(String? label, [double? progress]) {
+    if (!mounted) return;
+    setState(() {
+      _busy = label;
+      _progress = progress;
+    });
+  }
+
+  /// Runs a download or upload with a progress bar under the path.
+  Future<T> _transfer<T>(String label, Future<T> Function(void Function(double) progress) run) async {
+    _setBusy(label);
+    try {
+      return await run((v) => _setBusy(label, v));
+    } finally {
+      _setBusy(null);
+    }
+  }
+
+  void _open(FsEntry e) {
+    if (e.dir) {
+      _load(_join(e.name));
+      return;
+    }
+    if (e.size > _previewLimit) {
+      showToast(context, '${formatSize(e.size)}라 미리 볼 수 없습니다. 내려받아 여세요.');
+      return;
+    }
+    showAttachment(context, e.name, () => widget.conn.readFile(_join(e.name)));
+  }
+
+  Future<void> _download(FsEntry e) async {
+    final data = await guard(
+      context,
+      () => _transfer('${e.name} 내려받는 중', (p) => widget.conn.readFile(_join(e.name), progress: p)),
+    );
+    if (data == null || !mounted) return;
+    final saved = await guard(context, () => FilePicker.saveFile(fileName: e.name, bytes: data));
+    if (saved != null && mounted) showToast(context, '${e.name}을 저장했습니다');
+  }
+
+  Future<void> _upload() async {
+    final files = await FilePicker.pickFiles();
+    var sent = 0;
+    for (final f in files) {
+      if (!mounted) return;
+      final data = await guard(context, f.readAsBytes);
+      if (data == null || !mounted) continue;
+      Future<void> put(bool overwrite) => _transfer(
+        '${f.name} 올리는 중',
+        (p) => widget.conn.writeFile(_join(f.name), data, overwrite: overwrite, progress: p),
+      );
+      try {
+        await put(false);
+        sent++;
+      } on RpcException catch (e) {
+        if (!mounted) return;
+        if (e.code != 'conflict') {
+          await showError(context, e);
+          continue;
+        }
+        final replace = await confirmAction(
+          context,
+          title: '${f.name}이 이미 있습니다',
+          body: '서버의 파일을 올린 파일로 바꿀까요?',
+          confirm: '바꾸기',
+          destructive: true,
+        );
+        if (!replace || !mounted) continue;
+        final ok = await guard(context, () async {
+          await put(true);
+          return true;
+        });
+        if (ok ?? false) sent++;
+      } catch (e) {
+        if (mounted) await showError(context, e);
+      }
+    }
+    if (files.isEmpty || !mounted) return;
+    await _load();
+    if (sent > 0 && mounted) showToast(context, sent == 1 ? '올렸습니다' : '$sent개 파일을 올렸습니다');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final rel = _path.startsWith(widget.root) ? _path.substring(widget.root.length) : _path;
+    final crumbs = rel.split('/').where((s) => s.isNotEmpty).toList();
+    final listing = _listing;
+    return Scaffold(
+      appBar: PanelHeader(
+        title: widget.title,
+        actions: [
+          IconBtn(
+            icon: _hidden ? Icons.visibility : Icons.visibility_off_outlined,
+            tooltip: _hidden ? '숨김 파일 감추기' : '숨김 파일 보기',
+            onPressed: () {
+              setState(() => _hidden = !_hidden);
+              _load();
+            },
+          ),
+          IconBtn(icon: Icons.refresh, tooltip: '새로 고침', onPressed: _load),
+          IconBtn(icon: Icons.upload_outlined, tooltip: '이 폴더에 올리기', onPressed: _busy == null ? _upload : null),
+        ],
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Where we are: the project folder, then each folder below it.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
+            child: Row(
+              children: [
+                IconBtn(
+                  icon: Icons.arrow_upward,
+                  tooltip: '위 폴더',
+                  onPressed: _atRoot || listing?.parent == null ? null : () => _load(listing!.parent),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    reverse: true,
+                    child: Row(
+                      children: [
+                        _Crumb(widget.title, onTap: () => _load(widget.root)),
+                        for (var i = 0; i < crumbs.length; i++) ...[
+                          Icon(Icons.chevron_right, size: 14, color: p.muted),
+                          _Crumb(crumbs[i], onTap: () => _load([widget.root, ...crumbs.take(i + 1)].join('/'))),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_busy != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _busy!,
+                      style: TextStyle(fontSize: 12, color: p.muted),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(width: 120, child: LinearProgressIndicator(value: _progress)),
+                ],
+              ),
+            ),
+          Divider(height: 1, color: p.border),
+          Expanded(
+            child: switch ((listing, _error)) {
+              (_, final e?) => EmptyState(icon: Icons.error_outline, title: '폴더를 열지 못했습니다', body: '$e'),
+              (null, _) => const Center(child: CircularProgressIndicator()),
+              (final l?, _) when l.entries.isEmpty => const EmptyState(icon: Icons.folder_open, title: '빈 폴더'),
+              (final l?, _) => ListView.builder(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: l.entries.length,
+                itemBuilder: (context, i) => _EntryRow(
+                  e: l.entries[i],
+                  onTap: () => _open(l.entries[i]),
+                  onDownload: _busy == null ? () => _download(l.entries[i]) : null,
+                ),
+              ),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Crumb extends StatelessWidget {
+  const _Crumb(this.text, {required this.onTap});
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    borderRadius: BorderRadius.circular(4),
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: Text(text, style: const TextStyle(fontSize: 13)),
+    ),
+  );
+}
+
+class _EntryRow extends StatelessWidget {
+  const _EntryRow({required this.e, required this.onTap, required this.onDownload});
+  final FsEntry e;
+  final VoidCallback onTap;
+  final VoidCallback? onDownload;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return InkWell(
+      onTap: onTap,
+      hoverColor: p.hover,
+      child: SizedBox(
+        height: 34,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              Icon(
+                e.dir ? (e.git ? Icons.source_outlined : Icons.folder_outlined) : attachIcon(e.name),
+                size: 16,
+                color: e.dir ? p.accent : p.muted,
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (!e.dir) ...[
+                Text(formatSize(e.size), style: TextStyle(fontSize: 11, color: p.muted)),
+                const SizedBox(width: 6),
+                IconBtn(icon: Icons.download_outlined, tooltip: '내려받기', size: 15, onPressed: onDownload),
+              ] else
+                Icon(Icons.chevron_right, size: 16, color: p.muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

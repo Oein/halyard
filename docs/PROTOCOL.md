@@ -55,6 +55,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `project.remove` | `{id}` | `{}`. 디스크에서는 아무것도 지우지 않음. 실행 중인 세션이 있으면 거부 |
 | `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 rcld 밖에서 시작한 세션도 포함 |
 | `fs.list` | `{path, showHidden?}` | `{path, parent, entries:[{name, dir, git, size}]}` |
+| `fs.read` | `{path, offset?, limit?}` | `{data(base64), size}`. 한 번에 최대 4 MB. 큰 파일은 `offset`을 늘려 가며 나눠 받음. `size`는 파일 전체 크기 |
+| `fs.write` | `{path, data, offset, done, overwrite?}` | `{path, size}`. 업로드. 4 MB 이하 조각을 `offset` 0부터 순서대로 보내고 마지막 조각에 `done`. 조각은 옆의 숨김 파일에 모였다가 `done`에서 `path`로 바뀜. 이미 있는 파일은 `overwrite` 없이는 `conflict` |
 | `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
 | `session.get` | `{id}` | `SessionInfo` |
 | `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?, lazy?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름. `lazy`면 claude를 띄우지 않고 `new` 상태로 만들며, 첫 `session.input`이 그 메시지로 시작함 (worktree 이름도 그 메시지에서) |

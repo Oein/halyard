@@ -10,6 +10,8 @@ import '../core/models.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
 import 'attachments.dart';
+import 'desktop_chrome.dart';
+import 'files_screen.dart';
 import 'inspector.dart';
 import 'permission_card.dart';
 import 'terminal_screen.dart';
@@ -380,6 +382,19 @@ class _SessionViewState extends State<SessionView> {
   Future<void> _menu(String v) async {
     final info = ctl.info;
     switch (v) {
+      case 'files':
+        final info = ctl.info;
+        if (info == null) return;
+        await showPanel<void>(
+          context,
+          FilesScreen(
+            conn: widget.conn,
+            root: info.cwd,
+            title: widget.conn.projectById(info.projectId)?.name ?? '임시 세션',
+          ),
+          width: 760,
+          height: 640,
+        );
       case 'terminal':
         _terminal();
       case 'rename':
@@ -567,6 +582,7 @@ class _SessionViewState extends State<SessionView> {
       icon: const Icon(Icons.more_horiz, size: 18),
       onSelected: _menu,
       itemBuilder: (_) => [
+        const PopupMenuItem(value: 'files', child: Text('파일 보기')),
         const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
         if (ctl.running)
           const PopupMenuItem(value: 'stop', child: Text('Claude 멈추기'))

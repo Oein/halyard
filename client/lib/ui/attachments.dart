@@ -207,19 +207,22 @@ class _PreviewState extends State<_Preview> {
       return EmptyState(
         icon: Icons.insert_drive_file_outlined,
         title: '미리 볼 수 없는 파일입니다',
-        body: '${_size(data.length)}${_canOpenOutside ? ' · 오른쪽 위 버튼으로 다른 앱에서 열 수 있습니다' : ''}',
+        body: '${formatSize(data.length)}${_canOpenOutside ? ' · 오른쪽 위 버튼으로 다른 앱에서 열 수 있습니다' : ''}',
       );
     }
     return Scrollbar(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        child: SelectableText(data.length > limit ? '$text\n\n… (앞 ${_size(limit)}만 표시)' : text, style: mono(context)),
+        child: SelectableText(
+          data.length > limit ? '$text\n\n… (앞 ${formatSize(limit)}만 표시)' : text,
+          style: mono(context),
+        ),
       ),
     );
   }
 }
 
-String _size(int n) => n < 1024
+String formatSize(int n) => n < 1024
     ? '$n B'
     : n < 1 << 20
     ? '${(n / 1024).toStringAsFixed(1)} KB'

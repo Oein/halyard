@@ -240,6 +240,33 @@ void main() {
     expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
   });
 
+  test('files go up and come down in pieces', () async {
+    final stored = BytesBuilder();
+    var calls = 0;
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      calls++;
+      final p = params as Map;
+      if (method == 'fs.write') {
+        expect(p['offset'], stored.length);
+        stored.add(base64Decode(p['data'] as String));
+        return {'path': p['path'], 'size': stored.length};
+      }
+      final all = stored.toBytes();
+      final off = p['offset'] as int;
+      final end = off + (4 << 20) < all.length ? off + (4 << 20) : all.length;
+      return {'data': base64Encode(all.sublist(off, end)), 'size': all.length};
+    });
+    final data = Uint8List.fromList(List.generate((9 << 20) + 5, (i) => i % 251));
+    await conn.writeFile('/p/a.bin', data);
+    expect(calls, 3);
+    final back = await conn.readFile('/p/a.bin');
+    expect(back, data);
+
+    stored.clear();
+    await conn.writeFile('/p/empty', Uint8List(0));
+    expect(await conn.readFile('/p/empty'), isEmpty);
+  });
+
   test('/clear switching to a new transcript replaces the timeline', () async {
     var transcript = 'old';
     var events = [

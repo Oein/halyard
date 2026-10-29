@@ -155,7 +155,7 @@ func toError(err error) *proto.Error {
 		return pe
 	case errors.Is(err, session.ErrNotFound), errors.Is(err, store.ErrNotFound):
 		return &proto.Error{Code: proto.ErrNotFound, Message: err.Error()}
-	case errors.Is(err, session.ErrRunning), errors.Is(err, session.ErrStopped):
+	case errors.Is(err, session.ErrRunning), errors.Is(err, session.ErrStopped), errors.Is(err, session.ErrExists):
 		return &proto.Error{Code: proto.ErrConflict, Message: err.Error()}
 	}
 	return &proto.Error{Code: proto.ErrBadRequest, Message: err.Error()}
@@ -245,6 +245,18 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return session.FSList(p)
+	case "fs.read":
+		p, err := decode[proto.FSReadParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return session.FSRead(p)
+	case "fs.write":
+		p, err := decode[proto.FSWriteParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return session.FSWrite(p)
 
 	case "session.list":
 		p, err := decode[proto.SessionListParams](req.Params)

@@ -240,6 +240,38 @@ type FSListResult struct {
 	Entries []FSEntry `json:"entries"`
 }
 
+// FSReadParams reads part of a file: downloads come in pieces, so no one
+// message grows past the transport's limits.
+type FSReadParams struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset,omitempty"`
+	Limit  int    `json:"limit,omitempty"` // default and maximum FSChunk
+}
+
+type FSReadResult struct {
+	Data []byte `json:"data"`
+	Size int64  `json:"size"` // of the whole file
+}
+
+// FSWriteParams uploads a file in pieces, in order from offset 0. The
+// pieces collect in a hidden file next to Path, which takes its place with
+// the last one (Done), so a broken upload never leaves half a file there.
+type FSWriteParams struct {
+	Path      string `json:"path"`
+	Data      []byte `json:"data"`
+	Offset    int64  `json:"offset"`
+	Done      bool   `json:"done"`
+	Overwrite bool   `json:"overwrite,omitempty"` // replace an existing file
+}
+
+type FSWriteResult struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"` // written so far
+}
+
+// FSChunk is the most fs.read returns, and fs.write takes, at once.
+const FSChunk = 4 << 20
+
 type SessionListParams struct {
 	ProjectID string `json:"projectId,omitempty"` // "" = all
 	Scratch   bool   `json:"scratch,omitempty"`   // only scratch sessions

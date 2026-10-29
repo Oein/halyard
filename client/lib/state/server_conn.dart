@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
@@ -349,6 +350,45 @@ class ServerConn extends ChangeNotifier {
 
   Future<FsListing> listDir(String path, {bool hidden = false}) async =>
       FsListing.fromJson(await call('fs.list', {'path': path, 'showHidden': hidden}) as Map<String, dynamic>);
+
+  /// The most fs.read returns and fs.write takes at once.
+  static const _fsChunk = 4 << 20;
+
+  /// Downloads a server file in pieces; [progress] gets the fraction done.
+  Future<Uint8List> readFile(String path, {void Function(double done)? progress}) async {
+    final out = BytesBuilder(copy: false);
+    for (;;) {
+      final r = await call('fs.read', {'path': path, 'offset': out.length}, const Duration(minutes: 2)) as Map;
+      final size = r['size'] as int;
+      final data = base64Decode(r['data'] as String? ?? '');
+      out.add(data);
+      progress?.call(size == 0 ? 1 : out.length / size);
+      if (data.isEmpty || out.length >= size) return out.takeBytes();
+    }
+  }
+
+  /// Uploads [data] to [path] on the server, in pieces. Fails with a
+  /// `conflict` RpcException if the file exists and [overwrite] is false.
+  Future<void> writeFile(
+    String path,
+    Uint8List data, {
+    bool overwrite = false,
+    void Function(double done)? progress,
+  }) async {
+    var off = 0;
+    do {
+      final end = min(off + _fsChunk, data.length);
+      await call('fs.write', {
+        'path': path,
+        'data': base64Encode(Uint8List.sublistView(data, off, end)),
+        'offset': off,
+        'done': end == data.length,
+        'overwrite': overwrite,
+      }, const Duration(minutes: 2));
+      off = end;
+      progress?.call(data.isEmpty ? 1 : off / data.length);
+    } while (off < data.length);
+  }
 
   Future<List<HistoryEntry>> history(String projectId) async => [
     for (final h in await call('project.history', {'id': projectId}) as List)
