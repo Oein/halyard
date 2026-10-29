@@ -5,10 +5,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:markdown/markdown.dart' as md;
 
 import '../core/models.dart';
 import 'attachments.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 sealed class TimelineItem {
   int get seq;
@@ -344,10 +346,91 @@ class _Markdown extends StatelessWidget {
           h2: t.textTheme.titleMedium,
           h3: t.textTheme.titleSmall,
         ),
+        builders: {'pre': _CodeBlockBuilder()},
         onTapLink: (text, href, title) {
           if (href != null) Clipboard.setData(ClipboardData(text: href));
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('링크를 복사했습니다')));
         },
+      ),
+    );
+  }
+}
+
+/// Fenced code blocks get a copy button.
+class _CodeBlockBuilder extends MarkdownElementBuilder {
+  @override
+  bool isBlockElement() => true;
+
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final code = element.children?.whereType<md.Element>().firstOrNull;
+    final lang = code?.attributes['class']?.replaceFirst('language-', '');
+    return _CodeBlock(element.textContent.replaceFirst(RegExp(r'\n$'), ''), lang: lang);
+  }
+}
+
+class _CodeBlock extends StatefulWidget {
+  const _CodeBlock(this.code, {this.lang});
+  final String code;
+  final String? lang;
+
+  @override
+  State<_CodeBlock> createState() => _CodeBlockState();
+}
+
+class _CodeBlockState extends State<_CodeBlock> {
+  bool _copied = false;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.code));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (mounted) setState(() => _copied = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      decoration: BoxDecoration(
+        color: p.code,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 2, 2, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(widget.lang ?? '', style: TextStyle(fontSize: 11, color: p.muted)),
+                ),
+                IconBtn(
+                  icon: _copied ? Icons.check : Icons.content_copy,
+                  tooltip: _copied ? '복사했습니다' : '복사',
+                  size: 14,
+                  color: _copied ? p.green : p.muted,
+                  onPressed: _copy,
+                ),
+              ],
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            child: SelectableText(widget.code, style: mono(context, size: 12.5)),
+          ),
+        ],
       ),
     );
   }
