@@ -35,6 +35,49 @@ class PermissionCard extends StatelessWidget {
   }
 }
 
+/// Claude Code is asking in its own terminal UI: the request outlived
+/// rcld's hook (rcld restarted, or permissionTimeoutSec ran out), so only
+/// the terminal can answer it.
+class TerminalPromptCard extends StatelessWidget {
+  const TerminalPromptCard({super.key, this.onOpen});
+
+  /// Null while the terminal is already showing.
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(p.amberSoft, p.panel),
+        border: Border.all(color: p.amberLine),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _title(context, Icons.terminal, '터미널에서 답을 기다리고 있습니다'),
+          const SizedBox(height: 6),
+          Text(
+            onOpen == null
+                ? '이 요청은 앱으로 넘어오지 못해 Claude Code 터미널 화면에만 떠 있습니다. 아래 터미널에서 답하세요.'
+                : '이 요청은 앱으로 넘어오지 못해 Claude Code 터미널 화면에만 떠 있습니다. 터미널을 열어 답하세요.',
+          ),
+          if (onOpen != null) ...[
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: onOpen,
+              icon: const Icon(Icons.terminal, size: 16),
+              label: const Text('터미널 열기'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 Widget _title(BuildContext context, IconData icon, String text, [String? sub]) {
   final p = Palette.of(context);
   return Row(

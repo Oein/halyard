@@ -518,6 +518,16 @@ class _SessionViewState extends State<SessionView> {
               ),
             ),
           ),
+        if (ctl.terminalPrompt)
+          Padding(
+            padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 8, compact ? 10 : 24, 0),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 860),
+                child: TerminalPromptCard(onOpen: widget.terminalOpen ? null : _terminal),
+              ),
+            ),
+          ),
         if (info != null && !info.running && !info.fresh)
           _stoppedBar(context, info)
         else

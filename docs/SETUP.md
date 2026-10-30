@@ -54,7 +54,7 @@ rcld devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊김)
   "tunnel": { "mode": "quick" },
   "projectsDir": "/home/me/projects",
   "scratchRetentionDays": 7,
-  "permissionTimeoutSec": 600,
+  "permissionTimeoutSec": 0,
   "autoTrust": true,
   "rendezvous": { "url": "" },
   "apns": {}
@@ -67,7 +67,7 @@ rcld devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊김)
 | `tunnel.mode` | `quick`, `named`, `direct`, `none` 중 하나. 아래 표 참고 |
 | `projectsDir` | 앱에서 clone하거나 scratch 세션을 "프로젝트로 전환"할 때 만들어지는 위치 |
 | `scratchRetentionDays` | 이 기간 동안 쓰지 않은 scratch 세션은 폴더째 삭제됩니다. `0`이면 삭제하지 않습니다. |
-| `permissionTimeoutSec` | 앱에서 권한 요청에 답하지 않을 때 기다리는 시간. 지나면 터미널 프롬프트로 넘깁니다. |
+| `permissionTimeoutSec` | 앱에서 권한 요청에 답하지 않을 때 기다리는 시간(초). 지나면 터미널 프롬프트로 넘겨 앱에서는 답할 수 없게 됩니다. `0`(기본값)이면 답할 때까지 기다립니다(최대 7일). |
 | `autoTrust` | Claude Code의 "이 폴더를 신뢰합니까" 질문에 자동으로 '예'라고 답할지 여부. 프로젝트를 등록했다는 것 자체가 그 폴더를 신뢰한다는 뜻이므로 기본값은 켜짐입니다. |
 | `claudePath` | 비워 두면 `PATH`에서 `claude`를 찾습니다. |
 

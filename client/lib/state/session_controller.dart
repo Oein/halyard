@@ -137,6 +137,33 @@ class SessionController extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  /// Waiting on a prompt only the terminal can answer: the session waits,
+  /// but nothing is pending here. Set after a moment, so the gap between an
+  /// answer and the state update that follows it does not flash it.
+  bool terminalPrompt = false;
+  Timer? _promptTimer;
+
+  void _checkTerminalPrompt() {
+    final stuck = running && info?.state == SessionState.waiting && _pending.isEmpty;
+    if (!stuck) {
+      _promptTimer?.cancel();
+      _promptTimer = null;
+      terminalPrompt = false;
+    } else if (!terminalPrompt) {
+      _promptTimer ??= Timer(const Duration(milliseconds: 1500), () {
+        _promptTimer = null;
+        terminalPrompt = true;
+        notifyListeners();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _promptTimer?.cancel();
+    super.dispose();
+  }
+
   void updateInfo(SessionInfo s) {
     // /clear (or a resume) moved the session to a new transcript, numbered
     // from 1 again: the live events would all look like duplicates.
@@ -146,16 +173,20 @@ class SessionController extends ChangeNotifier {
       ..clear()
       ..addEntries(s.pending.map((p) => MapEntry(p.requestId, p)));
     if (!s.running) _terminalAttached = false;
+    _checkTerminalPrompt();
     notifyListeners();
   }
 
   void addPending(PermissionRequest r) {
     _pending[r.requestId] = r;
+    _checkTerminalPrompt();
     notifyListeners();
   }
 
   void removePending(String requestId) {
-    if (_pending.remove(requestId) != null) notifyListeners();
+    if (_pending.remove(requestId) == null) return;
+    _checkTerminalPrompt();
+    notifyListeners();
   }
 
   void markRemoved() {

@@ -341,6 +341,36 @@ void main() {
     await pumpEventQueue();
     expect(ctl.events.map((e) => e.text), ['c']);
   });
+
+  testWidgets('a wait with nothing to answer in the app points at the terminal', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    {
+      final conn = _FnConn(key, (_, _) => null);
+      final ctl = SessionController(conn, 's', null);
+      SessionInfo info(String state, [List<Map<String, dynamic>> pending = const []]) =>
+          SessionInfo.fromJson({'id': 's', 'state': state, 'pending': pending});
+
+      // An app request answered: the state update lags behind a moment.
+      ctl.updateInfo(
+        info('waiting', [
+          {'sessionId': 's', 'requestId': 'r', 'kind': 'tool'},
+        ]),
+      );
+      ctl.removePending('r');
+      await tester.pump(const Duration(milliseconds: 500));
+      ctl.updateInfo(info('working'));
+      await tester.pump(const Duration(seconds: 3));
+      expect(ctl.terminalPrompt, isFalse);
+
+      // The request went to the terminal.
+      ctl.updateInfo(info('waiting'));
+      expect(ctl.terminalPrompt, isFalse);
+      await tester.pump(const Duration(seconds: 2));
+      expect(ctl.terminalPrompt, isTrue);
+      ctl.updateInfo(info('working'));
+      expect(ctl.terminalPrompt, isFalse);
+    }
+  });
 }
 
 class _FnConn extends ServerConn {

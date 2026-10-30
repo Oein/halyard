@@ -34,7 +34,8 @@ type Config struct {
 	// directory is kept before it is deleted.
 	ScratchRetentionDays int `json:"scratchRetentionDays"`
 	// PermissionTimeoutSec is how long a PermissionRequest hook waits for a
-	// client before handing the prompt back to the terminal UI.
+	// client before handing the prompt back to the terminal UI; 0 waits
+	// until someone answers (up to MaxPermissionWait).
 	PermissionTimeoutSec int `json:"permissionTimeoutSec"`
 	// AutoTrust answers Claude Code's "do you trust this folder" dialog
 	// with yes. Registering a project already expresses that trust.
@@ -84,7 +85,6 @@ func defaults() Config {
 		Tunnel:               Tunnel{Mode: TunnelQuick},
 		ProjectsDir:          filepath.Join(home, "projects"),
 		ScratchRetentionDays: 7,
-		PermissionTimeoutSec: 600,
 		AutoTrust:            true,
 	}
 }
@@ -131,6 +131,12 @@ func Load() (*Config, error) {
 		if err := json.Unmarshal(b, &c); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+		// 600 was the default written into every config file; it handed
+		// requests to the terminal while the app was closed, where the app
+		// could no longer answer them.
+		if c.PermissionTimeoutSec == 600 {
+			c.PermissionTimeoutSec = 0
+		}
 	}
 	for _, d := range []string{c.dataDir, c.ScratchDir(), c.SessionsDir(), c.UploadsDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -157,11 +163,16 @@ func (c *Config) SocketPath() string  { return filepath.Join(c.dataDir, "rcld.so
 func (c *Config) StatePath() string   { return filepath.Join(c.dataDir, "state.json") }
 func (c *Config) KeyPath() string     { return filepath.Join(c.configDir, "server_key.json") }
 
+// MaxPermissionWait bounds the PermissionRequest hook's timeout: Claude
+// Code runs it on a Node timer, which fires at once past about 24 days.
+const MaxPermissionWait = 7 * 24 * time.Hour
+
 func (c *Config) PermissionTimeout() time.Duration {
-	if c.PermissionTimeoutSec <= 0 {
-		return 10 * time.Minute
+	d := time.Duration(c.PermissionTimeoutSec) * time.Second
+	if d <= 0 || d > MaxPermissionWait {
+		return MaxPermissionWait
 	}
-	return time.Duration(c.PermissionTimeoutSec) * time.Second
+	return d
 }
 
 // Claude resolves the claude executable.
