@@ -13,6 +13,7 @@ import '../core/models.dart';
 import '../core/noise.dart';
 import '../data/storage.dart';
 import '../platform/push.dart';
+import 'local_server.dart';
 import 'session_controller.dart';
 
 enum LinkStatus { connecting, connected, offline, rejected }
@@ -86,6 +87,13 @@ class ServerConn extends ChangeNotifier {
     status = LinkStatus.connecting;
     notifyListeners();
     try {
+      if (profile.local) {
+        final u = await LocalServer.url();
+        if (u != null && u != profile.url) {
+          profile.url = u;
+          await onProfileChanged();
+        }
+      }
       final c = await _dial(profile.url);
       _onConnected(c);
     } on HandshakeRejected catch (e) {
@@ -125,7 +133,7 @@ class ServerConn extends ChangeNotifier {
 
   Future<String?> _lookupMoved() async {
     final base = profile.rendezvous;
-    if (base == null || base.isEmpty || profile.serverId.isEmpty) return null;
+    if (profile.local || base == null || base.isEmpty || profile.serverId.isEmpty) return null;
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
       final req = await client.getUrl(

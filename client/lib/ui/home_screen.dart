@@ -762,11 +762,15 @@ class _StatusBanner extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 if (conn.error != null && !connecting)
-                  Text(
-                    conn.error!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: p.muted),
+                  // Cut to two lines; the whole message is on hover.
+                  Tooltip(
+                    message: '${conn.profile.url}\n${conn.error}',
+                    child: Text(
+                      conn.error!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.muted),
+                    ),
                   ),
               ],
             ),

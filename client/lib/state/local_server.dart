@@ -103,8 +103,7 @@ abstract final class LocalServer {
   /// running `rcld status` every few seconds.
   static Future<bool> _listening() async {
     try {
-      final cfg = jsonDecode(await _config.readAsString()) as Map<String, dynamic>;
-      final addr = cfg['listenAddr'] as String;
+      final addr = (await _listenAddr())!;
       final i = addr.lastIndexOf(':');
       final s = await Socket.connect(
         addr.substring(0, i),
@@ -116,6 +115,24 @@ abstract final class LocalServer {
     } catch (_) {
       return false;
     }
+  }
+
+  static Future<String?> _listenAddr() async {
+    try {
+      final cfg = jsonDecode(await _config.readAsString()) as Map<String, dynamic>;
+      final addr = cfg['listenAddr'] as String?;
+      return addr == null || addr.isEmpty ? null : addr;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Where the local rcld listens, from its config file. The app dials this
+  /// rather than the address saved when it paired, which can be stale.
+  static Future<String?> url() async {
+    if (!supported) return null;
+    final addr = await _listenAddr();
+    return addr == null ? null : 'http://$addr';
   }
 
   static File get _config => File([_root, 'config', 'config.json'].join('/'));
