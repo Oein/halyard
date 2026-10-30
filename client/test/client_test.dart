@@ -371,6 +371,31 @@ void main() {
       expect(ctl.terminalPrompt, isFalse);
     }
   });
+
+  testWidgets('a pane edge drags and double-clicks back', (tester) async {
+    var moved = 0.0, ended = 0, reset = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Row(
+          children: [
+            const SizedBox(width: 200),
+            PaneResizer(onDrag: (dx) => moved += dx, onEnd: () => ended++, onReset: () => reset++),
+            const Expanded(child: SizedBox()),
+          ],
+        ),
+      ),
+    );
+    await tester.drag(find.byType(PaneResizer), const Offset(60, 0));
+    await tester.pumpAndSettle();
+    expect(moved, closeTo(60, 20)); // less the drag slop
+    expect(ended, 1);
+    await tester.tap(find.byType(PaneResizer));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byType(PaneResizer));
+    await tester.pumpAndSettle();
+    expect(reset, 1);
+  });
 }
 
 class _FnConn extends ServerConn {

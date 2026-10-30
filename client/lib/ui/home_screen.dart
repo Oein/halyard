@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../app.dart';
+import '../state/app_state.dart';
 import '../core/models.dart';
 import '../data/storage.dart';
 import '../state/local_server.dart';
@@ -22,7 +23,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 const _wide = 840.0; // phones and tablets: sidebar beside the session from here
-const _inspectorWide = 1180.0; // and the inspector too
+const _minCenter = 620.0; // the session's least width beside the inspector
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.conn});
@@ -304,6 +305,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final app = AppScope.of(context);
     return ListenableBuilder(
       listenable: conn,
       builder: (context, _) {
@@ -334,7 +336,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (_sidebar) ...[SizedBox(width: 264, child: sidebar), const VerticalDivider(width: 1)],
+                      if (_sidebar) ...[
+                        SizedBox(width: app.sidebarWidth, child: sidebar),
+                        PaneResizer(
+                          onDrag: (dx) => app.setPaneWidths(sidebar: app.sidebarWidth + dx),
+                          onEnd: () => app.setPaneWidths(save: true),
+                          onReset: () => app.setPaneWidths(sidebar: AppState.defaultSidebarWidth, save: true),
+                        ),
+                      ],
                       Expanded(child: _center(context)),
                     ],
                   ),
@@ -524,7 +533,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _center(BuildContext context) {
-    final p = Palette.of(context);
     final sel = _selected;
     if (conn.status != LinkStatus.connected && _tabs.isEmpty) {
       return Center(
@@ -553,7 +561,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     }
-    final roomForInspector = MediaQuery.sizeOf(context).width - (_sidebar ? 265 : 0) >= _inspectorWide - 272;
+    final app = AppScope.of(context);
+    final roomForInspector =
+        MediaQuery.sizeOf(context).width - (_sidebar ? app.sidebarWidth + 5 : 0) >= app.inspectorWidth + _minCenter;
     final showInspector = _inspector && roomForInspector;
     final running = conn.sessions[sel]?.running ?? false;
     return Column(
@@ -583,9 +593,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               if (showInspector) ...[
-                VerticalDivider(width: 1, color: p.border),
+                PaneResizer(
+                  onDrag: (dx) => app.setPaneWidths(inspector: app.inspectorWidth - dx),
+                  onEnd: () => app.setPaneWidths(save: true),
+                  onReset: () => app.setPaneWidths(inspector: AppState.defaultInspectorWidth, save: true),
+                ),
                 SizedBox(
-                  width: 288,
+                  width: app.inspectorWidth,
                   child: Inspector(
                     key: ValueKey('inspector-$sel'),
                     ctl: conn.controller(sel),

@@ -35,6 +35,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     };
     final s = AppState._(storage, identity, servers, name, theme);
     s.zoom = double.tryParse(await storage.get('zoom') ?? '') ?? 1;
+    s.sidebarWidth = double.tryParse(await storage.get('sidebarWidth') ?? '') ?? defaultSidebarWidth;
+    s.inspectorWidth = double.tryParse(await storage.get('inspectorWidth') ?? '') ?? defaultInspectorWidth;
     WidgetsBinding.instance.addObserver(s);
     final last = await storage.get('lastServer');
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
@@ -159,6 +161,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     zoom = dir == 0 ? 1 : _zooms[(at + dir).clamp(0, _zooms.length - 1)];
     notifyListeners();
     await _storage.set('zoom', '$zoom');
+  }
+
+  /// Desktop pane widths, dragged by their edges.
+  static const defaultSidebarWidth = 264.0, defaultInspectorWidth = 288.0;
+  double sidebarWidth = defaultSidebarWidth;
+  double inspectorWidth = defaultInspectorWidth;
+
+  /// Sets the widths while dragging; [save] once the drag ends.
+  void setPaneWidths({double? sidebar, double? inspector, bool save = false}) {
+    sidebarWidth = (sidebar ?? sidebarWidth).clamp(200, 520);
+    inspectorWidth = (inspector ?? inspectorWidth).clamp(220, 640);
+    notifyListeners();
+    if (save) {
+      unawaited(_storage.set('sidebarWidth', '$sidebarWidth'));
+      unawaited(_storage.set('inspectorWidth', '$inspectorWidth'));
+    }
   }
 
   Future<void> setThemeMode(ThemeMode m) async {

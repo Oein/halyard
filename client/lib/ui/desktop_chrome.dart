@@ -421,3 +421,48 @@ class PanelHeader extends StatelessWidget implements PreferredSizeWidget {
     );
   }
 }
+
+/// The edge between two panes: drag it to resize one, double-click to put
+/// it back. A thin line in a wider grip.
+class PaneResizer extends StatefulWidget {
+  const PaneResizer({super.key, required this.onDrag, required this.onEnd, required this.onReset});
+
+  /// How far the pointer moved right since the last call.
+  final ValueChanged<double> onDrag;
+  final VoidCallback onEnd;
+  final VoidCallback onReset;
+
+  @override
+  State<PaneResizer> createState() => _PaneResizerState();
+}
+
+class _PaneResizerState extends State<PaneResizer> {
+  bool _hover = false, _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final active = _hover || _dragging;
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragStart: (_) => setState(() => _dragging = true),
+        onHorizontalDragUpdate: (d) => widget.onDrag(d.delta.dx),
+        onHorizontalDragEnd: (_) {
+          setState(() => _dragging = false);
+          widget.onEnd();
+        },
+        onDoubleTap: widget.onReset,
+        child: SizedBox(
+          width: 5,
+          child: Center(
+            child: Container(width: active ? 2 : 1, color: active ? p.accent : p.border),
+          ),
+        ),
+      ),
+    );
+  }
+}
