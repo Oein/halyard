@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -54,7 +55,8 @@ func ConfigDir() string {
 
 // Commands lists the slash commands available to a session in cwd: the
 // built-in ones, then custom commands and skills from the project and the
-// user, project ones first.
+// user (project ones first), skills synced from claude.ai, and those of
+// installed plugins.
 func Commands(cwd string) []proto.SlashCommand {
 	out := append([]proto.SlashCommand(nil), builtinCommands...)
 	seen := map[string]bool{}
@@ -77,14 +79,78 @@ func Commands(cwd string) []proto.SlashCommand {
 		if cwd == "" && src.source == "project" {
 			continue
 		}
-		add(customCommands(filepath.Join(src.dir, "commands"), src.source))
-		add(skills(filepath.Join(src.dir, "skills"), src.source))
+		add(customCommands(filepath.Join(src.dir, "commands"), src.source, ""))
+		add(skills(filepath.Join(src.dir, "skills"), src.source, ""))
+	}
+	// Synced from claude.ai: skills/synced/<bucket>/<name>/SKILL.md, which
+	// Claude Code names anthropic-skills:<name>.
+	buckets, _ := filepath.Glob(filepath.Join(ConfigDir(), "skills", "synced", "*"))
+	for _, b := range buckets {
+		add(skills(b, "synced", "anthropic-skills:"))
+	}
+	for _, dir := range pluginDirs() {
+		var meta struct {
+			Name string `json:"name"`
+		}
+		b, err := os.ReadFile(filepath.Join(dir, ".claude-plugin", "plugin.json"))
+		if err != nil || json.Unmarshal(b, &meta) != nil || meta.Name == "" {
+			continue
+		}
+		add(customCommands(filepath.Join(dir, "commands"), "plugin", meta.Name+":"))
+		add(skills(filepath.Join(dir, "skills"), "plugin", meta.Name+":"))
 	}
 	return out
 }
 
+// pluginDirs are the folders of the plugins Claude Code loads: the ones
+// synced from claude.ai, and the ones installed from marketplaces that
+// settings.json has not turned off.
+func pluginDirs() []string {
+	root := filepath.Join(ConfigDir(), "plugins")
+	dirs, _ := filepath.Glob(filepath.Join(root, "synced", "*", "*", ".claude-plugin"))
+	for i, d := range dirs {
+		dirs[i] = filepath.Dir(d)
+	}
+	var installed struct {
+		Plugins map[string]json.RawMessage `json:"plugins"`
+	}
+	b, err := os.ReadFile(filepath.Join(root, "installed_plugins.json"))
+	if err != nil || json.Unmarshal(b, &installed) != nil {
+		return dirs
+	}
+	var settings struct {
+		Enabled map[string]bool `json:"enabledPlugins"`
+	}
+	if b, err := os.ReadFile(filepath.Join(ConfigDir(), "settings.json")); err == nil {
+		_ = json.Unmarshal(b, &settings)
+	}
+	type install struct {
+		InstallPath string `json:"installPath"`
+	}
+	for id, raw := range installed.Plugins {
+		if on, ok := settings.Enabled[id]; ok && !on {
+			continue
+		}
+		// Version 2 lists installs per scope; version 1 has one.
+		var list []install
+		if json.Unmarshal(raw, &list) != nil {
+			var one install
+			if json.Unmarshal(raw, &one) == nil {
+				list = []install{one}
+			}
+		}
+		for _, in := range list {
+			if in.InstallPath != "" {
+				dirs = append(dirs, in.InstallPath)
+				break
+			}
+		}
+	}
+	return dirs
+}
+
 // customCommands reads <dir>/**/*.md; subfolders only organise them.
-func customCommands(dir, source string) []proto.SlashCommand {
+func customCommands(dir, source, prefix string) []proto.SlashCommand {
 	var out []proto.SlashCommand
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".md") {
@@ -96,7 +162,7 @@ func customCommands(dir, source string) []proto.SlashCommand {
 			desc = body
 		}
 		out = append(out, proto.SlashCommand{
-			Name:        strings.TrimSuffix(d.Name(), ".md"),
+			Name:        prefix + strings.TrimSuffix(d.Name(), ".md"),
 			Description: shorten(desc),
 			Hint:        meta["argument-hint"],
 			Source:      source,
@@ -107,7 +173,7 @@ func customCommands(dir, source string) []proto.SlashCommand {
 }
 
 // skills reads <dir>/<name>/SKILL.md; each skill is also a slash command.
-func skills(dir, source string) []proto.SlashCommand {
+func skills(dir, source, prefix string) []proto.SlashCommand {
 	entries, _ := os.ReadDir(dir)
 	var out []proto.SlashCommand
 	for _, e := range entries {
@@ -120,7 +186,7 @@ func skills(dir, source string) []proto.SlashCommand {
 			name = e.Name()
 		}
 		out = append(out, proto.SlashCommand{
-			Name:        name,
+			Name:        prefix + name,
 			Description: shorten(meta["description"]),
 			Hint:        meta["argument-hint"],
 			Source:      source,
@@ -142,8 +208,10 @@ func readFrontmatter(path string) (meta map[string]string, firstLine string) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	inFront := false
+	last := "" // the key an indented line continues
 	for n := 0; sc.Scan() && n < 200; n++ {
-		line := strings.TrimSpace(sc.Text())
+		raw := sc.Text()
+		line := strings.TrimSpace(raw)
 		if n == 0 && line == "---" {
 			inFront = true
 			continue
@@ -153,8 +221,21 @@ func readFrontmatter(path string) (meta map[string]string, firstLine string) {
 				inFront = false
 				continue
 			}
+			// A folded or multi-line value (description: >-) goes on in
+			// indented lines.
+			if last != "" && line != "" && (raw[0] == ' ' || raw[0] == '\t') {
+				meta[last] = strings.TrimSpace(meta[last] + " " + line)
+				continue
+			}
+			last = ""
 			if k, v, ok := strings.Cut(line, ":"); ok {
-				meta[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+				k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+				switch v {
+				case ">", ">-", ">+", "|", "|-", "|+", "":
+					v = ""
+					last = k
+				}
+				meta[k] = strings.Trim(v, `"'`)
 			}
 			continue
 		}

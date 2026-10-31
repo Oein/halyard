@@ -613,7 +613,8 @@ class SlashCommand {
   /// Arguments it takes, e.g. `<path>`.
   final String hint;
 
-  /// '' for Claude Code's own commands, else 'project' or 'user'.
+  /// '' for Claude Code's own commands, else 'project', 'user', 'plugin'
+  /// or 'synced' (skills from claude.ai).
   final String source;
 
   /// Answers with a screen shown only in the terminal.

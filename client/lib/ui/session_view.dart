@@ -254,7 +254,9 @@ class _SessionViewState extends State<SessionView> {
     final starts = <SlashCommand>[], contains = <SlashCommand>[], described = <SlashCommand>[];
     for (final c in _commands) {
       final n = c.name.toLowerCase();
-      if (n.startsWith(q)) {
+      // Plugin skills and commands match by their own name too:
+      // "ux" finds design:ux-copy.
+      if (n.startsWith(q) || n.substring(n.indexOf(':') + 1).startsWith(q)) {
         starts.add(c);
       } else if (n.contains(q)) {
         contains.add(c);
@@ -1124,6 +1126,8 @@ class _SlashList extends StatelessWidget {
     final source = switch (c.source) {
       'project' => '프로젝트',
       'user' => '사용자',
+      'plugin' => '플러그인',
+      'synced' => 'claude.ai',
       _ => null,
     };
     return MouseRegion(

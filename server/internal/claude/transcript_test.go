@@ -166,6 +166,19 @@ func TestCommands(t *testing.T) {
 	write(filepath.Join(home, "commands/fix.md"), "user version")
 	write(filepath.Join(home, "skills/pdf/SKILL.md"), "---\nname: pdf\ndescription: Read PDFs\n---\n")
 	write(filepath.Join(home, "skills/hidden/SKILL.md"), "---\nname: hidden\nuser-invocable: false\n---\n")
+	write(filepath.Join(home, "skills/cli/SKILL.md"), "---\nname: cli\ndescription: >-\n  Drive the CLI\n  from chat.\nlicense: MIT\n---\n")
+	write(filepath.Join(home, "skills/synced/b1/docx/SKILL.md"), "---\nname: docx\ndescription: Word files\n---\n")
+	write(filepath.Join(home, "plugins/synced/b1/design~g2/.claude-plugin/plugin.json"), `{"name":"design"}`)
+	write(filepath.Join(home, "plugins/synced/b1/design~g2/skills/ux-copy/SKILL.md"), "---\nname: ux-copy\ndescription: Write UX copy\n---\n")
+	write(filepath.Join(home, "plugins/synced/b1/design~g2/commands/critique.md"), "---\ndescription: Critique\n---\n")
+	write(filepath.Join(home, "plugins/cache/m/lint/.claude-plugin/plugin.json"), `{"name":"lint"}`)
+	write(filepath.Join(home, "plugins/cache/m/lint/commands/run.md"), "Run the linter")
+	write(filepath.Join(home, "plugins/cache/m/off/.claude-plugin/plugin.json"), `{"name":"off"}`)
+	write(filepath.Join(home, "plugins/cache/m/off/commands/run.md"), "Off")
+	write(filepath.Join(home, "plugins/installed_plugins.json"), `{"version":2,"plugins":{
+		"lint@m":[{"scope":"user","installPath":"`+filepath.Join(home, "plugins/cache/m/lint")+`"}],
+		"off@m":[{"scope":"user","installPath":"`+filepath.Join(home, "plugins/cache/m/off")+`"}]}}`)
+	write(filepath.Join(home, "settings.json"), `{"enabledPlugins":{"lint@m":true,"off@m":false}}`)
 
 	got := map[string]proto.SlashCommand{}
 	for _, c := range Commands(proj) {
@@ -179,6 +192,22 @@ func TestCommands(t *testing.T) {
 	}
 	if c := got["pdf"]; c.Description != "Read PDFs" || c.Source != "user" {
 		t.Fatalf("skill %+v", c)
+	}
+	if c := got["cli"]; c.Description != "Drive the CLI from chat." {
+		t.Fatalf("folded description: %+v", c)
+	}
+	for name, source := range map[string]string{
+		"anthropic-skills:docx": "synced",
+		"design:ux-copy":        "plugin",
+		"design:critique":       "plugin",
+		"lint:run":              "plugin",
+	} {
+		if got[name].Source != source {
+			t.Errorf("%s = %+v, want source %s", name, got[name], source)
+		}
+	}
+	if _, ok := got["off:run"]; ok {
+		t.Error("a plugin turned off in settings should be left out")
 	}
 	if _, ok := got["hidden"]; ok {
 		t.Fatal("skills that are not user-invocable should be left out")

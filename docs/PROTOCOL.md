@@ -60,7 +60,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
 | `session.get` | `{id}` | `SessionInfo` |
 | `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?, lazy?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름. `lazy`면 claude를 띄우지 않고 `new` 상태로 만들며, 첫 `session.input`이 그 메시지로 시작함 (worktree 이름도 그 메시지에서) |
-| `session.commands` | `{id}` | `[{name, description, hint?, source?, terminal?}]`. "/" 자동완성용. Claude Code 기본 명령 + 프로젝트·사용자의 `.claude/commands/*.md`와 `skills/*/SKILL.md`. `terminal`은 결과가 TUI에만 나오는 명령 |
+| `session.commands` | `{id}` | `[{name, description, hint?, source?, terminal?}]`. "/" 자동완성용. Claude Code 기본 명령 + 프로젝트·사용자의 `.claude/commands/*.md`와 `skills/*/SKILL.md`(`source` `project`·`user`), claude.ai에서 동기화된 skill(`anthropic-skills:<이름>`, `synced`), 설치된 플러그인의 명령과 skill(`<플러그인>:<이름>`, `plugin`). `terminal`은 결과가 TUI에만 나오는 명령 |
 | `session.setWorktree` | `{id, on}` | `SessionInfo`. 시작 전(`new`) 세션의 worktree 사용 여부 (`wantWorktree`) |
 | `session.setMode` | `{id, mode}` | `{}`. `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions` 중 하나. 화면 하단 표시가 그 모드가 될 때까지 Shift+Tab을 보냄. `new` 세션이면 그 모드로 시작하도록 저장만 함 |
 | `session.import` | `{projectId, claudeSessionId}` | `SessionInfo`. history에 있는 세션을 가져옴 |
