@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../state/session_controller.dart';
+import 'agents.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
@@ -93,6 +94,16 @@ class Inspector extends StatelessWidget {
                 const SectionLabel('계획'),
                 const SizedBox(height: 6),
                 for (final t in todos) TodoLine(t),
+              ],
+              if (info != null && info.agents.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                SectionLabel(
+                  info.runningAgents > 0
+                      ? '에이전트 · ${info.runningAgents}개 실행 중'
+                      : '에이전트 · ${info.agents.length}',
+                ),
+                const SizedBox(height: 4),
+                AgentList(ctl: ctl, agents: info.agents, limit: 8),
               ],
               const SizedBox(height: 22),
               SectionLabel('바뀐 파일 · ${files.length}'),

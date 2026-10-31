@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"reflect"
 	"sync"
 	"time"
 
@@ -45,6 +46,8 @@ type live struct {
 	trusted    bool
 	mode       string // live permission mode, from the footer or hooks
 	btw        *btwWait
+	agents     []proto.AgentInfo
+	startedAt  time.Time // agents left unfinished before this belong to an earlier run
 
 	stateTimer *time.Timer
 	lastState  time.Time
@@ -62,6 +65,7 @@ func newLive(m *Manager, s store.Session, token string) *live {
 		state: proto.StateStarting, claudeID: s.ClaudeID,
 		transcript: claude.TranscriptPath(s.Cwd, s.ClaudeID),
 		pending:    map[string]*pending{}, preTool: map[string]string{},
+		startedAt: time.Now(),
 	}
 }
 
@@ -91,7 +95,42 @@ func (l *live) start(proc *claude.Process, firstPrompt string) {
 			}
 		}()
 	}
+	go l.watchAgents()
 	go l.wait()
+}
+
+// watchAgents keeps l.agents up to date while claude runs, from the
+// subagents folder next to the transcript.
+func (l *live) watchAgents() {
+	var cache claude.AgentCache
+	tick := time.NewTicker(1500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-l.proc.Done():
+			return
+		case <-tick.C:
+		}
+		l.mu.Lock()
+		path := l.transcript
+		l.mu.Unlock()
+		agents := cache.List(path)
+		for i := range agents {
+			// Claude was stopped while it ran: it never finished.
+			if agents[i].Running && agents[i].UpdatedAt.Before(l.startedAt) {
+				agents[i].Running = false
+			}
+		}
+		l.mu.Lock()
+		changed := !reflect.DeepEqual(agents, l.agents)
+		if changed {
+			l.agents = agents
+		}
+		l.mu.Unlock()
+		if changed {
+			l.broadcastSoon()
+		}
+	}
 }
 
 func (l *live) wait() {
@@ -595,6 +634,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	for _, id := range l.order {
 		info.Pending = append(info.Pending, l.pending[id].req)
 	}
+	info.Agents = l.agents
 	return info
 }
 

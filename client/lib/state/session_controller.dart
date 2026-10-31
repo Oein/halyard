@@ -215,6 +215,16 @@ class SessionController extends ChangeNotifier {
     return _commands = [for (final c in r) SlashCommand.fromJson(c as Map<String, dynamic>)];
   }
 
+  /// One subagent and its whole timeline. Its events are all sidechain
+  /// ones; here they are the main line.
+  Future<(AgentInfo, List<TimelineEvent>)> agent(String agentId) async {
+    final r = await _server.call('session.agent', {'id': id, 'agentId': agentId}) as Map<String, dynamic>;
+    return (
+      AgentInfo.fromJson(r['agent'] as Map<String, dynamic>),
+      [for (final e in r['events'] as List) TimelineEvent.fromJson({...e as Map<String, dynamic>, 'sidechain': false})],
+    );
+  }
+
   Future<void> setWorktree(bool on) => _server.call('session.setWorktree', {'id': id, 'on': on});
 
   final Map<String, Future<Uint8List>> _files = {};

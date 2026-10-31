@@ -355,6 +355,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 		}
 		c.unsubscribe(p.ID)
 		return empty{}, nil
+	case "session.agent":
+		p, err := decode[proto.SessionAgentParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Agent(p.ID, p.AgentID)
 	case "session.events":
 		p, err := decode[proto.SessionEventsParams](req.Params)
 		if err != nil {

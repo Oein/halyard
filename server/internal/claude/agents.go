@@ -1,0 +1,148 @@
+package claude
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"remotecl/server/internal/proto"
+)
+
+// AgentsDir is where Claude Code keeps the subagents of the transcript at
+// path: agent-<id>.jsonl, their own transcripts, and agent-<id>.meta.json.
+func AgentsDir(transcript string) string {
+	return filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents")
+}
+
+// agentMeta is the part of agent-<id>.meta.json we read. Finished appears
+// once the agent is done.
+type agentMeta struct {
+	AgentType    string `json:"agentType"`
+	Description  string `json:"description"`
+	ToolUseID    string `json:"toolUseId"`
+	RequestShape string `json:"requestShape"`
+	Finished     bool   `json:"finished"`
+}
+
+var agentID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// AgentCache lists a transcript's subagents, parsing each agent's
+// transcript again only when it has grown. Not safe for concurrent use.
+type AgentCache struct {
+	seen map[string]agentEntry
+}
+
+type agentEntry struct {
+	size int64
+	mod  time.Time
+	info proto.AgentInfo
+}
+
+// List returns the subagents of the transcript at path, oldest first.
+func (c *AgentCache) List(transcript string) []proto.AgentInfo {
+	dir := AgentsDir(transcript)
+	names, _ := filepath.Glob(filepath.Join(dir, "agent-*.meta.json"))
+	if c.seen == nil {
+		c.seen = map[string]agentEntry{}
+	}
+	var out []proto.AgentInfo
+	for _, n := range names {
+		id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(n), "agent-"), ".meta.json")
+		var m agentMeta
+		b, err := os.ReadFile(n)
+		if err != nil || json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		fi, err := os.Stat(filepath.Join(dir, "agent-"+id+".jsonl"))
+		e, ok := c.seen[id]
+		if err == nil && (!ok || fi.Size() != e.size || !fi.ModTime().Equal(e.mod)) {
+			info, _, _ := readAgent(dir, id)
+			e = agentEntry{size: fi.Size(), mod: fi.ModTime(), info: info}
+			c.seen[id] = e
+		}
+		info := e.info
+		info.ID, info.Type, info.Description, info.ToolUseID = id, m.AgentType, m.Description, m.ToolUseID
+		info.Background = m.RequestShape == "background"
+		info.Running = !m.Finished
+		out = append(out, info)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].StartedAt.Before(out[j].StartedAt) })
+	return out
+}
+
+// Agent reads one subagent of the transcript at path, with its timeline.
+func Agent(transcript, id string) (proto.AgentInfo, []proto.Event, error) {
+	if !agentID.MatchString(id) {
+		return proto.AgentInfo{}, nil, os.ErrNotExist
+	}
+	dir := AgentsDir(transcript)
+	var m agentMeta
+	b, err := os.ReadFile(filepath.Join(dir, "agent-"+id+".meta.json"))
+	if err != nil {
+		return proto.AgentInfo{}, nil, err
+	}
+	_ = json.Unmarshal(b, &m)
+	info, evs, err := readAgent(dir, id)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return proto.AgentInfo{}, nil, err
+	}
+	info.ID, info.Type, info.Description, info.ToolUseID = id, m.AgentType, m.Description, m.ToolUseID
+	info.Background = m.RequestShape == "background"
+	info.Running = !m.Finished
+	return info, evs, nil
+}
+
+// readAgent parses an agent's transcript and sums it up.
+func readAgent(dir, id string) (proto.AgentInfo, []proto.Event, error) {
+	path := filepath.Join(dir, "agent-"+id+".jsonl")
+	var info proto.AgentInfo
+	if fi, err := os.Stat(path); err == nil {
+		info.UpdatedAt = fi.ModTime()
+	}
+	evs, err := ReadAll(path)
+	for _, e := range evs {
+		if info.StartedAt.IsZero() && !e.Time.IsZero() {
+			info.StartedAt = e.Time
+		}
+		switch e.Kind {
+		case proto.KindToolUse:
+			info.Tools++
+			info.Activity = describeCall(e.ToolName, e.Input)
+		case proto.KindAssistantText:
+			if t := strings.TrimSpace(e.Text); t != "" {
+				info.Activity = firstLine(t, 120)
+			}
+		}
+	}
+	return info, evs, err
+}
+
+// describeCall names a tool call by its main argument: "Read f1.txt".
+func describeCall(name string, input json.RawMessage) string {
+	var in map[string]any
+	_ = json.Unmarshal(input, &in)
+	for _, k := range []string{"command", "file_path", "path", "pattern", "url", "query", "description"} {
+		if s, ok := in[k].(string); ok && s != "" {
+			if k == "file_path" || k == "path" {
+				s = filepath.Base(s)
+			}
+			return name + " " + firstLine(s, 100)
+		}
+	}
+	return name
+}
+
+func firstLine(s string, n int) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > n {
+		return cut(s, n) + "…"
+	}
+	return s
+}

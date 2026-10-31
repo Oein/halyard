@@ -9,6 +9,7 @@ import 'package:pasteboard/pasteboard.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
+import 'agents.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
 import 'files_screen.dart';
@@ -395,6 +396,8 @@ class _SessionViewState extends State<SessionView> {
           width: 760,
           height: 640,
         );
+      case 'agents':
+        showAgents(context, ctl);
       case 'terminal':
         _terminal();
       case 'rename':
@@ -593,6 +596,7 @@ class _SessionViewState extends State<SessionView> {
       onSelected: _menu,
       itemBuilder: (_) => [
         const PopupMenuItem(value: 'files', child: Text('파일 보기')),
+        if (info?.agents.isNotEmpty ?? false) const PopupMenuItem(value: 'agents', child: Text('에이전트')),
         const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
         if (ctl.running)
           const PopupMenuItem(value: 'stop', child: Text('Claude 멈추기'))
@@ -658,6 +662,25 @@ class _SessionViewState extends State<SessionView> {
                   )
                 else
                   const BypassMark(),
+              ],
+              if ((info?.runningAgents ?? 0) > 0 && !widget.inspectorShown) ...[
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: '실행 중인 에이전트 보기',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => showAgents(context, ctl),
+                    child: Pill(
+                      '에이전트 ${info!.runningAgents}',
+                      color: p.accent,
+                      icon: SizedBox(
+                        width: 10,
+                        height: 10,
+                        child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent),
+                      ),
+                    ),
+                  ),
+                ),
               ],
               if (info?.modelName != null && w >= 760) ...[
                 const SizedBox(width: 6),

@@ -161,6 +161,25 @@ type SessionInfo struct {
 	Pending []PermissionRequest `json:"pending,omitempty"`
 	// ExitError explains why claude exited, when it did not exit cleanly.
 	ExitError string `json:"exitError,omitempty"`
+	// Agents are the subagents Claude started in this transcript, oldest
+	// first; running sessions only.
+	Agents []AgentInfo `json:"agents,omitempty"`
+}
+
+// AgentInfo is a subagent Claude started with the Agent tool, read from
+// the subagents folder Claude Code keeps next to the transcript.
+type AgentInfo struct {
+	ID          string    `json:"id"`
+	Type        string    `json:"type,omitempty"` // "Explore", "general-purpose", …
+	Description string    `json:"description,omitempty"`
+	ToolUseID   string    `json:"toolUseId,omitempty"` // the Agent call in the session's timeline
+	Background  bool      `json:"background,omitempty"`
+	Running     bool      `json:"running"`
+	StartedAt   time.Time `json:"startedAt,omitempty"`
+	UpdatedAt   time.Time `json:"updatedAt,omitempty"`
+	// Activity is what it did last: a tool call, or the start of its text.
+	Activity string `json:"activity,omitempty"`
+	Tools    int    `json:"tools,omitempty"` // tool calls so far
 }
 
 // PermissionRequest asks the user to approve a tool call. AskUserQuestion
@@ -405,6 +424,17 @@ const (
 type SessionBtw struct {
 	SessionID string `json:"sessionId"`
 	Btw       Btw    `json:"btw"`
+}
+
+type SessionAgentParams struct {
+	ID      string `json:"id"`
+	AgentID string `json:"agentId"`
+}
+
+// SessionAgentResult is one subagent and its whole timeline.
+type SessionAgentResult struct {
+	Agent  AgentInfo `json:"agent"`
+	Events []Event   `json:"events"`
 }
 
 type SessionEventsParams struct {

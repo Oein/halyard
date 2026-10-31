@@ -68,6 +68,7 @@ class SessionInfo {
     this.worktree,
     this.branch,
     this.wantWorktree = false,
+    this.agents = const [],
   });
 
   final String id;
@@ -91,6 +92,10 @@ class SessionInfo {
 
   /// A fresh session will get a worktree when it starts.
   final bool wantWorktree;
+
+  /// Subagents Claude started, oldest first (running sessions only).
+  final List<AgentInfo> agents;
+  int get runningAgents => agents.where((a) => a.running).length;
 
   bool get bypass => permissionMode == 'bypassPermissions';
 
@@ -122,6 +127,7 @@ class SessionInfo {
     worktree: j['worktree'] as String?,
     branch: j['branch'] as String?,
     wantWorktree: j['wantWorktree'] as bool? ?? false,
+    agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".
@@ -424,6 +430,48 @@ class TerminalData {
 }
 
 /// What a pairing QR code or link holds: rcl://pair?u=…&k=…&c=…
+/// A subagent Claude started with the Agent tool.
+class AgentInfo {
+  AgentInfo({
+    required this.id,
+    this.type,
+    this.description,
+    this.toolUseId,
+    this.background = false,
+    this.running = false,
+    this.startedAt,
+    this.updatedAt,
+    this.activity,
+    this.tools = 0,
+  });
+
+  final String id;
+  final String? type;
+  final String? description;
+  final String? toolUseId;
+  final bool background;
+  final bool running;
+  final DateTime? startedAt;
+  final DateTime? updatedAt;
+
+  /// What it did last: a tool call, or the start of its text.
+  final String? activity;
+  final int tools;
+
+  factory AgentInfo.fromJson(Map<String, dynamic> j) => AgentInfo(
+    id: j['id'] as String,
+    type: j['type'] as String?,
+    description: j['description'] as String?,
+    toolUseId: j['toolUseId'] as String?,
+    background: j['background'] as bool? ?? false,
+    running: j['running'] as bool? ?? false,
+    startedAt: _time(j['startedAt']),
+    updatedAt: _time(j['updatedAt']),
+    activity: j['activity'] as String?,
+    tools: j['tools'] as int? ?? 0,
+  );
+}
+
 class PairLink {
   PairLink({
     required this.url,

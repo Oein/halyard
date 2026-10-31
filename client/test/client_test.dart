@@ -9,6 +9,7 @@ import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/state/session_controller.dart';
+import 'package:remote_cl/ui/agents.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/theme.dart';
@@ -395,6 +396,39 @@ void main() {
     await tester.tap(find.byType(PaneResizer));
     await tester.pumpAndSettle();
     expect(reset, 1);
+  });
+
+  testWidgets('agents list running ones first, with what they do', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final ctl = SessionController(_FnConn(key, (_, _) => null), 's', null);
+    final info = SessionInfo.fromJson({
+      'id': 's',
+      'state': 'working',
+      'agents': [
+        {'id': 'a1', 'type': 'Explore', 'description': 'Old search', 'running': false, 'tools': 4},
+        {
+          'id': 'a2',
+          'type': 'general-purpose',
+          'description': 'Fix the tests',
+          'running': true,
+          'activity': 'Bash go test ./...',
+          'startedAt': DateTime.now().subtract(const Duration(seconds: 75)).toIso8601String(),
+        },
+      ],
+    });
+    expect(info.runningAgents, 1);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: AgentList(ctl: ctl, agents: info.agents)),
+      ),
+    );
+    final first = tester.getTopLeft(find.text('Fix the tests')).dy;
+    expect(first, lessThan(tester.getTopLeft(find.text('Old search')).dy));
+    expect(find.text('Bash go test ./...'), findsOneWidget);
+    expect(find.textContaining('1분 15초'), findsOneWidget);
+    expect(find.text('Explore · 도구 4회'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox()); // stop the clock
   });
 }
 

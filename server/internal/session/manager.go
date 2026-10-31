@@ -408,6 +408,31 @@ func (m *Manager) EventsBefore(id string, beforeSeq int64, limit int) ([]proto.E
 	return evs, nil
 }
 
+// Agent returns one of a session's subagents with its timeline.
+func (m *Manager) Agent(id, agentID string) (proto.SessionAgentResult, error) {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return proto.SessionAgentResult{}, ErrNotFound
+	}
+	path := claude.TranscriptPath(s.Cwd, s.ClaudeID)
+	if l := m.get(id); l != nil {
+		l.mu.Lock()
+		path = l.transcript
+		l.mu.Unlock()
+	}
+	info, evs, err := claude.Agent(path, agentID)
+	if errors.Is(err, os.ErrNotExist) {
+		return proto.SessionAgentResult{}, ErrNotFound
+	}
+	if l := m.get(id); l == nil || info.UpdatedAt.Before(l.startedAt) {
+		info.Running = false
+	}
+	if evs == nil {
+		evs = []proto.Event{}
+	}
+	return proto.SessionAgentResult{Agent: info, Events: evs}, err
+}
+
 func (m *Manager) timeline(id string) ([]proto.Event, error) {
 	if l := m.get(id); l != nil {
 		return l.snapshot(), nil
