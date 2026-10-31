@@ -98,9 +98,7 @@ class Inspector extends StatelessWidget {
               if (info != null && info.agents.isNotEmpty) ...[
                 const SizedBox(height: 22),
                 SectionLabel(
-                  info.runningAgents > 0
-                      ? '에이전트 · ${info.runningAgents}개 실행 중'
-                      : '에이전트 · ${info.agents.length}',
+                  info.runningAgents > 0 ? '에이전트 · ${info.runningAgents}개 실행 중' : '에이전트 · ${info.agents.length}',
                 ),
                 const SizedBox(height: 4),
                 AgentList(ctl: ctl, agents: info.agents, limit: 8),

@@ -16,6 +16,7 @@ import 'files_screen.dart';
 import 'inspector.dart';
 import 'permission_card.dart';
 import 'terminal_screen.dart';
+import 'sticky_fold.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
@@ -722,6 +723,10 @@ class _SessionViewState extends State<SessionView> {
         body: ctl.error,
       );
     }
+    return StickyFold(padding: compact ? 12 : 24, child: _list(items, compact));
+  }
+
+  Widget _list(List<TimelineItem> items, bool compact) {
     return ListView.builder(
       controller: _scroll,
       reverse: true,

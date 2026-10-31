@@ -221,7 +221,9 @@ class SessionController extends ChangeNotifier {
     final r = await _server.call('session.agent', {'id': id, 'agentId': agentId}) as Map<String, dynamic>;
     return (
       AgentInfo.fromJson(r['agent'] as Map<String, dynamic>),
-      [for (final e in r['events'] as List) TimelineEvent.fromJson({...e as Map<String, dynamic>, 'sidechain': false})],
+      [
+        for (final e in r['events'] as List) TimelineEvent.fromJson({...e as Map<String, dynamic>, 'sidechain': false}),
+      ],
     );
   }
 

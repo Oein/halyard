@@ -12,6 +12,7 @@ import 'package:remote_cl/state/session_controller.dart';
 import 'package:remote_cl/ui/agents.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/permission_card.dart';
+import 'package:remote_cl/ui/sticky_fold.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
 
@@ -429,6 +430,44 @@ void main() {
     expect(find.textContaining('1분 15초'), findsOneWidget);
     expect(find.text('Explore · 도구 4회'), findsOneWidget);
     await tester.pumpWidget(const SizedBox()); // stop the clock
+  });
+
+  testWidgets('an opened block cut off at the top pins its header to fold it', (tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final out = List.generate(15, (i) => 'line $i').join('\n');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: StickyFold(
+            child: ListView(
+              children: [
+                const SizedBox(height: 100),
+                ToolRow(
+                  use: ev(1, EventKind.toolUse, id: 't', name: 'Bash', input: {'command': 'seq 15'}),
+                  result: ev(2, EventKind.toolResult, id: 't', text: out),
+                ),
+                const SizedBox(height: 2000),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('seq 15'));
+    await tester.pumpAndSettle();
+    expect(find.text('접기'), findsNothing); // its header is on screen
+
+    await tester.drag(find.byType(ListView), const Offset(0, -160));
+    await tester.pumpAndSettle();
+    expect(find.text('접기'), findsOneWidget);
+
+    await tester.tap(find.text('접기'));
+    await tester.pumpAndSettle();
+    expect(find.text('접기'), findsNothing);
+    expect(find.textContaining('line 14'), findsNothing); // folded
   });
 }
 

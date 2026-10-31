@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../state/session_controller.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
+import 'sticky_fold.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
@@ -220,7 +221,11 @@ class _AgentScreenState extends State<AgentScreen> {
                 _agent.running ? '실행 중' : '완료',
                 color: _agent.running ? p.accent : p.green,
                 icon: _agent.running
-                    ? SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent))
+                    ? SizedBox(
+                        width: 10,
+                        height: 10,
+                        child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent),
+                      )
                     : Icon(Icons.check, size: 11, color: p.green),
               ),
             ),
@@ -233,14 +238,17 @@ class _AgentScreenState extends State<AgentScreen> {
         _ when items.isEmpty => const EmptyState(icon: Icons.hub_outlined, title: '아직 아무것도 하지 않았습니다'),
         _ => AttachmentScope(
           load: widget.ctl.download,
-          child: ListView.builder(
-            reverse: true,
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-            itemCount: items.length,
-            itemBuilder: (context, i) {
-              final item = items[items.length - 1 - i];
-              return TimelineTile(item, key: ValueKey(item.seq));
-            },
+          child: StickyFold(
+            padding: 20,
+            child: ListView.builder(
+              reverse: true,
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              itemCount: items.length,
+              itemBuilder: (context, i) {
+                final item = items[items.length - 1 - i];
+                return TimelineTile(item, key: ValueKey(item.seq));
+              },
+            ),
           ),
         ),
       },

@@ -10,6 +10,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../core/models.dart';
 import 'attachments.dart';
+import 'sticky_fold.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -696,12 +697,19 @@ class _Expandable extends StatefulWidget {
   State<_Expandable> createState() => _ExpandableState();
 }
 
-class _ExpandableState extends State<_Expandable> {
+class _ExpandableState extends State<_Expandable> with Foldable {
   bool _open = false;
+
+  @override
+  Widget foldHeader(BuildContext context) => widget.header;
+
+  @override
+  void fold() => setState(() => _open = false);
 
   @override
   Widget build(BuildContext context) {
     return Column(
+      key: trackFold(_open),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         InkWell(
@@ -789,7 +797,7 @@ class ToolRow extends StatefulWidget {
   State<ToolRow> createState() => _ToolRowState();
 }
 
-class _ToolRowState extends State<ToolRow> {
+class _ToolRowState extends State<ToolRow> with Foldable {
   late bool _open = _defaultOpen();
 
   bool _defaultOpen() {
@@ -800,8 +808,7 @@ class _ToolRowState extends State<ToolRow> {
     return false;
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Row _header(BuildContext context) {
     final p = Palette.of(context);
     final use = widget.use, result = widget.result;
     final failed = result?.isError ?? false;
@@ -814,7 +821,52 @@ class _ToolRowState extends State<ToolRow> {
       'Glob' when result != null && !failed => result.text.isEmpty ? '' : '${'\n'.allMatches(result.text).length + 1}줄',
       _ => '',
     };
+    return Row(
+      children: [
+        SizedBox(
+          width: 14,
+          child: running
+              ? SizedBox.square(dimension: 11, child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent))
+              : Text(failed ? '✗' : '✓', style: mono(context, color: failed ? p.red : p.green)),
+        ),
+        const SizedBox(width: 6),
+        Text(use?.toolName ?? '결과', style: mono(context, color: p.muted)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            toolSummary(use?.toolName, use?.input),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: mono(context),
+          ),
+        ),
+        if (counts != null && (counts.$1 > 0 || counts.$2 > 0)) ...[
+          const SizedBox(width: 8),
+          if (counts.$1 > 0) Text('+${counts.$1}', style: mono(context, color: p.green)),
+          if (counts.$2 > 0) ...[const SizedBox(width: 4), Text('−${counts.$2}', style: mono(context, color: p.red))],
+        ] else if (meta.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          Text(meta, style: mono(context, color: p.muted)),
+        ],
+        const SizedBox(width: 6),
+        Icon(_open ? Icons.expand_less : Icons.expand_more, size: 16, color: p.muted),
+      ],
+    );
+  }
+
+  @override
+  Widget foldHeader(BuildContext context) => _header(context);
+
+  @override
+  void fold() => setState(() => _open = false);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final use = widget.use, result = widget.result;
+    final failed = result?.isError ?? false;
     return Container(
+      key: trackFold(_open),
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
         border: Border.all(color: failed ? p.red.withValues(alpha: 0.4) : p.border),
@@ -830,46 +882,7 @@ class _ToolRowState extends State<ToolRow> {
               onTap: () => setState(() => _open = !_open),
               child: SizedBox(
                 height: 32,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 14,
-                        child: running
-                            ? SizedBox.square(
-                                dimension: 11,
-                                child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent),
-                              )
-                            : Text(failed ? '✗' : '✓', style: mono(context, color: failed ? p.red : p.green)),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(use?.toolName ?? '결과', style: mono(context, color: p.muted)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          toolSummary(use?.toolName, use?.input),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: mono(context),
-                        ),
-                      ),
-                      if (counts != null && (counts.$1 > 0 || counts.$2 > 0)) ...[
-                        const SizedBox(width: 8),
-                        if (counts.$1 > 0) Text('+${counts.$1}', style: mono(context, color: p.green)),
-                        if (counts.$2 > 0) ...[
-                          const SizedBox(width: 4),
-                          Text('−${counts.$2}', style: mono(context, color: p.red)),
-                        ],
-                      ] else if (meta.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Text(meta, style: mono(context, color: p.muted)),
-                      ],
-                      const SizedBox(width: 6),
-                      Icon(_open ? Icons.expand_less : Icons.expand_more, size: 16, color: p.muted),
-                    ],
-                  ),
-                ),
+                child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: _header(context)),
               ),
             ),
           ),
@@ -1027,6 +1040,11 @@ class _CodeState extends State<_Code> {
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton(onPressed: () => setState(() => _all = true), child: Text('${lines.length}줄 모두 보기')),
+          )
+        else if (_all)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: () => setState(() => _all = false), child: Text('${widget.maxLines}줄만 보기')),
           ),
       ],
     );
