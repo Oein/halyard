@@ -574,3 +574,35 @@ func TestTerminalMenu(t *testing.T) {
 	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: r.RequestID, Behavior: "deny"})
 	await(t, c, "cancelled", eventKind(s.ID, proto.KindAssistantText, "picked nothing"))
 }
+
+func TestBackgroundTasks(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "bg please"})
+	tasks := func(running bool) func(client.Push) bool {
+		return func(p client.Push) bool {
+			var info proto.SessionInfo
+			_ = json.Unmarshal(p.Data, &info)
+			return p.Event == proto.PushSessionState && info.ID == s.ID && len(info.Tasks) == 1 && info.Tasks[0].Running == running
+		}
+	}
+	p := await(t, c, "a running task", tasks(true))
+	var info proto.SessionInfo
+	_ = json.Unmarshal(p.Data, &info)
+	task := info.Tasks[0]
+	if task.Kind != "shell" || task.Command != "./ticks" || task.Description != "Print ticks" {
+		t.Fatalf("task %+v", task)
+	}
+	out := call[proto.TaskOutputResult](t, c, "task.output", proto.TaskOutputParams{SessionID: s.ID, TaskID: task.ID})
+	if out.Text != "tick 1\ntick 2\n" {
+		t.Fatalf("output %+v", out)
+	}
+	p = await(t, c, "the task finishing", tasks(false))
+	_ = json.Unmarshal(p.Data, &info)
+	if info.Tasks[0].Status != "completed" {
+		t.Fatalf("finished %+v", info.Tasks[0])
+	}
+}

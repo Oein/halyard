@@ -19,6 +19,7 @@ import 'permission_card.dart';
 import 'ports_screen.dart';
 import 'terminal_screen.dart';
 import 'sticky_fold.dart';
+import 'tasks.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
@@ -407,6 +408,8 @@ class _SessionViewState extends State<SessionView> {
         showPorts(context, widget.conn, cwd: info?.cwd);
       case 'agents':
         showAgents(context, ctl);
+      case 'tasks':
+        showTasks(context, ctl);
       case 'terminal':
         _terminal();
       case 'rename':
@@ -612,6 +615,7 @@ class _SessionViewState extends State<SessionView> {
         const PopupMenuItem(value: 'ports', child: Text('포트 미리보기')),
         if (Goal.latest(ctl.events) != null) const PopupMenuItem(value: 'goal', child: Text('목표')),
         if (info?.agents.isNotEmpty ?? false) const PopupMenuItem(value: 'agents', child: Text('에이전트')),
+        if (info?.tasks.isNotEmpty ?? false) const PopupMenuItem(value: 'tasks', child: Text('백그라운드 작업')),
         const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
         if (ctl.running)
           const PopupMenuItem(value: 'stop', child: Text('Claude 멈추기'))
@@ -709,6 +713,21 @@ class _SessionViewState extends State<SessionView> {
                         height: 10,
                         child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent),
                       ),
+                    ),
+                  ),
+                ),
+              ],
+              if ((info?.runningTasks ?? 0) > 0 && !widget.inspectorShown) ...[
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: '실행 중인 백그라운드 작업 보기',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => showTasks(context, ctl),
+                    child: Pill(
+                      '백그라운드 ${info!.runningTasks}',
+                      color: p.accent,
+                      icon: Icon(Icons.terminal, size: 11, color: p.accent),
                     ),
                   ),
                 ),

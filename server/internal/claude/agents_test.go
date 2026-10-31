@@ -3,7 +3,11 @@ package claude
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+
+	"remotecl/server/internal/proto"
 )
 
 func TestAgents(t *testing.T) {
@@ -47,5 +51,41 @@ func TestAgents(t *testing.T) {
 	}
 	if _, _, err := Agent(transcript, "../s"); err == nil {
 		t.Fatal("read outside the subagents folder")
+	}
+}
+
+func TestTasks(t *testing.T) {
+	// Recorded from claude 2.1.316: a Bash call with run_in_background and
+	// a Monitor, each running to the end.
+	evs, err := ReadAll("testdata/background-tasks.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks := Tasks(evs)
+	if len(tasks) != 2 {
+		t.Fatalf("%+v", tasks)
+	}
+	sh, mon := tasks[0], tasks[1]
+	if sh.ID != "b14qvm2v6" || sh.Kind != "shell" || sh.Description != "Print six ticks, five seconds apart" ||
+		sh.Running || sh.Status != "completed" || !strings.HasSuffix(sh.OutputFile, "/tasks/b14qvm2v6.output") {
+		t.Errorf("shell %+v", sh)
+	}
+	if mon.ID != "b1vvtl1jn" || mon.Kind != "monitor" || mon.Command != "for i in 1 2 3; do echo event $i; sleep 4; done" ||
+		mon.Events != 3 || mon.LastEvent != "event 3" || mon.Running || !strings.HasSuffix(mon.OutputFile, "/tasks/b1vvtl1jn.output") {
+		t.Errorf("monitor %+v", mon)
+	}
+	if got := TaskOutputPath("/root/.claude/projects/-root-x/05aa.jsonl", "b1"); got != filepath.Join(os.TempDir(), "claude-"+strconv.Itoa(os.Getuid()), "-root-x/05aa/tasks/b1.output") {
+		t.Errorf("output path %s", got)
+	}
+	// Before its end notice, a task is running.
+	var cut []proto.Event
+	for _, e := range evs {
+		if e.Kind == proto.KindTask && strings.Contains(e.Text, "completed (exit code 0)") {
+			break
+		}
+		cut = append(cut, e)
+	}
+	if ts := Tasks(cut); !ts[0].Running || ts[1].Running {
+		t.Errorf("midway %+v", ts)
 	}
 }

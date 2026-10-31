@@ -95,9 +95,18 @@ const (
 	KindSummary       = "summary"        // Text: what compaction kept of the earlier conversation
 	KindShell         = "shell"          // Text: a command the user ran with "!"
 	KindShellOutput   = "shell_output"   // Text: its stdout and stderr
-	KindTask          = "task"           // Text: a background task finished; IsError if it failed
+	KindTask          = "task"           // Text: a background task finished or a monitor saw an event; ToolUseID, Input: TaskNote; IsError if it failed
 	KindGoal          = "goal"           // Text: the /goal condition; Input: GoalStatus
 )
+
+// TaskNote is a KindTask event's Input: Claude Code's notice about a
+// background task.
+type TaskNote struct {
+	TaskID     string `json:"taskId,omitempty"`
+	Status     string `json:"status,omitempty"` // completed, failed, killed; "" for a monitor event
+	Event      string `json:"event,omitempty"`  // a monitor's output line
+	OutputFile string `json:"outputFile,omitempty"`
+}
 
 // GoalStatus is a KindGoal event's Input: what happened to the session's
 // /goal. After each turn Claude Code checks the condition and, until it is
@@ -186,6 +195,41 @@ type SessionInfo struct {
 	// Agents are the subagents Claude started in this transcript, oldest
 	// first; running sessions only.
 	Agents []AgentInfo `json:"agents,omitempty"`
+	// Tasks are the background shells and monitors Claude started in this
+	// transcript, oldest first; running sessions only.
+	Tasks []TaskInfo `json:"tasks,omitempty"`
+}
+
+// TaskInfo is a command Claude runs in the background: a Bash call with
+// run_in_background (or one moved there after its timeout), or a Monitor.
+type TaskInfo struct {
+	ID          string    `json:"id"`
+	Kind        string    `json:"kind"` // "shell" or "monitor"
+	Command     string    `json:"command,omitempty"`
+	Description string    `json:"description,omitempty"`
+	ToolUseID   string    `json:"toolUseId,omitempty"`
+	Running     bool      `json:"running"`
+	Status      string    `json:"status,omitempty"` // completed, failed, killed, stopped
+	Summary     string    `json:"summary,omitempty"`
+	StartedAt   time.Time `json:"startedAt,omitempty"`
+	EndedAt     time.Time `json:"endedAt,omitempty"`
+	OutputFile  string    `json:"outputFile,omitempty"`
+	// Events counts a monitor's events; LastEvent is the newest.
+	Events    int    `json:"events,omitempty"`
+	LastEvent string `json:"lastEvent,omitempty"`
+}
+
+type TaskOutputParams struct {
+	SessionID string `json:"sessionId"`
+	TaskID    string `json:"taskId"`
+}
+
+type TaskOutputResult struct {
+	Task TaskInfo `json:"task"`
+	// Text is the end of the output file.
+	Text      string `json:"text"`
+	Size      int64  `json:"size"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 // AgentInfo is a subagent Claude started with the Agent tool, read from

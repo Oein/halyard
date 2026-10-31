@@ -1,0 +1,293 @@
+// Background shells and monitors Claude started: a list of them, and one
+// task's output as it grows.
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/models.dart';
+import '../state/session_controller.dart';
+import 'agents.dart';
+import 'desktop_chrome.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+void showTask(BuildContext context, SessionController ctl, TaskInfo t) =>
+    showPanel<void>(context, TaskScreen(ctl: ctl, task: t), width: 820, height: 640);
+
+/// All of a session's background tasks, for phones and narrow windows.
+void showTasks(BuildContext context, SessionController ctl) => showPanel<void>(
+  context,
+  Scaffold(
+    appBar: const PanelHeader(title: '백그라운드 작업'),
+    body: ListenableBuilder(
+      listenable: ctl,
+      builder: (context, _) {
+        final tasks = ctl.info?.tasks ?? const [];
+        if (tasks.isEmpty) {
+          return const EmptyState(icon: Icons.terminal, title: '이 세션에서 띄운 백그라운드 작업이 없습니다');
+        }
+        return ListView(
+          padding: const EdgeInsets.all(12),
+          children: [TaskList(ctl: ctl, tasks: tasks)],
+        );
+      },
+    ),
+  ),
+  width: 560,
+  height: 560,
+);
+
+/// Running tasks first, then the rest, newest first.
+class TaskList extends StatefulWidget {
+  const TaskList({super.key, required this.ctl, required this.tasks, this.limit});
+  final SessionController ctl;
+  final List<TaskInfo> tasks;
+
+  /// Finished tasks past this many are left out.
+  final int? limit;
+
+  @override
+  State<TaskList> createState() => _TaskListState();
+}
+
+class _TaskListState extends State<TaskList> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (widget.tasks.any((t) => t.running)) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final running = widget.tasks.where((t) => t.running).toList().reversed;
+    var done = widget.tasks.where((t) => !t.running).toList().reversed;
+    if (widget.limit != null) done = done.take(widget.limit!);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final t in [...running, ...done]) _TaskRow(t: t, onTap: () => showTask(context, widget.ctl, t)),
+      ],
+    );
+  }
+}
+
+String _taskTitle(TaskInfo t) => (t.description ?? '').isNotEmpty ? t.description! : (t.command ?? t.id);
+
+class _TaskRow extends StatelessWidget {
+  const _TaskRow({required this.t, required this.onTap});
+  final TaskInfo t;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final start = t.startedAt;
+    final end = t.running ? DateTime.now() : t.endedAt;
+    final meta = [
+      t.monitor ? 'monitor' : 'shell',
+      if (t.monitor && t.events > 0) '이벤트 ${t.events}개',
+      if (!t.running && t.status != null) _status(t.status!),
+      if (start != null && end != null) elapsed(end.difference(start)),
+    ].join(' · ');
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      hoverColor: p.hover,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: t.running
+                  ? SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent))
+                  : Icon(
+                      t.failed ? Icons.error_outline : Icons.check_circle_outline,
+                      size: 14,
+                      color: t.failed ? p.red : p.green,
+                    ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _taskTitle(t),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                  ),
+                  Text(meta, style: TextStyle(fontSize: 11, color: p.muted)),
+                  if (t.running && (t.lastEvent ?? '').isNotEmpty)
+                    Text(
+                      t.lastEvent!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, color: p.muted).copyWith(fontSize: 11),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _status(String s) => switch (s) {
+  'completed' => '완료',
+  'failed' => '실패',
+  'killed' || 'stopped' => '중지됨',
+  _ => s,
+};
+
+/// A task's command and the end of its output, refreshed while it runs.
+class TaskScreen extends StatefulWidget {
+  const TaskScreen({super.key, required this.ctl, required this.task});
+  final SessionController ctl;
+  final TaskInfo task;
+
+  @override
+  State<TaskScreen> createState() => _TaskScreenState();
+}
+
+class _TaskScreenState extends State<TaskScreen> {
+  late TaskInfo _task = widget.task;
+  String? _text;
+  bool _truncated = false;
+  Object? _error;
+  Timer? _poll;
+  bool _loading = false;
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _poll = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (_task.running) _load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
+    try {
+      final (t, text, truncated) = await widget.ctl.taskOutput(widget.task.id);
+      if (!mounted) return;
+      // Follow the output while the view is at its end.
+      final atEnd = !_scroll.hasClients || _scroll.position.pixels >= _scroll.position.maxScrollExtent - 24;
+      setState(() {
+        _task = t;
+        _text = text;
+        _truncated = truncated;
+        _error = null;
+      });
+      if (atEnd) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    } finally {
+      _loading = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final t = _task;
+    final text = _text;
+    return Scaffold(
+      appBar: PanelHeader(
+        title: _taskTitle(t),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Center(
+              child: Pill(
+                t.running ? '실행 중' : _status(t.status ?? 'completed'),
+                color: t.running ? p.accent : (t.failed ? p.red : p.green),
+                icon: t.running
+                    ? SizedBox(
+                        width: 10,
+                        height: 10,
+                        child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent),
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if ((t.command ?? '').isNotEmpty)
+            Container(
+              color: p.panel,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: SelectableText(r'$ ' + t.command!, style: mono(context)),
+            ),
+          if (!t.running && (t.summary ?? '').isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text(t.summary!, style: TextStyle(fontSize: 12, color: p.muted)),
+            ),
+          Expanded(
+            child: switch ((text, _error)) {
+              (null, final e?) => EmptyState(icon: Icons.error_outline, title: '출력을 불러오지 못했습니다', body: '$e'),
+              (null, _) => const Center(child: CircularProgressIndicator()),
+              ('', _) => EmptyState(icon: Icons.notes, title: t.running ? '아직 출력이 없습니다' : '출력이 없습니다'),
+              _ => Container(
+                margin: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: p.code,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: p.border),
+                ),
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_truncated)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text('… 앞부분 생략 (마지막 64KB)', style: TextStyle(fontSize: 11, color: p.muted)),
+                        ),
+                      SelectableText(text!, style: mono(context)),
+                    ],
+                  ),
+                ),
+              ),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}

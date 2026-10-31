@@ -462,6 +462,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 		}
 		return empty{}, proc.Write(p.Data)
 
+	case "task.output":
+		p, err := decode[proto.TaskOutputParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.TaskOutput(p.SessionID, p.TaskID)
 	case "port.list":
 		ports, err := ListeningPorts()
 		return orEmpty(ports), err

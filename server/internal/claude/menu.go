@@ -45,7 +45,7 @@ func ParseMenu(screen string) *Menu {
 	footer := -1
 	for i := len(lines) - 1; i >= 0 && i >= len(lines)-4; i-- {
 		l := lines[i]
-		if strings.Contains(l, "Esc to ") && (strings.Contains(l, "Enter to ") || strings.Contains(l, "to select") || strings.Contains(l, "to navigate")) {
+		if strings.Contains(l, "Esc to cancel") || strings.Contains(l, "Esc to ") && (strings.Contains(l, "Enter to ") || strings.Contains(l, "to select") || strings.Contains(l, "to navigate")) {
 			footer = i
 			break
 		}

@@ -6,6 +6,7 @@ import '../core/models.dart';
 import '../state/session_controller.dart';
 import 'agents.dart';
 import 'goal.dart';
+import 'tasks.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
@@ -110,6 +111,14 @@ class Inspector extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 AgentList(ctl: ctl, agents: info.agents, limit: 8),
+              ],
+              if (info != null && info.tasks.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                SectionLabel(
+                  info.runningTasks > 0 ? '백그라운드 · ${info.runningTasks}개 실행 중' : '백그라운드 · ${info.tasks.length}',
+                ),
+                const SizedBox(height: 4),
+                TaskList(ctl: ctl, tasks: info.tasks, limit: 8),
               ],
               const SizedBox(height: 22),
               SectionLabel('바뀐 파일 · ${files.length}'),

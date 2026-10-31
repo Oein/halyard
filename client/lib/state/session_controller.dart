@@ -227,6 +227,16 @@ class SessionController extends ChangeNotifier {
     );
   }
 
+  /// A background task and the end of its output.
+  Future<(TaskInfo, String, bool)> taskOutput(String taskId) async {
+    final r = await _server.call('task.output', {'sessionId': id, 'taskId': taskId}) as Map<String, dynamic>;
+    return (
+      TaskInfo.fromJson(r['task'] as Map<String, dynamic>),
+      r['text'] as String? ?? '',
+      r['truncated'] as bool? ?? false,
+    );
+  }
+
   Future<void> setWorktree(bool on) => _server.call('session.setWorktree', {'id': id, 'on': on});
 
   final Map<String, Future<Uint8List>> _files = {};

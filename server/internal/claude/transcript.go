@@ -123,6 +123,10 @@ var (
 	taskNote      = regexp.MustCompile(`(?s)^\s*<task-notification>(.*?)</task-notification>`)
 	taskSummary   = regexp.MustCompile(`(?s)<summary>(.*?)</summary>`)
 	taskStatus    = regexp.MustCompile(`(?s)<status>(.*?)</status>`)
+	taskID        = regexp.MustCompile(`(?s)<task-id>(.*?)</task-id>`)
+	taskToolUse   = regexp.MustCompile(`(?s)<tool-use-id>(.*?)</tool-use-id>`)
+	taskOutput    = regexp.MustCompile(`(?s)<output-file>(.*?)</output-file>`)
+	taskEvent     = regexp.MustCompile(`(?s)<event>(.*?)</event>`)
 	ansi          = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 )
 
@@ -305,20 +309,26 @@ func (p *Parser) parseUserText(l line, s string, images int, emit func(proto.Eve
 			emit(proto.Event{Kind: proto.KindCommandOutput, Text: cut(out, maxResultText)})
 		}
 	case taskNote.MatchString(s):
-		// Claude Code telling Claude that a background command or agent
-		// finished; shown as a note rather than as something the user said.
+		// Claude Code telling Claude that a background command, monitor or
+		// agent finished, or that a monitor saw an event; shown as a note
+		// rather than as something the user said.
 		body := taskNote.FindStringSubmatch(s)[1]
-		text, status := "", ""
-		if m := taskSummary.FindStringSubmatch(body); m != nil {
-			text = strings.TrimSpace(html.UnescapeString(m[1]))
+		tag := func(re *regexp.Regexp) string {
+			if m := re.FindStringSubmatch(body); m != nil {
+				return strings.TrimSpace(html.UnescapeString(m[1]))
+			}
+			return ""
 		}
-		if m := taskStatus.FindStringSubmatch(body); m != nil {
-			status = strings.TrimSpace(m[1])
-		}
+		n := proto.TaskNote{TaskID: tag(taskID), Status: tag(taskStatus), Event: tag(taskEvent), OutputFile: tag(taskOutput)}
+		text := tag(taskSummary)
 		if text == "" {
-			text = "백그라운드 작업 " + status
+			text = "백그라운드 작업 " + n.Status
 		}
-		emit(proto.Event{Kind: proto.KindTask, Text: text, IsError: status == "failed" || status == "killed"})
+		if n.Event != "" {
+			text += " · " + firstLine(n.Event, 200)
+		}
+		in, _ := json.Marshal(n)
+		emit(proto.Event{Kind: proto.KindTask, Text: text, ToolUseID: tag(taskToolUse), Input: in, IsError: n.Status == "failed" || n.Status == "killed"})
 	case l.IsSummary:
 		emit(proto.Event{Kind: proto.KindSummary, Text: s})
 	case bashInput.MatchString(s):

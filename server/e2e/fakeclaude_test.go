@@ -263,6 +263,21 @@ func fakeClaude(args []string) {
 					}
 					write(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_" + mid, "content": result, "is_error": isErr}}}})
 				}
+				if strings.Contains(prompt, "bg") {
+					// A background command: started now, its end announced a
+					// moment later the way Claude Code does.
+					out := filepath.Join(os.TempDir(), "fake-bg-"+mid+".output")
+					_ = os.WriteFile(out, []byte("tick 1\ntick 2\n"), 0o644)
+					id, use := "bfake"+mid, "toolu_bg"+mid
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": use, "name": "Bash", "input": map[string]any{"command": "./ticks", "description": "Print ticks", "run_in_background": true}}}}})
+					write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": use, "content": "Command running in background with ID: " + id + ". Output is being written to: " + out + ". You will be notified when it completes."}}}})
+					hook("Stop", map[string]any{})
+					go func() {
+						time.Sleep(3 * time.Second) // past the 2s between session updates
+						write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": "<task-notification>\n<task-id>" + id + "</task-id>\n<tool-use-id>" + use + "</tool-use-id>\n<output-file>" + out + "</output-file>\n<status>completed</status>\n<summary>Background command \"Print ticks\" completed (exit code 0)</summary>\n</task-notification>"}})
+					}()
+					continue
+				}
 				if strings.Contains(prompt, "demo") {
 					// A richer turn for looking at the client's rendering.
 					tool := func(id, name string, input map[string]any, result string) {

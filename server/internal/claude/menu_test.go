@@ -50,6 +50,28 @@ func TestParseMenuScreens(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 
+	// A permission prompt no hook answered (recorded from claude 2.1.316).
+	perm := `
+● Running 1 shell command…
+  ⎿  $ for i in 1 2 3; do echo tick $i; done
+────────────────────────────────────────
+ Bash command
+ Print three ticks
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ for i in 1 2 3; do echo tick $i; done
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ A variable in this command can't be checked before it runs
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and switch to auto mode · auto mode handles these prompts for you
+   3. No
+ Esc to cancel · Tab to amend
+`
+	m = ParseMenu(perm)
+	if m == nil || m.Title != "A variable in this command can't be checked before it runs" || m.Body != "Do you want to proceed?" || len(m.Options) != 3 || m.Selected != 1 {
+		t.Fatalf("%+v", m)
+	}
+
 	// A numbered list in Claude's answer, with the usual prompt below.
 	chat := `
 ● Steps:

@@ -55,6 +55,7 @@ type live struct {
 	mode      string // live permission mode, from the footer or hooks
 	btw       *btwWait
 	agents    []proto.AgentInfo
+	tasks     []proto.TaskInfo
 	startedAt time.Time // agents left unfinished before this belong to an earlier run
 
 	stateTimer *time.Timer
@@ -192,6 +193,7 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 		return
 	}
 	l.events = append(l.events, evs...)
+	tasksChanged := l.updateTasksLocked(evs)
 	title, prompt := "", ""
 	interrupted := false
 	for _, e := range evs {
@@ -235,6 +237,37 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 	if interrupted {
 		l.setState(proto.StateIdle, false)
 	}
+	if tasksChanged {
+		l.broadcastSoon()
+	}
+}
+
+// updateTasksLocked refreshes l.tasks when new events may start or end a
+// background task, and reports whether they changed.
+func (l *live) updateTasksLocked(evs []proto.Event) bool {
+	relevant := len(l.events) == len(evs) // a fresh transcript
+	for _, e := range evs {
+		relevant = relevant || e.Kind == proto.KindToolResult || e.Kind == proto.KindTask
+	}
+	if !relevant {
+		return false
+	}
+	tasks := claude.Tasks(l.events)
+	for i := range tasks {
+		t := &tasks[i]
+		if t.OutputFile == "" {
+			t.OutputFile = claude.TaskOutputPath(l.transcript, t.ID)
+		}
+		// Background tasks die with the claude that started them.
+		if t.Running && t.StartedAt.Before(l.startedAt) {
+			t.Running = false
+		}
+	}
+	if reflect.DeepEqual(tasks, l.tasks) {
+		return false
+	}
+	l.tasks = tasks
+	return true
 }
 
 func (l *live) watchScreen(b []byte) {
@@ -671,6 +704,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 		info.Pending = append(info.Pending, l.pending[id].req)
 	}
 	info.Agents = l.agents
+	info.Tasks = l.tasks
 	return info
 }
 

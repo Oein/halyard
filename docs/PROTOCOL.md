@@ -84,6 +84,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `terminal.input` | `{id, data(base64)}` | `{}` |
 | `upload.put` | `{sessionId, name, data(base64)}` | `{id, path}`. 20 MB 이하 |
 | `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |
+| `task.output` | `{sessionId, taskId}` | `{task, text, size, truncated?}`. 백그라운드 작업(`SessionInfo.tasks`) 출력 파일의 마지막 64KB |
 | `port.list` | | `[{port, pid?, process?, command?, cwd?}]`. 루프백으로 닿는 LISTEN 중인 TCP 포트 |
 | `port.open` | `{port}` | `{stream}`. 서버의 `127.0.0.1:port`(없으면 `[::1]`)에 TCP로 연결. 서버가 보내는 바이트는 `port.data` 푸시로 온다 |
 | `port.write` | `{stream, data(base64)}` | `{}`. 순서대로 처리된다 |
@@ -139,7 +140,7 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 | `command` / `command_output` | 슬래시 커맨드와 그 출력 |
 | `compact` | — |
 | `summary` | `text`. 요약 뒤 이어지는 대화에 Claude Code가 넣은 이전 대화 요약 |
-| `task` | `text`, `isError`. 백그라운드 명령이나 에이전트가 끝났다는 Claude Code의 알림(`<task-notification>`). 실패하면 `isError` |
+| `task` | `text`, `isError`, `toolUseId`, `input: {taskId, status?, event?, outputFile?}`. 백그라운드 명령·Monitor·에이전트가 끝났거나(`status`) Monitor가 이벤트를 보냈다는(`event`) Claude Code의 알림(`<task-notification>`). 실패하면 `isError` |
 | `goal` | `text`: `/goal` 조건, `input`: `{status, reason?, iterations?, durationMs?}`. `status`는 `set`(설정), `checked`(턴이 끝날 때 확인했지만 아직 — `reason`), `met`(달성), `failed`(불가능하다고 판단), `cleared`(사용자가 해제) |
 | `shell` / `shell_output` | `text`. 사용자가 `!`로 실행한 명령과 그 출력(stdout, stderr 합침) |
 | `queued` / `unqueued` | `text`. Claude가 일하는 동안 입력해 대기열에 든 메시지, 그리고 대기열에서 빠짐(보냈거나 버림) |

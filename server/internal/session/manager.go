@@ -857,6 +857,55 @@ func (m *Manager) RespondPermission(p proto.PermissionRespondParams) error {
 	return l.respond(p)
 }
 
+// TaskOutput reads the end of a background task's output.
+func (m *Manager) TaskOutput(sessionID, taskID string) (proto.TaskOutputResult, error) {
+	l := m.get(sessionID)
+	if l == nil {
+		return proto.TaskOutputResult{}, ErrStopped
+	}
+	l.mu.Lock()
+	var task *proto.TaskInfo
+	for i := range l.tasks {
+		if l.tasks[i].ID == taskID {
+			t := l.tasks[i]
+			task = &t
+		}
+	}
+	l.mu.Unlock()
+	if task == nil {
+		return proto.TaskOutputResult{}, ErrNotFound
+	}
+	res := proto.TaskOutputResult{Task: *task}
+	f, err := os.Open(task.OutputFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return res, nil // nothing written yet, or already cleaned up
+	}
+	if err != nil {
+		return res, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return res, err
+	}
+	const tail = 64 << 10
+	res.Size = st.Size()
+	off := int64(0)
+	if res.Size > tail {
+		off, res.Truncated = res.Size-tail, true
+	}
+	b := make([]byte, res.Size-off)
+	n, _ := f.ReadAt(b, off)
+	res.Text = strings.ToValidUTF8(string(b[:n]), "")
+	if res.Truncated {
+		// Start on a whole line.
+		if i := strings.IndexByte(res.Text, '\n'); i >= 0 {
+			res.Text = res.Text[i+1:]
+		}
+	}
+	return res, nil
+}
+
 // Process gives the API access to a running session's terminal.
 func (m *Manager) Process(id string) (*claude.Process, error) {
 	l := m.get(id)

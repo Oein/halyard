@@ -18,6 +18,7 @@ import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/split_layout.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
+import 'package:remote_cl/ui/tasks.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
 
@@ -586,6 +587,46 @@ void main() {
     await tester.pump();
     expect(calls.last, containsPair('behavior', 'deny'));
     expect(calls.last.containsKey('option'), isFalse);
+  });
+
+  testWidgets('background tasks list running ones first, and show their output', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) {
+      expect(method, 'task.output');
+      return {
+        'task': {'id': 'b2', 'kind': 'monitor', 'command': 'tail -f log', 'running': true, 'events': 2},
+        'text': 'event 1\nevent 2\n',
+      };
+    });
+    final ctl = SessionController(conn, 's', null);
+    final info = SessionInfo.fromJson({
+      'id': 's',
+      'state': 'working',
+      'tasks': [
+        {'id': 'b1', 'kind': 'shell', 'description': 'Run the build', 'status': 'completed'},
+        {'id': 'b2', 'kind': 'monitor', 'command': 'tail -f log', 'running': true, 'events': 2, 'lastEvent': 'event 2'},
+      ],
+    });
+    expect(info.runningTasks, 1);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: TaskList(ctl: ctl, tasks: info.tasks),
+        ),
+      ),
+    );
+    expect(tester.getTopLeft(find.text('tail -f log')).dy, lessThan(tester.getTopLeft(find.text('Run the build')).dy));
+    expect(find.text('event 2'), findsOneWidget);
+    expect(find.textContaining('완료'), findsOneWidget);
+    await tester.tap(find.text('tail -f log'));
+    // Spinners keep animating: step time instead of settling.
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('event 1\nevent 2\n'), findsOneWidget);
+    expect(find.text(r'$ tail -f log'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox()); // stop the polling
   });
 
   testWidgets('a pane edge drags and double-clicks back', (tester) async {

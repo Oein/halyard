@@ -69,6 +69,7 @@ class SessionInfo {
     this.branch,
     this.wantWorktree = false,
     this.agents = const [],
+    this.tasks = const [],
   });
 
   final String id;
@@ -96,6 +97,11 @@ class SessionInfo {
   /// Subagents Claude started, oldest first (running sessions only).
   final List<AgentInfo> agents;
   int get runningAgents => agents.where((a) => a.running).length;
+
+  /// Background shells and monitors Claude started, oldest first (running
+  /// sessions only).
+  final List<TaskInfo> tasks;
+  int get runningTasks => tasks.where((t) => t.running).length;
 
   bool get bypass => permissionMode == 'bypassPermissions';
 
@@ -128,6 +134,7 @@ class SessionInfo {
     branch: j['branch'] as String?,
     wantWorktree: j['wantWorktree'] as bool? ?? false,
     agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
+    tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".
@@ -504,6 +511,57 @@ class AgentInfo {
     updatedAt: _time(j['updatedAt']),
     activity: j['activity'] as String?,
     tools: j['tools'] as int? ?? 0,
+  );
+}
+
+/// A command Claude runs in the background: a Bash call with
+/// run_in_background, or a Monitor, whose output lines come in as events.
+class TaskInfo {
+  TaskInfo({
+    required this.id,
+    required this.kind,
+    this.command,
+    this.description,
+    this.running = false,
+    this.status,
+    this.summary,
+    this.startedAt,
+    this.endedAt,
+    this.events = 0,
+    this.lastEvent,
+  });
+
+  final String id;
+
+  /// shell or monitor.
+  final String kind;
+  final String? command;
+  final String? description;
+  final bool running;
+
+  /// completed, failed, killed, stopped; null while running.
+  final String? status;
+  final String? summary;
+  final DateTime? startedAt;
+  final DateTime? endedAt;
+  final int events;
+  final String? lastEvent;
+
+  bool get monitor => kind == 'monitor';
+  bool get failed => status == 'failed' || status == 'killed';
+
+  factory TaskInfo.fromJson(Map<String, dynamic> j) => TaskInfo(
+    id: j['id'] as String,
+    kind: j['kind'] as String? ?? 'shell',
+    command: j['command'] as String?,
+    description: j['description'] as String?,
+    running: j['running'] as bool? ?? false,
+    status: j['status'] as String?,
+    summary: j['summary'] as String?,
+    startedAt: _time(j['startedAt']),
+    endedAt: _time(j['endedAt']),
+    events: j['events'] as int? ?? 0,
+    lastEvent: j['lastEvent'] as String?,
   );
 }
 
