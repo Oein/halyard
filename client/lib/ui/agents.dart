@@ -238,6 +238,7 @@ class _AgentScreenState extends State<AgentScreen> {
         _ when items.isEmpty => const EmptyState(icon: Icons.hub_outlined, title: '아직 아무것도 하지 않았습니다'),
         _ => AttachmentScope(
           load: widget.ctl.download,
+          read: widget.ctl.readPath,
           child: StickyFold(
             padding: 20,
             child: ListView.builder(

@@ -475,7 +475,11 @@ class _SessionViewState extends State<SessionView> {
               children: [
                 if (widget.embedded) _header(context, info),
                 Expanded(
-                  child: AttachmentScope(load: ctl.download, child: _conversation(context, items, info, compact)),
+                  child: AttachmentScope(
+                    load: ctl.download,
+                    read: ctl.readPath,
+                    child: _conversation(context, items, info, compact),
+                  ),
                 ),
                 if (widget.terminalOpen && info != null && info.running) ...[
                   MouseRegion(

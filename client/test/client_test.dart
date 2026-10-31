@@ -10,6 +10,7 @@ import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/state/session_controller.dart';
 import 'package:remote_cl/ui/agents.dart';
+import 'package:remote_cl/ui/attachments.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
@@ -489,6 +490,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('접기'), findsNothing);
     expect(find.textContaining('line 14'), findsNothing); // folded
+  });
+  testWidgets('an image Claude read opens from its tool row', (tester) async {
+    // A 1×1 PNG.
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    );
+    final reads = <String>[];
+    Future<Uint8List> read(String path) async {
+      reads.add(path);
+      return png;
+    }
+
+    TimelineEvent use(String path) =>
+        TimelineEvent(seq: 1, kind: EventKind.toolUse, toolName: 'Read', toolUseId: 't', input: {'file_path': path});
+    final ok = TimelineEvent(seq: 2, kind: EventKind.toolResult, toolUseId: 't');
+    Future<void> show(String path) => tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: AttachmentScope(
+            load: (_) async => Uint8List(0),
+            read: read,
+            child: ToolRow(use: use(path), result: ok),
+          ),
+        ),
+      ),
+    );
+
+    await show('/w/notes.txt');
+    expect(find.byTooltip('이미지 보기'), findsNothing);
+    await show('/w/shot.png');
+    await tester.tap(find.byTooltip('이미지 보기'));
+    await tester.pumpAndSettle();
+    expect(find.text('shot.png'), findsWidgets);
+    expect(reads, ['/w/shot.png']);
   });
 }
 

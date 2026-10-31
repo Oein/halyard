@@ -858,10 +858,35 @@ class _ToolRowState extends State<ToolRow> with Foldable {
           const SizedBox(width: 8),
           Text(meta, style: mono(context, color: p.muted)),
         ],
+        if (_readImage(context) case final open?)
+          IconButton(
+            tooltip: '이미지 보기',
+            onPressed: open,
+            visualDensity: VisualDensity.compact,
+            iconSize: 15,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+            icon: Icon(Icons.image_outlined, color: p.accent),
+          ),
         const SizedBox(width: 6),
         Icon(_open ? Icons.expand_less : Icons.expand_more, size: 16, color: p.muted),
       ],
     );
+  }
+
+  /// The image a successful Read opened, if any, and how to look at it.
+  String? _imagePath() {
+    final u = widget.use;
+    final path = u?.input?['file_path'];
+    if (u?.toolName != 'Read' || path is! String || (widget.result?.isError ?? true)) return null;
+    return attachKind(path) == AttachKind.image ? path : null;
+  }
+
+  VoidCallback? _readImage(BuildContext context) {
+    final path = _imagePath();
+    final read = AttachmentScope.of(context)?.read;
+    if (path == null || read == null) return null;
+    return () => showAttachment(context, path.split('/').last, () => read(path));
   }
 
   @override
@@ -904,7 +929,13 @@ class _ToolRowState extends State<ToolRow> with Foldable {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (use != null) ToolInputView(name: use.toolName, input: use.input ?? const {}),
-                  if (result != null && use?.toolName != 'TodoWrite') ...[
+                  if ((_imagePath(), AttachmentScope.of(context)?.read) case (final path?, final read?))
+                    Container(
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.only(top: 8),
+                      child: FileThumb(name: path.split('/').last, load: () => read(path)),
+                    )
+                  else if (result != null && use?.toolName != 'TodoWrite') ...[
                     if (use != null) const SizedBox(height: 8),
                     _ResultText(result),
                   ],

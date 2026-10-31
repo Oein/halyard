@@ -242,6 +242,16 @@ class SessionController extends ChangeNotifier {
     }
   }();
 
+  /// A file on the server, e.g. an image Claude read, fetched once.
+  Future<Uint8List> readPath(String path) => _files['\u0000$path'] ??= () async {
+    try {
+      return await _server.readFile(path);
+    } catch (_) {
+      _files.remove('\u0000$path');
+      rethrow;
+    }
+  }();
+
   Future<String> upload(String name, Uint8List data) async {
     final r = await _server.call('upload.put', {
       'sessionId': id,

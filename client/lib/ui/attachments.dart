@@ -53,13 +53,16 @@ final _attachedLine = RegExp(r'\n*^Attached file: (.+)$', multiLine: true);
 
 /// Fetches an attachment's bytes; provided by the session view.
 class AttachmentScope extends InheritedWidget {
-  const AttachmentScope({super.key, required this.load, required super.child});
+  const AttachmentScope({super.key, required this.load, this.read, required super.child});
   final Future<Uint8List> Function(String id) load;
+
+  /// Fetches any file on the server by path, e.g. an image Claude read.
+  final Future<Uint8List> Function(String path)? read;
 
   static AttachmentScope? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AttachmentScope>();
 
   @override
-  bool updateShouldNotify(AttachmentScope old) => old.load != load;
+  bool updateShouldNotify(AttachmentScope old) => old.load != load || old.read != read;
 }
 
 /// The attachments of a sent message: image thumbnails and file chips.
@@ -77,15 +80,16 @@ class AttachmentStrip extends StatelessWidget {
       children: [
         for (final f in files)
           attachKind(f.name) == AttachKind.image
-              ? _Thumb(name: f.name, load: () => load(f.id))
+              ? FileThumb(name: f.name, load: () => load(f.id))
               : FileChip(name: f.name, load: () => load(f.id)),
       ],
     );
   }
 }
 
-class _Thumb extends StatelessWidget {
-  const _Thumb({required this.name, required this.load});
+/// An image as a thumbnail; tapping it opens the preview.
+class FileThumb extends StatelessWidget {
+  const FileThumb({super.key, required this.name, required this.load});
   final String name;
   final Future<Uint8List> Function() load;
 
