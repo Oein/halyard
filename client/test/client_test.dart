@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/models.dart';
@@ -15,6 +16,7 @@ import 'package:remote_cl/ui/agents.dart';
 import 'package:remote_cl/ui/attachments.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/permission_card.dart';
+import 'package:remote_cl/ui/split_layout.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
@@ -398,6 +400,91 @@ void main() {
     await fw.stop(dev.port);
     c.destroy();
     await dev.close(force: true);
+  });
+
+  test('panes split, take tabs, and fold back when emptied', () {
+    final l = PaneLayout()
+      ..open('a')
+      ..open('b');
+    final first = l.focused;
+    // Splitting right moves the tab over; the new pane is focused.
+    final right = l.split(first, SplitSide.right, move: 'b')!;
+    expect(first.tabs, ['a']);
+    expect(right.tabs, ['b']);
+    expect(l.focused, right);
+    // A pane with its only tab cannot be split off that tab.
+    expect(l.split(first, SplitSide.down, move: 'a'), isNull);
+    // Opening a session already shown focuses its pane instead.
+    l.open('a');
+    expect(l.focused, first);
+    l.open('c');
+    expect(first.tabs, ['a', 'c']);
+    // Down from the right pane nests a vertical split there.
+    final below = l.split(right, SplitSide.down)!;
+    expect(below.tabs, isEmpty);
+    l.open('d');
+    expect(l.tabs, ['a', 'c', 'b', 'd']);
+    expect(((l.root as PaneSplit).children[1] as PaneSplit).axis, Axis.vertical);
+    // Another split to the right joins the top row rather than nesting.
+    l.split(first, SplitSide.right, move: 'c');
+    expect((l.root as PaneSplit).children.length, 3);
+    // Moving the last tab out of a pane closes it; one pane leaves no split.
+    l.move('d', right);
+    expect(l.groups.length, 3);
+    l.retain((id) => id == 'a' || id == 'b');
+    l.close('b');
+    expect(l.isSplit, isFalse);
+    expect(l.tabs, ['a']);
+    expect(l.focused, l.root);
+  });
+
+  test('a tab dropped near an edge splits there', () {
+    const size = Size(400, 300);
+    expect(dropSide(size, const Offset(20, 150)), SplitSide.left);
+    expect(dropSide(size, const Offset(390, 150)), SplitSide.right);
+    expect(dropSide(size, const Offset(200, 290)), SplitSide.down);
+    expect(dropSide(size, const Offset(200, 150)), isNull);
+  });
+
+  testWidgets('a split divider drags, never squeezing a pane too small', (tester) async {
+    final l = PaneLayout()..open('a');
+    l.split(l.focused, SplitSide.right);
+    await tester.binding.setSurfaceSize(const Size(1000, 600));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 805, // two panes of 400 and a 5px divider
+            height: 300,
+            child: StatefulBuilder(
+              builder: (context, setState) => SplitPanes(
+                layout: l,
+                group: (_, g) => ColoredBox(key: ValueKey(g), color: Colors.black),
+                onChanged: () => setState(() {}),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final left = find.byKey(ValueKey(l.groups.first));
+    expect(tester.getSize(left).width, closeTo(400, 1));
+    // Past the drag slop first, then measured moves.
+    final g = await tester.startGesture(tester.getCenter(find.byType(PaneResizer)));
+    await g.moveBy(const Offset(30, 0));
+    await tester.pump();
+    final start = tester.getSize(left).width;
+    await g.moveBy(const Offset(100, 0));
+    await tester.pump();
+    expect(tester.getSize(left).width, closeTo(start + 100, 1));
+    await g.moveBy(const Offset(1000, 0));
+    await tester.pump();
+    expect(tester.getSize(left).width, closeTo(800 - 260, 1));
+    await g.up();
+    await tester.pump(kDoubleTapTimeout); // the divider also listens for double-clicks
+    await tester.binding.setSurfaceSize(null);
   });
 
   test('/clear switching to a new transcript replaces the timeline', () async {

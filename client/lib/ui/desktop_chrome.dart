@@ -425,12 +425,22 @@ class PanelHeader extends StatelessWidget implements PreferredSizeWidget {
 /// The edge between two panes: drag it to resize one, double-click to put
 /// it back. A thin line in a wider grip.
 class PaneResizer extends StatefulWidget {
-  const PaneResizer({super.key, required this.onDrag, required this.onEnd, required this.onReset});
+  const PaneResizer({
+    super.key,
+    required this.onDrag,
+    required this.onEnd,
+    required this.onReset,
+    this.axis = Axis.horizontal,
+  });
 
-  /// How far the pointer moved right since the last call.
+  /// How far the pointer moved right (down, for [Axis.vertical]) since the
+  /// last call.
   final ValueChanged<double> onDrag;
   final VoidCallback onEnd;
   final VoidCallback onReset;
+
+  /// The direction the panes on either side lie in.
+  final Axis axis;
 
   @override
   State<PaneResizer> createState() => _PaneResizerState();
@@ -443,23 +453,35 @@ class _PaneResizerState extends State<PaneResizer> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final active = _hover || _dragging;
+    final h = widget.axis == Axis.horizontal;
+    void start(DragStartDetails _) => setState(() => _dragging = true);
+    void end(DragEndDetails _) {
+      setState(() => _dragging = false);
+      widget.onEnd();
+    }
+
     return MouseRegion(
-      cursor: SystemMouseCursors.resizeColumn,
+      cursor: h ? SystemMouseCursors.resizeColumn : SystemMouseCursors.resizeRow,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onHorizontalDragStart: (_) => setState(() => _dragging = true),
-        onHorizontalDragUpdate: (d) => widget.onDrag(d.delta.dx),
-        onHorizontalDragEnd: (_) {
-          setState(() => _dragging = false);
-          widget.onEnd();
-        },
+        onHorizontalDragStart: h ? start : null,
+        onHorizontalDragUpdate: h ? (d) => widget.onDrag(d.delta.dx) : null,
+        onHorizontalDragEnd: h ? end : null,
+        onVerticalDragStart: h ? null : start,
+        onVerticalDragUpdate: h ? null : (d) => widget.onDrag(d.delta.dy),
+        onVerticalDragEnd: h ? null : end,
         onDoubleTap: widget.onReset,
         child: SizedBox(
-          width: 5,
+          width: h ? 5 : null,
+          height: h ? null : 5,
           child: Center(
-            child: Container(width: active ? 2 : 1, color: active ? p.accent : p.border),
+            child: Container(
+              width: h ? (active ? 2 : 1) : null,
+              height: h ? null : (active ? 2 : 1),
+              color: active ? p.accent : p.border,
+            ),
           ),
         ),
       ),

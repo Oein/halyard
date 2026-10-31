@@ -19,6 +19,7 @@ import 'palette.dart';
 import 'session_view.dart';
 import 'settings_screen.dart';
 import 'sidebar.dart';
+import 'split_layout.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -34,8 +35,9 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final List<String> _tabs = [];
-  String? _selected;
+  final _layout = PaneLayout();
+  String? get _selected => _layout.focused.selected;
+  List<String> get _tabs => _layout.tabs;
   String? _phoneOpen; // the session pushed full-screen on a phone
   bool _inspector = true;
   bool _sidebar = true;
@@ -127,13 +129,35 @@ class _HomeScreenState extends State<HomeScreen> {
         Command(
           '다음 탭',
           shortcut: const SingleActivator(LogicalKeyboardKey.tab, control: true),
-          onSelected: _tabs.length > 1 ? _cmd(() => _cycleTab(1)) : null,
+          onSelected: _layout.focused.tabs.length > 1 ? _cmd(() => _cycleTab(1)) : null,
         ),
         Command(
           '이전 탭',
           shortcut: const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true),
-          onSelected: _tabs.length > 1 ? _cmd(() => _cycleTab(-1)) : null,
+          onSelected: _layout.focused.tabs.length > 1 ? _cmd(() => _cycleTab(-1)) : null,
         ),
+        null,
+        Command(
+          '오른쪽으로 분할',
+          shortcut: mod(LogicalKeyboardKey.backslash),
+          onSelected: _cmd(() => _split(SplitSide.right)),
+        ),
+        Command(
+          '아래로 분할',
+          shortcut: mod(LogicalKeyboardKey.backslash, shift: true),
+          onSelected: _cmd(() => _split(SplitSide.down)),
+        ),
+        Command(
+          '다음 영역',
+          shortcut: mod(LogicalKeyboardKey.bracketRight, alt: true),
+          onSelected: _layout.isSplit ? _cmd(() => setState(() => _layout.focusNext(1))) : null,
+        ),
+        Command(
+          '이전 영역',
+          shortcut: mod(LogicalKeyboardKey.bracketLeft, alt: true),
+          onSelected: _layout.isSplit ? _cmd(() => setState(() => _layout.focusNext(-1))) : null,
+        ),
+        Command('영역 닫기', onSelected: _layout.isSplit ? _cmd(() => _closeGroup(_layout.focused)) : null),
         null,
         Command('확대', shortcut: mod(LogicalKeyboardKey.equal), onSelected: () => app.stepZoom(1)),
         Command('축소', shortcut: mod(LogicalKeyboardKey.minus), onSelected: () => app.stepZoom(-1)),
@@ -185,17 +209,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _onAlert(PermissionRequest r) {
-    if (!mounted || r.sessionId == _selected || r.sessionId == _phoneOpen) return;
+    if (!mounted || _layout.visible.contains(r.sessionId) || r.sessionId == _phoneOpen) return;
     final s = conn.sessions[r.sessionId];
     showToast(context, '${s?.title ?? '세션'}에서 응답을 기다립니다', actionLabel: '열기', onAction: () => _open(r.sessionId));
   }
 
   void _open(String id) {
     if (_isWide) {
-      setState(() {
-        if (!_tabs.contains(id)) _tabs.add(id);
-        _selected = id;
-      });
+      setState(() => _layout.open(id));
     } else {
       _phoneOpen = id;
       Navigator.push(
@@ -217,25 +238,33 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _close(String id) {
     setState(() {
-      final i = _tabs.indexOf(id);
-      _tabs.remove(id);
+      _layout.close(id);
       _terminals.remove(id);
       _discardIfFresh(id);
-      if (_selected == id) _selected = _tabs.isEmpty ? null : _tabs[(i - 1).clamp(0, _tabs.length - 1)];
     });
   }
 
-  void _cycleTab(int step) {
-    if (_tabs.length < 2) return;
-    final i = _tabs.indexOf(_selected ?? '');
-    setState(() => _selected = _tabs[(i + step) % _tabs.length]);
-  }
+  void _cycleTab(int step) => setState(() => _layout.cycle(step));
 
   void _closeOthers(String id) => setState(() {
-    _tabs.where((t) => t != id).forEach(_discardIfFresh);
-    _tabs.removeWhere((t) => t != id);
-    _terminals.removeWhere((t) => t != id);
-    _selected = id;
+    final others = [...?_layout.groupOf(id)?.tabs]..remove(id);
+    others.forEach(_discardIfFresh);
+    _terminals.removeAll(others);
+    _layout.closeOthers(id);
+  });
+
+  /// Splits the focused group: its tab moves to the new pane, or, when it
+  /// is the only one, the new pane starts empty for the next session.
+  void _split(SplitSide side, {PaneGroup? group, String? tab}) => setState(() {
+    final g = group ?? _layout.focused;
+    final move = tab ?? (g.tabs.length > 1 ? g.selected : null);
+    _layout.split(g, side, move: move);
+  });
+
+  void _closeGroup(PaneGroup g) => setState(() {
+    g.tabs.forEach(_discardIfFresh);
+    _terminals.removeAll(g.tabs);
+    _layout.removeGroup(g);
   });
 
   void _toggleTerminal(String id) =>
@@ -310,8 +339,7 @@ class _HomeScreenState extends State<HomeScreen> {
       listenable: conn,
       builder: (context, _) {
         // Forget tabs of deleted sessions.
-        _tabs.removeWhere((id) => !conn.sessions.containsKey(id));
-        if (_selected != null && !_tabs.contains(_selected)) _selected = _tabs.lastOrNull;
+        _layout.retain(conn.sessions.containsKey);
         final sidebar = Sidebar(
           conn: conn,
           selected: _isWide ? _selected : null,
@@ -539,7 +567,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: SizedBox(width: 460, child: _StatusBanner(conn: conn)),
       );
     }
-    if (sel == null) {
+    if (sel == null && !_layout.isSplit) {
       return EmptyState(
         icon: Icons.forum_outlined,
         title: '세션을 고르거나 새로 시작하세요',
@@ -562,56 +590,149 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
     final app = AppScope.of(context);
-    final roomForInspector =
+    _roomForInspector =
         MediaQuery.sizeOf(context).width - (_sidebar ? app.sidebarWidth + 5 : 0) >= app.inspectorWidth + _minCenter;
-    final showInspector = _inspector && roomForInspector;
+    _showInspector = _inspector && _roomForInspector && sel != null;
     final running = conn.sessions[sel]?.running ?? false;
-    return Column(
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Tabs(
-          conn: conn,
-          tabs: _tabs,
-          selected: sel,
-          onSelect: (id) => setState(() => _selected = id),
-          onClose: _close,
-          onCloseOthers: _closeOthers,
-        ),
         Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: SessionView(
-                  key: ValueKey(sel),
-                  conn: conn,
-                  sessionId: sel,
-                  embedded: true,
-                  inspectorShown: showInspector,
-                  onToggleInspector: roomForInspector ? () => setState(() => _inspector = !_inspector) : null,
-                  terminalOpen: _terminals.contains(sel),
-                  onToggleTerminal: () => _toggleTerminal(sel),
-                ),
-              ),
-              if (showInspector) ...[
-                PaneResizer(
-                  onDrag: (dx) => app.setPaneWidths(inspector: app.inspectorWidth - dx),
-                  onEnd: () => app.setPaneWidths(save: true),
-                  onReset: () => app.setPaneWidths(inspector: AppState.defaultInspectorWidth, save: true),
-                ),
-                SizedBox(
-                  width: app.inspectorWidth,
-                  child: Inspector(
-                    key: ValueKey('inspector-$sel'),
-                    ctl: conn.controller(sel),
-                    projectPath: conn.projectById(conn.sessions[sel]?.projectId)?.path,
-                    onTerminal: running ? () => _toggleTerminal(sel) : null,
-                  ),
-                ),
-              ],
-            ],
-          ),
+          child: SplitPanes(layout: _layout, group: _pane, onChanged: () => setState(() {})),
         ),
+        // The inspector follows the focused pane.
+        if (_showInspector) ...[
+          PaneResizer(
+            onDrag: (dx) => app.setPaneWidths(inspector: app.inspectorWidth - dx),
+            onEnd: () => app.setPaneWidths(save: true),
+            onReset: () => app.setPaneWidths(inspector: AppState.defaultInspectorWidth, save: true),
+          ),
+          SizedBox(
+            width: app.inspectorWidth,
+            child: Inspector(
+              key: ValueKey('inspector-$sel'),
+              ctl: conn.controller(sel!),
+              projectPath: conn.projectById(conn.sessions[sel]?.projectId)?.path,
+              onTerminal: running ? () => _toggleTerminal(sel) : null,
+            ),
+          ),
+        ],
       ],
+    );
+  }
+
+  bool _roomForInspector = false, _showInspector = false;
+
+  /// One pane: its tabs and the session it shows.
+  Widget _pane(BuildContext context, PaneGroup g) {
+    final p = Palette.of(context);
+    final focused = g == _layout.focused;
+    final sel = g.selected;
+    return Listener(
+      // Clicking anywhere in a pane focuses it.
+      onPointerDown: (_) {
+        if (_layout.focused != g) setState(() => _layout.focused = g);
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Tabs(
+            conn: conn,
+            group: g,
+            focused: focused,
+            split: _layout.isSplit,
+            onSelect: (id) => setState(() {
+              g.selected = id;
+              _layout.focused = g;
+            }),
+            onClose: _close,
+            onCloseOthers: _closeOthers,
+            onSplit: (id, side) => _split(side, group: g, tab: g.tabs.length > 1 ? id : null),
+            onCloseGroup: () => _closeGroup(g),
+            onDrop: (id) => setState(() => _layout.move(id, g)),
+          ),
+          Expanded(
+            child: _PaneBody(
+              dim: _layout.isSplit && !focused,
+              onDrop: (id, side) => setState(() {
+                if (side == null) {
+                  _layout.move(id, g);
+                } else {
+                  _layout.split(g, side, move: id);
+                }
+              }),
+              child: sel == null
+                  ? EmptyState(
+                      icon: Icons.space_dashboard_outlined,
+                      title: '빈 영역',
+                      body: '왼쪽에서 세션을 열면 이 영역에 열립니다. 다른 영역의 탭을 끌어다 놓아도 됩니다.',
+                      action: OutlinedButton(onPressed: () => _closeGroup(g), child: const Text('영역 닫기')),
+                    )
+                  : ColoredBox(
+                      color: p.bg,
+                      child: SessionView(
+                        key: ValueKey(sel),
+                        conn: conn,
+                        sessionId: sel,
+                        embedded: true,
+                        inspectorShown: _showInspector && focused,
+                        onToggleInspector: _roomForInspector
+                            ? () => setState(() {
+                                _layout.focused = g;
+                                _inspector = !(_inspector && focused);
+                              })
+                            : null,
+                        terminalOpen: _terminals.contains(sel),
+                        onToggleTerminal: () => _toggleTerminal(sel),
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A pane's content: takes tabs dropped on it (a side splits the pane
+/// there, the middle moves the tab in), and dims while another pane has
+/// the focus.
+class _PaneBody extends StatefulWidget {
+  const _PaneBody({required this.child, required this.dim, required this.onDrop});
+  final Widget child;
+  final bool dim;
+  final void Function(String id, SplitSide? side) onDrop;
+
+  @override
+  State<_PaneBody> createState() => _PaneBodyState();
+}
+
+class _PaneBodyState extends State<_PaneBody> {
+  SplitSide? _side;
+
+  SplitSide? _sideAt(Offset global) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return dropSide(box.size, box.globalToLocal(global));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return DragTarget<String>(
+      onMove: (d) {
+        final s = _sideAt(d.offset);
+        if (s != _side) setState(() => _side = s);
+      },
+      onAcceptWithDetails: (d) => widget.onDrop(d.data, _sideAt(d.offset)),
+      builder: (context, candidates, _) => Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          if (widget.dim) IgnorePointer(child: ColoredBox(color: p.bg.withValues(alpha: 0.35))),
+          if (candidates.isNotEmpty) DropHint(_side),
+        ],
+      ),
     );
   }
 }
@@ -619,18 +740,32 @@ class _HomeScreenState extends State<HomeScreen> {
 class _Tabs extends StatelessWidget {
   const _Tabs({
     required this.conn,
-    required this.tabs,
-    required this.selected,
+    required this.group,
+    required this.focused,
+    required this.split,
     required this.onSelect,
     required this.onClose,
     required this.onCloseOthers,
+    required this.onSplit,
+    required this.onCloseGroup,
+    required this.onDrop,
   });
   final ServerConn conn;
-  final List<String> tabs;
-  final String selected;
+  final PaneGroup group;
+
+  /// This pane has the focus.
+  final bool focused;
+
+  /// There is more than one pane.
+  final bool split;
   final ValueChanged<String> onSelect;
   final ValueChanged<String> onClose;
   final ValueChanged<String> onCloseOthers;
+  final void Function(String id, SplitSide side) onSplit;
+  final VoidCallback onCloseGroup;
+
+  /// A tab dragged onto this tab bar.
+  final ValueChanged<String> onDrop;
 
   Future<void> _menu(BuildContext context, String id, Offset at) async {
     final v = await showMenu<String>(
@@ -640,79 +775,134 @@ class _Tabs extends StatelessWidget {
       items: const [
         PopupMenuItem(value: 'close', height: 32, child: Text('닫기')),
         PopupMenuItem(value: 'others', height: 32, child: Text('다른 탭 닫기')),
+        PopupMenuDivider(),
+        PopupMenuItem(value: 'right', height: 32, child: Text('오른쪽으로 분할')),
+        PopupMenuItem(value: 'down', height: 32, child: Text('아래로 분할')),
+        PopupMenuItem(value: 'left', height: 32, child: Text('왼쪽으로 분할')),
+        PopupMenuItem(value: 'up', height: 32, child: Text('위로 분할')),
       ],
     );
-    if (v == 'close') onClose(id);
-    if (v == 'others') onCloseOthers(id);
+    switch (v) {
+      case 'close':
+        onClose(id);
+      case 'others':
+        onCloseOthers(id);
+      case 'right' || 'down' || 'left' || 'up':
+        onSplit(id, SplitSide.values.byName(v!));
+    }
+  }
+
+  Widget _tab(BuildContext context, String id, SessionInfo s) {
+    final p = Palette.of(context);
+    final selected = id == group.selected;
+    return Material(
+      color: selected ? p.bg : Colors.transparent,
+      shape: selected
+          ? RoundedRectangleBorder(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+              side: BorderSide(color: focused || !split ? p.border : p.border.withValues(alpha: 0.5)),
+            )
+          : const RoundedRectangleBorder(),
+      child: GestureDetector(
+        // Middle-click closes, right-click offers more, as tabs do in
+        // desktop apps.
+        onTertiaryTapUp: (_) => onClose(id),
+        onSecondaryTapUp: (d) => _menu(context, id, d.globalPosition),
+        child: InkWell(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+          onTap: () => onSelect(id),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 240),
+            padding: const EdgeInsets.only(left: 12, right: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                StatusIcon(s.state, size: 11),
+                const SizedBox(width: 8),
+                if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
+                Flexible(
+                  child: Text(
+                    s.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selected && (focused || !split) ? p.text : p.muted,
+                      fontWeight: selected ? FontWeight.w500 : null,
+                    ),
+                  ),
+                ),
+                IconBtn(icon: Icons.close, tooltip: '탭 닫기 ($modKey${'W'})', size: 13, onPressed: () => onClose(id)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    return Container(
-      height: 41,
-      decoration: BoxDecoration(
-        color: p.panel,
-        border: Border(bottom: BorderSide(color: p.border)),
-      ),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(left: 8, top: 6),
-        children: [
-          for (final id in tabs)
-            if (conn.sessions[id] case final s?)
-              Padding(
-                padding: const EdgeInsets.only(right: 2),
-                child: Material(
-                  color: id == selected ? p.bg : Colors.transparent,
-                  shape: id == selected
-                      ? RoundedRectangleBorder(
-                          borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
-                          side: BorderSide(color: p.border),
-                        )
-                      : const RoundedRectangleBorder(),
-                  child: GestureDetector(
-                    // Middle-click closes, right-click offers more, as tabs
-                    // do in desktop apps.
-                    onTertiaryTapUp: (_) => onClose(id),
-                    onSecondaryTapUp: (d) => _menu(context, id, d.globalPosition),
-                    child: InkWell(
-                      borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
-                      onTap: () => onSelect(id),
-                      child: Container(
-                        constraints: const BoxConstraints(maxWidth: 240),
-                        padding: const EdgeInsets.only(left: 12, right: 4),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            StatusIcon(s.state, size: 11),
-                            const SizedBox(width: 8),
-                            if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
-                            Flexible(
-                              child: Text(
-                                s.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: id == selected ? p.text : p.muted,
-                                  fontWeight: id == selected ? FontWeight.w500 : null,
-                                ),
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (d) => !group.tabs.contains(d.data),
+      onAcceptWithDetails: (d) => onDrop(d.data),
+      builder: (context, candidates, _) => Container(
+        height: 41,
+        decoration: BoxDecoration(
+          color: candidates.isNotEmpty ? p.accentSoft : p.panel,
+          border: Border(
+            bottom: BorderSide(color: p.border),
+            // The focused pane's tab bar is marked when there are several.
+            top: BorderSide(color: split && focused ? p.accent : Colors.transparent, width: 2),
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.only(left: 8, top: 4),
+                children: [
+                  for (final id in group.tabs)
+                    if (conn.sessions[id] case final s?)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 2),
+                        child: Draggable<String>(
+                          data: id,
+                          dragAnchorStrategy: pointerDragAnchorStrategy,
+                          feedback: Material(
+                            color: p.panel2,
+                            elevation: 4,
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  StatusIcon(s.state, size: 11),
+                                  const SizedBox(width: 8),
+                                  Text(s.title, style: TextStyle(color: p.text, fontSize: 13)),
+                                ],
                               ),
                             ),
-                            IconBtn(
-                              icon: Icons.close,
-                              tooltip: '탭 닫기 ($modKey${'W'})',
-                              size: 13,
-                              onPressed: () => onClose(id),
-                            ),
-                          ],
+                          ),
+                          childWhenDragging: Opacity(opacity: 0.4, child: _tab(context, id, s)),
+                          child: _tab(context, id, s),
                         ),
                       ),
-                    ),
-                  ),
-                ),
+                ],
               ),
-        ],
+            ),
+            IconBtn(
+              icon: Icons.vertical_split_outlined,
+              tooltip: '오른쪽으로 분할 ($modKey\\)',
+              size: 15,
+              onPressed: () => onSplit(group.selected ?? '', SplitSide.right),
+            ),
+            if (split) IconBtn(icon: Icons.close, tooltip: '영역 닫기', size: 15, onPressed: onCloseGroup),
+            const SizedBox(width: 6),
+          ],
+        ),
       ),
     );
   }
