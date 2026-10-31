@@ -243,8 +243,9 @@ class _SidebarState extends State<Sidebar> {
     final scratch = conn.sessionsOf(null);
     final archived = conn.archivedSessions;
     final app = AppScope.of(context);
+    final projects = conn.projectsByActivity;
     _order = [
-      for (final pr in conn.projects)
+      for (final pr in projects)
         if (_isOpen(pr, conn.sessionsOf(pr.id))) ...conn.sessionsOf(pr.id).map((s) => s.id),
       ...scratch.map((s) => s.id),
     ];
@@ -306,7 +307,7 @@ class _SidebarState extends State<Sidebar> {
                           style: TextStyle(fontSize: 12, color: p.muted),
                         ),
                       ),
-                    for (final pr in conn.projects) ...[
+                    for (final pr in projects) ...[
                       _ProjectRow(
                         conn: conn,
                         project: pr,

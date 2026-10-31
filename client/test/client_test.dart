@@ -337,6 +337,26 @@ void main() {
     expect(await conn.readFile('/p/empty'), isEmpty);
   });
 
+  test('projects order by their most recently active session', () async {
+    final conn = _FnConn(await DhKeyPair.generate(), (_, _) => null);
+    Project pr(String id, String created) => Project.fromJson({'id': id, 'createdAt': created});
+    conn.projects = [pr('a', '2026-01-01T00:00:00Z'), pr('b', '2026-01-02T00:00:00Z'), pr('c', '2026-01-03T00:00:00Z')];
+    void session(String id, String project, String active, {bool archived = false}) =>
+        conn.sessions[id] = SessionInfo.fromJson({
+          'id': id,
+          'projectId': project,
+          'state': 'idle',
+          'lastActiveAt': active,
+          'archived': archived,
+        });
+    session('1', 'a', '2026-02-01T00:00:00Z');
+    session('2', 'b', '2026-01-10T00:00:00Z');
+    session('3', 'b', '2026-03-01T00:00:00Z', archived: true); // archived: does not count
+    expect(conn.projectsByActivity.map((p) => p.id), ['a', 'b', 'c']);
+    session('4', 'b', '2026-02-02T00:00:00Z');
+    expect(conn.projectsByActivity.map((p) => p.id), ['b', 'a', 'c']);
+  });
+
   test('/clear switching to a new transcript replaces the timeline', () async {
     var transcript = 'old';
     var events = [

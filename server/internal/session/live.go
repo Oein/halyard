@@ -583,8 +583,16 @@ func (l *live) setState(state string, force bool) {
 		l.mu.Unlock()
 		return
 	}
+	// Starting work, needing an answer and finishing count as activity, so
+	// the session and its project move up in the app. Claude starting up
+	// does not: every session does that when rcld restarts.
+	active := state != l.state && (state == proto.StateWorking || state == proto.StateWaiting ||
+		l.state == proto.StateWorking || l.state == proto.StateWaiting)
 	l.state = state
 	l.mu.Unlock()
+	if active {
+		_, _ = l.m.store.UpdateSession(l.id, func(s *store.Session) { s.LastActiveAt = time.Now() })
+	}
 	l.broadcast()
 }
 

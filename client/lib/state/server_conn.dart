@@ -63,6 +63,20 @@ class ServerConn extends ChangeNotifier {
     return l;
   }
 
+  /// Projects, the one whose sessions were active most recently first; a
+  /// project with none goes by when it was added.
+  List<Project> get projectsByActivity {
+    final last = <String, DateTime>{};
+    for (final s in sessions.values) {
+      final t = s.lastActiveAt, id = s.projectId;
+      if (s.archived || t == null || id == null) continue;
+      if (last[id]?.isAfter(t) ?? false) continue;
+      last[id] = t;
+    }
+    DateTime at(Project p) => last[p.id] ?? p.createdAt ?? DateTime(0);
+    return [...projects]..sort((a, b) => at(b).compareTo(at(a)));
+  }
+
   /// Archived sessions of every project, most recent first.
   List<SessionInfo> get archivedSessions =>
       sessions.values.where((s) => s.archived).toList()
