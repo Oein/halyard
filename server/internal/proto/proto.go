@@ -94,6 +94,26 @@ const (
 	KindShell         = "shell"          // Text: a command the user ran with "!"
 	KindShellOutput   = "shell_output"   // Text: its stdout and stderr
 	KindTask          = "task"           // Text: a background task finished; IsError if it failed
+	KindGoal          = "goal"           // Text: the /goal condition; Input: GoalStatus
+)
+
+// GoalStatus is a KindGoal event's Input: what happened to the session's
+// /goal. After each turn Claude Code checks the condition and, until it is
+// met, keeps Claude working.
+type GoalStatus struct {
+	Status     string `json:"status"` // GoalSet, GoalChecked, GoalMet, GoalFailed, GoalCleared
+	Reason     string `json:"reason,omitempty"`
+	Iterations int    `json:"iterations,omitempty"`
+	DurationMs int64  `json:"durationMs,omitempty"`
+}
+
+// Goal statuses.
+const (
+	GoalSet     = "set"
+	GoalChecked = "checked" // checked and not met yet; Claude keeps going
+	GoalMet     = "met"
+	GoalFailed  = "failed" // judged impossible
+	GoalCleared = "cleared"
 )
 
 type SessionEvent struct {

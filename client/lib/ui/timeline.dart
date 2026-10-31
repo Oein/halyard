@@ -145,6 +145,16 @@ List<TimelineItem> buildItems(
         out.add(NoteItem(e, Icons.compress, '컨텍스트를 요약했습니다'));
       case EventKind.task:
         out.add(NoteItem(e, e.isError ? Icons.error_outline : Icons.task_alt, e.text));
+      case EventKind.goal:
+        // Checks that find it not met yet are left to the goal card.
+        final (icon, label) = switch (e.input?['status']) {
+          'set' => (Icons.flag_outlined, '목표 설정'),
+          'met' => (Icons.flag, '목표 달성'),
+          'failed' => (Icons.error_outline, '목표를 이룰 수 없음'),
+          'cleared' => (Icons.outlined_flag, '목표 해제'),
+          _ => (null, null),
+        };
+        if (icon != null) out.add(NoteItem(e, icon, '$label: ${e.text}'));
       case EventKind.summary:
         // The summary stands in for the compaction note before it.
         if (out.lastOrNull case NoteItem(:final e) when e.kind == EventKind.compact) out.removeLast();

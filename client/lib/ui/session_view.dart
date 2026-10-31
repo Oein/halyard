@@ -13,6 +13,7 @@ import 'agents.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
 import 'files_screen.dart';
+import 'goal.dart';
 import 'inspector.dart';
 import 'permission_card.dart';
 import 'terminal_screen.dart';
@@ -397,6 +398,8 @@ class _SessionViewState extends State<SessionView> {
           width: 760,
           height: 640,
         );
+      case 'goal':
+        showGoal(context, ctl);
       case 'agents':
         showAgents(context, ctl);
       case 'terminal':
@@ -597,6 +600,7 @@ class _SessionViewState extends State<SessionView> {
       onSelected: _menu,
       itemBuilder: (_) => [
         const PopupMenuItem(value: 'files', child: Text('파일 보기')),
+        if (Goal.latest(ctl.events) != null) const PopupMenuItem(value: 'goal', child: Text('목표')),
         if (info?.agents.isNotEmpty ?? false) const PopupMenuItem(value: 'agents', child: Text('에이전트')),
         const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
         if (ctl.running)
@@ -614,6 +618,7 @@ class _SessionViewState extends State<SessionView> {
   Widget _header(BuildContext context, SessionInfo? info) {
     final p = Palette.of(context);
     final state = info?.state ?? SessionState.exited;
+    final goal = Goal.latest(ctl.events);
     final project = widget.conn.projectById(info?.projectId);
     final crumb = [
       project?.name ?? '임시 세션',
@@ -663,6 +668,21 @@ class _SessionViewState extends State<SessionView> {
                   )
                 else
                   const BypassMark(),
+              ],
+              if (goal != null && goal.active && !widget.inspectorShown) ...[
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: goal.condition,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => showGoal(context, ctl),
+                    child: Pill(
+                      '목표',
+                      color: p.accent,
+                      icon: Icon(Icons.flag_outlined, size: 11, color: p.accent),
+                    ),
+                  ),
+                ),
               ],
               if ((info?.runningAgents ?? 0) > 0 && !widget.inspectorShown) ...[
                 const SizedBox(width: 6),

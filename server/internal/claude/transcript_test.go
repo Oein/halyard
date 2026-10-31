@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -184,5 +185,33 @@ func TestCommands(t *testing.T) {
 	}
 	if !got["context"].Terminal || got["compact"].Source != "" {
 		t.Fatal("built-in commands missing")
+	}
+}
+
+func TestParseGoal(t *testing.T) {
+	var p Parser
+	lines := []string{
+		`{"type":"attachment","attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"tests pass"}}`,
+		`{"type":"attachment","attachment":{"type":"goal_status","met":false,"condition":"tests pass","reason":"2 still fail"}}`,
+		`{"type":"attachment","attachment":{"type":"goal_status","met":true,"condition":"tests pass","reason":"all pass","iterations":2,"durationMs":61000}}`,
+		`{"type":"attachment","attachment":{"type":"goal_status","met":false,"failed":true,"condition":"x","reason":"no"}}`,
+		`{"type":"attachment","attachment":{"type":"goal_status","met":true,"sentinel":true,"condition":"y"}}`,
+	}
+	want := []proto.GoalStatus{
+		{Status: proto.GoalSet},
+		{Status: proto.GoalChecked, Reason: "2 still fail"},
+		{Status: proto.GoalMet, Reason: "all pass", Iterations: 2, DurationMs: 61000},
+		{Status: proto.GoalFailed, Reason: "no"},
+		{Status: proto.GoalCleared},
+	}
+	for i, l := range lines {
+		evs := p.Parse([]byte(l))
+		if len(evs) != 1 || evs[0].Kind != proto.KindGoal {
+			t.Fatalf("line %d: %+v", i, evs)
+		}
+		var g proto.GoalStatus
+		if err := json.Unmarshal(evs[0].Input, &g); err != nil || g != want[i] {
+			t.Errorf("line %d = %+v, want %+v", i, g, want[i])
+		}
 	}
 }

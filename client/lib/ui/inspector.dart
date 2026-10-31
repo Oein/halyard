@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../state/session_controller.dart';
 import 'agents.dart';
+import 'goal.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
@@ -61,6 +62,7 @@ class Inspector extends StatelessWidget {
       builder: (context, _) {
         final info = ctl.info;
         final todos = latestTodos(ctl.events);
+        final goal = Goal.latest(ctl.events);
         final files = fileChanges(ctl.events, ctl.results);
         final pct = info?.contextPercent;
         final size = info?.contextSize;
@@ -69,6 +71,12 @@ class Inspector extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (goal != null && goal.status != 'cleared') ...[
+                const SectionLabel('목표'),
+                const SizedBox(height: 8),
+                GoalCard(goal),
+                const SizedBox(height: 22),
+              ],
               const SectionLabel('컨텍스트'),
               const SizedBox(height: 8),
               ClipRRect(

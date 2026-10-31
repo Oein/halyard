@@ -85,6 +85,14 @@ type attachment struct {
 	Origin      *struct {
 		Kind string `json:"kind"`
 	} `json:"origin"`
+	// goal_status
+	Condition  string `json:"condition"`
+	Met        bool   `json:"met"`
+	Failed     bool   `json:"failed"`
+	Sentinel   bool   `json:"sentinel"` // set (not met) or cleared (met) by the user
+	Reason     string `json:"reason"`
+	Iterations int    `json:"iterations"`
+	DurationMs int64  `json:"durationMs"`
 }
 
 type message struct {
@@ -164,6 +172,9 @@ func (p *Parser) Parse(raw []byte) []proto.Event {
 		if a != nil && a.Type == "queued_command" && a.CommandMode == "prompt" && (a.Origin == nil || a.Origin.Kind == "human") {
 			p.parseUser(l, message{Content: a.Prompt}, emit)
 		}
+		if a != nil && a.Type == "goal_status" && a.Condition != "" {
+			emit(goalEvent(a))
+		}
 	case "user":
 		var m message
 		if json.Unmarshal(l.Message, &m) != nil {
@@ -198,6 +209,24 @@ func (p *Parser) Parse(raw []byte) []proto.Event {
 		}
 	}
 	return out
+}
+
+func goalEvent(a *attachment) proto.Event {
+	g := proto.GoalStatus{Reason: a.Reason, Iterations: a.Iterations, DurationMs: a.DurationMs}
+	switch {
+	case a.Sentinel && a.Met:
+		g.Status = proto.GoalCleared
+	case a.Sentinel:
+		g.Status = proto.GoalSet
+	case a.Failed:
+		g.Status = proto.GoalFailed
+	case a.Met:
+		g.Status = proto.GoalMet
+	default:
+		g.Status = proto.GoalChecked
+	}
+	in, _ := json.Marshal(g)
+	return proto.Event{Kind: proto.KindGoal, Text: a.Condition, Input: in}
 }
 
 func (p *Parser) parseUser(l line, m message, emit func(proto.Event)) {

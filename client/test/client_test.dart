@@ -50,6 +50,25 @@ void main() {
     expect((items[2] as RunItem).shell, isFalse);
   });
 
+  test('the goal follows its checks, and only its changes show in the timeline', () {
+    var seq = 0;
+    TimelineEvent goal(String text, String status, [String? reason]) =>
+        TimelineEvent(seq: ++seq, kind: EventKind.goal, text: text, input: {'status': status, 'reason': ?reason});
+    final evs = [
+      goal('old', 'set'),
+      goal('old', 'cleared'),
+      goal('tests pass', 'set'),
+      goal('tests pass', 'checked', '2 fail'),
+      goal('tests pass', 'checked', '1 fails'),
+    ];
+    var g = Goal.latest(evs)!;
+    expect((g.condition, g.active, g.checks, g.reason), ('tests pass', true, 2, '1 fails'));
+    expect(buildItems(evs, {}).map((i) => (i as NoteItem).text), ['목표 설정: old', '목표 해제: old', '목표 설정: tests pass']);
+    g = Goal.latest([...evs, goal('tests pass', 'met', 'all pass')])!;
+    expect((g.active, g.status, g.reason), (false, 'met', 'all pass'));
+    expect(Goal.latest(const []), isNull);
+  });
+
   group('PairLink', () {
     test('parses the link rcld prints', () {
       final key = base64Url.encode(List.filled(32, 7)).replaceAll('=', '');
@@ -421,7 +440,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
-        home: Scaffold(body: AgentList(ctl: ctl, agents: info.agents)),
+        home: Scaffold(
+          body: AgentList(ctl: ctl, agents: info.agents),
+        ),
       ),
     );
     final first = tester.getTopLeft(find.text('Fix the tests')).dy;

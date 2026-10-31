@@ -161,6 +161,41 @@ abstract final class EventKind {
   static const shell = 'shell';
   static const shellOutput = 'shell_output';
   static const task = 'task';
+  static const goal = 'goal';
+}
+
+/// The session's /goal: after each turn Claude Code checks the condition
+/// and keeps Claude working until it is met.
+class Goal {
+  Goal(this.condition, this.setAt);
+  final String condition;
+  final DateTime? setAt;
+
+  /// set, checked (not met yet), met, failed (judged impossible), cleared.
+  String status = 'set';
+
+  /// Why the last check said it is (not) met.
+  String? reason;
+  int checks = 0;
+  DateTime? endedAt;
+
+  bool get active => status == 'set' || status == 'checked';
+
+  /// The newest goal, active or not; null when none was ever set.
+  static Goal? latest(List<TimelineEvent> events) {
+    Goal? g;
+    for (final e in events) {
+      if (e.kind != EventKind.goal) continue;
+      final status = e.input?['status'] as String? ?? 'checked';
+      if (status == 'set' || g == null || g.condition != e.text) g = Goal(e.text, e.time);
+      g.status = status;
+      if (status == 'checked') g.checks++;
+      final reason = e.input?['reason'] as String?;
+      if (reason != null && reason.isNotEmpty) g.reason = reason;
+      if (!g.active) g.endedAt = e.time;
+    }
+    return g;
+  }
 }
 
 /// A /btw side question: answered off to the side, outside the
