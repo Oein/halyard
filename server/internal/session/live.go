@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hinshun/vt10x"
+
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/proto"
@@ -44,10 +46,16 @@ type live struct {
 	exitErr    string
 	screen     claude.Screen
 	trusted    bool
-	mode       string // live permission mode, from the footer or hooks
-	btw        *btwWait
-	agents     []proto.AgentInfo
-	startedAt  time.Time // agents left unfinished before this belong to an earlier run
+	// term draws the TUI as a terminal would, to read menus off it.
+	term      vt10x.Terminal
+	menuCheck *time.Timer
+	menuKey   string // the menu on screen, "" for none
+	menuReq   string // its request id
+	menuPrev  string // the state before it appeared
+	mode      string // live permission mode, from the footer or hooks
+	btw       *btwWait
+	agents    []proto.AgentInfo
+	startedAt time.Time // agents left unfinished before this belong to an earlier run
 
 	stateTimer *time.Timer
 	lastState  time.Time
@@ -71,6 +79,8 @@ func newLive(m *Manager, s store.Session, token string) *live {
 
 func (l *live) start(proc *claude.Process, firstPrompt string) {
 	l.proc = proc
+	cols, rows := proc.Size()
+	l.term = vt10x.New(vt10x.WithSize(cols, rows))
 	proc.Subscribe(l.watchScreen)
 	l.mu.Lock()
 	l.startTailLocked()
@@ -231,6 +241,13 @@ func (l *live) watchScreen(b []byte) {
 	l.mu.Lock()
 	hit := l.screen.Feed(b)
 	l.btwOutputLocked(b)
+	_, _ = l.term.Write(b)
+	// Read the screen once the TUI has finished drawing.
+	if l.menuCheck == nil {
+		l.menuCheck = time.AfterFunc(250*time.Millisecond, l.checkMenu)
+	} else {
+		l.menuCheck.Reset(250 * time.Millisecond)
+	}
 	if m := l.screen.Mode(); m != "" && m != l.mode {
 		l.mode = m
 		go l.modeChanged(m)
@@ -519,6 +536,17 @@ func (l *live) respond(r proto.PermissionRespondParams) error {
 	if !ok {
 		l.mu.Unlock()
 		return errors.New("no such pending request (already answered?)")
+	}
+	if p.req.Kind == "menu" {
+		l.mu.Unlock()
+		// The request goes away once the menu leaves the screen.
+		if r.Behavior == "deny" {
+			return l.proc.Key("esc")
+		}
+		if r.Behavior != "allow" {
+			return nil
+		}
+		return l.chooseMenu(r.Option)
 	}
 	if p.req.Kind == "trust" {
 		l.removePendingLocked(r.RequestID)

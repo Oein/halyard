@@ -544,6 +544,50 @@ void main() {
     }
   });
 
+  testWidgets('a menu shown only in the terminal is answered from a card', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final calls = <Map>[];
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'permission.respond') calls.add(params as Map);
+      return {};
+    });
+    final ctl = SessionController(conn, 's', null);
+    final req = PermissionRequest.fromJson({
+      'sessionId': 's',
+      'requestId': 'm1',
+      'kind': 'menu',
+      'input': {
+        'title': 'Select model',
+        'body': 'Your pick becomes the default.',
+        'selected': 2,
+        'more': '… +3 models',
+        'options': [
+          {'number': 1, 'label': 'Default (recommended)', 'description': 'Opus 5.5'},
+          {'number': 2, 'label': 'Opus 5.5 ✔'},
+          {'number': 3, 'label': 'Fable 5.1', 'description': 'For your toughest challenges'},
+        ],
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: PermissionCard(ctl: ctl, req: req),
+        ),
+      ),
+    );
+    expect(find.text('Select model'), findsOneWidget);
+    expect(find.text('For your toughest challenges'), findsOneWidget);
+    await tester.tap(find.text('Fable 5.1'));
+    await tester.pump();
+    expect(calls.single, containsPair('option', 3));
+    expect(calls.single, containsPair('behavior', 'allow'));
+    await tester.tap(find.text('취소 (Esc)'));
+    await tester.pump();
+    expect(calls.last, containsPair('behavior', 'deny'));
+    expect(calls.last.containsKey('option'), isFalse);
+  });
+
   testWidgets('a pane edge drags and double-clicks back', (tester) async {
     var moved = 0.0, ended = 0, reset = 0;
     await tester.pumpWidget(

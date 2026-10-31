@@ -7,6 +7,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/flynn/noise v1.1.0
 	github.com/google/uuid v1.6.0
+	github.com/hinshun/vt10x v0.0.0-20220301184237-5011da428d02
 	github.com/mdp/qrterminal/v3 v3.2.1
 	golang.org/x/term v0.13.0
 )

@@ -164,9 +164,48 @@ func fakeClaude(args []string) {
 	var text []byte
 	pasting := false
 	msg := 0
+	// "/pick" opens a menu drawn only in the terminal, as /model does.
+	fruits := []string{"Apple", "Banana", "Cherry"}
+	pick := 0 // the selected fruit, 1-based; 0 while no menu shows
+	drawPick := func() {
+		fmt.Print("\x1b[2J\x1b[H> /pick\r\n\r\n  Pick a fruit\r\n  The one you like best.\r\n\r\n")
+		for i, f := range fruits {
+			cur := " "
+			if i+1 == pick {
+				cur = "❯"
+			}
+			fmt.Printf("  %s %d. %s\r\n", cur, i+1, f)
+		}
+		fmt.Print("\r\n  Enter to continue · Esc to cancel\r\n")
+	}
+	pickReply := func(text string) {
+		pick = 0
+		footer()
+		msg++
+		write(map[string]any{"type": "assistant", "message": map[string]any{"id": fmt.Sprintf("msg_%d", msg), "role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}})
+	}
 	for chunk := range in {
 		s := string(chunk)
 		for len(s) > 0 {
+			if pick > 0 {
+				switch {
+				case strings.HasPrefix(s, "\x1b[A"):
+					s, pick = s[3:], max(1, pick-1)
+					drawPick()
+				case strings.HasPrefix(s, "\x1b[B"):
+					s, pick = s[3:], min(len(fruits), pick+1)
+					drawPick()
+				case s[0] == '\x1b':
+					s = s[1:]
+					pickReply("picked nothing")
+				case s[0] == '\r':
+					s = s[1:]
+					pickReply("picked " + fruits[pick-1])
+				default:
+					s = s[1:]
+				}
+				continue
+			}
 			switch {
 			case !pasting && strings.HasPrefix(s, "\x1b[Z"):
 				s = s[3:]
@@ -193,6 +232,11 @@ func fakeClaude(args []string) {
 				prompt := string(text)
 				text = nil
 				if prompt == "" {
+					continue
+				}
+				if prompt == "/pick" {
+					pick = 1
+					drawPick()
 					continue
 				}
 				msg++

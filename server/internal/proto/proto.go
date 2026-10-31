@@ -210,7 +210,7 @@ type AgentInfo struct {
 type PermissionRequest struct {
 	SessionID   string            `json:"sessionId"`
 	RequestID   string            `json:"requestId"`
-	Kind        string            `json:"kind"` // "tool", "question", "trust"
+	Kind        string            `json:"kind"` // "tool", "question", "trust", "menu"
 	ToolName    string            `json:"toolName,omitempty"`
 	ToolUseID   string            `json:"toolUseId,omitempty"`
 	Input       json.RawMessage   `json:"input,omitempty"`
@@ -495,6 +495,9 @@ type PermissionRespondParams struct {
 	ApplySuggestion *int `json:"applySuggestion,omitempty"`
 	// UpdatedInput replaces the tool input (e.g. an edited command).
 	UpdatedInput json.RawMessage `json:"updatedInput,omitempty"`
+	// Option is the number of the option to choose in a "menu" request
+	// (behavior "allow"); "deny" presses Esc.
+	Option int `json:"option,omitempty"`
 }
 
 type TerminalAttachParams struct {

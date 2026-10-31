@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"remotecl/server/internal/api"
+	"remotecl/server/internal/claude"
 	"remotecl/server/internal/client"
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/hooks"
@@ -529,4 +530,47 @@ func TestPortForward(t *testing.T) {
 	if !strings.HasPrefix(string(got), "HTTP/1.0 200") || !strings.HasSuffix(string(got), big) {
 		t.Fatalf("got %d bytes: %.80q", len(got), got)
 	}
+}
+
+func TestTerminalMenu(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+
+	menu := func() (proto.PermissionRequest, claude.Menu) {
+		p := await(t, c, "menu request", func(p client.Push) bool {
+			var r proto.PermissionRequest
+			_ = json.Unmarshal(p.Data, &r)
+			return p.Event == proto.PushPermission && r.Kind == "menu"
+		})
+		var r proto.PermissionRequest
+		var m claude.Menu
+		_ = json.Unmarshal(p.Data, &r)
+		_ = json.Unmarshal(r.Input, &m)
+		return r, m
+	}
+
+	// The menu shows up as a request; choosing moves the cursor and confirms.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "/pick"})
+	r, m := menu()
+	if m.Title != "Pick a fruit" || m.Body != "The one you like best." || len(m.Options) != 3 || m.Options[2].Label != "Cherry" {
+		t.Fatalf("menu %+v", m)
+	}
+	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: r.RequestID, Behavior: "allow", Option: 3})
+	await(t, c, "the choice", eventKind(s.ID, proto.KindAssistantText, "picked Cherry"))
+	await(t, c, "the request closing", func(p client.Push) bool {
+		var d struct {
+			RequestID string `json:"requestId"`
+		}
+		_ = json.Unmarshal(p.Data, &d)
+		return p.Event == proto.PushPermissionResolved && d.RequestID == r.RequestID
+	})
+
+	// Declining presses Esc.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "/pick"})
+	r, _ = menu()
+	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: r.RequestID, Behavior: "deny"})
+	await(t, c, "cancelled", eventKind(s.ID, proto.KindAssistantText, "picked nothing"))
 }

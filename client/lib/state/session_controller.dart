@@ -283,6 +283,7 @@ class SessionController extends ChangeNotifier {
     String? message,
     Map<String, String>? answers,
     int? applySuggestion,
+    int? option,
   }) async {
     await _server.call('permission.respond', {
       'sessionId': r.sessionId,
@@ -291,6 +292,7 @@ class SessionController extends ChangeNotifier {
       if (message != null && message.isNotEmpty) 'message': message,
       if (answers != null) 'answers': answers,
       if (applySuggestion != null) 'applySuggestion': applySuggestion,
+      'option': ?option,
     });
     removePending(r.requestId);
   }

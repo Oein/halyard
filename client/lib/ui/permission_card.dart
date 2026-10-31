@@ -6,8 +6,8 @@ import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
 
-/// A pending permission request, AskUserQuestion, or folder trust prompt,
-/// docked above the composer.
+/// A pending permission request, AskUserQuestion, folder trust prompt, or
+/// a menu Claude Code shows only in its terminal, docked above the composer.
 class PermissionCard extends StatelessWidget {
   const PermissionCard({super.key, required this.ctl, required this.req, this.compact = false});
   final SessionController ctl;
@@ -29,6 +29,7 @@ class PermissionCard extends StatelessWidget {
       child: switch (req.kind) {
         'question' => _QuestionForm(ctl: ctl, req: req),
         'trust' => _Trust(ctl: ctl, req: req),
+        'menu' => _Menu(ctl: ctl, req: req),
         _ => _ToolPermission(ctl: ctl, req: req, compact: compact),
       },
     );
@@ -99,6 +100,117 @@ Widget _title(BuildContext context, IconData icon, String text, [String? sub]) {
       ],
     ],
   );
+}
+
+/// A choice Claude Code drew in its terminal (/model, a command asking how
+/// to go on), read off the screen: picking an option moves the terminal's
+/// cursor there and presses Enter.
+class _Menu extends StatefulWidget {
+  const _Menu({required this.ctl, required this.req});
+  final SessionController ctl;
+  final PermissionRequest req;
+
+  @override
+  State<_Menu> createState() => _MenuState();
+}
+
+class _MenuState extends State<_Menu> {
+  int? _busy;
+
+  Future<void> _answer(String behavior, [int? option]) async {
+    setState(() => _busy = option ?? 0);
+    await guard(context, () => widget.ctl.respond(widget.req, behavior: behavior, option: option));
+    if (mounted) setState(() => _busy = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final m = widget.req.input ?? const {};
+    final options = [
+      for (final o in (m['options'] as List? ?? const []))
+        if (o is Map) o,
+    ];
+    final selected = m['selected'] as int?;
+    final body = m['body'] as String? ?? '';
+    final more = m['more'] as String? ?? '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _title(context, Icons.list_alt, m['title'] as String? ?? '선택'),
+        if (body.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(body, style: TextStyle(fontSize: 12.5, color: p.muted)),
+        ],
+        const SizedBox(height: 8),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 320),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final o in options)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Material(
+                      color: o['number'] == selected ? p.accentSoft : p.panel,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        side: BorderSide(color: o['number'] == selected ? p.accentLine : p.border),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: _busy != null ? null : () => _answer('allow', o['number'] as int),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 24,
+                                child: _busy == o['number']
+                                    ? const SizedBox.square(
+                                        dimension: 12,
+                                        child: CircularProgressIndicator(strokeWidth: 1.6),
+                                      )
+                                    : Text('${o['number']}.', style: mono(context, color: p.muted)),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('${o['label']}', style: const TextStyle(fontWeight: FontWeight.w500)),
+                                    if ((o['description'] as String? ?? '').isNotEmpty)
+                                      Text(o['description'] as String, style: TextStyle(fontSize: 12, color: p.muted)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (more.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text('$more · 나머지는 터미널에서 고를 수 있습니다', style: TextStyle(fontSize: 12, color: p.muted)),
+          ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: Text('터미널 화면에만 뜬 선택지입니다', style: TextStyle(fontSize: 11.5, color: p.muted)),
+            ),
+            TextButton(onPressed: _busy != null ? null : () => _answer('deny'), child: const Text('취소 (Esc)')),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 class _Trust extends StatelessWidget {

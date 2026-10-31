@@ -100,9 +100,12 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
   "message": "거부 사유",                        // deny일 때 Claude에게 전달됨
   "answers": {"질문 텍스트": "선택한 label"},     // AskUserQuestion. 다중 선택이면 ", "로 이어 붙임
   "applySuggestion": 0,                          // 요청의 suggestions 중 하나 (예: 이후 편집 자동 허용)
-  "updatedInput": {…}                            // 도구 입력을 바꿔서 허용
+  "updatedInput": {…},                           // 도구 입력을 바꿔서 허용
+  "option": 3                                    // kind "menu": 고를 선택지 번호 (behavior "allow"). "deny"는 Esc
 }
 ```
+
+`kind: "menu"` 요청은 훅이 아니라 터미널 화면에서 읽은 선택 창이다 (`/model`, 선택지를 묻는 slash command, 훅이 받지 못한 권한 프롬프트 등). `input`은 `{title, body?, options:[{number, label, description?}], selected?, more?, footer?}`. 답하면 rcld가 화면을 보며 커서를 옮기고 Enter를 누르며, 창이 화면에서 사라지면 `permission.resolved`(behavior `terminal`)가 온다.
 
 ## 4. 푸시
 
