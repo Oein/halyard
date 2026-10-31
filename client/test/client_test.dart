@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
+import 'package:remote_cl/state/port_forward.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/state/session_controller.dart';
 import 'package:remote_cl/ui/agents.dart';
@@ -355,6 +357,47 @@ void main() {
     expect(conn.projectsByActivity.map((p) => p.id), ['a', 'b', 'c']);
     session('4', 'b', '2026-02-02T00:00:00Z');
     expect(conn.projectsByActivity.map((p) => p.id), ['b', 'a', 'c']);
+  });
+
+  test('a forwarded port carries a request and its response through the connection', () async {
+    // The "server's" dev server.
+    final dev = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    dev.listen(
+      (r) => r.response
+        ..write('hello ${r.uri.path}')
+        ..close(),
+    );
+    // Stands in for rcld: port.open dials it, data comes back as pushes.
+    late PortForwarder fw;
+    final socks = <String, Socket>{};
+    var n = 0;
+    fw = PortForwarder((method, [params]) async {
+      final m = params as Map;
+      switch (method) {
+        case 'port.open':
+          final id = 'p${++n}';
+          final s = await Socket.connect(InternetAddress.loopbackIPv4, m['port'] as int);
+          socks[id] = s;
+          s.listen((d) => fw.onData(id, d), onDone: () => fw.onClosed(id));
+          return {'stream': id};
+        case 'port.write':
+          socks[m['stream']]!.add(base64Decode(m['data'] as String));
+        case 'port.close':
+          socks.remove(m['stream'])?.destroy();
+      }
+      return {};
+    });
+    final local = await fw.forward(dev.port);
+    // A raw socket: tests replace HttpClient with a fake.
+    final c = await Socket.connect(InternetAddress.loopbackIPv4, local);
+    c.write('GET /app HTTP/1.0\r\n\r\n');
+    final reply = await utf8.decoder.bind(c).join();
+    expect(reply, startsWith('HTTP/1.0 200'));
+    expect(reply, endsWith('hello /app'));
+    expect(fw.forwards.keys, [dev.port]);
+    await fw.stop(dev.port);
+    c.destroy();
+    await dev.close(force: true);
   });
 
   test('/clear switching to a new transcript replaces the timeline', () async {

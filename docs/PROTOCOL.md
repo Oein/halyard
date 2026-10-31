@@ -84,6 +84,10 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `terminal.input` | `{id, data(base64)}` | `{}` |
 | `upload.put` | `{sessionId, name, data(base64)}` | `{id, path}`. 20 MB 이하 |
 | `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |
+| `port.list` | | `[{port, pid?, process?, command?, cwd?}]`. 루프백으로 닿는 LISTEN 중인 TCP 포트 |
+| `port.open` | `{port}` | `{stream}`. 서버의 `127.0.0.1:port`(없으면 `[::1]`)에 TCP로 연결. 서버가 보내는 바이트는 `port.data` 푸시로 온다 |
+| `port.write` | `{stream, data(base64)}` | `{}`. 순서대로 처리된다 |
+| `port.close` | `{stream}` | `{}` |
 | `device.list` / `device.revoke {id}` / `device.rename {name}` | | |
 | `push.register` | `{token, sandbox}` | `{}` |
 
@@ -112,6 +116,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `permission.resolved` | `{sessionId, requestId, behavior}` | 모든 클라이언트 |
 | `terminal.data` | `{sessionId, data(base64), reset?}` | attach한 클라이언트 |
 | `server.info` | `ServerInfo` | 모든 클라이언트 (public URL이 바뀔 때) |
+| `port.data` | `{stream, data(base64)}` | 스트림을 연 클라이언트. 다른 푸시와 응답이 모두 나간 뒤에 보내므로 큰 응답이 세션 갱신을 막지 않는다 |
+| `port.closed` | `{stream, error?}` | 스트림을 연 클라이언트. 서버 쪽에서 연결이 끝났을 때 |
 | `session.btw` | `{sessionId, btw:{id, question, answer, state, time}}` | 구독자. `state`는 `asking`·`done`·`failed`. Claude Code는 `/btw`를 transcript에 쓰지 않으므로 rcld가 오버레이의 "c to copy"(OSC 52)로 답을 받아 기록한다 |
 
 ## 5. 타임라인 이벤트

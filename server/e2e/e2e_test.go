@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -483,4 +484,49 @@ func TestLazySession(t *testing.T) {
 	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: sc.ID})
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: sc.ID, Text: "hello"})
 	await(t, c, "scratch echo", eventKind(sc.ID, proto.KindAssistantText, "echo: hello"))
+}
+
+func TestPortForward(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("laptop")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := strings.Repeat("x", 3<<20) // several chunks, more than the bulk queue holds
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, big)
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	ports := call[[]proto.ListeningPort](t, c, "port.list", nil)
+	found := false
+	for _, p := range ports {
+		found = found || p.Port == port
+	}
+	if !found {
+		t.Fatalf("port %d not listed: %+v", port, ports)
+	}
+
+	open := call[proto.PortOpenResult](t, c, "port.open", proto.PortOpenParams{Port: port})
+	call[struct{}](t, c, "port.write", proto.PortWriteParams{Stream: open.Stream, Data: []byte("GET / HTTP/1.0\r\nHost: x\r\n\r\n")})
+	var got []byte
+	await(t, c, "the whole response, then close", func(p client.Push) bool {
+		switch p.Event {
+		case proto.PushPortData:
+			var d proto.PortData
+			_ = json.Unmarshal(p.Data, &d)
+			if d.Stream == open.Stream {
+				got = append(got, d.Data...)
+			}
+		case proto.PushPortClosed:
+			return true
+		}
+		return false
+	})
+	if !strings.HasPrefix(string(got), "HTTP/1.0 200") || !strings.HasSuffix(string(got), big) {
+		t.Fatalf("got %d bytes: %.80q", len(got), got)
+	}
 }

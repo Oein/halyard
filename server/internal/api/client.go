@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"sync"
 	"time"
 
@@ -25,9 +26,14 @@ type client struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu    sync.Mutex
-	subs  map[string]bool
-	terms map[string]func()
+	// bulk carries forwarded port data; it is sent only when out is empty.
+	bulk chan []byte
+
+	mu         sync.Mutex
+	subs       map[string]bool
+	terms      map[string]func()
+	ports      map[string]net.Conn
+	nextStream int
 }
 
 func (c *client) subscribed(id string) bool {
@@ -36,8 +42,12 @@ func (c *client) subscribed(id string) bool {
 	return c.subs[id]
 }
 
+func jsonPush(event string, data any) ([]byte, error) {
+	return json.Marshal(proto.Push{Event: event, Data: data})
+}
+
 func (c *client) push(event string, data any) {
-	b, err := json.Marshal(proto.Push{Event: event, Data: data})
+	b, err := jsonPush(event, data)
 	if err != nil {
 		log.Printf("api: marshal %s: %v", event, err)
 		return
@@ -57,20 +67,30 @@ func (c *client) enqueue(b []byte) {
 	}
 }
 
+// writeLoop sends replies and pushes first, then forwarded port data.
 func (c *client) writeLoop() {
 	for {
+		var b []byte
 		select {
 		case <-c.ctx.Done():
 			c.conn.Close()
 			return
-		case b := <-c.out:
-			ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
-			err := c.conn.Send(ctx, b)
-			cancel()
-			if err != nil {
-				c.cancel()
+		case b = <-c.out:
+		default:
+			select {
+			case <-c.ctx.Done():
+				c.conn.Close()
 				return
+			case b = <-c.out:
+			case b = <-c.bulk:
 			}
+		}
+		ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
+		err := c.conn.Send(ctx, b)
+		cancel()
+		if err != nil {
+			c.cancel()
+			return
 		}
 	}
 }
@@ -123,6 +143,8 @@ var ordered = map[string]bool{
 	"terminal.resize":   true,
 	"session.key":       true,
 	"session.interrupt": true,
+	"port.write":        true,
+	"port.close":        true,
 }
 
 func (c *client) respond(req proto.Request) {
@@ -439,6 +461,29 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return empty{}, proc.Write(p.Data)
+
+	case "port.list":
+		ports, err := ListeningPorts()
+		return orEmpty(ports), err
+	case "port.open":
+		p, err := decode[proto.PortOpenParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return c.portOpen(p)
+	case "port.write":
+		p, err := decode[proto.PortWriteParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, c.portWrite(p)
+	case "port.close":
+		p, err := decode[proto.PortStreamParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		c.portClose(p.Stream)
+		return empty{}, nil
 
 	case "upload.put":
 		p, err := decode[proto.UploadPutParams](req.Params)

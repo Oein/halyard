@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -144,7 +145,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	log.Printf("api: %s connected (%s, app %s)", device.Name, device.ID, hello.App)
 	_ = h.Store.UpdateDevice(device.ID, func(d *store.Device) { d.LastSeen = time.Now() })
 
-	c := &client{hub: h, conn: conn, device: device, out: make(chan []byte, 1024), subs: map[string]bool{}, terms: map[string]func(){}, ctx: ctx, cancel: cancel}
+	c := &client{hub: h, conn: conn, device: device, out: make(chan []byte, 1024), bulk: make(chan []byte, 8), subs: map[string]bool{}, terms: map[string]func(){}, ports: map[string]net.Conn{}, ctx: ctx, cancel: cancel}
 	h.mu.Lock()
 	if h.clients == nil {
 		h.clients = map[*client]struct{}{}
@@ -156,6 +157,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		delete(h.clients, c)
 		h.mu.Unlock()
 		c.closeTerms()
+		c.closePorts()
 		_ = h.Store.UpdateDevice(device.ID, func(d *store.Device) { d.LastSeen = time.Now() })
 		log.Printf("api: %s disconnected", device.Name)
 	}()

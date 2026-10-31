@@ -56,6 +56,8 @@ const (
 	PushTerminalData       = "terminal.data"       // TerminalData, attached only
 	PushServerInfo         = "server.info"         // ServerInfo, when it changes (e.g. URL)
 	PushSessionBtw         = "session.btw"         // SessionBtw, subscribers only
+	PushPortData           = "port.data"           // PortData, the stream's opener only
+	PushPortClosed         = "port.closed"         // PortClosed: the server side closed the stream
 )
 
 // Event is one entry of a session's chat timeline, derived from Claude
@@ -510,6 +512,42 @@ type TerminalResizeParams struct {
 type TerminalInputParams struct {
 	ID   string `json:"id"`
 	Data []byte `json:"data"`
+}
+
+// ListeningPort is a TCP port listening on the server's loopback.
+type ListeningPort struct {
+	Port    int    `json:"port"`
+	PID     int    `json:"pid,omitempty"`
+	Process string `json:"process,omitempty"`
+	Command string `json:"command,omitempty"`
+	Cwd     string `json:"cwd,omitempty"`
+}
+
+type PortOpenParams struct {
+	Port int `json:"port"`
+}
+
+type PortOpenResult struct {
+	Stream string `json:"stream"`
+}
+
+type PortWriteParams struct {
+	Stream string `json:"stream"`
+	Data   []byte `json:"data"`
+}
+
+type PortStreamParams struct {
+	Stream string `json:"stream"`
+}
+
+type PortData struct {
+	Stream string `json:"stream"`
+	Data   []byte `json:"data"`
+}
+
+type PortClosed struct {
+	Stream string `json:"stream"`
+	Error  string `json:"error,omitempty"`
 }
 
 type UploadPutParams struct {

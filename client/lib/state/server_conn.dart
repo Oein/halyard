@@ -14,6 +14,7 @@ import '../core/noise.dart';
 import '../data/storage.dart';
 import '../platform/push.dart';
 import 'local_server.dart';
+import 'port_forward.dart';
 import 'session_controller.dart';
 
 enum LinkStatus { connecting, connected, offline, rejected }
@@ -40,6 +41,7 @@ class ServerConn extends ChangeNotifier {
   List<Project> projects = [];
   final Map<String, SessionInfo> sessions = {};
   final Map<String, SessionController> _controllers = {};
+  late final ports = PortForwarder((method, [params]) => call(method, params));
   bool _disposed = false;
   bool _connecting = false;
   int _attempt = 0;
@@ -221,11 +223,24 @@ class ServerConn extends ChangeNotifier {
     if (_conn != c) return;
     _sub?.cancel();
     _conn = null;
+    ports.dropStreams();
     if (_disposed) return;
     status = LinkStatus.offline;
     error ??= 'Disconnected';
     notifyListeners();
     _scheduleRetry();
+  }
+
+  /// TCP ports listening on the server.
+  Future<List<ListeningPort>> listPorts() async => [
+    for (final p in await call('port.list') as List) ListeningPort.fromJson(p as Map<String, dynamic>),
+  ];
+
+  /// Where [port] on the server opens from this device: directly for this
+  /// Mac's own rcld, otherwise through a forwarded port.
+  Future<Uri> portUrl(int port, {String path = '/'}) async {
+    final local = profile.local ? port : await ports.forward(port);
+    return Uri(scheme: 'http', host: profile.local ? 'localhost' : '127.0.0.1', port: local, path: path);
   }
 
   /// Names the server for every device; an empty name means its hostname.
@@ -284,6 +299,11 @@ class ServerConn extends ChangeNotifier {
       case 'terminal.data':
         final t = TerminalData.fromJson(d as Map<String, dynamic>);
         _controllers[t.sessionId]?.onTerminalData(t);
+      case 'port.data':
+        final m = d as Map<String, dynamic>;
+        ports.onData(m['stream'] as String, base64Decode(m['data'] as String? ?? ''));
+      case 'port.closed':
+        ports.onClosed((d as Map)['stream'] as String);
       case 'session.btw':
         final m = d as Map<String, dynamic>;
         _controllers[m['sessionId']]?.updateBtw(Btw.fromJson(m['btw'] as Map<String, dynamic>));
@@ -427,6 +447,7 @@ class ServerConn extends ChangeNotifier {
     _retry?.cancel();
     _sub?.cancel();
     _conn?.close();
+    ports.dispose();
     for (final c in _controllers.values) {
       c.dispose();
     }

@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/connection.dart';
 import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
+import 'package:remote_cl/state/port_forward.dart';
 
 void main() {
   final bin = Platform.environment['RCLD_BIN'];
@@ -124,5 +125,42 @@ void main() {
       RclConnection.connect(baseUrl: link.url, key: key, serverKey: wrong, deviceName: 'x', pairCode: link.code),
       throwsA(anything),
     );
+  });
+
+  test('a forwarded port reaches a server next to rcld', skip: skip, () async {
+    final link = await pairLink();
+    final c = await RclConnection.connect(
+      baseUrl: link.url,
+      key: await DhKeyPair.generate(),
+      serverKey: link.serverKey,
+      deviceName: 'ports',
+      pairCode: link.code,
+    );
+    final body = 'y' * (1 << 20);
+    final dev = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    dev.listen(
+      (r) => r.response
+        ..write(body)
+        ..close(),
+    );
+    final listed = await c.call('port.list') as List;
+    expect(listed.map((p) => (p as Map)['port']), contains(dev.port));
+
+    final fw = PortForwarder((m, [p]) => c.call(m, p));
+    final sub = c.pushes.listen((p) {
+      final d = p.data as Map;
+      if (p.event == 'port.data') fw.onData(d['stream'] as String, base64Decode(d['data'] as String));
+      if (p.event == 'port.closed') fw.onClosed(d['stream'] as String);
+    });
+    final local = await fw.forward(dev.port);
+    final s = await Socket.connect(InternetAddress.loopbackIPv4, local);
+    s.write('GET / HTTP/1.0\r\n\r\n');
+    final reply = await utf8.decoder.bind(s).join();
+    expect(reply, startsWith('HTTP/1.0 200'));
+    expect(reply, endsWith(body));
+    await sub.cancel();
+    fw.dispose();
+    await dev.close(force: true);
+    await c.close();
   });
 }

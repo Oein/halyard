@@ -10,6 +10,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../core/models.dart';
 import 'attachments.dart';
+import 'ports_screen.dart';
 import 'sticky_fold.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -466,6 +467,15 @@ class _Markdown extends StatelessWidget {
           final mod = Platform.isMacOS
               ? HardwareKeyboard.instance.isMetaPressed
               : HardwareKeyboard.instance.isControlPressed;
+          // localhost is the server's own: open it through the connection,
+          // in the app (⌘/Ctrl-click: in the browser).
+          final conn = PortScope.of(context);
+          final local = uri == null ? null : localLink(uri);
+          if (conn != null && local != null && !conn.profile.local) {
+            final (port, path) = local;
+            guard(context, () => previewPort(context, conn, port, path: path, external: mod));
+            return;
+          }
           // ⌘/Ctrl-click opens, as in editors; a plain click copies.
           if (isDesktop && web && mod) {
             guard(context, () => openExternal(href));

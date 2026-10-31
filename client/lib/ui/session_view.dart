@@ -16,6 +16,7 @@ import 'files_screen.dart';
 import 'goal.dart';
 import 'inspector.dart';
 import 'permission_card.dart';
+import 'ports_screen.dart';
 import 'terminal_screen.dart';
 import 'sticky_fold.dart';
 import 'theme.dart';
@@ -400,6 +401,8 @@ class _SessionViewState extends State<SessionView> {
         );
       case 'goal':
         showGoal(context, ctl);
+      case 'ports':
+        showPorts(context, widget.conn, cwd: info?.cwd);
       case 'agents':
         showAgents(context, ctl);
       case 'terminal':
@@ -478,7 +481,7 @@ class _SessionViewState extends State<SessionView> {
                   child: AttachmentScope(
                     load: ctl.download,
                     read: ctl.readPath,
-                    child: _conversation(context, items, info, compact),
+                    child: PortScope(conn: widget.conn, child: _conversation(context, items, info, compact)),
                   ),
                 ),
                 if (widget.terminalOpen && info != null && info.running) ...[
@@ -604,6 +607,7 @@ class _SessionViewState extends State<SessionView> {
       onSelected: _menu,
       itemBuilder: (_) => [
         const PopupMenuItem(value: 'files', child: Text('파일 보기')),
+        const PopupMenuItem(value: 'ports', child: Text('포트 미리보기')),
         if (Goal.latest(ctl.events) != null) const PopupMenuItem(value: 'goal', child: Text('목표')),
         if (info?.agents.isNotEmpty ?? false) const PopupMenuItem(value: 'agents', child: Text('에이전트')),
         const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
