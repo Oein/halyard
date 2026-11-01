@@ -93,6 +93,22 @@ class ServerConn extends ChangeNotifier {
 
   void start() => _connect();
 
+  /// The home screen's tabs and splits for this server (a PaneLayout).
+  /// Kept here, since the connection outlives the screen: switching back
+  /// to this server shows what was open.
+  Object? layout;
+
+  /// Whether the last session shown has been opened again since the app
+  /// started, or something else was opened first.
+  bool restored = false;
+
+  /// Records [id] as the session shown, to open again next time.
+  void rememberSession(String? id) {
+    if (id == null || id == profile.lastSession) return;
+    profile.lastSession = id;
+    unawaited(onProfileChanged());
+  }
+
   /// Reconnects at once, e.g. when the app returns to the foreground.
   void wake() {
     if (status != LinkStatus.connected && !_connecting && status != LinkStatus.rejected) {

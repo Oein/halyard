@@ -17,6 +17,7 @@ class ServerProfile {
     this.rendezvous,
     this.paired = false,
     this.local = false,
+    this.lastSession,
   });
 
   /// Stable id derived from the server key; also the rendezvous key.
@@ -32,6 +33,9 @@ class ServerProfile {
   /// The rcld the app runs on this computer (LocalServer).
   final bool local;
 
+  /// The session last shown for this server, opened again when it is.
+  String? lastSession;
+
   /// The local server is "이 Mac" until its owner names it.
   String get label => local && (name.isEmpty || name == Platform.localHostname) ? '이 Mac' : name;
 
@@ -43,6 +47,7 @@ class ServerProfile {
     if (rendezvous != null) 'rendezvous': rendezvous,
     'paired': paired,
     if (local) 'local': true,
+    'lastSession': ?lastSession,
   };
 
   factory ServerProfile.fromJson(Map<String, dynamic> j) => ServerProfile(
@@ -53,6 +58,7 @@ class ServerProfile {
     rendezvous: j['rendezvous'] as String?,
     paired: j['paired'] as bool? ?? false,
     local: j['local'] as bool? ?? false,
+    lastSession: j['lastSession'] as String?,
   );
 }
 

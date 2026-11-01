@@ -408,6 +408,19 @@ void main() {
     expect(find.text('small'), findsNothing);
   });
 
+  test('a server remembers the session last shown, and its layout', () async {
+    final conn = _FnConn(await DhKeyPair.generate(), (_, _) => null);
+    conn.rememberSession('s1');
+    conn.rememberSession(null);
+    expect(conn.profile.lastSession, 's1');
+    final back = ServerProfile.fromJson(jsonDecode(jsonEncode(conn.profile.toJson())) as Map<String, dynamic>);
+    expect(back.lastSession, 's1');
+    expect(ServerProfile.fromJson(const {'serverId': 'y', 'url': 'u', 'serverKey': ''}).lastSession, isNull);
+    final layout = (conn.layout ??= PaneLayout()) as PaneLayout..open('s1');
+    expect((conn.layout! as PaneLayout).tabs, ['s1']);
+    expect(identical(conn.layout, layout), isTrue);
+  });
+
   test('projects order by their most recently active session', () async {
     final conn = _FnConn(await DhKeyPair.generate(), (_, _) => null);
     Project pr(String id, String created) => Project.fromJson({'id': id, 'createdAt': created});

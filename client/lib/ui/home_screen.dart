@@ -35,7 +35,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final _layout = PaneLayout();
+  late final PaneLayout _layout = (conn.layout ??= PaneLayout()) as PaneLayout;
   String? get _selected => _layout.focused.selected;
   List<String> get _tabs => _layout.tabs;
   String? _phoneOpen; // the session pushed full-screen on a phone
@@ -238,6 +238,29 @@ class _HomeScreenState extends State<HomeScreen> {
     _alertToast = null;
   }
 
+  /// Opens the session last shown for this server once it is known, and
+  /// remembers which one is shown from then on.
+  void _restore() {
+    if (!_isWide) return;
+    if (!conn.restored) {
+      final last = conn.profile.lastSession;
+      if (_layout.tabs.isNotEmpty) {
+        conn.restored = true;
+      } else if (last != null && conn.sessions.containsKey(last)) {
+        _layout.open(last);
+        conn.restored = true;
+      } else if (conn.connected) {
+        // The sessions are in by then; it was deleted, or there is none.
+        conn.restored = true;
+      }
+      return;
+    }
+    final shown = _selected;
+    if (shown != null && shown != conn.profile.lastSession) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => conn.rememberSession(shown));
+    }
+  }
+
   void _open(String id) {
     if (_isWide) {
       setState(() => _layout.open(id));
@@ -364,6 +387,7 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, _) {
         // Forget tabs of deleted sessions.
         _layout.retain(conn.sessions.containsKey);
+        _restore();
         final sidebar = Sidebar(
           conn: conn,
           selected: _isWide ? _selected : null,
