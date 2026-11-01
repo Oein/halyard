@@ -160,12 +160,15 @@ type Project struct {
 }
 
 type SessionInfo struct {
-	ID        string `json:"id"`
-	ProjectID string `json:"projectId,omitempty"`
-	Scratch   bool   `json:"scratch"`
-	Cwd       string `json:"cwd"`
-	Title     string `json:"title"`
-	State     string `json:"state"`
+	// Interrupts are the seqs of events after which a turn was cut short
+	// by Esc before any reply, which the transcript does not record.
+	Interrupts []int64 `json:"interrupts,omitempty"`
+	ID         string  `json:"id"`
+	ProjectID  string  `json:"projectId,omitempty"`
+	Scratch    bool    `json:"scratch"`
+	Cwd        string  `json:"cwd"`
+	Title      string  `json:"title"`
+	State      string  `json:"state"`
 	// PermissionMode is the live mode while claude runs (default,
 	// acceptEdits, plan, auto, bypassPermissions), else the last one seen.
 	PermissionMode string    `json:"permissionMode,omitempty"`

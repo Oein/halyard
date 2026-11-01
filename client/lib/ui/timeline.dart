@@ -108,6 +108,7 @@ List<TimelineItem> buildItems(
   bool running = true,
   String? shell,
   String? shellOutput,
+  Set<int> interrupts = const {},
 }) {
   final out = <TimelineItem>[];
   final shown = <String>{};
@@ -121,8 +122,18 @@ List<TimelineItem> buildItems(
     }
   }
 
+  TimelineEvent? prev;
+  NoteItem cutShort(TimelineEvent after) => NoteItem(
+    TimelineEvent(seq: -1000000000 - after.seq, kind: EventKind.interrupted),
+    Icons.pan_tool_outlined,
+    '중단됨',
+  );
   for (final e in events) {
     if (e.time != null) btwsBefore(e.time);
+    // Cut short by Esc before any reply, after the previous event: rcld
+    // saw it on screen, since the transcript has no trace of it.
+    if (prev != null && interrupts.contains(prev.seq) && e.kind != EventKind.interrupted) out.add(cutShort(prev));
+    prev = e;
     switch (e.kind) {
       case EventKind.user:
         out.add(UserItem(e));
@@ -172,6 +183,7 @@ List<TimelineItem> buildItems(
         if (i >= 0) queue.removeAt(i);
     }
   }
+  if (prev != null && interrupts.contains(prev.seq)) out.add(cutShort(prev));
   btwsBefore(null);
   // Still waiting: shown after everything else, until Claude takes them.
   if (running) out.addAll(queue.map((e) => UserItem(e, queued: true)));

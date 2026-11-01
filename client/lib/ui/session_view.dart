@@ -485,6 +485,7 @@ class _SessionViewState extends State<SessionView> {
             running: info?.running ?? false,
             shell: info?.shell,
             shellOutput: info?.shellOutput,
+            interrupts: info?.interrupts ?? const {},
           );
           return Scaffold(
             backgroundColor: p.bg,

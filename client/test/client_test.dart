@@ -1046,6 +1046,29 @@ void main() {
     expect(tapped, 1);
   });
 
+  test('a turn cut short before any reply shows as interrupted', () {
+    final evs = [
+      ev(1, EventKind.user, text: 'write an essay'),
+      ev(2, EventKind.title, text: 'Essay'),
+      ev(3, EventKind.user, text: 'try again'),
+      ev(4, EventKind.assistantText, text: 'ok'),
+    ];
+    List<String> kinds(Set<int> cuts) => [
+      for (final i in buildItems(evs, const {}, interrupts: cuts)) i is NoteItem ? 'cut' : '${i.seq}',
+    ];
+    expect(kinds(const {}), ['1', '3', '4']);
+    // Recorded after the title, which shows nothing: still right after the prompt.
+    expect(kinds({2}), ['1', 'cut', '3', '4']);
+    expect(kinds({4}), ['1', '3', '4', 'cut']);
+    expect(
+      SessionInfo.fromJson({
+        'id': 's',
+        'interrupts': [2],
+      }).interrupts,
+      {2},
+    );
+  });
+
   testWidgets('an image Claude read opens from its tool row', (tester) async {
     // A 1×1 PNG.
     final png = base64Decode(

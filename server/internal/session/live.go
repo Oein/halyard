@@ -52,6 +52,7 @@ type live struct {
 	term      vt10x.Terminal
 	menuCheck *time.Timer
 	menuKey   string // the menu on screen, "" for none
+	cutShort  bool   // an Esc-interrupted turn on screen is being handled
 	menuReq   string // its request id
 	menuPrev  string // the state before it appeared
 	mode      string // live permission mode, from the footer or hooks

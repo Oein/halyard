@@ -55,6 +55,8 @@ type Session struct {
 	WantWorktree bool `json:"wantWorktree,omitempty"`
 	// Btws are the session's /btw side questions, oldest first.
 	Btws []proto.Btw `json:"btws,omitempty"`
+	// Interrupts: see proto.SessionInfo.Interrupts.
+	Interrupts []int64 `json:"interrupts,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }

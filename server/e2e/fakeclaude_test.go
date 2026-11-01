@@ -188,6 +188,7 @@ func fakeClaude(args []string) {
 
 	var text []byte
 	pasting := false
+	hanging := "" // the prompt being thought about, until Esc
 	msg := 0
 	// "/pick" opens a menu drawn only in the terminal, as /model does;
 	// "/plan" one like ExitPlanMode's approval, whose last option takes
@@ -284,9 +285,19 @@ func fakeClaude(args []string) {
 				pasting, s = true, s[6:]
 			case strings.HasPrefix(s, "\x1b[201~"):
 				pasting, s = false, s[6:]
+			case !pasting && s[0] == '\x1b' && hanging != "":
+				// Esc before any reply, as Claude Code does it: nothing in the
+				// transcript, no hook, and the prompt back in the input box.
+				fmt.Printf("\x1b[2J\x1b[H❯ %s\r\n\r\n  ⎿  Interrupted · What should Claude do instead?\r\n\r\n────────────────\r\n❯ %s\r\n────────────────\r\n  %s\r\n", hanging, hanging, footers[mode])
+				text, hanging = []byte(hanging), ""
+				s = s[1:]
 			case !pasting && s[0] == '\x1b':
 				write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "[Request interrupted by user]"}}}})
 				hook("Stop", map[string]any{})
+				s = s[1:]
+			case !pasting && s[0] == 0x15:
+				// Ctrl+U clears the input box (a line at a time in Claude Code).
+				text = nil
 				s = s[1:]
 			case !pasting && s[0] == '\r':
 				s = s[1:]
@@ -331,6 +342,12 @@ func fakeClaude(args []string) {
 				mid := fmt.Sprintf("msg_%d", msg)
 				write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": prompt}})
 				hook("UserPromptSubmit", map[string]any{"prompt": prompt})
+				if strings.Contains(prompt, "hang") {
+					// Thinks until Esc, never replying.
+					hanging = prompt
+					fmt.Print("\x1b[2J\x1b[H❯ " + prompt + "\r\n\r\n✻ Kerfuffling…\r\n")
+					continue
+				}
 				if strings.Contains(prompt, "perm") {
 					input := map[string]any{"command": "echo hi"}
 					hook("PreToolUse", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": "toolu_" + mid})

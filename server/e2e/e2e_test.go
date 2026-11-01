@@ -805,3 +805,33 @@ func TestBackgroundJobs(t *testing.T) {
 		}
 	}
 }
+
+// Esc before Claude replies leaves no trace in the transcript and puts
+// the prompt back in Claude Code's input box. The session must still go
+// idle, show the interruption, and the next message must go alone.
+func TestInterruptBeforeReply(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hang on"})
+	await(t, c, "working", stateIs(s.ID, proto.StateWorking))
+	call[struct{}](t, c, "session.interrupt", proto.IDParams{ID: s.ID})
+	await(t, c, "idle after Esc", stateIs(s.ID, proto.StateIdle))
+	await(t, c, "interruption recorded", func(p client.Push) bool {
+		if p.Event != proto.PushSessionState {
+			return false
+		}
+		var info proto.SessionInfo
+		_ = json.Unmarshal(p.Data, &info)
+		return info.ID == s.ID && len(info.Interrupts) == 1
+	})
+	evs := call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID})
+	info := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID})
+	if info.Interrupts[0] != evs[len(evs)-1].Seq {
+		t.Fatalf("interrupt after %d, last event %d", info.Interrupts[0], evs[len(evs)-1].Seq)
+	}
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "next"})
+	await(t, c, "the next message alone", eventKind(s.ID, proto.KindAssistantText, "echo: next"))
+}

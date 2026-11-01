@@ -28,6 +28,10 @@ func (l *live) checkMenu() {
 	if c, r := l.term.Size(); c != cols || r != rows {
 		l.term.Resize(cols, rows)
 	}
+	if l.state == proto.StateWorking && !l.cutShort && claude.InterruptedAtPrompt(l.term.String()) {
+		l.cutShort = true
+		go l.interruptedOnScreen()
+	}
 	menu := l.screenMenuLocked()
 	if menu != nil {
 		// Hook requests and the trust dialog are answered their own way.

@@ -72,6 +72,7 @@ class SessionInfo {
     this.tasks = const [],
     this.shell,
     this.shellOutput,
+    this.interrupts = const {},
   });
 
   final String id;
@@ -112,6 +113,10 @@ class SessionInfo {
   /// What [shell] has printed so far (its last 8KB).
   final String? shellOutput;
 
+  /// Seqs of events after which a turn was cut short by Esc before any
+  /// reply: the transcript has no trace of those.
+  final Set<int> interrupts;
+
   bool get bypass => permissionMode == 'bypassPermissions';
 
   /// Claude Code is running in this session.
@@ -146,6 +151,7 @@ class SessionInfo {
     tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
     shell: (j['shell'] as Map?)?['command'] as String?,
     shellOutput: (j['shell'] as Map?)?['output'] as String?,
+    interrupts: {for (final n in (j['interrupts'] as List? ?? const [])) n as int},
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".

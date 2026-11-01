@@ -335,6 +335,7 @@ func baseInfo(s store.Session) proto.SessionInfo {
 		ID: s.ID, ProjectID: s.ProjectID, Scratch: s.Scratch(), Cwd: s.Cwd, Title: s.Title,
 		PermissionMode: s.PermissionMode, Model: s.Model, CreatedAt: s.CreatedAt,
 		LastActiveAt: s.LastActiveAt, Archived: s.Archived, TranscriptID: s.ClaudeID,
+		Interrupts: s.Interrupts,
 	}
 }
 
