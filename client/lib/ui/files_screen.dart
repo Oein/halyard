@@ -99,17 +99,19 @@ class _FilesScreenState extends State<FilesScreen> {
     if (saved != null && mounted) showToast(context, '${e.name}을 저장했습니다');
   }
 
-  Future<void> _upload() async {
+  Future<void> _pickAndUpload() async {
     final files = await FilePicker.pickFiles();
+    await _upload([for (final f in files) (f.name, f.readAsBytes)]);
+  }
+
+  Future<void> _upload(List<DroppedFile> files) async {
     var sent = 0;
-    for (final f in files) {
+    for (final (name, read) in files) {
       if (!mounted) return;
-      final data = await guard(context, f.readAsBytes);
+      final data = await guard(context, read);
       if (data == null || !mounted) continue;
-      Future<void> put(bool overwrite) => _transfer(
-        '${f.name} 올리는 중',
-        (p) => widget.conn.writeFile(_join(f.name), data, overwrite: overwrite, progress: p),
-      );
+      Future<void> put(bool overwrite) =>
+          _transfer('$name 올리는 중', (p) => widget.conn.writeFile(_join(name), data, overwrite: overwrite, progress: p));
       try {
         await put(false);
         sent++;
@@ -121,7 +123,7 @@ class _FilesScreenState extends State<FilesScreen> {
         }
         final replace = await confirmAction(
           context,
-          title: '${f.name}이 이미 있습니다',
+          title: '$name이 이미 있습니다',
           body: '서버의 파일을 올린 파일로 바꿀까요?',
           confirm: '바꾸기',
           destructive: true,
@@ -160,76 +162,80 @@ class _FilesScreenState extends State<FilesScreen> {
             },
           ),
           IconBtn(icon: Icons.refresh, tooltip: '새로 고침', onPressed: _load),
-          IconBtn(icon: Icons.upload_outlined, tooltip: '이 폴더에 올리기', onPressed: _busy == null ? _upload : null),
+          IconBtn(icon: Icons.upload_outlined, tooltip: '이 폴더에 올리기', onPressed: _busy == null ? _pickAndUpload : null),
         ],
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Where we are: the project folder, then each folder below it.
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
-            child: Row(
-              children: [
-                IconBtn(
-                  icon: Icons.arrow_upward,
-                  tooltip: '위 폴더',
-                  onPressed: _atRoot || listing?.parent == null ? null : () => _load(listing!.parent),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    reverse: true,
-                    child: Row(
-                      children: [
-                        _Crumb(widget.title, onTap: () => _load(widget.root)),
-                        for (var i = 0; i < crumbs.length; i++) ...[
-                          Icon(Icons.chevron_right, size: 14, color: p.muted),
-                          _Crumb(crumbs[i], onTap: () => _load([widget.root, ...crumbs.take(i + 1)].join('/'))),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (_busy != null)
+      body: FileDropZone(
+        label: '놓으면 이 폴더에 올립니다',
+        onFiles: (files) => _busy == null ? _upload(files) : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Where we are: the project folder, then each folder below it.
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
               child: Row(
                 children: [
+                  IconBtn(
+                    icon: Icons.arrow_upward,
+                    tooltip: '위 폴더',
+                    onPressed: _atRoot || listing?.parent == null ? null : () => _load(listing!.parent),
+                  ),
+                  const SizedBox(width: 4),
                   Expanded(
-                    child: Text(
-                      _busy!,
-                      style: TextStyle(fontSize: 12, color: p.muted),
-                      overflow: TextOverflow.ellipsis,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      reverse: true,
+                      child: Row(
+                        children: [
+                          _Crumb(widget.title, onTap: () => _load(widget.root)),
+                          for (var i = 0; i < crumbs.length; i++) ...[
+                            Icon(Icons.chevron_right, size: 14, color: p.muted),
+                            _Crumb(crumbs[i], onTap: () => _load([widget.root, ...crumbs.take(i + 1)].join('/'))),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(width: 120, child: LinearProgressIndicator(value: _progress)),
                 ],
               ),
             ),
-          Divider(height: 1, color: p.border),
-          Expanded(
-            child: switch ((listing, _error)) {
-              (_, final e?) => EmptyState(icon: Icons.error_outline, title: '폴더를 열지 못했습니다', body: '$e'),
-              (null, _) => const Center(child: CircularProgressIndicator()),
-              (final l?, _) when l.entries.isEmpty => const EmptyState(icon: Icons.folder_open, title: '빈 폴더'),
-              (final l?, _) => ListView.builder(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                itemCount: l.entries.length,
-                itemBuilder: (context, i) => _EntryRow(
-                  e: l.entries[i],
-                  onTap: () => _open(l.entries[i]),
-                  onDownload: _busy == null ? () => _download(l.entries[i]) : null,
+            if (_busy != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _busy!,
+                        style: TextStyle(fontSize: 12, color: p.muted),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(width: 120, child: LinearProgressIndicator(value: _progress)),
+                  ],
                 ),
               ),
-            },
-          ),
-        ],
+            Divider(height: 1, color: p.border),
+            Expanded(
+              child: switch ((listing, _error)) {
+                (_, final e?) => EmptyState(icon: Icons.error_outline, title: '폴더를 열지 못했습니다', body: '$e'),
+                (null, _) => const Center(child: CircularProgressIndicator()),
+                (final l?, _) when l.entries.isEmpty => const EmptyState(icon: Icons.folder_open, title: '빈 폴더'),
+                (final l?, _) => ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  itemCount: l.entries.length,
+                  itemBuilder: (context, i) => _EntryRow(
+                    e: l.entries[i],
+                    onTap: () => _open(l.entries[i]),
+                    onDownload: _busy == null ? () => _download(l.entries[i]) : null,
+                  ),
+                ),
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -489,10 +489,14 @@ class _SessionViewState extends State<SessionView> {
               children: [
                 if (widget.embedded) _header(context, info),
                 Expanded(
-                  child: AttachmentScope(
-                    load: ctl.download,
-                    read: ctl.readPath,
-                    child: PortScope(conn: widget.conn, child: _conversation(context, items, info, compact)),
+                  child: FileDropZone(
+                    label: '놓으면 메시지에 첨부합니다',
+                    onFiles: _upload,
+                    child: AttachmentScope(
+                      load: ctl.download,
+                      read: ctl.readPath,
+                      child: PortScope(conn: widget.conn, child: _conversation(context, items, info, compact)),
+                    ),
                   ),
                 ),
                 if (widget.terminalOpen && info != null && info.running) ...[

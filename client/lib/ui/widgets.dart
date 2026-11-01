@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -399,6 +400,78 @@ class EmptyState extends StatelessWidget {
             if (action != null) ...[const SizedBox(height: 16), action!],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A file dropped from the desktop: its name, and how to read it.
+typedef DroppedFile = (String name, Future<Uint8List> Function() read);
+
+/// Takes files dragged in from Finder or Explorer, showing [label] over
+/// [child] while they hover. Folders are left out. Only while its page is
+/// on top: a drop lands on every target under the pointer, covered or not.
+class FileDropZone extends StatefulWidget {
+  const FileDropZone({super.key, required this.child, required this.onFiles, required this.label});
+  final Widget child;
+  final void Function(List<DroppedFile> files) onFiles;
+  final String label;
+
+  @override
+  State<FileDropZone> createState() => _FileDropZoneState();
+}
+
+class _FileDropZoneState extends State<FileDropZone> {
+  bool _over = false;
+
+  void _done(DropDoneDetails d) {
+    setState(() => _over = false);
+    final files = [
+      for (final f in d.files)
+        if (f is! DropItemDirectory) (f.name, f.readAsBytes),
+    ];
+    if (files.length < d.files.length) showToast(context, '폴더는 올릴 수 없어 뺐습니다');
+    if (files.isNotEmpty) widget.onFiles(files);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isDesktop) return widget.child;
+    final p = Palette.of(context);
+    return DropTarget(
+      enable: ModalRoute.of(context)?.isCurrent ?? true,
+      onDragEntered: (_) => setState(() => _over = true),
+      onDragExited: (_) => setState(() => _over = false),
+      onDragDone: _done,
+      child: Stack(
+        children: [
+          widget.child,
+          if (_over)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  margin: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: p.accentSoft.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: p.accent, width: 2),
+                  ),
+                  alignment: Alignment.center,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.file_download_outlined, color: p.accent),
+                      const SizedBox(width: 8),
+                      Text(
+                        widget.label,
+                        style: TextStyle(color: p.accent, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

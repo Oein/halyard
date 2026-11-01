@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
@@ -623,8 +624,52 @@ void main() {
     final run = items.last as RunItem;
     expect((run.running, run.shell, run.e.text, run.seq), (true, true, 'sleep 5', 5));
     expect(buildItems(evs, const {}, shell: 'sleep 5', running: false).whereType<RunItem>(), isEmpty);
-    final info = SessionInfo.fromJson({'id': 's', 'shell': {'command': 'ls', 'startedAt': '2026-11-01T00:00:00Z'}});
+    final info = SessionInfo.fromJson({
+      'id': 's',
+      'shell': {'command': 'ls', 'startedAt': '2026-11-01T00:00:00Z'},
+    });
     expect(info.shell, 'ls');
+  });
+
+  testWidgets('files dropped from the desktop arrive, unless a page covers the target', (tester) async {
+    final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('drop')))!;
+    final file = File('${dir.path}/notes.txt');
+    await tester.runAsync(() => file.writeAsString('hello'));
+    final got = <DroppedFile>[];
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: nav,
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: FileDropZone(label: '놓으면 첨부', onFiles: got.addAll, child: const SizedBox.expand()),
+        ),
+      ),
+    );
+    Future<void> platform(String method, Object args) => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'desktop_drop',
+      const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+      (_) {},
+    );
+    await platform('entered', [100.0, 100.0]);
+    await platform('updated', [110.0, 100.0]);
+    await tester.pump();
+    expect(find.text('놓으면 첨부'), findsOneWidget);
+    await platform('performOperation', [file.path]);
+    await tester.pump();
+    expect(find.text('놓으면 첨부'), findsNothing);
+    expect(got.single.$1, 'notes.txt');
+    expect(utf8.decode((await tester.runAsync(got.single.$2))!), 'hello');
+
+    // A dialog on top takes the drop away from the page below.
+    nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));
+    await tester.pumpAndSettle();
+    await platform('entered', [100.0, 100.0]);
+    await platform('updated', [110.0, 100.0]);
+    await platform('performOperation', [file.path]);
+    await tester.pump();
+    expect(got, hasLength(1));
+    await tester.runAsync(() => dir.delete(recursive: true));
   });
 
   testWidgets('a plan is approved, or sent back with feedback, from its card', (tester) async {
