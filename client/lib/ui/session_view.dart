@@ -789,37 +789,21 @@ class _SessionViewState extends State<SessionView> {
     return StickyFold(padding: compact ? 12 : 24, child: _list(items, compact));
   }
 
-  Widget _list(List<TimelineItem> items, bool compact) {
-    return ListView.builder(
-      controller: _scroll,
-      reverse: true,
-      padding: EdgeInsets.fromLTRB(compact ? 12 : 24, 12, compact ? 12 : 24, 16),
-      itemCount: items.length + (ctl.hasOlder ? 1 : 0),
-      itemBuilder: (context, i) {
-        if (i == items.length) {
-          return Center(
+  Widget _list(List<TimelineItem> items, bool compact) => TimelineList(
+    items: items,
+    controller: _scroll,
+    padding: EdgeInsets.fromLTRB(compact ? 12 : 24, 12, compact ? 12 : 24, 16),
+    older: ctl.hasOlder
+        ? Center(
             child: Padding(
               padding: const EdgeInsets.all(8),
               child: ctl.loadingOlder
                   ? const CircularProgressIndicator()
                   : TextButton(onPressed: ctl.loadOlder, child: const Text('이전 메시지 불러오기')),
             ),
-          );
-        }
-        final item = items[items.length - 1 - i];
-        return Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 860),
-            child: SizedBox(
-              width: double.infinity,
-              child: TimelineTile(item, key: ValueKey(item.seq)),
-            ),
-          ),
-        );
-      },
-    );
-  }
+          )
+        : null,
+  );
 
   /// A session that has not started: Claude Code starts with the first
   /// message, and the worktree can still be turned on or off.

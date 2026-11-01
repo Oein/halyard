@@ -760,24 +760,34 @@ class _Expandable extends StatefulWidget {
   State<_Expandable> createState() => _ExpandableState();
 }
 
-class _ExpandableState extends State<_Expandable> with Foldable {
+class _ExpandableState extends State<_Expandable> with Foldable, AutomaticKeepAliveClientMixin {
   bool _open = false;
+
+  // An opened block stays open when scrolled out of sight and back.
+  @override
+  bool get wantKeepAlive => _open;
+
+  void _set(bool open) {
+    setState(() => _open = open);
+    updateKeepAlive();
+  }
 
   @override
   Widget foldHeader(BuildContext context) => widget.header;
 
   @override
-  void fold() => setState(() => _open = false);
+  void fold() => _set(false);
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return Column(
       key: trackFold(_open),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         InkWell(
           borderRadius: BorderRadius.circular(6),
-          onTap: () => setState(() => _open = !_open),
+          onTap: () => _set(!_open),
           child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: widget.header),
         ),
         if (_open) Padding(padding: const EdgeInsets.only(bottom: 4), child: widget.body),
@@ -860,8 +870,17 @@ class ToolRow extends StatefulWidget {
   State<ToolRow> createState() => _ToolRowState();
 }
 
-class _ToolRowState extends State<ToolRow> with Foldable {
+class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClientMixin {
   late bool _open = _defaultOpen();
+
+  // An opened row stays open when scrolled out of sight and back.
+  @override
+  bool get wantKeepAlive => _open;
+
+  void _set(bool open) {
+    setState(() => _open = open);
+    updateKeepAlive();
+  }
 
   bool _defaultOpen() {
     final u = widget.use;
@@ -946,10 +965,11 @@ class _ToolRowState extends State<ToolRow> with Foldable {
   Widget foldHeader(BuildContext context) => _header(context);
 
   @override
-  void fold() => setState(() => _open = false);
+  void fold() => _set(false);
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final p = Palette.of(context);
     final use = widget.use, result = widget.result;
     final failed = result?.isError ?? false;
@@ -967,7 +987,7 @@ class _ToolRowState extends State<ToolRow> with Foldable {
           Material(
             color: p.panel,
             child: InkWell(
-              onTap: () => setState(() => _open = !_open),
+              onTap: () => _set(!_open),
               child: SizedBox(
                 height: 32,
                 child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: _header(context)),
@@ -1219,6 +1239,41 @@ class DiffView extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The conversation, newest at the bottom, with [older] above the oldest
+/// item. Rows are found by key, not position, so a new message at the
+/// bottom does not hand an opened row's state to its neighbour.
+class TimelineList extends StatelessWidget {
+  const TimelineList({super.key, required this.items, this.controller, this.padding, this.older});
+  final List<TimelineItem> items;
+  final ScrollController? controller;
+  final EdgeInsetsGeometry? padding;
+  final Widget? older;
+
+  @override
+  Widget build(BuildContext context) {
+    final index = {for (final (i, item) in items.indexed) item.seq: items.length - 1 - i};
+    return ListView.builder(
+      controller: controller,
+      reverse: true,
+      findChildIndexCallback: (key) => key is ValueKey<int> ? index[key.value] : null,
+      padding: padding,
+      itemCount: items.length + (older != null ? 1 : 0),
+      itemBuilder: (context, i) {
+        if (i == items.length) return older;
+        final item = items[items.length - 1 - i];
+        return Align(
+          key: ValueKey(item.seq),
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860),
+            child: SizedBox(width: double.infinity, child: TimelineTile(item)),
+          ),
+        );
+      },
     );
   }
 }

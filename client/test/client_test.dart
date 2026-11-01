@@ -941,6 +941,51 @@ void main() {
     expect(find.text('접기'), findsNothing);
     expect(find.textContaining('line 14'), findsNothing); // folded
   });
+  testWidgets('an opened row stays open as new messages arrive and while scrolled away', (tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final out = List.generate(5, (i) => 'line $i').join('\n');
+    final events = [
+      ev(1, EventKind.toolUse, id: 't', name: 'Bash', input: {'command': 'seq 5'}),
+      ev(2, EventKind.toolResult, id: 't', text: out),
+    ];
+    Future<void> show() => tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: TimelineList(
+            items: buildItems(events, {
+              for (final e in events)
+                if (e.toolUseId != null && e.kind == EventKind.toolResult) e.toolUseId!: e,
+            }),
+          ),
+        ),
+      ),
+    );
+    await show();
+    await tester.tap(find.text('seq 5'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('line 4'), findsOneWidget);
+
+    events.add(ev(3, EventKind.assistantText, text: 'next reply'));
+    await show();
+    await tester.pumpAndSettle();
+    expect(find.text('next reply'), findsOneWidget);
+    expect(find.textContaining('line 4'), findsOneWidget);
+
+    // Far out of sight and back.
+    for (var i = 4; i < 40; i++) {
+      events.add(ev(i, EventKind.assistantText, text: 'reply $i\n\n\n'));
+    }
+    await show();
+    await tester.pumpAndSettle();
+    expect(find.text('seq 5'), findsNothing);
+    await tester.dragUntilVisible(find.text('seq 5'), find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('line 4'), findsOneWidget);
+  });
+
   testWidgets('an image Claude read opens from its tool row', (tester) async {
     // A 1×1 PNG.
     final png = base64Decode(
