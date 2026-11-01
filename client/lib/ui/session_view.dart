@@ -89,6 +89,11 @@ class _SessionViewState extends State<SessionView> {
   int _slashIndex = 0;
   String? _slashDismissed;
 
+  /// "@" mentions: the "@query" being typed (start and end in the text),
+  /// and the paths it matches. Null when the suggestions are commands.
+  (int, int)? _at;
+  int _atAsked = 0; // the latest lookup, so slower earlier ones are dropped
+
   void _terminal() {
     if (!ctl.running) return;
     if (widget.onToggleTerminal != null) {
@@ -195,6 +200,23 @@ class _SessionViewState extends State<SessionView> {
     if (mounted) setState(() => _uploading = false);
   }
 
+  /// Types [paths] into the message at the cursor, as "@" mentions.
+  void _insertPaths(List<String> paths) {
+    final v = _input.value;
+    final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+    final before = v.text.substring(0, sel.start);
+    final text = [for (final p in paths) '@${p.contains(' ') ? '"$p"' : p}'].join(' ');
+    final insert = '${before.isEmpty || before.endsWith(' ') || before.endsWith('\n') ? '' : ' '}$text ';
+    _input.value = v
+        .replaced(sel, insert)
+        .copyWith(
+          selection: TextSelection.collapsed(offset: sel.start + insert.length),
+          composing: TextRange.empty,
+        );
+    _slashDismissed = _input.text;
+    _focus.requestFocus();
+  }
+
   /// Pastes copied files and images as attachments, and text as text.
   Future<void> _paste() async {
     var files = const <String>[];
@@ -238,9 +260,12 @@ class _SessionViewState extends State<SessionView> {
   }
 
   static final _slashQuery = RegExp(r'^/(\S*)$');
+  static final _atQuery = RegExp(r'(^|\s)@(\S*)$');
 
   /// Shows, filters or hides the suggestions for what is typed.
   void _updateSlash() {
+    if (_updateAt()) return;
+    _at = null;
     final m = _slashQuery.firstMatch(_input.text);
     if (m == null || !_focus.hasFocus || _slashDismissed == _input.text) {
       if (_slashPortal.isShowing) _slashPortal.hide();
@@ -282,6 +307,52 @@ class _SessionViewState extends State<SessionView> {
     if (!_slashPortal.isShowing) _slashPortal.show();
   }
 
+  /// Suggests files for an "@" being typed before the cursor. Returns
+  /// whether one is.
+  bool _updateAt() {
+    final v = _input.value;
+    final end = v.selection.isCollapsed ? v.selection.baseOffset : -1;
+    final m = end < 0 ? null : _atQuery.firstMatch(v.text.substring(0, end));
+    if (m == null || !_focus.hasFocus || _slashDismissed == v.text) return false;
+    final query = m.group(2)!;
+    final at = (end - query.length - 1, end);
+    final asked = ++_atAsked;
+    ctl.completeFiles(query).then((paths) {
+      if (!mounted || asked != _atAsked) return;
+      // Typed out in full with nothing more to pick: get out of the way.
+      if (paths.isEmpty || (paths.length == 1 && paths.first == query)) {
+        if (_slashPortal.isShowing) _slashPortal.hide();
+        return;
+      }
+      setState(() {
+        _at = at;
+        _matches = [for (final p in paths) SlashCommand(p, '')];
+        _slashIndex = 0;
+      });
+      if (_slashScroll.hasClients) _slashScroll.jumpTo(0);
+      if (!_slashPortal.isShowing) _slashPortal.show();
+    }, onError: (_) {});
+    return true;
+  }
+
+  /// Puts [path] in place of the "@query" being typed. A folder stays open
+  /// for its contents; a file ends the mention.
+  void _pickFile(String path) {
+    final at = _at;
+    if (at == null) return;
+    final v = _input.value;
+    final (start, end) = at;
+    if (end > v.text.length) return;
+    final mention = path.endsWith('/') ? '@$path' : '@$path ';
+    final text = v.text.replaceRange(start, end, mention);
+    _input.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: start + mention.length),
+    );
+    if (!path.endsWith('/')) _slashPortal.hide();
+    _focus.requestFocus();
+  }
+
   KeyEventResult? _slashKey(KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return null;
     final key = event.logicalKey;
@@ -296,6 +367,8 @@ class _SessionViewState extends State<SessionView> {
       move(_matches.length - 1);
     } else if (event is KeyRepeatEvent) {
       return null;
+    } else if (_at != null && (key == LogicalKeyboardKey.tab || key == LogicalKeyboardKey.enter)) {
+      _pickFile(_matches[_slashIndex].name);
     } else if (key == LogicalKeyboardKey.tab) {
       _pickSlash(_matches[_slashIndex], run: false);
     } else if (key == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed) {
@@ -352,11 +425,12 @@ class _SessionViewState extends State<SessionView> {
             child: SizedBox(
               width: box.maxWidth,
               child: _SlashList(
+                files: _at != null,
                 commands: _matches,
                 selected: _slashIndex.clamp(0, _matches.length - 1),
                 controller: _slashScroll,
                 onHover: (i) => setState(() => _slashIndex = i),
-                onPick: (c) => _pickSlash(c, run: true),
+                onPick: (c) => _at != null ? _pickFile(c.name) : _pickSlash(c, run: true),
               ),
             ),
           ),
@@ -497,6 +571,8 @@ class _SessionViewState extends State<SessionView> {
                   child: FileDropZone(
                     label: '놓으면 메시지에 첨부합니다',
                     onFiles: _upload,
+                    // This Mac's own rcld reads the folder where it is.
+                    onFolders: widget.conn.profile.local ? _insertPaths : null,
                     child: AttachmentScope(
                       load: ctl.download,
                       read: ctl.readPath,
@@ -1082,12 +1158,16 @@ class _SessionViewState extends State<SessionView> {
 /// The slash command suggestions.
 class _SlashList extends StatelessWidget {
   const _SlashList({
+    this.files = false,
     required this.commands,
     required this.selected,
     required this.controller,
     required this.onHover,
     required this.onPick,
   });
+
+  /// File paths for an "@" mention rather than commands.
+  final bool files;
   final List<SlashCommand> commands;
   final int selected;
   final ScrollController controller;
@@ -1131,7 +1211,9 @@ class _SlashList extends StatelessWidget {
             ),
             alignment: Alignment.centerLeft,
             child: Text(
-              isDesktop ? '↑↓ 이동 · Tab 완성 · ⏎ 실행 · Esc 닫기' : '눌러서 실행',
+              files
+                  ? (isDesktop ? '↑↓ 이동 · Tab/⏎ 넣기 · Esc 닫기' : '눌러서 넣기')
+                  : (isDesktop ? '↑↓ 이동 · Tab 완성 · ⏎ 실행 · Esc 닫기' : '눌러서 실행'),
               style: TextStyle(fontSize: 11, color: p.muted),
             ),
           ),
@@ -1159,20 +1241,38 @@ class _SlashList extends StatelessWidget {
           decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: BorderRadius.circular(6)),
           child: Row(
             children: [
-              Text('/${c.name}', style: mono(context, size: 13, color: on ? p.accent : p.text)),
+              if (files) ...[
+                Icon(
+                  c.name.endsWith('/') ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+                  size: 14,
+                  color: on ? p.accent : p.muted,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    c.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context, size: 13, color: on ? p.accent : p.text),
+                  ),
+                ),
+              ] else
+                Text('/${c.name}', style: mono(context, size: 13, color: on ? p.accent : p.text)),
               if (c.hint.isNotEmpty) ...[
                 const SizedBox(width: 6),
                 Text(c.hint, style: mono(context, size: 12, color: p.idle)),
               ],
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  c.description,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: p.muted),
+              if (!files) ...[
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    c.description,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: p.muted),
+                  ),
                 ),
-              ),
+              ],
               if (c.terminal)
                 Tooltip(
                   message: '결과가 터미널에 표시됩니다',

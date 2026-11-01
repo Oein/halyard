@@ -341,6 +341,19 @@ type ProjectRenameParams struct {
 	Name string `json:"name"`
 }
 
+// FSCompleteParams asks for files and folders in a session's folder whose
+// path matches Query, for "@" mentions.
+type FSCompleteParams struct {
+	SessionID string `json:"sessionId"`
+	Query     string `json:"query"`
+}
+
+// FSMatch is a path relative to the session's folder; folders end in "/".
+type FSMatch struct {
+	Path string `json:"path"`
+	Dir  bool   `json:"dir,omitempty"`
+}
+
 type FSListParams struct {
 	Path       string `json:"path"`
 	ShowHidden bool   `json:"showHidden,omitempty"`

@@ -346,6 +346,19 @@ void main() {
     expect(await conn.readFile('/p/empty'), isEmpty);
   });
 
+  test('"@" asks the server for matching paths', () async {
+    final asked = <Map>[];
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      asked.add({'method': method, ...params as Map});
+      return [
+        {'path': 'server/', 'dir': true},
+        {'path': 'server/main.go'},
+      ];
+    });
+    expect(await conn.controller('s').completeFiles('ser'), ['server/', 'server/main.go']);
+    expect(asked.single, {'method': 'fs.complete', 'sessionId': 's', 'query': 'ser'});
+  });
+
   test('an attachment goes up in pieces, streamed from disk', () async {
     final dir = await Directory.systemTemp.createTemp('up');
     final file = File('${dir.path}/big.bin');
@@ -714,13 +727,21 @@ void main() {
     final file = File('${dir.path}/notes.txt');
     await tester.runAsync(() => file.writeAsString('hello'));
     final got = <UploadSource>[];
+    final folders = <String>[];
+    final sub = Directory('${dir.path}/sub');
+    await tester.runAsync(() => sub.create());
     final nav = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       MaterialApp(
         navigatorKey: nav,
         theme: buildTheme(Brightness.dark),
         home: Scaffold(
-          body: FileDropZone(label: '놓으면 첨부', onFiles: got.addAll, child: const SizedBox.expand()),
+          body: FileDropZone(
+            label: '놓으면 첨부',
+            onFiles: got.addAll,
+            onFolders: folders.addAll,
+            child: const SizedBox.expand(),
+          ),
         ),
       ),
     );
@@ -733,9 +754,13 @@ void main() {
     await platform('updated', [110.0, 100.0]);
     await tester.pump();
     expect(find.text('놓으면 첨부'), findsOneWidget);
-    await platform('performOperation', [file.path]);
+    await platform('performOperation_macos', [
+      {'path': file.path},
+      {'path': sub.path, 'isDirectory': true},
+    ]);
     await tester.pump();
     expect(find.text('놓으면 첨부'), findsNothing);
+    expect(folders, [sub.path]);
     expect(got.single.name, 'notes.txt');
     expect(utf8.decode((await tester.runAsync(() => got.single.open().expand((b) => b).toList()))!), 'hello');
 

@@ -261,6 +261,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.History(p.ID)
+	case "fs.complete":
+		p, err := decode[proto.FSCompleteParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Complete(p.SessionID, p.Query)
 	case "fs.list":
 		p, err := decode[proto.FSListParams](req.Params)
 		if err != nil {

@@ -835,3 +835,24 @@ func TestInterruptBeforeReply(t *testing.T) {
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "next"})
 	await(t, c, "the next message alone", eventKind(s.ID, proto.KindAssistantText, "echo: next"))
 }
+
+// "@" completion lists the session folder's files and folders.
+func TestFileCompletion(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := filepath.Join(t.TempDir(), "app")
+	for _, f := range []string{"README.md", "src/main.go"} {
+		_ = os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, f), nil, 0o644)
+	}
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Lazy: true})
+	got := call[[]proto.FSMatch](t, c, "fs.complete", proto.FSCompleteParams{SessionID: s.ID, Query: "mai"})
+	if len(got) != 1 || got[0].Path != "src/main.go" {
+		t.Fatalf("mai: %+v", got)
+	}
+	got = call[[]proto.FSMatch](t, c, "fs.complete", proto.FSCompleteParams{SessionID: s.ID})
+	if len(got) != 2 || got[0].Path != "src/" || !got[0].Dir {
+		t.Fatalf("top level: %+v", got)
+	}
+}

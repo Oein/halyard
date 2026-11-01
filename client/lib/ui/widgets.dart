@@ -478,9 +478,12 @@ class EmptyState extends StatelessWidget {
 /// [child] while they hover. Folders are left out. Only while its page is
 /// on top: a drop lands on every target under the pointer, covered or not.
 class FileDropZone extends StatefulWidget {
-  const FileDropZone({super.key, required this.child, required this.onFiles, required this.label});
+  const FileDropZone({super.key, required this.child, required this.onFiles, required this.label, this.onFolders});
   final Widget child;
   final void Function(List<UploadSource> files) onFiles;
+
+  /// Takes dropped folders' paths; without it folders are left out.
+  final void Function(List<String> paths)? onFolders;
   final String label;
 
   @override
@@ -492,11 +495,20 @@ class _FileDropZoneState extends State<FileDropZone> {
 
   void _done(DropDoneDetails d) {
     setState(() => _over = false);
+    // macOS says which items are folders; elsewhere they come as files.
+    bool isDir(DropItem f) => f is DropItemDirectory || (f.path.isNotEmpty && FileSystemEntity.isDirectorySync(f.path));
     final files = [
       for (final f in d.files)
-        if (f is! DropItemDirectory) UploadSource(f.name, f.length, f.openRead),
+        if (!isDir(f)) UploadSource(f.name, f.length, f.openRead),
     ];
-    if (files.length < d.files.length) showToast(context, '폴더는 올릴 수 없어 뺐습니다');
+    final folders = [
+      for (final f in d.files)
+        if (isDir(f)) f.path,
+    ];
+    if (folders.isNotEmpty) {
+      final take = widget.onFolders;
+      take == null ? showToast(context, '폴더는 올릴 수 없어 뺐습니다') : take(folders);
+    }
     if (files.isNotEmpty) widget.onFiles(files);
   }
 

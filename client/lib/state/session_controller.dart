@@ -216,6 +216,13 @@ class SessionController extends ChangeNotifier {
     return _commands = [for (final c in r) SlashCommand.fromJson(c as Map<String, dynamic>)];
   }
 
+  /// Files and folders in the session's folder matching [query], for "@"
+  /// mentions: paths relative to it, folders ending in "/".
+  Future<List<String>> completeFiles(String query) async {
+    final r = await _server.call('fs.complete', {'sessionId': id, 'query': query}) as List;
+    return [for (final m in r) (m as Map<String, dynamic>)['path'] as String];
+  }
+
   /// One subagent and its whole timeline. Its events are all sidechain
   /// ones; here they are the main line.
   Future<(AgentInfo, List<TimelineEvent>)> agent(String agentId) async {
