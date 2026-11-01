@@ -475,7 +475,13 @@ class _SessionViewState extends State<SessionView> {
             );
           }
           final compact = MediaQuery.sizeOf(context).width < 600;
-          final items = buildItems(ctl.events, ctl.results, btws: ctl.btws, running: info?.running ?? false);
+          final items = buildItems(
+            ctl.events,
+            ctl.results,
+            btws: ctl.btws,
+            running: info?.running ?? false,
+            shell: info?.shell,
+          );
           return Scaffold(
             backgroundColor: p.bg,
             appBar: widget.embedded ? null : _phoneBar(context, info),

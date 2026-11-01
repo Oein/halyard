@@ -617,6 +617,16 @@ void main() {
     expect(find.text('again'), findsNothing);
   });
 
+  test('a "!" command shows while it runs, before the transcript has it', () {
+    final evs = [TimelineEvent(seq: 4, kind: EventKind.user, text: 'hi')];
+    final items = buildItems(evs, const {}, shell: 'sleep 5');
+    final run = items.last as RunItem;
+    expect((run.running, run.shell, run.e.text, run.seq), (true, true, 'sleep 5', 5));
+    expect(buildItems(evs, const {}, shell: 'sleep 5', running: false).whereType<RunItem>(), isEmpty);
+    final info = SessionInfo.fromJson({'id': 's', 'shell': {'command': 'ls', 'startedAt': '2026-11-01T00:00:00Z'}});
+    expect(info.shell, 'ls');
+  });
+
   testWidgets('a plan is approved, or sent back with feedback, from its card', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final calls = <Map>[];

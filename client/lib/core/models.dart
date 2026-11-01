@@ -70,6 +70,7 @@ class SessionInfo {
     this.wantWorktree = false,
     this.agents = const [],
     this.tasks = const [],
+    this.shell,
   });
 
   final String id;
@@ -103,6 +104,10 @@ class SessionInfo {
   final List<TaskInfo> tasks;
   int get runningTasks => tasks.where((t) => t.running).length;
 
+  /// A "!" command the user ran that has not finished (Claude Code records
+  /// it only once it ends).
+  final String? shell;
+
   bool get bypass => permissionMode == 'bypassPermissions';
 
   /// Claude Code is running in this session.
@@ -135,6 +140,7 @@ class SessionInfo {
     wantWorktree: j['wantWorktree'] as bool? ?? false,
     agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
     tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
+    shell: (j['shell'] as Map?)?['command'] as String?,
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".

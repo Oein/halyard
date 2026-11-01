@@ -198,6 +198,14 @@ type SessionInfo struct {
 	// Tasks are the background shells and monitors Claude started in this
 	// transcript, oldest first; running sessions only.
 	Tasks []TaskInfo `json:"tasks,omitempty"`
+	// Shell is a "!" command the user ran that has not finished: Claude
+	// Code records it only once it ends.
+	Shell *RunningShell `json:"shell,omitempty"`
+}
+
+type RunningShell struct {
+	Command   string    `json:"command"`
+	StartedAt time.Time `json:"startedAt"`
 }
 
 // TaskInfo is a command Claude runs in the background: a Bash call with

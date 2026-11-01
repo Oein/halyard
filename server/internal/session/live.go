@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,6 +57,7 @@ type live struct {
 	btw       *btwWait
 	agents    []proto.AgentInfo
 	tasks     []proto.TaskInfo
+	shell     *proto.RunningShell
 	startedAt time.Time // agents left unfinished before this belong to an earlier run
 
 	stateTimer *time.Timer
@@ -194,9 +196,17 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 	}
 	l.events = append(l.events, evs...)
 	tasksChanged := l.updateTasksLocked(evs)
+	shellDone := false
 	title, prompt := "", ""
 	interrupted := false
 	for _, e := range evs {
+		switch e.Kind {
+		case proto.KindShell, proto.KindInterrupted:
+			if l.shell != nil && !e.Sidechain {
+				// The command is in the transcript now.
+				l.shell, shellDone = nil, true
+			}
+		}
 		switch e.Kind {
 		case proto.KindTitle:
 			title = e.Text
@@ -237,7 +247,9 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 	if interrupted {
 		l.setState(proto.StateIdle, false)
 	}
-	if tasksChanged {
+	if shellDone {
+		l.broadcast()
+	} else if tasksChanged {
 		l.broadcastSoon()
 	}
 }
@@ -621,6 +633,14 @@ func (l *live) input(text string) error {
 	if q, ok := isBtw(text); ok {
 		l.startBtw(q)
 	}
+	if cmd, ok := strings.CutPrefix(strings.TrimSpace(text), "!"); ok && strings.TrimSpace(cmd) != "" {
+		// Claude Code writes a "!" command to the transcript only once it
+		// ends; until then the app shows it from here.
+		l.mu.Lock()
+		l.shell = &proto.RunningShell{Command: strings.TrimSpace(cmd), StartedAt: time.Now()}
+		l.mu.Unlock()
+		l.broadcast()
+	}
 	return l.proc.SendText(text)
 }
 
@@ -710,6 +730,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	}
 	info.Agents = l.agents
 	info.Tasks = l.tasks
+	info.Shell = l.shell
 	return info
 }
 

@@ -74,7 +74,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.unsubscribe` | `{id}` | `{}` |
 | `session.events` | `{id, beforeSeq?, limit?}` | `Event[]` (과거 방향으로 페이지 조회) |
 | `session.agent` | `{id, agentId}` | `{agent, events}`. Claude가 Agent 도구로 띄운 subagent 하나와 그 타임라인 전체. 실행 중인 세션의 `SessionInfo.agents`에 `AgentInfo` 목록(`id, type, description, toolUseId, background, running, startedAt, updatedAt, activity, tools`)이 실림 |
-| `session.input` | `{id, text, attachments?}` | `{}`. 프롬프트나 슬래시 커맨드 |
+| `session.input` | `{id, text, attachments?}` | `{}`. 프롬프트나 슬래시 커맨드. `!`로 시작하는 셸 명령은 Claude Code가 끝난 뒤에야 기록하므로, 실행 중에는 `SessionInfo.shell`(`{command, startedAt}`)에 실림 |
 | `session.interrupt` | `{id}` | `{}` (Esc 전송) |
 | `session.key` | `{id, key}` | `{}`. key는 `enter esc up down left right tab shift-tab backspace ctrl-c ctrl-d ctrl-l` 중 하나 |
 | `permission.respond` | 아래 참고 | `{}` |

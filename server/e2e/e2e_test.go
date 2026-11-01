@@ -590,6 +590,28 @@ func TestTerminalMenu(t *testing.T) {
 	await(t, c, "the approval", eventKind(s.ID, proto.KindAssistantText, "approved, edits by hand"))
 }
 
+func TestBangCommandShowsWhileRunning(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	shell := func(want string) func(client.Push) bool {
+		return func(p client.Push) bool {
+			var info proto.SessionInfo
+			_ = json.Unmarshal(p.Data, &info)
+			if p.Event != proto.PushSessionState || info.ID != s.ID {
+				return false
+			}
+			return want == "" && info.Shell == nil || info.Shell != nil && info.Shell.Command == want
+		}
+	}
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "! sleep 1"})
+	await(t, c, "the running command", shell("sleep 1"))
+	await(t, c, "its output", eventKind(s.ID, proto.KindShellOutput, "ran sleep 1"))
+	await(t, c, "the command ending", shell(""))
+}
+
 func TestBackgroundTasks(t *testing.T) {
 	e := start(t)
 	c, _ := e.pair("desk")

@@ -82,9 +82,12 @@ class SummaryItem extends TimelineItem {
 
 /// A slash command or a `!` shell command, with its output folded under it.
 class RunItem extends TimelineItem {
-  RunItem(this.e, {required this.shell});
+  RunItem(this.e, {required this.shell, this.running = false});
   final TimelineEvent e;
   final bool shell;
+
+  /// Still running: not in the transcript yet.
+  final bool running;
   TimelineEvent? output;
   @override
   int get seq => e.seq;
@@ -103,6 +106,7 @@ List<TimelineItem> buildItems(
   Map<String, TimelineEvent> results, {
   List<Btw> btws = const [],
   bool running = true,
+  String? shell,
 }) {
   final out = <TimelineItem>[];
   final shown = <String>{};
@@ -170,6 +174,10 @@ List<TimelineItem> buildItems(
   btwsBefore(null);
   // Still waiting: shown after everything else, until Claude takes them.
   if (running) out.addAll(queue.map((e) => UserItem(e, queued: true)));
+  if (running && shell != null) {
+    final seq = (events.lastOrNull?.seq ?? 0) + 1;
+    out.add(RunItem(TimelineEvent(seq: seq, kind: EventKind.shell, text: shell), shell: true, running: true));
+  }
   var afterPrompt = true;
   for (final it in out) {
     switch (it) {
@@ -671,6 +679,12 @@ class _Run extends StatelessWidget {
             style: mono(context, color: p.muted),
           ),
         ),
+        if (it.running) ...[
+          const SizedBox(width: 8),
+          SizedBox.square(dimension: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.accent)),
+          const SizedBox(width: 6),
+          Text('실행 중', style: TextStyle(fontSize: 11.5, color: p.muted)),
+        ],
       ],
     );
     final out = it.output;

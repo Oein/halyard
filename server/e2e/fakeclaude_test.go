@@ -275,6 +275,16 @@ func fakeClaude(args []string) {
 					drawPick()
 					continue
 				}
+				if cmd, ok := strings.CutPrefix(prompt, "!"); ok {
+					// Like Claude Code: a "!" command reaches the transcript
+					// only once it ends, input and output together.
+					started := time.Now()
+					time.Sleep(1500 * time.Millisecond)
+					cmd = strings.TrimSpace(cmd)
+					write(map[string]any{"type": "user", "timestamp": started, "message": map[string]any{"role": "user", "content": "<bash-input>" + cmd + "</bash-input>"}})
+					write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": "<bash-stdout>ran " + cmd + "</bash-stdout><bash-stderr></bash-stderr>"}})
+					continue
+				}
 				msg++
 				mid := fmt.Sprintf("msg_%d", msg)
 				write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": prompt}})
