@@ -6,6 +6,7 @@ import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
 import 'pair_screen.dart';
+import 'share_server.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -78,6 +79,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     },
                   ),
                   _Row('주소', conn.profile.url, selectable: true, monospace: true),
+                  ListTile(
+                    leading: const Icon(Icons.qr_code_2, size: 18),
+                    title: const Text('다른 기기 연결'),
+                    subtitle: Text(conn.profile.local ? '다른 기기에서 이 Mac의 Claude Code를 씁니다' : 'QR 코드나 링크로 다른 기기를 페어링합니다'),
+                    enabled: conn.connected,
+                    onTap: () async {
+                      await showShareServer(context, conn);
+                      if (mounted && conn.connected) setState(() => _devices = conn.devices());
+                    },
+                  ),
                   if (info != null) ...[
                     _Row('rcld', info.version),
                     if (info.claudeVersion != null) _Row('Claude Code', info.claudeVersion!),

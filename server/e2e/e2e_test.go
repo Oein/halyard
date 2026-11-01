@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -193,6 +194,38 @@ func TestPairing(t *testing.T) {
 	defer cancel()
 	if _, err := client.Dial(ctx, e.url, other, e.hub.Key.Public, secure.Hello{Pair: "WRONGCODE1"}); err == nil {
 		t.Fatal("unpaired device was let in")
+	}
+}
+
+// A paired device can hand out a link that pairs another device.
+func TestPairFromDevice(t *testing.T) {
+	e := start(t)
+	mac, _ := e.pair("mac")
+	pr := call[proto.Pairing](t, mac, "server.pair", proto.PairParams{Uses: 2})
+	u, err := secure.ParsePairURI(pr.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.URL != e.url || u.Code != pr.Code || u.ServerID != e.hub.ServerID() || !bytes.Equal(u.PublicKey, e.hub.Key.Public) {
+		t.Fatalf("link %+v does not describe the server", u)
+	}
+	for _, name := range []string{"phone", "tablet"} {
+		kp, _ := secure.Suite.GenerateKeypair(rand.Reader)
+		e.dial(kp, name, u.Code)
+	}
+	// Two uses, then the code is spent.
+	other, _ := secure.Suite.GenerateKeypair(rand.Reader)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := client.Dial(ctx, e.url, other, e.hub.Key.Public, secure.Hello{Pair: u.Code}); err == nil {
+		t.Fatal("a spent code paired a third device")
+	}
+	if ds := call[[]proto.DeviceInfo](t, mac, "device.list", nil); len(ds) != 3 {
+		t.Fatalf("want 3 devices, got %d", len(ds))
+	}
+	var ce *proto.Error
+	if err := mac.Call(ctx, "server.pair", proto.PairParams{Uses: 50}, nil); !errors.As(err, &ce) {
+		t.Fatalf("50 uses: %v", err)
 	}
 }
 

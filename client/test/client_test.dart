@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/core/transfer.dart';
@@ -20,6 +21,7 @@ import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/jobs.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/split_layout.dart';
+import 'package:remote_cl/ui/share_server.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
 import 'package:remote_cl/ui/tasks.dart';
 import 'package:remote_cl/ui/theme.dart';
@@ -357,6 +359,67 @@ void main() {
     });
     expect(await conn.controller('s').completeFiles('ser'), ['server/', 'server/main.go']);
     expect(asked.single, {'method': 'fs.complete', 'sessionId': 's', 'query': 'ser'});
+  });
+
+  testWidgets('another device pairs from a QR code the server makes', (tester) async {
+    final asked = <Object?>[];
+    final conn = (await tester.runAsync(
+      () async => _FnConn(await DhKeyPair.generate(), (method, params) {
+        expect(method, 'server.pair');
+        asked.add(params);
+        return {
+          'uri': 'rcl://pair?u=https%3A%2F%2Fa.trycloudflare.com&c=ABCDEFGHJK',
+          'code': 'ABCDEFGHJK',
+          'url': 'https://a.trycloudflare.com',
+          'expires': DateTime.now().add(const Duration(minutes: 10)).toUtc().toIso8601String(),
+        };
+      }),
+    ))!;
+    conn
+      ..status = LinkStatus.connected
+      ..info = ServerInfo(
+        version: 't',
+        protocolVersion: 1,
+        hostname: 'h',
+        publicUrl: 'https://a.trycloudflare.com',
+        deviceId: 'd',
+        home: '/h',
+        projectsDir: '/p',
+        pushEnabled: false,
+      );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: ShareServerScreen(conn: conn),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(QrImageView), findsOneWidget);
+    expect(find.textContaining('rcl://pair?'), findsOneWidget);
+    expect(find.textContaining('한 대만'), findsOneWidget);
+    expect(asked.single, {'uses': 1, 'ttlSec': 600});
+    await tester.tap(find.text('여러 기기에 쓰기'));
+    await tester.pump();
+    await tester.pump();
+    expect(asked.last, {'uses': 10, 'ttlSec': 3600});
+    expect(find.textContaining('10대까지 ·'), findsOneWidget);
+
+    // A server only reachable from its own computer cannot pair others.
+    conn.info = ServerInfo(
+      version: 't',
+      protocolVersion: 1,
+      hostname: 'h',
+      publicUrl: 'http://127.0.0.1:7878',
+      deviceId: 'd',
+      home: '/h',
+      projectsDir: '/p',
+      pushEnabled: false,
+    );
+    await tester.tap(find.text('새 링크'));
+    await tester.pump();
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.textContaining('자기 컴퓨터에서만'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   test('an attachment goes up in pieces, streamed from disk', () async {

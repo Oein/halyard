@@ -109,7 +109,7 @@ abstract final class LocalServer {
   /// running `rcld status` every few seconds.
   static Future<bool> _listening() async {
     try {
-      final addr = (await _listenAddr())!;
+      final addr = _dialable((await _listenAddr())!);
       final i = addr.lastIndexOf(':');
       final s = await Socket.connect(
         addr.substring(0, i),
@@ -138,33 +138,119 @@ abstract final class LocalServer {
   static Future<String?> url() async {
     if (!supported) return null;
     final addr = await _listenAddr();
-    return addr == null ? null : 'http://$addr';
+    return addr == null ? null : 'http://${_dialable(addr)}';
   }
+
+  /// rcld listening on every interface is reached on loopback from here.
+  static String _dialable(String addr) => addr.startsWith('0.0.0.0:') ? '127.0.0.1:${addr.substring(8)}' : addr;
 
   static File get _config => File([_root, 'config', 'config.json'].join('/'));
 
-  /// Loopback only, on a port picked once and kept, and never a tunnel:
-  /// the app reaches it directly. A config that says otherwise (rcld
-  /// writes its defaults, a quick tunnel among them, when it starts before
-  /// the app wrote one) is corrected. Returns whether the file changed.
-  static Future<bool> _writeConfig() async {
-    final f = _config;
-    var cfg = <String, dynamic>{};
-    if (f.existsSync()) {
-      try {
-        cfg = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      } catch (_) {}
+  /// How other devices reach the local rcld, from its config: not at all
+  /// (loopback, no tunnel), on this network (direct, on every interface),
+  /// or over the internet (a cloudflared quick tunnel).
+  static Future<LocalShare> share() async {
+    final mode = (await _readConfig())['tunnel'];
+    return switch (mode is Map ? mode['mode'] : null) {
+      'direct' => LocalShare.network,
+      'quick' => LocalShare.internet,
+      _ => LocalShare.off,
+    };
+  }
+
+  /// Changes how other devices reach the local rcld, and restarts it if
+  /// that changed anything. [rendezvous] is put in the config for a quick
+  /// tunnel when it has none, so devices can follow the tunnel as it moves.
+  static Future<void> setShare(LocalShare mode, {String? rendezvous}) async {
+    if (mode == LocalShare.internet && cloudflared() == null) {
+      throw const LocalServerException('cloudflared가 필요합니다. 터미널에서 brew install cloudflared로 설치하세요.');
     }
+    final was = await _listenAddr();
+    if (!await _writeConfig(mode: mode, rendezvous: rendezvous)) return;
+    if (was != null && await running()) await _stop(was);
+    await ensureRunning();
+  }
+
+  /// cloudflared in one of the places rcld looks (its PATH, below).
+  static String? cloudflared() {
+    for (final dir in _env['PATH']!.split(':')) {
+      final f = File([dir, 'cloudflared'].join('/'));
+      if (dir.isNotEmpty && f.existsSync()) return f.path;
+    }
+    return null;
+  }
+
+  /// This Mac's address on the local network, preferring Wi-Fi/Ethernet
+  /// (en*) and private ranges.
+  static Future<String?> lanAddress() async {
+    final ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
+    int rank(NetworkInterface i, InternetAddress a) {
+      final b = a.rawAddress;
+      final private = b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) || (b[0] == 192 && b[1] == 168);
+      return (i.name.startsWith('en') ? 0 : 2) + (private ? 0 : 1);
+    }
+
+    (int, String)? best;
+    for (final i in ifs) {
+      for (final a in i.addresses) {
+        if (a.isLoopback || a.isLinkLocal) continue;
+        final r = rank(i, a);
+        if (best == null || r < best.$1) best = (r, a.address);
+      }
+    }
+    return best?.$2;
+  }
+
+  static Future<Map<String, dynamic>> _readConfig() async {
+    try {
+      return jsonDecode(await _config.readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Keeps the config in the shape [mode] needs (by default, the one it is
+  /// in), on a port picked once and kept: loopback for off and internet,
+  /// every interface plus this Mac's current address for the network.
+  /// A config rcld wrote with its own defaults (a quick tunnel, before the
+  /// app wrote one) is set to off. Returns whether the file changed.
+  static Future<bool> _writeConfig({LocalShare? mode, String? rendezvous}) async {
+    final f = _config;
+    final cfg = await _readConfig();
+    final before = jsonEncode(cfg);
     final tunnel = cfg['tunnel'] is Map ? Map<String, dynamic>.from(cfg['tunnel'] as Map) : <String, dynamic>{};
     final addr = cfg['listenAddr'] as String? ?? '';
-    final loopback = addr.startsWith('127.0.0.1:') || addr.startsWith('localhost:');
-    if (tunnel['mode'] == 'none' && loopback) return false;
-    if (!loopback) {
+    // rcld's own default config has a quick tunnel on 127.0.0.1:7878; the
+    // app always picks its own port, so that one is not a choice.
+    final ours = RegExp(r'^(127\.0\.0\.1|0\.0\.0\.0):\d+$').hasMatch(addr) && addr != '127.0.0.1:7878';
+    mode ??= ours ? await share() : LocalShare.off;
+    var port = ours ? addr.substring(addr.lastIndexOf(':') + 1) : null;
+    if (port == null) {
       final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-      cfg['listenAddr'] = '127.0.0.1:${s.port}';
+      port = '${s.port}';
       await s.close();
     }
-    cfg['tunnel'] = {...tunnel, 'mode': 'none'};
+    switch (mode) {
+      case LocalShare.off:
+        cfg['listenAddr'] = '127.0.0.1:$port';
+        tunnel['mode'] = 'none';
+      case LocalShare.network:
+        final ip = await lanAddress();
+        if (ip == null) throw const LocalServerException('이 Mac이 네트워크에 연결되어 있지 않습니다.');
+        cfg['listenAddr'] = '0.0.0.0:$port';
+        tunnel['mode'] = 'direct';
+        tunnel['hostname'] = '$ip:$port';
+      case LocalShare.internet:
+        cfg['listenAddr'] = '127.0.0.1:$port';
+        tunnel['mode'] = 'quick';
+        final r = cfg['rendezvous'] is Map ? Map<String, dynamic>.from(cfg['rendezvous'] as Map) : <String, dynamic>{};
+        if ((r['url'] as String? ?? '').isEmpty && rendezvous != null && rendezvous.isNotEmpty) {
+          cfg['rendezvous'] = {...r, 'url': rendezvous};
+        }
+    }
+    if (mode != LocalShare.network) tunnel.remove('hostname');
+    cfg['tunnel'] = tunnel;
+    if (jsonEncode(cfg) == before) return false;
     await f.parent.create(recursive: true);
     await f.writeAsString('${const JsonEncoder.withIndent('  ').convert(cfg)}\n');
     return true;
@@ -196,6 +282,8 @@ abstract final class LocalServer {
     return PairLink.parse('${r.stdout}'.trim());
   }
 }
+
+enum LocalShare { off, network, internet }
 
 class LocalServerException implements Exception {
   const LocalServerException(this.message);

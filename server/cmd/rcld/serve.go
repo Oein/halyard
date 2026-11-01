@@ -19,6 +19,7 @@ import (
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/ipc"
+	"remotecl/server/internal/proto"
 	"remotecl/server/internal/push"
 	"remotecl/server/internal/rendezvous"
 	"remotecl/server/internal/secure"
@@ -63,6 +64,7 @@ func serve(args []string) error {
 	hub := &api.Hub{
 		Key: kp, Pairer: secure.NewPairer(), Store: st, Version: version,
 		ClaudeVersion: claudeVersion(cfg), ProjectsDir: cfg.ProjectsDir,
+		Rendezvous: cfg.Rendezvous.URL,
 	}
 	if p, err := push.New(cfg.APNs); err != nil {
 		log.Printf("push notifications disabled: %v", err)
@@ -118,7 +120,9 @@ func serve(args []string) error {
 			if len(st.Devices()) == 0 {
 				fmt.Println()
 				fmt.Println("No devices are paired yet. Scan this with the remote-cl app:")
-				printPairing(newPairing(cfg, hub))
+				if p, err := hub.NewPairing(0, 1); err == nil {
+					printPairing(p)
+				}
 			}
 		})
 		if err != nil {
@@ -137,25 +141,7 @@ func serve(args []string) error {
 }
 
 // pairing is what OpPair returns.
-type pairing struct {
-	URI     string    `json:"uri"`
-	Code    string    `json:"code"`
-	URL     string    `json:"url"`
-	Expires time.Time `json:"expires"`
-}
-
-func newPairing(cfg *config.Config, hub *api.Hub) pairing {
-	return newPairingFor(cfg, hub, secure.PairingTTL, 1)
-}
-
-func newPairingFor(cfg *config.Config, hub *api.Hub, ttl time.Duration, uses int) pairing {
-	code, exp := hub.Pairer.NewCodeFor(ttl, uses)
-	u := secure.PairURI{
-		URL: hub.PublicURL(), PublicKey: hub.Key.Public, Code: code, Name: hub.Name(),
-		ServerID: hub.ServerID(), Rendezvous: cfg.Rendezvous.URL,
-	}
-	return pairing{URI: u.String(), Code: code, URL: u.URL, Expires: exp}
-}
+type pairing = proto.Pairing
 
 type statusInfo struct {
 	Version   string `json:"version"`
@@ -174,9 +160,6 @@ func control(ctx context.Context, req ipc.Request, cfg *config.Config, hub *api.
 	case ipc.OpHook, ipc.OpStatus:
 		return mgr.HandleHook(ctx, req)
 	case ipc.OpPair:
-		if hub.PublicURL() == "" {
-			return nil, errors.New("the tunnel has no public URL yet; try again in a few seconds")
-		}
 		ttl, uses := secure.PairingTTL, 1
 		if req.Arg != "" {
 			// "ttl,uses", from rcld pair -ttl/-uses.
@@ -190,7 +173,7 @@ func control(ctx context.Context, req ipc.Request, cfg *config.Config, hub *api.
 			}
 			ttl = d
 		}
-		return newPairingFor(cfg, hub, ttl, uses), nil
+		return hub.NewPairing(ttl, uses)
 	case ipc.OpDevices:
 		return hub.Store.Devices(), nil
 	case ipc.OpRevoke:

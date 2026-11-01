@@ -45,6 +45,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 |---|---|---|
 | `server.info` | — | `ServerInfo`. `hostname`은 서버 이름(정했으면 그 이름, 아니면 호스트 이름) |
 | `server.rename` | `{name}` | `{}`. 빈 이름이면 호스트 이름으로 돌아감. 모든 클라이언트에 `server.info` push |
+| `server.pair` | `{ttlSec?, uses?}` | `{uri, code, url, expires}`. 다른 기기를 페어링할 링크 (QR에 `uri`). 기본 5분·1대, 최대 24시간·20대. 공개 주소가 아직 없으면 오류 |
 | `project.list` | — | `Project[]` |
 | `project.add` | `{path, name?, create?}` | `Project` (같은 경로가 이미 있으면 기존 것을 돌려줌) |
 | `project.clone` | `{repo?, url?, name?}` | `Project`. `repo`(`owner/name`)는 서버의 `gh`로, `url`은 git으로 `projectsDir/name`에 clone |

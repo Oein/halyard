@@ -36,6 +36,9 @@ type Hub struct {
 	// ClaudeVersion is reported in server.info.
 	ClaudeVersion string
 	ProjectsDir   string
+	// Rendezvous goes into pairing links, so that devices can find the
+	// server after a quick tunnel moves.
+	Rendezvous string
 
 	mgr *session.Manager
 
@@ -64,6 +67,30 @@ func (h *Hub) PublicURL() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.publicURL
+}
+
+// NewPairing issues a pairing code valid for ttl that pairs up to uses
+// devices, and the link that carries it.
+func (h *Hub) NewPairing(ttl time.Duration, uses int) (proto.Pairing, error) {
+	if ttl <= 0 {
+		ttl = secure.PairingTTL
+	}
+	if uses == 0 {
+		uses = 1
+	}
+	if ttl > 24*time.Hour || uses < 1 || uses > 20 {
+		return proto.Pairing{}, errors.New("pairing codes may last up to 24h and pair up to 20 devices")
+	}
+	pub := h.PublicURL()
+	if pub == "" {
+		return proto.Pairing{}, errors.New("the tunnel has no public URL yet; try again in a few seconds")
+	}
+	code, exp := h.Pairer.NewCodeFor(ttl, uses)
+	u := secure.PairURI{
+		URL: pub, PublicKey: h.Key.Public, Code: code, Name: h.Name(),
+		ServerID: h.ServerID(), Rendezvous: h.Rendezvous,
+	}
+	return proto.Pairing{URI: u.String(), Code: code, URL: pub, Expires: exp}, nil
 }
 
 // Name is the server's name: the one its owner set, else the hostname.

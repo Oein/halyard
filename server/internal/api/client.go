@@ -541,6 +541,17 @@ func (c *client) handle(req proto.Request) (any, error) {
 			time.AfterFunc(500*time.Millisecond, c.cancel)
 		}
 		return empty{}, nil
+	case "server.pair":
+		p, err := decode[proto.PairParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		pr, err := h.NewPairing(time.Duration(p.TTLSec)*time.Second, p.Uses)
+		if err != nil {
+			return nil, err
+		}
+		log.Printf("api: %s made a pairing code for %d device(s)", c.device.Name, max(p.Uses, 1))
+		return pr, nil
 	case "server.rename":
 		p, err := decode[proto.ServerRenameParams](req.Params)
 		if err != nil {

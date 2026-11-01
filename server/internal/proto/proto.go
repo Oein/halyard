@@ -672,6 +672,20 @@ type UploadGetResult struct {
 	Data []byte `json:"data"`
 }
 
+// PairParams asks for a pairing link for another device.
+type PairParams struct {
+	TTLSec int `json:"ttlSec,omitempty"` // default 5 minutes, at most 24 hours
+	Uses   int `json:"uses,omitempty"`   // default 1, at most 20
+}
+
+// Pairing is a pairing link: the QR code holds URI.
+type Pairing struct {
+	URI     string    `json:"uri"`
+	Code    string    `json:"code"`
+	URL     string    `json:"url"`
+	Expires time.Time `json:"expires"`
+}
+
 type DeviceInfo struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`

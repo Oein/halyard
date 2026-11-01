@@ -18,6 +18,7 @@ import 'pair_screen.dart';
 import 'palette.dart';
 import 'session_view.dart';
 import 'settings_screen.dart';
+import 'share_server.dart';
 import 'sidebar.dart';
 import 'split_layout.dart';
 import 'theme.dart';
@@ -466,6 +467,8 @@ class _HomeScreenState extends State<HomeScreen> {
             onSelected: (v) {
               if (v == '+') {
                 showPanel(context, const PairScreen(), width: 620, height: 600);
+              } else if (v == 'share') {
+                showShareServer(context, conn);
               } else if (v == 'local') {
                 guard(context, app.useLocal);
               } else {
@@ -488,6 +491,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: item(s.name, where(s)),
                 ),
               const PopupMenuDivider(),
+              PopupMenuItem(value: 'share', enabled: conn.connected, child: Text('다른 기기에서 ${conn.profile.label} 연결…')),
               const PopupMenuItem(value: '+', child: Text('서버 추가…')),
             ],
             child: Container(
