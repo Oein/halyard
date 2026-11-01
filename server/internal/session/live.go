@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -74,7 +75,7 @@ func newLive(m *Manager, s store.Session, token string) *live {
 		m: m, id: s.ID, projectID: s.ProjectID, token: token,
 		gone: make(chan struct{}), ready: make(chan struct{}),
 		state: proto.StateStarting, claudeID: s.ClaudeID,
-		transcript: claude.TranscriptPath(s.Cwd, s.ClaudeID),
+		transcript: claude.FindTranscript(s.Cwd, s.ClaudeID),
 		pending:    map[string]*pending{}, preTool: map[string]string{},
 		startedAt: time.Now(),
 	}
@@ -405,7 +406,7 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 			l.claudeID = p.SessionID
 			changed = true
 		}
-		if p.TranscriptPath != "" && p.TranscriptPath != l.transcript {
+		if p.TranscriptPath != "" && p.TranscriptPath != l.transcript && !sameTranscript(l.transcript, p.TranscriptPath) {
 			l.transcript = p.TranscriptPath
 			changed = true
 		}
@@ -419,10 +420,11 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 			l.mode = p.PermissionMode
 		}
 		l.mu.Unlock()
-		// claude -w moves the session into its worktree; resume there.
+		// claude -w moves the session into its worktree; resume there. Only
+		// at startup: later the cwd is wherever a command last cd'd to.
 		if _, err := l.m.store.UpdateSession(l.id, func(s *store.Session) {
 			s.ClaudeID = claudeID
-			if p.Cwd != "" && p.Cwd != s.Cwd {
+			if p.Cwd != "" && p.Cwd != s.Cwd && (p.Source == "" || p.Source == "startup") {
 				s.Cwd = p.Cwd
 				if s.Worktree != "" {
 					s.WorktreePath = p.Cwd
@@ -756,4 +758,18 @@ func (l *live) seqCache() seqCache {
 		c.lastSeq = l.events[n-1].Seq
 	}
 	return c
+}
+
+// sameTranscript reports whether a hook's transcript path names the file
+// rcld already follows somewhere else. Claude Code may report the path for
+// its current folder while still writing where the session began.
+func sameTranscript(have, hook string) bool {
+	if filepath.Base(have) != filepath.Base(hook) {
+		return false
+	}
+	if _, err := os.Stat(hook); err == nil {
+		return false
+	}
+	_, err := os.Stat(have)
+	return err == nil
 }

@@ -137,6 +137,31 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 	return m.Info(id)
 }
 
+// repairCwd moves a started session back to the folder its transcript
+// began in, if a cd recorded as its folder had moved it away. Resuming
+// from there keeps Claude Code and rcld on the same transcript.
+func (m *Manager) repairCwd(s store.Session) store.Session {
+	if !s.Started || s.ClaudeID == "" || s.Worktree != "" {
+		return s
+	}
+	found := claude.FindTranscript(s.Cwd, s.ClaudeID)
+	if found == claude.TranscriptPath(s.Cwd, s.ClaudeID) {
+		return s
+	}
+	cwd := claude.TranscriptCwd(found)
+	if cwd == "" || claude.ProjectKey(cwd) != filepath.Base(filepath.Dir(found)) {
+		return s
+	}
+	if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() {
+		return s
+	}
+	log.Printf("session %s: back to %s, where its transcript is (was %s)", s.ID, cwd, s.Cwd)
+	if u, err := m.store.UpdateSession(s.ID, func(x *store.Session) { x.Cwd = cwd }); err == nil {
+		return u
+	}
+	return s
+}
+
 // Resume launches claude again for a session that is not running.
 func (m *Manager) Resume(id string) (proto.SessionInfo, error) {
 	s, err := m.store.Session(id)
@@ -163,6 +188,7 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	if err != nil {
 		return err
 	}
+	s = m.repairCwd(s)
 	dir := filepath.Join(m.cfg.SessionsDir(), s.ID)
 	// Files the user attached are theirs to show Claude: no need to ask.
 	uploads, err := filepath.Abs(filepath.Join(m.cfg.UploadsDir(), s.ID))
@@ -311,7 +337,7 @@ func baseInfo(s store.Session) proto.SessionInfo {
 // lastSeq counts a stopped session's events, re-reading the transcript
 // only when it changed since the last count.
 func (m *Manager) lastSeq(s store.Session) int64 {
-	path := claude.TranscriptPath(s.Cwd, s.ClaudeID)
+	path := claude.FindTranscript(s.Cwd, s.ClaudeID)
 	fi, err := os.Stat(path)
 	if err != nil {
 		return 0
@@ -414,7 +440,7 @@ func (m *Manager) Agent(id, agentID string) (proto.SessionAgentResult, error) {
 	if err != nil {
 		return proto.SessionAgentResult{}, ErrNotFound
 	}
-	path := claude.TranscriptPath(s.Cwd, s.ClaudeID)
+	path := claude.FindTranscript(s.Cwd, s.ClaudeID)
 	if l := m.get(id); l != nil {
 		l.mu.Lock()
 		path = l.transcript
@@ -441,7 +467,7 @@ func (m *Manager) timeline(id string) ([]proto.Event, error) {
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	evs, err := claude.ReadAll(claude.TranscriptPath(s.Cwd, s.ClaudeID))
+	evs, err := claude.ReadAll(claude.FindTranscript(s.Cwd, s.ClaudeID))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -573,7 +599,7 @@ func (m *Manager) removeScratch(s store.Session) {
 			_ = os.RemoveAll(s.Cwd)
 		}
 	}
-	tdir := filepath.Join(claude.ProjectsRoot(), claude.ProjectKey(s.Cwd))
+	tdir := filepath.Dir(claude.FindTranscript(s.Cwd, s.ClaudeID))
 	_ = os.Remove(filepath.Join(tdir, s.ClaudeID+".jsonl"))
 	_ = os.RemoveAll(filepath.Join(tdir, s.ClaudeID))
 	_ = os.Remove(tdir) // only succeeds when empty

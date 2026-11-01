@@ -50,6 +50,7 @@ type env struct {
 	cfg    *config.Config
 	hub    *api.Hub
 	mgr    *session.Manager
+	st     *store.Store
 	url    string
 	cancel context.CancelFunc
 }
@@ -89,7 +90,7 @@ func start(t *testing.T) *env {
 	}
 	srv := &http.Server{Handler: hub.Handler()}
 	go srv.Serve(ln)
-	e := &env{t: t, cfg: cfg, hub: hub, mgr: mgr, url: "http://" + ln.Addr().String(), cancel: cancel}
+	e := &env{t: t, cfg: cfg, hub: hub, mgr: mgr, st: st, url: "http://" + ln.Addr().String(), cancel: cancel}
 	hub.SetPublicURL(e.url)
 	t.Cleanup(func() {
 		mgr.Shutdown()
@@ -674,4 +675,62 @@ func TestBackgroundTasks(t *testing.T) {
 	if info.Tasks[0].Status != "completed" {
 		t.Fatalf("finished %+v", info.Tasks[0])
 	}
+}
+
+// A command that cd's elsewhere must not move the session: rcld would look
+// for the transcript under the new folder and show an empty conversation.
+func TestSessionStaysInItsFolder(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := filepath.Join(t.TempDir(), "app")
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "before"})
+	await(t, c, "echo", eventKind(s.ID, proto.KindAssistantText, "echo: before"))
+
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "/cd sub"})
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "after"})
+	await(t, c, "echo after the cd", eventKind(s.ID, proto.KindAssistantText, "echo: after"))
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}); got.Cwd != dir {
+		t.Fatalf("session moved to %s", got.Cwd)
+	}
+	evs := call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID})
+	if !hasText(evs, "echo: before") || !hasText(evs, "echo: after") {
+		t.Fatalf("conversation lost after the cd: %+v", evs)
+	}
+
+	// A session an older rcld had already moved finds its transcript and
+	// goes back to where it began.
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	if _, err := e.st.UpdateSession(s.ID, func(x *store.Session) { x.Cwd = filepath.Join(dir, "sub") }); err != nil {
+		t.Fatal(err)
+	}
+	if evs := call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID}); !hasText(evs, "echo: before") {
+		t.Fatalf("stopped session lost its conversation: %+v", evs)
+	}
+	call[proto.SessionInfo](t, c, "session.resume", proto.IDParams{ID: s.ID})
+	await(t, c, "idle after resume", stateIs(s.ID, proto.StateIdle))
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}); got.Cwd != dir {
+		t.Fatalf("resumed in %s", got.Cwd)
+	}
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "again"})
+	await(t, c, "echo after resume", eventKind(s.ID, proto.KindAssistantText, "echo: again"))
+	evs = call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID})
+	if !hasText(evs, "echo: before") || !hasText(evs, "echo: again") {
+		t.Fatalf("conversation lost after resume: %+v", evs)
+	}
+}
+
+func hasText(evs []proto.Event, text string) bool {
+	for _, e := range evs {
+		if e.Text == text {
+			return true
+		}
+	}
+	return false
 }

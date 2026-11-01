@@ -71,13 +71,19 @@ func fakeClaude(args []string) {
 	}
 	b, _ := os.ReadFile(settingsPath)
 	_ = json.Unmarshal(b, &settings)
+	// Like Claude Code, a resumed session keeps writing where it began,
+	// whichever folder it was resumed in.
 	transcript := claude.TranscriptPath(cwd, id)
+	if resume {
+		transcript = claude.FindTranscript(cwd, id)
+	}
 	_ = os.MkdirAll(filepath.Dir(transcript), 0o700)
+	hookCwd, hookTranscript := cwd, transcript
 
 	hook := func(event string, payload map[string]any) []byte {
 		payload["session_id"] = id
-		payload["transcript_path"] = transcript
-		payload["cwd"] = cwd
+		payload["transcript_path"] = hookTranscript
+		payload["cwd"] = hookCwd
 		payload["hook_event_name"] = event
 		in, _ := json.Marshal(payload)
 		var out []byte
@@ -94,6 +100,9 @@ func fakeClaude(args []string) {
 		f, err := os.OpenFile(transcript, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			return
+		}
+		if m, ok := v.(map[string]any); ok {
+			m["cwd"] = hookCwd
 		}
 		b, _ := json.Marshal(v)
 		f.Write(append(b, '\n'))
@@ -273,6 +282,15 @@ func fakeClaude(args []string) {
 				if prompt == "/pick" || prompt == "/plan" {
 					pick, planning, feedback = 1, prompt == "/plan", nil
 					drawPick()
+					continue
+				}
+				if sub, ok := strings.CutPrefix(prompt, "/cd "); ok {
+					// A command cd'd somewhere and the context was then
+					// compacted: hooks report the new folder, and a
+					// transcript path for it, while the transcript stays put.
+					hookCwd = filepath.Join(hookCwd, sub)
+					hookTranscript = claude.TranscriptPath(hookCwd, id)
+					hook("SessionStart", map[string]any{"source": "compact", "permission_mode": mode})
 					continue
 				}
 				if cmd, ok := strings.CutPrefix(prompt, "!"); ok {

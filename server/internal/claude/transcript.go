@@ -47,6 +47,49 @@ func TranscriptPath(cwd, id string) string {
 	return filepath.Join(ProjectsRoot(), ProjectKey(cwd), id+".jsonl")
 }
 
+// FindTranscript is where session id's transcript is. Claude Code keeps it
+// under the folder the session began in, which may not be cwd any more;
+// when it is not under cwd, any project folder holding it will do (the
+// most recently written, if several). With none, it is TranscriptPath.
+func FindTranscript(cwd, id string) string {
+	path := TranscriptPath(cwd, id)
+	if _, err := os.Stat(path); err == nil || id == "" {
+		return path
+	}
+	matches, _ := filepath.Glob(filepath.Join(ProjectsRoot(), "*", id+".jsonl"))
+	var newest time.Time
+	for _, m := range matches {
+		if fi, err := os.Stat(m); err == nil && fi.ModTime().After(newest) {
+			path, newest = m, fi.ModTime()
+		}
+	}
+	return path
+}
+
+// TranscriptCwd is the folder a transcript's session began in, read from
+// its first line that has one.
+func TranscriptCwd(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 1<<20)
+	for range 200 {
+		line, err := r.ReadBytes('\n')
+		var v struct {
+			Cwd string `json:"cwd"`
+		}
+		if json.Unmarshal(line, &v) == nil && v.Cwd != "" {
+			return v.Cwd
+		}
+		if err != nil {
+			return ""
+		}
+	}
+	return ""
+}
+
 // Parser turns transcript lines into timeline events. It keeps the little
 // state needed to number events and drop repeated titles.
 type Parser struct {
