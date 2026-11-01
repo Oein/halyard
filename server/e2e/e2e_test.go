@@ -573,6 +573,19 @@ func TestTerminalMenu(t *testing.T) {
 	r, _ = menu()
 	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: r.RequestID, Behavior: "deny"})
 	await(t, c, "cancelled", eventKind(s.ID, proto.KindAssistantText, "picked nothing"))
+
+	// A plan's approval: feedback is typed into its last option.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "/plan"})
+	r, m = menu()
+	if m.Kind != "plan" || len(m.Options) != 3 || !m.Options[2].Input || m.Options[1].Input {
+		t.Fatalf("plan menu %+v", m)
+	}
+	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: r.RequestID, Behavior: "allow", Option: 3, Message: "say bye"})
+	await(t, c, "the feedback", eventKind(s.ID, proto.KindAssistantText, "feedback: say bye"))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "/plan"})
+	r, _ = menu()
+	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: r.RequestID, Behavior: "allow", Option: 2})
+	await(t, c, "the approval", eventKind(s.ID, proto.KindAssistantText, "approved, edits by hand"))
 }
 
 func TestBackgroundTasks(t *testing.T) {

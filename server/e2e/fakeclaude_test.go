@@ -164,10 +164,30 @@ func fakeClaude(args []string) {
 	var text []byte
 	pasting := false
 	msg := 0
-	// "/pick" opens a menu drawn only in the terminal, as /model does.
+	// "/pick" opens a menu drawn only in the terminal, as /model does;
+	// "/plan" one like ExitPlanMode's approval, whose last option takes
+	// feedback typed in its place.
 	fruits := []string{"Apple", "Banana", "Cherry"}
-	pick := 0 // the selected fruit, 1-based; 0 while no menu shows
+	planning := false
+	var feedback []byte
+	pick := 0 // the selected option, 1-based; 0 while no menu shows
 	drawPick := func() {
+		if planning {
+			fmt.Print("\x1b[2J\x1b[H────────────────\r\n Claude has written up a plan and is ready to execute. Would you like to proceed?\r\n")
+			opts := []string{"Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"}
+			if len(feedback) > 0 {
+				opts[2] = string(feedback)
+			}
+			for i, o := range opts {
+				cur := " "
+				if i+1 == pick {
+					cur = "❯"
+				}
+				fmt.Printf(" %s %d. %s\r\n", cur, i+1, o)
+			}
+			fmt.Print("    shift+tab to approve with this feedback\r\n ctrl+g to edit in Vim · ~/.claude/plans/fake.md\r\n")
+			return
+		}
 		fmt.Print("\x1b[2J\x1b[H> /pick\r\n\r\n  Pick a fruit\r\n  The one you like best.\r\n\r\n")
 		for i, f := range fruits {
 			cur := " "
@@ -195,9 +215,25 @@ func fakeClaude(args []string) {
 				case strings.HasPrefix(s, "\x1b[B"):
 					s, pick = s[3:], min(len(fruits), pick+1)
 					drawPick()
+				case strings.HasPrefix(s, "\x1b[200~"):
+					s = s[6:]
+					end := strings.Index(s, "\x1b[201~")
+					if end < 0 {
+						end = len(s)
+					}
+					if planning && pick == 3 {
+						feedback = append(feedback, s[:end]...)
+						drawPick()
+					}
+					s = strings.TrimPrefix(s[end:], "\x1b[201~")
 				case s[0] == '\x1b':
 					s = s[1:]
 					pickReply("picked nothing")
+				case s[0] == '\r' && planning:
+					s = s[1:]
+					reply := []string{"", "approved in auto mode", "approved, edits by hand", "feedback: " + string(feedback)}[pick]
+					planning, feedback = false, nil
+					pickReply(reply)
 				case s[0] == '\r':
 					s = s[1:]
 					pickReply("picked " + fruits[pick-1])
@@ -234,8 +270,8 @@ func fakeClaude(args []string) {
 				if prompt == "" {
 					continue
 				}
-				if prompt == "/pick" {
-					pick = 1
+				if prompt == "/pick" || prompt == "/plan" {
+					pick, planning, feedback = 1, prompt == "/plan", nil
 					drawPick()
 					continue
 				}

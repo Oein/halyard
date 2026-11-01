@@ -43,6 +43,10 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _sidebar = true;
   final Set<String> _terminals = {};
   StreamSubscription<PermissionRequest>? _alerts;
+  StreamSubscription<String>? _resolved;
+  // The "waiting for you" toast and the request it is about.
+  String? _alertReq;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _alertToast;
 
   ServerConn get conn => widget.conn;
 
@@ -50,6 +54,9 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _alerts = conn.alerts.listen(_onAlert);
+    _resolved = conn.resolved.listen((id) {
+      if (id == _alertReq) _hideAlert();
+    });
     HardwareKeyboard.instance.addHandler(_onKey);
   }
 
@@ -57,6 +64,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
     _alerts?.cancel();
+    _resolved?.cancel();
     super.dispose();
   }
 
@@ -211,7 +219,23 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onAlert(PermissionRequest r) {
     if (!mounted || _layout.visible.contains(r.sessionId) || r.sessionId == _phoneOpen) return;
     final s = conn.sessions[r.sessionId];
-    showToast(context, '${s?.title ?? '세션'}에서 응답을 기다립니다', actionLabel: '열기', onAction: () => _open(r.sessionId));
+    _alertReq = r.requestId;
+    final toast = _alertToast = showToast(
+      context,
+      '${s?.title ?? '세션'}에서 응답을 기다립니다',
+      actionLabel: '열기',
+      onAction: () => _open(r.sessionId),
+    );
+    toast?.closed.then((_) {
+      if (_alertToast == toast) _alertToast = _alertReq = null;
+    });
+  }
+
+  /// Takes the "waiting for you" toast down once it is answered.
+  void _hideAlert() {
+    _alertReq = null;
+    _alertToast?.close();
+    _alertToast = null;
   }
 
   void _open(String id) {

@@ -91,8 +91,9 @@ func (l *live) checkMenu() {
 
 // chooseMenu moves the menu's cursor to option n and presses Enter,
 // checking the screen at each step: Enter on the wrong option could do
-// something else entirely.
-func (l *live) chooseMenu(n int) error {
+// something else entirely. An option that takes text gets text typed in
+// first.
+func (l *live) chooseMenu(n int, text string) error {
 	for steps := 0; steps < 40; steps++ {
 		l.mu.Lock()
 		m := l.screenMenuLocked()
@@ -103,10 +104,25 @@ func (l *live) chooseMenu(n int) error {
 		if n < m.Options[0].Number || n > m.Options[len(m.Options)-1].Number && m.More == "" {
 			return errors.New("no such option")
 		}
+		var opt claude.MenuOption
+		for _, o := range m.Options {
+			if o.Number == n {
+				opt = o
+			}
+		}
+		if text != "" && opt.Number == n && !opt.Input {
+			return errors.New("this option takes no text")
+		}
 		switch {
+		case m.Selected == n && text != "":
+			if err := l.proc.Write([]byte("\x1b[200~" + strings.ReplaceAll(text, "\r\n", "\n") + "\x1b[201~")); err != nil {
+				return err
+			}
+			time.Sleep(150 * time.Millisecond)
+			return l.proc.Key("enter")
 		case m.Selected == n:
 			return l.proc.Key("enter")
-		case m.Selected == 0 && n <= 9:
+		case m.Selected == 0 && n <= 9 && text == "":
 			// No cursor drawn: the number picks the option.
 			return l.proc.Write([]byte(strconv.Itoa(n)))
 		case m.Selected == 0:

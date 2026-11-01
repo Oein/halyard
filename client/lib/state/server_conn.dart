@@ -56,6 +56,10 @@ class ServerConn extends ChangeNotifier {
   final _alerts = StreamController<PermissionRequest>.broadcast();
   Stream<PermissionRequest> get alerts => _alerts.stream;
 
+  /// Request ids as they are answered, here or anywhere else.
+  final _resolved = StreamController<String>.broadcast();
+  Stream<String> get resolved => _resolved.stream;
+
   bool get connected => status == LinkStatus.connected;
 
   List<SessionInfo> sessionsOf(String? projectId) {
@@ -296,6 +300,7 @@ class ServerConn extends ChangeNotifier {
       case 'permission.resolved':
         final m = d as Map<String, dynamic>;
         _controllers[m['sessionId']]?.removePending(m['requestId'] as String);
+        _resolved.add(m['requestId'] as String);
       case 'terminal.data':
         final t = TerminalData.fromJson(d as Map<String, dynamic>);
         _controllers[t.sessionId]?.onTerminalData(t);
@@ -452,6 +457,7 @@ class ServerConn extends ChangeNotifier {
       c.dispose();
     }
     _alerts.close();
+    _resolved.close();
     super.dispose();
   }
 }

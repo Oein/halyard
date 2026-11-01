@@ -21,6 +21,7 @@ import 'package:remote_cl/ui/sticky_fold.dart';
 import 'package:remote_cl/ui/tasks.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
+import 'package:remote_cl/ui/widgets.dart';
 
 TimelineEvent ev(
   int seq,
@@ -587,6 +588,88 @@ void main() {
     await tester.pump();
     expect(calls.last, containsPair('behavior', 'deny'));
     expect(calls.last.containsKey('option'), isFalse);
+  });
+
+  testWidgets('a toast with an action still goes away, or is closed when answered', (tester) async {
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (c) {
+              ctx = c;
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+    showToast(ctx, 'waiting', actionLabel: '열기', onAction: () {});
+    await tester.pump(const Duration(milliseconds: 500));
+    // With an action, Flutter would keep it up until dismissed.
+    expect(tester.widget<SnackBar>(find.byType(SnackBar)).persist, isFalse);
+
+    final toast = showToast(ctx, 'again', actionLabel: '열기', onAction: () {});
+    await tester.pump(const Duration(milliseconds: 500));
+    toast!.close();
+    await tester.pumpAndSettle();
+    expect(find.text('again'), findsNothing);
+  });
+
+  testWidgets('a plan is approved, or sent back with feedback, from its card', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final calls = <Map>[];
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'permission.respond') calls.add(params as Map);
+      return {};
+    });
+    final ctl = SessionController(conn, 's', null);
+    ctl.addEvents([
+      TimelineEvent.fromJson({
+        'seq': 1,
+        'kind': 'tool_use',
+        'toolName': 'ExitPlanMode',
+        'toolUseId': 't1',
+        'input': {'plan': '# Plan: Add hello.txt\n\n1. Write it'},
+      }),
+    ]);
+    PermissionRequest plan() => PermissionRequest.fromJson({
+      'sessionId': 's',
+      'requestId': 'p1',
+      'kind': 'menu',
+      'input': {
+        'kind': 'plan',
+        'title': 'Claude has written up a plan and is ready to execute. Would you like to proceed?',
+        'selected': 1,
+        'options': [
+          {'number': 1, 'label': 'Yes, and use auto mode'},
+          {'number': 2, 'label': 'Yes, manually approve edits'},
+          {'number': 3, 'label': 'Tell Claude what to change', 'input': true},
+        ],
+      },
+    });
+    Future<void> show() => tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: PermissionCard(key: UniqueKey(), ctl: ctl, req: plan()),
+        ),
+      ),
+    );
+    await show();
+    expect(find.text('Plan: Add hello.txt'), findsOneWidget);
+    expect(find.text('Tell Claude what to change'), findsNothing);
+    await tester.tap(find.text('승인 · 편집은 하나씩 허용'));
+    await tester.pump();
+    expect(calls.single, containsPair('option', 2));
+
+    await show();
+    await tester.enterText(find.byType(TextField), 'say bye');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(calls.last, containsPair('option', 3));
+    expect(calls.last, containsPair('message', 'say bye'));
   });
 
   testWidgets('background tasks list running ones first, and show their output', (tester) async {

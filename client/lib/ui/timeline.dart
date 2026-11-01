@@ -205,7 +205,7 @@ class TimelineTile extends StatelessWidget {
     };
     final body = switch (it) {
       UserItem() => _UserRow(it.e, queued: it.queued),
-      TextItem() => _Markdown(it.e.text),
+      TextItem() => MarkdownText(it.e.text),
       ThinkingItem() => _Thinking(it.e),
       ToolItem() => ToolRow(use: it.use, result: it.result),
       NoteItem() => _Note(icon: it.icon, text: it.text),
@@ -421,7 +421,7 @@ class _BtwCard extends StatelessWidget {
             else if (b.failed)
               Text('답을 받지 못했습니다. 터미널에서 확인하세요.', style: TextStyle(fontSize: 12, color: p.muted))
             else
-              _Markdown(b.answer),
+              MarkdownText(b.answer),
           ],
         ),
       ),
@@ -429,8 +429,9 @@ class _BtwCard extends StatelessWidget {
   }
 }
 
-class _Markdown extends StatelessWidget {
-  const _Markdown(this.text);
+/// Claude's markdown, with copyable code blocks and links that open.
+class MarkdownText extends StatelessWidget {
+  const MarkdownText(this.text, {super.key});
   final String text;
 
   @override
@@ -641,7 +642,7 @@ class _Summary extends StatelessWidget {
       ),
       body: Padding(
         padding: const EdgeInsets.only(left: _gutter),
-        child: _Markdown(e.text),
+        child: MarkdownText(e.text),
       ),
     );
   }

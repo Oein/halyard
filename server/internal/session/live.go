@@ -474,6 +474,11 @@ func toolKey(name string, input json.RawMessage) string {
 }
 
 func (l *live) permission(ctx context.Context, p hooks.Payload) []byte {
+	if p.ToolName == "ExitPlanMode" {
+		// Claude Code asks about a plan in its terminal whatever the hook
+		// says; that menu is what the app answers (checkMenu).
+		return nil
+	}
 	kind := "tool"
 	if p.ToolName == "AskUserQuestion" {
 		kind = "question"
@@ -579,7 +584,7 @@ func (l *live) respond(r proto.PermissionRespondParams) error {
 		if r.Behavior != "allow" {
 			return nil
 		}
-		return l.chooseMenu(r.Option)
+		return l.chooseMenu(r.Option, r.Message)
 	}
 	if p.req.Kind == "trust" {
 		l.removePendingLocked(r.RequestID)

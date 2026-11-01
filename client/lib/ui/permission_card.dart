@@ -29,6 +29,7 @@ class PermissionCard extends StatelessWidget {
       child: switch (req.kind) {
         'question' => _QuestionForm(ctl: ctl, req: req),
         'trust' => _Trust(ctl: ctl, req: req),
+        'menu' when req.input?['kind'] == 'plan' => _PlanMenu(ctl: ctl, req: req),
         'menu' => _Menu(ctl: ctl, req: req),
         _ => _ToolPermission(ctl: ctl, req: req, compact: compact),
       },
@@ -207,6 +208,130 @@ class _MenuState extends State<_Menu> {
             ),
             TextButton(onPressed: _busy != null ? null : () => _answer('deny'), child: const Text('취소 (Esc)')),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Approving the plan Claude wrote in plan mode. Claude Code asks this only
+/// in its terminal, so it comes as a menu: the plan itself is the
+/// ExitPlanMode call's input.
+class _PlanMenu extends StatefulWidget {
+  const _PlanMenu({required this.ctl, required this.req});
+  final SessionController ctl;
+  final PermissionRequest req;
+
+  @override
+  State<_PlanMenu> createState() => _PlanMenuState();
+}
+
+class _PlanMenuState extends State<_PlanMenu> {
+  int? _busy;
+  final _feedback = TextEditingController();
+
+  @override
+  void dispose() {
+    _feedback.dispose();
+    super.dispose();
+  }
+
+  Future<void> _answer(String behavior, [int? option, String? message]) async {
+    setState(() => _busy = option ?? 0);
+    await guard(context, () => widget.ctl.respond(widget.req, behavior: behavior, option: option, message: message));
+    if (mounted) setState(() => _busy = null);
+  }
+
+  String? get _plan {
+    for (final e in widget.ctl.events.reversed) {
+      if (e.kind == EventKind.toolUse && e.toolName == 'ExitPlanMode') return e.input?['plan'] as String?;
+    }
+    return null;
+  }
+
+  static String _label(String l) => switch (l) {
+    'Yes, and use auto mode' => '승인 · 자동 모드로 진행',
+    'Yes, and auto-accept edits' => '승인 · 편집 자동 허용',
+    'Yes, manually approve edits' => '승인 · 편집은 하나씩 허용',
+    'Yes, and bypass permissions' => '승인 · 권한 묻지 않기',
+    'No, keep planning' => '계속 계획하기',
+    _ => l,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final m = widget.req.input ?? const {};
+    final options = [
+      for (final o in (m['options'] as List? ?? const []))
+        if (o is Map) o,
+    ];
+    final input = options.where((o) => o['input'] == true).firstOrNull;
+    final plan = _plan;
+    void send() {
+      final t = _feedback.text.trim();
+      if (t.isEmpty || _busy != null || input == null) return;
+      _answer('allow', input['number'] as int, t);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _title(context, Icons.checklist, '이 계획대로 진행할까요?'),
+        if (plan != null && plan.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+              decoration: BoxDecoration(
+                color: p.panel,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: p.border),
+              ),
+              child: SingleChildScrollView(child: MarkdownText(plan)),
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final (i, o) in options.where((o) => o['input'] != true).indexed)
+              (i == 0 ? FilledButton.new : OutlinedButton.new)(
+                onPressed: _busy != null ? null : () => _answer('allow', o['number'] as int),
+                child: _busy == o['number']
+                    ? const SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.6))
+                    : Text(_label('${o['label']}')),
+              ),
+          ],
+        ),
+        if (input != null) ...[
+          const SizedBox(height: 8),
+          TextField(
+            controller: _feedback,
+            minLines: 1,
+            maxLines: 4,
+            enabled: _busy == null,
+            onSubmitted: (_) => send(),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: '고칠 점을 알려주면 Claude가 계획을 다시 씁니다',
+              suffixIcon: IconButton(
+                tooltip: '보내기',
+                icon: _busy == input['number']
+                    ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 1.6))
+                    : const Icon(Icons.send, size: 18),
+                onPressed: _busy != null ? null : send,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 4),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(onPressed: _busy != null ? null : () => _answer('deny'), child: const Text('취소 (Esc)')),
         ),
       ],
     );

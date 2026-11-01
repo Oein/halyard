@@ -274,19 +274,25 @@ String ago(DateTime? t) {
 }
 
 /// A small notice: bottom-right on desktop, bottom on phones.
-void showToast(BuildContext context, String text, {String? actionLabel, VoidCallback? onAction}) {
-  if (!context.mounted) return;
+ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showToast(
+  BuildContext context,
+  String text, {
+  String? actionLabel,
+  VoidCallback? onAction,
+}) {
+  if (!context.mounted) return null;
   final width = MediaQuery.sizeOf(context).width;
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(text),
-        duration: const Duration(seconds: 5),
-        margin: isDesktop && width > 600 ? EdgeInsets.only(left: width - 400, right: 16, bottom: 16) : null,
-        action: actionLabel == null ? null : SnackBarAction(label: actionLabel, onPressed: onAction ?? () {}),
-      ),
-    );
+  final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+  return messenger.showSnackBar(
+    SnackBar(
+      content: Text(text),
+      duration: const Duration(seconds: 5),
+      // With an action Flutter keeps a snack bar until it is dismissed.
+      persist: false,
+      margin: isDesktop && width > 600 ? EdgeInsets.only(left: width - 400, right: 16, bottom: 16) : null,
+      action: actionLabel == null ? null : SnackBarAction(label: actionLabel, onPressed: onAction ?? () {}),
+    ),
+  );
 }
 
 Future<void> showError(BuildContext context, Object e) async => showToast(context, e.toString());

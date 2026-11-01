@@ -20,12 +20,17 @@ type Menu struct {
 	More string `json:"more,omitempty"`
 	// Footer is the menu's key help ("Enter to continue · Esc to cancel").
 	Footer string `json:"footer,omitempty"`
+	// Kind is "plan" for the approval of a plan Claude wrote in plan mode.
+	Kind string `json:"kind,omitempty"`
 }
 
 type MenuOption struct {
 	Number      int    `json:"number"`
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
+	// Input marks an option that takes text typed in its place ("Tell
+	// Claude what to change").
+	Input bool `json:"input,omitempty"`
 }
 
 var (
@@ -45,7 +50,8 @@ func ParseMenu(screen string) *Menu {
 	footer := -1
 	for i := len(lines) - 1; i >= 0 && i >= len(lines)-4; i-- {
 		l := lines[i]
-		if strings.Contains(l, "Esc to cancel") || strings.Contains(l, "Esc to ") && (strings.Contains(l, "Enter to ") || strings.Contains(l, "to select") || strings.Contains(l, "to navigate")) {
+		// ExitPlanMode's approval shows "ctrl+g to edit in Vim · <plan file>".
+		if strings.Contains(l, "Esc to cancel") || strings.Contains(l, "ctrl+g to edit") || strings.Contains(l, "Esc to ") && (strings.Contains(l, "Enter to ") || strings.Contains(l, "to select") || strings.Contains(l, "to navigate")) {
 			footer = i
 			break
 		}
@@ -120,7 +126,15 @@ func ParseMenu(screen string) *Menu {
 	}
 	m.Title = block[0]
 	m.Body = strings.Join(block[1:], " ")
+	for i, o := range opts {
+		if strings.HasPrefix(o.Label, "Tell Claude ") {
+			opts[i].Input = true
+		}
+	}
 	m.Options = opts
+	if strings.Contains(m.Footer, "/plans/") || strings.Contains(m.Title, "written up a plan") {
+		m.Kind = "plan"
+	}
 	return m
 }
 

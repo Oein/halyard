@@ -87,3 +87,19 @@ func TestParseMenuScreens(t *testing.T) {
 		t.Fatalf("not a menu: %+v", m)
 	}
 }
+
+func TestParseMenuExitPlan(t *testing.T) {
+	// ExitPlanMode's approval, recorded from claude 2.1.316.
+	b, err := os.ReadFile("testdata/exit-plan.screen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := ParseMenu(string(b))
+	if m == nil || m.Kind != "plan" || len(m.Options) != 3 || m.Selected != 1 ||
+		m.Title != "Claude has written up a plan and is ready to execute. Would you like to proceed?" {
+		t.Fatalf("%+v", m)
+	}
+	if m.Options[1].Label != "Yes, manually approve edits" || m.Options[0].Input || !m.Options[2].Input {
+		t.Fatalf("options %+v", m.Options)
+	}
+}
