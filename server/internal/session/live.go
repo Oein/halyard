@@ -636,10 +636,12 @@ func (l *live) input(text string) error {
 	if cmd, ok := strings.CutPrefix(strings.TrimSpace(text), "!"); ok && strings.TrimSpace(cmd) != "" {
 		// Claude Code writes a "!" command to the transcript only once it
 		// ends; until then the app shows it from here.
+		sh := &proto.RunningShell{Command: strings.TrimSpace(cmd), StartedAt: time.Now()}
 		l.mu.Lock()
-		l.shell = &proto.RunningShell{Command: strings.TrimSpace(cmd), StartedAt: time.Now()}
+		l.shell = sh
 		l.mu.Unlock()
 		l.broadcast()
+		go l.watchShell(sh)
 	}
 	return l.proc.SendText(text)
 }
@@ -730,7 +732,10 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	}
 	info.Agents = l.agents
 	info.Tasks = l.tasks
-	info.Shell = l.shell
+	if l.shell != nil {
+		sh := *l.shell // watchShell updates it
+		info.Shell = &sh
+	}
 	return info
 }
 

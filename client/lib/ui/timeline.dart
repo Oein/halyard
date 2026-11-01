@@ -107,6 +107,7 @@ List<TimelineItem> buildItems(
   List<Btw> btws = const [],
   bool running = true,
   String? shell,
+  String? shellOutput,
 }) {
   final out = <TimelineItem>[];
   final shown = <String>{};
@@ -176,7 +177,11 @@ List<TimelineItem> buildItems(
   if (running) out.addAll(queue.map((e) => UserItem(e, queued: true)));
   if (running && shell != null) {
     final seq = (events.lastOrNull?.seq ?? 0) + 1;
-    out.add(RunItem(TimelineEvent(seq: seq, kind: EventKind.shell, text: shell), shell: true, running: true));
+    final run = RunItem(TimelineEvent(seq: seq, kind: EventKind.shell, text: shell), shell: true, running: true);
+    if (shellOutput != null && shellOutput.isNotEmpty) {
+      run.output = TimelineEvent(seq: seq, kind: EventKind.shellOutput, text: shellOutput);
+    }
+    out.add(run);
   }
   var afterPrompt = true;
   for (final it in out) {
@@ -688,6 +693,16 @@ class _Run extends StatelessWidget {
       ],
     );
     final out = it.output;
+    if (it.running) {
+      // Open while it runs, following the end of the output.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: header),
+          if (out != null) _Block(out.text.trimRight(), maxHeight: 220, follow: true),
+        ],
+      );
+    }
     final multiline = it.e.text.contains('\n');
     if (out == null && !multiline) return Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: header);
     return _Expandable(
@@ -701,12 +716,25 @@ class _Run extends StatelessWidget {
 }
 
 class _Block extends StatelessWidget {
-  const _Block(this.text);
+  const _Block(this.text, {this.maxHeight, this.follow = false});
   final String text;
+
+  /// Scrolls past this height.
+  final double? maxHeight;
+
+  /// Keeps the end in view (output still growing).
+  final bool follow;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    Widget body = SelectableText(text, style: mono(context, color: p.muted));
+    if (maxHeight != null) {
+      body = ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight!),
+        child: SingleChildScrollView(reverse: follow, child: body),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(left: _gutter, top: 4),
       child: Container(
@@ -717,7 +745,7 @@ class _Block extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: p.border),
         ),
-        child: SelectableText(text, style: mono(context, color: p.muted)),
+        child: body,
       ),
     );
   }

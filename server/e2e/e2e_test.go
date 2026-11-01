@@ -608,6 +608,14 @@ func TestBangCommandShowsWhileRunning(t *testing.T) {
 	}
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "! sleep 1"})
 	await(t, c, "the running command", shell("sleep 1"))
+	// Its output so far, as it grows.
+	for _, want := range []string{"first\n", "first\nsecond\n"} {
+		await(t, c, "output "+strings.TrimSpace(want), func(p client.Push) bool {
+			var info proto.SessionInfo
+			_ = json.Unmarshal(p.Data, &info)
+			return p.Event == proto.PushSessionState && info.ID == s.ID && info.Shell != nil && info.Shell.Output == want
+		})
+	}
 	await(t, c, "its output", eventKind(s.ID, proto.KindShellOutput, "ran sleep 1"))
 	await(t, c, "the command ending", shell(""))
 }

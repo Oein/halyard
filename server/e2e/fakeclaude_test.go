@@ -278,8 +278,16 @@ func fakeClaude(args []string) {
 				if cmd, ok := strings.CutPrefix(prompt, "!"); ok {
 					// Like Claude Code: a "!" command reaches the transcript
 					// only once it ends, input and output together.
+					// Meanwhile its output goes to a file in the tasks folder,
+					// deleted once it ends.
 					started := time.Now()
+					out := claude.TaskOutputPath(transcript, "bbang"+fmt.Sprint(msg))
+					_ = os.MkdirAll(filepath.Dir(out), 0o700)
+					_ = os.WriteFile(out, []byte("first\n"), 0o644)
 					time.Sleep(1500 * time.Millisecond)
+					_ = os.WriteFile(out, []byte("first\nsecond\n"), 0o644)
+					time.Sleep(1500 * time.Millisecond)
+					_ = os.Remove(out)
 					cmd = strings.TrimSpace(cmd)
 					write(map[string]any{"type": "user", "timestamp": started, "message": map[string]any{"role": "user", "content": "<bash-input>" + cmd + "</bash-input>"}})
 					write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": "<bash-stdout>ran " + cmd + "</bash-stdout><bash-stderr></bash-stderr>"}})

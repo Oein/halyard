@@ -71,6 +71,7 @@ class SessionInfo {
     this.agents = const [],
     this.tasks = const [],
     this.shell,
+    this.shellOutput,
   });
 
   final String id;
@@ -108,6 +109,9 @@ class SessionInfo {
   /// it only once it ends).
   final String? shell;
 
+  /// What [shell] has printed so far (its last 8KB).
+  final String? shellOutput;
+
   bool get bypass => permissionMode == 'bypassPermissions';
 
   /// Claude Code is running in this session.
@@ -141,6 +145,7 @@ class SessionInfo {
     agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
     tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
     shell: (j['shell'] as Map?)?['command'] as String?,
+    shellOutput: (j['shell'] as Map?)?['output'] as String?,
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".

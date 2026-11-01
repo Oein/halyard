@@ -881,34 +881,40 @@ func (m *Manager) TaskOutput(sessionID, taskID string) (proto.TaskOutputResult, 
 		return proto.TaskOutputResult{}, ErrNotFound
 	}
 	res := proto.TaskOutputResult{Task: *task}
-	f, err := os.Open(task.OutputFile)
+	var err error
+	res.Text, res.Size, res.Truncated, err = readTail(task.OutputFile, 64<<10)
+	return res, err
+}
+
+// readTail reads the last max bytes of a file, starting on a whole line
+// when it cuts. A file not there (not written yet, or cleaned up) is empty.
+func readTail(path string, max int64) (text string, size int64, truncated bool, err error) {
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return res, nil // nothing written yet, or already cleaned up
+		return "", 0, false, nil
 	}
 	if err != nil {
-		return res, err
+		return "", 0, false, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return res, err
+		return "", 0, false, err
 	}
-	const tail = 64 << 10
-	res.Size = st.Size()
+	size = st.Size()
 	off := int64(0)
-	if res.Size > tail {
-		off, res.Truncated = res.Size-tail, true
+	if size > max {
+		off, truncated = size-max, true
 	}
-	b := make([]byte, res.Size-off)
+	b := make([]byte, size-off)
 	n, _ := f.ReadAt(b, off)
-	res.Text = strings.ToValidUTF8(string(b[:n]), "")
-	if res.Truncated {
-		// Start on a whole line.
-		if i := strings.IndexByte(res.Text, '\n'); i >= 0 {
-			res.Text = res.Text[i+1:]
+	text = strings.ToValidUTF8(string(b[:n]), "")
+	if truncated {
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
 		}
 	}
-	return res, nil
+	return text, size, truncated, nil
 }
 
 // Process gives the API access to a running session's terminal.

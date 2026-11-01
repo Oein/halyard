@@ -206,6 +206,9 @@ type SessionInfo struct {
 type RunningShell struct {
 	Command   string    `json:"command"`
 	StartedAt time.Time `json:"startedAt"`
+	// Output is what it has printed so far, its last 8KB.
+	Output    string `json:"output,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 // TaskInfo is a command Claude runs in the background: a Bash call with
