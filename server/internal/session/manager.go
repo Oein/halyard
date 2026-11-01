@@ -511,9 +511,14 @@ func (m *Manager) Rename(id, title string) (proto.SessionInfo, error) {
 	return m.notifyState(id)
 }
 
+// Archive hides a session, or brings it back. Hiding stops its Claude:
+// out of sight, it would run on unnoticed.
 func (m *Manager) Archive(id string, archived bool) (proto.SessionInfo, error) {
 	if _, err := m.store.UpdateSession(id, func(s *store.Session) { s.Archived = archived }); err != nil {
 		return proto.SessionInfo{}, ErrNotFound
+	}
+	if archived {
+		_ = m.Kill(id)
 	}
 	return m.notifyState(id)
 }

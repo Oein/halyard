@@ -620,7 +620,9 @@ class _ProjectRow extends StatelessWidget {
         final ok = await confirmAction(
           context,
           title: '${project.name}를 목록에서 뺄까요?',
-          body: 'Halyard에서 프로젝트와 세션 목록만 사라집니다. 서버의 폴더와 Claude Code 기록은 그대로 남습니다.',
+          body:
+              '실행 중인 세션은 멈추고, Halyard에서 프로젝트와 세션 목록만 사라집니다. '
+              '서버의 폴더와 Claude Code 기록은 그대로 남습니다.',
           confirm: '빼기',
           destructive: true,
         );

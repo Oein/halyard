@@ -314,14 +314,16 @@ func TestProjectSessionsAndHistory(t *testing.T) {
 	if len(fs.Entries) != 1 || !fs.Entries[0].Dir {
 		t.Fatalf("fs.list %+v", fs)
 	}
-	// Removing a project with a running session is refused.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := c.Call(ctx, "project.remove", proto.IDParams{ID: p.ID}, nil); err == nil {
-		t.Fatal("removed a project with a running session")
-	}
-	call[struct{}](t, c, "session.delete", proto.IDParams{ID: s.ID})
+	// Archiving stops the session; removing the project stops the rest.
+	second := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: second.ID})
+	await(t, c, "second idle", stateIs(second.ID, proto.StateIdle))
+	call[proto.SessionInfo](t, c, "session.archive", proto.SessionArchiveParams{ID: s.ID, Archived: true})
+	await(t, c, "the archived session stopping", stateIs(s.ID, proto.StateExited))
 	call[struct{}](t, c, "project.remove", proto.IDParams{ID: p.ID})
+	if e.mgr.Running()[p.ID] != 0 {
+		t.Fatalf("still running: %v", e.mgr.Running())
+	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal("removing a project must not delete its directory")
 	}

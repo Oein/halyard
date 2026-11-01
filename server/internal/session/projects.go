@@ -163,14 +163,17 @@ func (m *Manager) RenameProject(id, name string) (proto.Project, error) {
 	return m.project(p), nil
 }
 
-// RemoveProject unregisters a project and forgets its sessions. Nothing
-// on disk is deleted: the directory and Claude Code's transcripts stay.
+// RemoveProject stops a project's sessions, unregisters it and forgets
+// them. Nothing on disk is deleted: the directory and Claude Code's
+// transcripts stay.
 func (m *Manager) RemoveProject(id string) error {
 	if _, err := m.store.Project(id); err != nil {
 		return err
 	}
-	if m.Running()[id] > 0 {
-		return errors.New("stop the project's running sessions first")
+	for _, s := range m.store.Sessions() {
+		if s.ProjectID == id {
+			_ = m.Kill(s.ID) // archived ones may still run, out of sight
+		}
 	}
 	for _, s := range m.store.Sessions() {
 		if s.ProjectID == id {
