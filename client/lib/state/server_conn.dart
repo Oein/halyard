@@ -59,6 +59,18 @@ class ServerConn extends ChangeNotifier {
   SessionController jobTerminal(BackgroundJob job) =>
       _controllers.putIfAbsent(job.terminalId, () => SessionController(this, job.terminalId, null));
   final Map<String, SessionController> _controllers = {};
+
+  /// Removes background session [job] (`claude rm`).
+  Future<void> removeJob(BackgroundJob job) async {
+    await call('job.remove', {'id': job.id});
+    jobs = [
+      for (final j in jobs)
+        if (j.id != job.id) j,
+    ];
+    _controllers.remove(job.terminalId)?.markRemoved();
+    notifyListeners();
+  }
+
   late final ports = PortForwarder((method, [params]) => call(method, params));
   bool _disposed = false;
   bool _connecting = false;

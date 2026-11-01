@@ -2,7 +2,10 @@ package session
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -79,6 +82,25 @@ func (m *Manager) jobProcess(id string) (*claude.Process, error) {
 	if _, err := os.Stat(filepath.Join(claude.JobsDir(), id)); err != nil {
 		return nil, ErrNotFound
 	}
+	path, err := m.cfg.Claude()
+	if err != nil {
+		return nil, err
+	}
+	// claude attach wakes a sleeping session in its folder, and gives up
+	// with a terse error if it cannot reach or trust it; say why first.
+	if j, ok := m.job(id); ok && j.Cwd != "" {
+		switch j.CwdProblem {
+		case "missing":
+			return nil, fmt.Errorf("%w: this background session's folder %s no longer exists; remove the session", ErrStopped, j.Cwd)
+		case "denied":
+			return nil, fmt.Errorf("%w: the system does not let rcld open %s. On macOS, allow Halyard in System Settings → Privacy & Security → Files and Folders (or Full Disk Access), then try again", ErrStopped, j.Cwd)
+		}
+		if m.cfg.AutoTrust {
+			if err := claude.EnsureTrusted(path, j.Cwd, nil); err != nil {
+				log.Printf("job %s: trusting %s: %v", id, j.Cwd, err)
+			}
+		}
+	}
 	m.jobs.mu.Lock()
 	defer m.jobs.mu.Unlock()
 	if p := m.jobs.procs[id]; p != nil {
@@ -87,10 +109,6 @@ func (m *Manager) jobProcess(id string) (*claude.Process, error) {
 		default:
 			return p, nil
 		}
-	}
-	path, err := m.cfg.Claude()
-	if err != nil {
-		return nil, err
 	}
 	home, _ := os.UserHomeDir()
 	p, err := claude.Start(claude.Spec{Path: path, Args: []string{"attach", id}, Dir: home, Cols: 120, Rows: 40})
@@ -102,6 +120,50 @@ func (m *Manager) jobProcess(id string) (*claude.Process, error) {
 	}
 	m.jobs.procs[id] = p
 	return p, nil
+}
+
+func (m *Manager) job(id string) (proto.BackgroundJob, bool) {
+	for _, j := range m.Jobs() {
+		if j.ID == id {
+			return j, true
+		}
+	}
+	return proto.BackgroundJob{}, false
+}
+
+// RemoveJob removes background session id with `claude rm`, closing its
+// attach terminal.
+func (m *Manager) RemoveJob(id string) error {
+	if !claude.ValidJobID(id) {
+		return ErrNotFound
+	}
+	if _, err := os.Stat(filepath.Join(claude.JobsDir(), id)); err != nil {
+		return ErrNotFound
+	}
+	path, err := m.cfg.Claude()
+	if err != nil {
+		return err
+	}
+	m.jobs.mu.Lock()
+	p := m.jobs.procs[id]
+	delete(m.jobs.procs, id)
+	m.jobs.mu.Unlock()
+	if p != nil {
+		p.Stop()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "rm", id)
+	cmd.Dir, _ = os.UserHomeDir()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("claude rm %s: %v: %s", id, err, strings.TrimSpace(string(out)))
+	}
+	list := claude.ListJobs()
+	m.jobs.mu.Lock()
+	m.jobs.list = list
+	m.jobs.mu.Unlock()
+	m.n.JobsChanged(list)
+	return nil
 }
 
 func (m *Manager) stopJobProcesses() {

@@ -470,6 +470,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 
 	case "job.list":
 		return orEmpty(m.Jobs()), nil
+	case "job.remove":
+		p, err := decode[proto.JobRemoveParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, m.RemoveJob(p.ID)
 
 	case "task.output":
 		p, err := decode[proto.TaskOutputParams](req.Params)

@@ -37,5 +37,17 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<!-- rcld, which the app starts, runs Claude Code in the user's folders;
+	     these let macOS ask instead of quietly keeping it out. -->
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Claude Code sessions run in folders you choose, which may be in Downloads.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Claude Code sessions run in folders you choose, which may be in Documents.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Claude Code sessions run in folders you choose, which may be on the Desktop.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Claude Code sessions run in folders you choose, which may be on an external drive.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Claude Code sessions run in folders you choose, which may be on a network drive.</string>
 </dict>
 </plist>

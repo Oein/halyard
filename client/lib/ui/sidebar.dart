@@ -297,7 +297,12 @@ class _SidebarState extends State<Sidebar> {
                           child: SectionLabel('백그라운드 에이전트 · ${jobs.length}'),
                         ),
                       ),
-                      for (final j in jobs) JobRow(job: j, onTap: () => showJobTerminal(context, conn, j)),
+                      for (final j in jobs)
+                        JobRow(
+                          job: j,
+                          onTap: () => showJobTerminal(context, conn, j),
+                          onRemove: () => removeJob(context, conn, j),
+                        ),
                       const SizedBox(height: 8),
                     ],
                     Padding(

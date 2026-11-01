@@ -86,7 +86,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `terminal.input` | `{id, data(base64)}` | `{}` |
 | `upload.put` | `{sessionId, name, data(base64), id?, offset?, more?}` | `{id, path}`. 한 번에 20 MB 이하. 큰 파일은 조각으로 순서대로 보낸다: 첫 조각은 `id` 없이, 나머지는 받은 `id`와 시작 `offset`으로. 마지막 조각만 `more`를 뺀다. 마지막 조각이 들어와야 파일이 생긴다 |
 | `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |
-| `job.list` | | `BackgroundJob[]`: Claude Code 백그라운드 세션(`claude agents`), 최근 것부터. `{id, sessionId?, name?, intent?, state, detail?, tempo?, needsYou?, needs?, result?, cwd?, createdAt, updatedAt}` |
+| `job.list` | | `BackgroundJob[]`: Claude Code 백그라운드 세션(`claude agents`), 최근 것부터. `{id, sessionId?, name?, intent?, state, detail?, tempo?, needsYou?, needs?, result?, cwd?, cwdProblem?, createdAt, updatedAt}`. `cwdProblem`: 폴더가 없으면 `missing`, 접근이 막히면 `denied`. 이때 `terminal.attach`는 이유를 담은 오류 |
+| `job.remove` | `{id}` | `{}`. `claude rm`으로 백그라운드 세션을 지우고 `jobs.changed` push |
 | `task.output` | `{sessionId, taskId}` | `{task, text, size, truncated?}`. 백그라운드 작업(`SessionInfo.tasks`) 출력 파일의 마지막 64KB |
 | `port.list` | | `[{port, pid?, process?, command?, cwd?}]`. 루프백으로 닿는 LISTEN 중인 TCP 포트 |
 | `port.open` | `{port}` | `{stream}`. 서버의 `127.0.0.1:port`(없으면 `[::1]`)에 TCP로 연결. 서버가 보내는 바이트는 `port.data` 푸시로 온다 |

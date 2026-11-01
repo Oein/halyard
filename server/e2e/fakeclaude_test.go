@@ -22,6 +22,14 @@ import (
 // an untrusted folder). Prompts containing "perm" ask for permission to
 // run a Bash command first.
 func fakeClaude(args []string) {
+	if len(args) == 2 && args[0] == "rm" {
+		// `claude rm <id>`: forget a background session.
+		if err := os.RemoveAll(filepath.Join(claude.JobsDir(), args[1])); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) == 2 && args[0] == "attach" {
 		// `claude attach <id>`: a background session's screen, echoing keys.
 		old, err := term.MakeRaw(0)

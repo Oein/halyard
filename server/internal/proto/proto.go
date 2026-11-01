@@ -288,19 +288,27 @@ type TerminalData struct {
 // agents`). Its terminal is "job:<id>" for terminal.*, opened with
 // `claude attach`.
 type BackgroundJob struct {
-	ID        string    `json:"id"` // the short id `claude attach` takes
-	SessionID string    `json:"sessionId,omitempty"`
-	Name      string    `json:"name,omitempty"`
-	Intent    string    `json:"intent,omitempty"` // what it was asked to do
-	State     string    `json:"state"`            // e.g. working, blocked, done
-	Detail    string    `json:"detail,omitempty"` // what it is doing now
-	Tempo     string    `json:"tempo,omitempty"`  // active, idle or blocked
-	NeedsYou  bool      `json:"needsYou,omitempty"`
-	Needs     string    `json:"needs,omitempty"`  // what it waits for
-	Result    string    `json:"result,omitempty"` // its final report
-	Cwd       string    `json:"cwd,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID        string `json:"id"` // the short id `claude attach` takes
+	SessionID string `json:"sessionId,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Intent    string `json:"intent,omitempty"` // what it was asked to do
+	State     string `json:"state"`            // e.g. working, blocked, done
+	Detail    string `json:"detail,omitempty"` // what it is doing now
+	Tempo     string `json:"tempo,omitempty"`  // active, idle or blocked
+	NeedsYou  bool   `json:"needsYou,omitempty"`
+	Needs     string `json:"needs,omitempty"`  // what it waits for
+	Result    string `json:"result,omitempty"` // its final report
+	Cwd       string `json:"cwd,omitempty"`
+	// CwdProblem says why rcld cannot reach Cwd: "missing" (it is gone)
+	// or "denied" (the system keeps rcld out, e.g. macOS's Downloads).
+	CwdProblem string    `json:"cwdProblem,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+// JobRemoveParams removes a background session (`claude rm`).
+type JobRemoveParams struct {
+	ID string `json:"id"`
 }
 
 type ServerInfo struct {

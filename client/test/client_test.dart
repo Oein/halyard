@@ -24,6 +24,7 @@ import 'package:remote_cl/ui/split_layout.dart';
 import 'package:remote_cl/ui/share_server.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
 import 'package:remote_cl/ui/tasks.dart';
+import 'package:remote_cl/ui/terminal_screen.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
 import 'package:remote_cl/ui/widgets.dart';
@@ -1132,6 +1133,63 @@ void main() {
     expect(find.text('running tests'), findsOneWidget);
     await tester.tap(find.text('research'));
     expect(tapped, 1);
+  });
+
+  testWidgets('a background session whose folder is gone says so, and is removed from its menu', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final calls = <String>[];
+    final conn = _FnConn(key, (method, params) {
+      calls.add(method);
+      if (method == 'job.list') {
+        return [
+          {
+            'id': 'dead0000',
+            'name': 'dashboard',
+            'state': 'working',
+            'cwd': '/Users/me/Downloads/gone',
+            'cwdProblem': 'missing',
+            'updatedAt': DateTime.now().toUtc().toIso8601String(),
+          },
+        ];
+      }
+      if (method == 'job.remove') expect(params, {'id': 'dead0000'});
+      return method.endsWith('.list') ? const [] : {};
+    });
+    await tester.runAsync(conn.refresh);
+    final job = conn.jobs.single;
+    expect(job.problem, '폴더가 없습니다');
+    expect(jobStatus(job), SessionState.exited);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => JobRow(
+              job: job,
+              onTap: () => showJobTerminal(context, conn, job),
+              onRemove: () => removeJob(context, conn, job),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('폴더가 없습니다'), findsOneWidget);
+    // Opening it explains instead of starting a terminal that cannot wake.
+    await tester.tap(find.text('dashboard'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('지워졌거나 옮겨져서'), findsOneWidget);
+    expect(find.byType(TerminalPanel), findsNothing);
+    Navigator.of(tester.element(find.textContaining('지워졌거나'))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('dashboard'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('삭제'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+    await tester.pumpAndSettle();
+    expect(calls.last, 'job.remove');
+    expect(conn.jobs, isEmpty);
   });
 
   test('a turn cut short before any reply shows as interrupted', () {

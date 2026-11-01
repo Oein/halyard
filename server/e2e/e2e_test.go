@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -778,6 +779,11 @@ func TestBackgroundJobs(t *testing.T) {
 	go e.mgr.RunJobs(ctx)
 	c, _ := e.pair("desk")
 	dir := filepath.Join(claude.JobsDir(), "ab12cd34")
+	// A folder Claude Code was never told to trust: attaching trusts it.
+	work := filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -790,7 +796,7 @@ func TestBackgroundJobs(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{
 			"state": state, "detail": "reading the docs", "tempo": tempo, "needs": what,
 			"intent": "research the API", "name": "research", "sessionId": "ab12cd34-0000-4000-8000-000000000000",
-			"cwd": "/tmp", "template": "bg", "updatedAt": time.Now().UTC().Format(time.RFC3339Nano),
+			"cwd": work, "template": "bg", "updatedAt": time.Now().UTC().Format(time.RFC3339Nano),
 		})
 		if err := os.WriteFile(filepath.Join(dir, "state.json"), b, 0o600); err != nil {
 			t.Fatal(err)
@@ -827,6 +833,9 @@ func TestBackgroundJobs(t *testing.T) {
 		}
 	}
 	await(t, c, "attached", termHas("attached to ab12cd34"))
+	if !claude.Trusted(work) {
+		t.Fatal("attaching did not trust the session's folder")
+	}
 	call[struct{}](t, c, "terminal.input", proto.TerminalInputParams{ID: "job:ab12cd34", Data: []byte("1")})
 	await(t, c, "key reached the job", termHas(`got "1"`))
 
@@ -835,6 +844,32 @@ func TestBackgroundJobs(t *testing.T) {
 	for _, id := range []string{"job:nothere1", "job:../../x", "job:ffffffff"} {
 		if err := c.Call(ctx2, "terminal.attach", proto.TerminalAttachParams{ID: id}, nil); err == nil {
 			t.Fatalf("%s should not attach", id)
+		}
+	}
+
+	// A session whose folder is gone says so, and can be removed.
+	gone := filepath.Join(claude.JobsDir(), "dead0000")
+	_ = os.MkdirAll(gone, 0o700)
+	b, _ := json.Marshal(map[string]any{"state": "working", "name": "old", "cwd": filepath.Join(work, "deleted")})
+	_ = os.WriteFile(filepath.Join(gone, "state.json"), b, 0o600)
+	await(t, c, "the dead session listed", func(p client.Push) bool {
+		var js []proto.BackgroundJob
+		_ = json.Unmarshal(p.Data, &js)
+		return p.Event == proto.PushJobsChanged && slices.ContainsFunc(js, func(j proto.BackgroundJob) bool {
+			return j.ID == "dead0000" && j.CwdProblem == "missing"
+		})
+	})
+	err := c.Call(ctx2, "terminal.attach", proto.TerminalAttachParams{ID: "job:dead0000", Cols: 80, Rows: 24}, nil)
+	if err == nil || !strings.Contains(err.Error(), "no longer exists") {
+		t.Fatalf("attaching to a session whose folder is gone: %v", err)
+	}
+	call[struct{}](t, c, "job.remove", proto.JobRemoveParams{ID: "dead0000"})
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Fatal("job.remove left the session")
+	}
+	for _, j := range call[[]proto.BackgroundJob](t, c, "job.list", nil) {
+		if j.ID == "dead0000" {
+			t.Fatal("a removed session is still listed")
 		}
 	}
 }

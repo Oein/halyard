@@ -2,6 +2,8 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,7 +60,7 @@ func ListJobs() []proto.BackgroundJob {
 		out = append(out, proto.BackgroundJob{
 			ID: d.Name(), SessionID: s.SessionID, Name: s.Name, Intent: s.Intent,
 			State: s.State, Detail: s.Detail, Tempo: s.Tempo, NeedsYou: needsYou(s), Needs: s.Needs,
-			Result: s.Output["result"], Cwd: s.Cwd, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+			Result: s.Output["result"], Cwd: s.Cwd, CwdProblem: CwdProblem(s.Cwd), CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
@@ -72,4 +74,23 @@ func needsYou(s jobState) bool {
 		return false
 	}
 	return s.NeedsYou || (s.Tempo == "blocked" && s.Needs != "")
+}
+
+// CwdProblem says why dir cannot be used: "missing", "denied", or "" when
+// it is a folder rcld can open.
+func CwdProblem(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	f, err := os.Open(dir)
+	switch {
+	case err == nil:
+		f.Close()
+		return ""
+	case errors.Is(err, fs.ErrNotExist):
+		return "missing"
+	case errors.Is(err, fs.ErrPermission):
+		return "denied"
+	}
+	return ""
 }

@@ -374,10 +374,21 @@ class BackgroundJob {
     this.needs = '',
     this.result = '',
     this.cwd = '',
+    this.cwdProblem = '',
     this.updatedAt,
   });
   final String id;
   final String name, intent, state, detail, tempo, needs, result, cwd;
+
+  /// Why the server cannot reach [cwd]: "missing", "denied" or "".
+  final String cwdProblem;
+
+  /// [cwdProblem] in words, or null when the folder is fine.
+  String? get problem => switch (cwdProblem) {
+    'missing' => '폴더가 없습니다',
+    'denied' => '폴더에 접근할 수 없습니다',
+    _ => null,
+  };
   final bool needsYou;
   final DateTime? updatedAt;
 
@@ -399,6 +410,7 @@ class BackgroundJob {
     needs: j['needs'] as String? ?? '',
     result: j['result'] as String? ?? '',
     cwd: j['cwd'] as String? ?? '',
+    cwdProblem: j['cwdProblem'] as String? ?? '',
     updatedAt: _time(j['updatedAt']),
   );
 }
