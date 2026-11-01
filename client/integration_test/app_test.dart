@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:remote_cl/app.dart';
 import 'package:remote_cl/core/models.dart';
+import 'package:remote_cl/core/transfer.dart';
 import 'package:remote_cl/state/app_state.dart';
 import 'package:remote_cl/state/server_conn.dart';
 
@@ -70,7 +71,9 @@ void main() {
     final boundary = shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await boundary.toImage(pixelRatio: 1);
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    await conn.controller(s.id).upload('screenshot-${Platform.operatingSystem}.png', png!.buffer.asUint8List());
+    await conn
+        .controller(s.id)
+        .upload(UploadSource.bytes('screenshot-${Platform.operatingSystem}.png', png!.buffer.asUint8List()));
     await conn.controller(s.id).kill();
   });
 }

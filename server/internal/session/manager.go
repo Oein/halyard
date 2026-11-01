@@ -946,21 +946,52 @@ func (m *Manager) HandleHook(ctx context.Context, req ipc.Request) (any, error) 
 }
 
 // SaveUpload stores a file a client sent for a session and returns its id.
-func (m *Manager) SaveUpload(sessionID, name string, data []byte) (proto.UploadPutResult, error) {
-	if _, err := m.store.Session(sessionID); err != nil {
+func (m *Manager) SaveUpload(p proto.UploadPutParams) (proto.UploadPutResult, error) {
+	if _, err := m.store.Session(p.SessionID); err != nil {
 		return proto.UploadPutResult{}, ErrNotFound
 	}
-	name = filepath.Base(strings.TrimSpace(name))
-	if name == "" || name == "." || name == "/" {
-		name = "file"
-	}
-	dir := filepath.Join(m.cfg.UploadsDir(), sessionID)
+	dir := filepath.Join(m.cfg.UploadsDir(), p.SessionID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return proto.UploadPutResult{}, err
 	}
-	id := randHex(4) + "-" + name
+	id := p.ID
+	switch {
+	case id == "" && p.Offset != 0:
+		return proto.UploadPutResult{}, errors.New("a piece past the start needs the upload's id")
+	case id == "":
+		name := filepath.Base(strings.TrimSpace(p.Name))
+		if name == "" || name == "." || name == "/" || name == ".." {
+			name = "file"
+		}
+		id = randHex(4) + "-" + name
+	case id != filepath.Base(id) || strings.HasPrefix(id, ".") || p.Offset <= 0:
+		return proto.UploadPutResult{}, errors.New("invalid upload id")
+	}
 	path := filepath.Join(dir, id)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	part := filepath.Join(dir, "."+id+".part")
+	flags := os.O_WRONLY | os.O_CREATE
+	if p.Offset == 0 {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(part, flags, 0o600)
+	if err != nil {
+		return proto.UploadPutResult{}, err
+	}
+	fi, err := f.Stat()
+	if err == nil && fi.Size() != p.Offset {
+		err = fmt.Errorf("upload is at %d bytes, not %d; start again", fi.Size(), p.Offset)
+	}
+	if err == nil {
+		_, err = f.WriteAt(p.Data, p.Offset)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && !p.More {
+		err = os.Rename(part, path)
+	}
+	if err != nil {
+		_ = os.Remove(part)
 		return proto.UploadPutResult{}, err
 	}
 	return proto.UploadPutResult{ID: id, Path: path}, nil

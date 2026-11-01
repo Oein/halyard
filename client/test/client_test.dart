@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
+import 'package:remote_cl/core/transfer.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/port_forward.dart';
 import 'package:remote_cl/state/server_conn.dart';
@@ -334,14 +335,77 @@ void main() {
       return {'data': base64Encode(all.sublist(off, end)), 'size': all.length};
     });
     final data = Uint8List.fromList(List.generate((9 << 20) + 5, (i) => i % 251));
-    await conn.writeFile('/p/a.bin', data);
+    await conn.writeFile('/p/a.bin', UploadSource.bytes('a.bin', data));
     expect(calls, 3);
     final back = await conn.readFile('/p/a.bin');
     expect(back, data);
 
     stored.clear();
-    await conn.writeFile('/p/empty', Uint8List(0));
+    await conn.writeFile('/p/empty', UploadSource.bytes('empty', Uint8List(0)));
     expect(await conn.readFile('/p/empty'), isEmpty);
+  });
+
+  test('an attachment goes up in pieces, streamed from disk', () async {
+    final dir = await Directory.systemTemp.createTemp('up');
+    final file = File('${dir.path}/big.bin');
+    final data = Uint8List.fromList(List.generate((8 << 20) + 7, (i) => i % 253));
+    await file.writeAsBytes(data);
+    final stored = BytesBuilder();
+    final sent = <Map>[];
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      final p = params as Map;
+      expect(method, 'upload.put');
+      expect(p['offset'] ?? 0, stored.length);
+      sent.add({...p}..remove('data'));
+      stored.add(base64Decode(p['data'] as String));
+      return {'id': p['id'] ?? 'ab12-big.bin', 'path': '/u/ab12-big.bin'};
+    });
+    final steps = <double>[];
+    final id = await conn.controller('s').upload(UploadSource.file(file.path), progress: steps.add);
+    expect(id, 'ab12-big.bin');
+    expect(stored.toBytes(), data);
+    expect(sent, [
+      {'sessionId': 's', 'name': 'big.bin', 'more': true},
+      {'sessionId': 's', 'name': 'big.bin', 'id': 'ab12-big.bin', 'offset': 4 << 20, 'more': true},
+      {'sessionId': 's', 'name': 'big.bin', 'id': 'ab12-big.bin', 'offset': 8 << 20},
+    ]);
+    expect(steps.last, 1);
+    await dir.delete(recursive: true);
+  });
+
+  testWidgets('a slow transfer shows its progress in a snack bar until it ends', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: const Scaffold(body: SizedBox.expand()),
+      ),
+    );
+    final ctx = tester.element(find.byType(SizedBox).last);
+    final gate = Completer<void>();
+    late void Function(double) report;
+    final run = withProgressToast(ctx, 'big.bin 올리는 중', (p) {
+      report = p;
+      return gate.future;
+    });
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('big.bin 올리는 중'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('big.bin 올리는 중'), findsOneWidget);
+    report(0.42);
+    await tester.pump();
+    expect(find.text('42%'), findsOneWidget);
+    gate.complete();
+    await run;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.text('big.bin 올리는 중'), findsNothing);
+
+    // A quick one never shows.
+    await withProgressToast(ctx, 'small', (_) async {});
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('small'), findsNothing);
   });
 
   test('projects order by their most recently active session', () async {
@@ -635,7 +699,7 @@ void main() {
     final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('drop')))!;
     final file = File('${dir.path}/notes.txt');
     await tester.runAsync(() => file.writeAsString('hello'));
-    final got = <DroppedFile>[];
+    final got = <UploadSource>[];
     final nav = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       MaterialApp(
@@ -658,8 +722,8 @@ void main() {
     await platform('performOperation', [file.path]);
     await tester.pump();
     expect(find.text('놓으면 첨부'), findsNothing);
-    expect(got.single.$1, 'notes.txt');
-    expect(utf8.decode((await tester.runAsync(got.single.$2))!), 'hello');
+    expect(got.single.name, 'notes.txt');
+    expect(utf8.decode((await tester.runAsync(() => got.single.open().expand((b) => b).toList()))!), 'hello');
 
     // A dialog on top takes the drop away from the page below.
     nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));

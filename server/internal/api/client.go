@@ -497,9 +497,9 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		if len(p.Data) > 20<<20 {
-			return nil, bad("file is larger than 20 MB")
+			return nil, bad("send pieces of at most 20 MB")
 		}
-		return m.SaveUpload(p.SessionID, p.Name, p.Data)
+		return m.SaveUpload(p)
 	case "upload.get":
 		p, err := decode[proto.UploadGetParams](req.Params)
 		if err != nil {

@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../core/transfer.dart';
 import '../state/server_conn.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
@@ -71,7 +72,14 @@ class _FilesScreenState extends State<FilesScreen> {
   Future<T> _transfer<T>(String label, Future<T> Function(void Function(double) progress) run) async {
     _setBusy(label);
     try {
-      return await run((v) => _setBusy(label, v));
+      return await withProgressToast(
+        context,
+        label,
+        (toast) => run((v) {
+          _setBusy(label, v);
+          toast(v);
+        }),
+      );
     } finally {
       _setBusy(null);
     }
@@ -101,17 +109,16 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _pickAndUpload() async {
     final files = await FilePicker.pickFiles();
-    await _upload([for (final f in files) (f.name, f.readAsBytes)]);
+    await _upload([for (final f in files) UploadSource(f.name, () async => await f.length() ?? 0, f.readAsByteStream)]);
   }
 
-  Future<void> _upload(List<DroppedFile> files) async {
+  Future<void> _upload(List<UploadSource> files) async {
     var sent = 0;
-    for (final (name, read) in files) {
+    for (final f in files) {
       if (!mounted) return;
-      final data = await guard(context, read);
-      if (data == null || !mounted) continue;
+      final name = f.name;
       Future<void> put(bool overwrite) =>
-          _transfer('$name 올리는 중', (p) => widget.conn.writeFile(_join(name), data, overwrite: overwrite, progress: p));
+          _transfer('$name 올리는 중', (p) => widget.conn.writeFile(_join(name), f, overwrite: overwrite, progress: p));
       try {
         await put(false);
         sent++;

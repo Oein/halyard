@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import '../core/connection.dart';
 import '../core/models.dart';
 import '../core/noise.dart';
+import '../core/transfer.dart';
 import '../data/storage.dart';
 import '../platform/push.dart';
 import 'local_server.dart';
@@ -398,9 +399,6 @@ class ServerConn extends ChangeNotifier {
   Future<FsListing> listDir(String path, {bool hidden = false}) async =>
       FsListing.fromJson(await call('fs.list', {'path': path, 'showHidden': hidden}) as Map<String, dynamic>);
 
-  /// The most fs.read returns and fs.write takes at once.
-  static const _fsChunk = 4 << 20;
-
   /// Downloads a server file in pieces; [progress] gets the fraction done.
   Future<Uint8List> readFile(String path, {void Function(double done)? progress}) async {
     final out = BytesBuilder(copy: false);
@@ -414,28 +412,24 @@ class ServerConn extends ChangeNotifier {
     }
   }
 
-  /// Uploads [data] to [path] on the server, in pieces. Fails with a
+  /// Uploads [src] to [path] on the server, in pieces. Fails with a
   /// `conflict` RpcException if the file exists and [overwrite] is false.
   Future<void> writeFile(
     String path,
-    Uint8List data, {
+    UploadSource src, {
     bool overwrite = false,
     void Function(double done)? progress,
-  }) async {
-    var off = 0;
-    do {
-      final end = min(off + _fsChunk, data.length);
-      await call('fs.write', {
-        'path': path,
-        'data': base64Encode(Uint8List.sublistView(data, off, end)),
-        'offset': off,
-        'done': end == data.length,
-        'overwrite': overwrite,
-      }, const Duration(minutes: 2));
-      off = end;
-      progress?.call(data.isEmpty ? 1 : off / data.length);
-    } while (off < data.length);
-  }
+  }) => sendPieces(
+    src,
+    (piece, offset, last) => call('fs.write', {
+      'path': path,
+      'data': base64Encode(piece),
+      'offset': offset,
+      'done': last,
+      'overwrite': overwrite,
+    }, const Duration(minutes: 2)),
+    progress,
+  );
 
   Future<List<HistoryEntry>> history(String projectId) async => [
     for (final h in await call('project.history', {'id': projectId}) as List)

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:pasteboard/pasteboard.dart';
 
 import '../core/models.dart';
+import '../core/transfer.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
 import 'agents.dart';
@@ -180,14 +181,16 @@ class _SessionViewState extends State<SessionView> {
   Future<void> _attach() async {
     final files = await FilePicker.pickFiles();
     if (files.isEmpty || !mounted) return;
-    await _upload([for (final f in files) (f.name, f.readAsBytes)]);
+    await _upload([for (final f in files) UploadSource(f.name, () async => await f.length() ?? 0, f.readAsByteStream)]);
   }
 
-  Future<void> _upload(List<(String name, Future<Uint8List> Function() read)> files) async {
+  Future<void> _upload(List<UploadSource> files) async {
     setState(() => _uploading = true);
-    for (final (name, read) in files) {
-      final id = await guard(context, () async => ctl.upload(name, await read()));
-      if (id != null) _attachments.add((id, name));
+    for (final (i, f) in files.indexed) {
+      if (!mounted) break;
+      final label = files.length > 1 ? '${f.name} 올리는 중 (${i + 1}/${files.length})' : '${f.name} 올리는 중';
+      final id = await guard(context, () => withProgressToast(context, label, (p) => ctl.upload(f, progress: p)));
+      if (id != null) _attachments.add((id, f.name));
     }
     if (mounted) setState(() => _uploading = false);
   }
@@ -204,13 +207,13 @@ class _SessionViewState extends State<SessionView> {
     }
     if (!mounted) return;
     if (files.isNotEmpty) {
-      await _upload([for (final f in files) (f.split(Platform.pathSeparator).last, File(f).readAsBytes)]);
+      await _upload([for (final f in files) UploadSource.file(f)]);
       return;
     }
     if (image != null) {
       final n = DateTime.now();
       final stamp = [n.hour, n.minute, n.second].map((v) => '$v'.padLeft(2, '0')).join();
-      await _upload([('pasted-$stamp.png', () async => image!)]);
+      await _upload([UploadSource.bytes('pasted-$stamp.png', image)]);
       return;
     }
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;

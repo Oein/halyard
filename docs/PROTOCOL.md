@@ -82,7 +82,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `terminal.detach` | `{id}` | `{}` |
 | `terminal.resize` | `{id, cols, rows}` | `{}` |
 | `terminal.input` | `{id, data(base64)}` | `{}` |
-| `upload.put` | `{sessionId, name, data(base64)}` | `{id, path}`. 20 MB 이하 |
+| `upload.put` | `{sessionId, name, data(base64), id?, offset?, more?}` | `{id, path}`. 한 번에 20 MB 이하. 큰 파일은 조각으로 순서대로 보낸다: 첫 조각은 `id` 없이, 나머지는 받은 `id`와 시작 `offset`으로. 마지막 조각만 `more`를 뺀다. 마지막 조각이 들어와야 파일이 생긴다 |
 | `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |
 | `task.output` | `{sessionId, taskId}` | `{task, text, size, truncated?}`. 백그라운드 작업(`SessionInfo.tasks`) 출력 파일의 마지막 64KB |
 | `port.list` | | `[{port, pid?, process?, command?, cwd?}]`. 루프백으로 닿는 LISTEN 중인 TCP 포트 |

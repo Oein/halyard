@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:xterm/xterm.dart';
 
 import '../core/models.dart';
+import '../core/transfer.dart';
 import 'server_conn.dart';
 
 class SessionController extends ChangeNotifier {
@@ -262,13 +263,21 @@ class SessionController extends ChangeNotifier {
     }
   }();
 
-  Future<String> upload(String name, Uint8List data) async {
-    final r = await _server.call('upload.put', {
-      'sessionId': id,
-      'name': name,
-      'data': base64Encode(data),
-    }, const Duration(minutes: 3)) as Map<String, dynamic>;
-    return r['id'] as String;
+  /// Attaches [src] to the session in pieces and returns its upload id.
+  Future<String> upload(UploadSource src, {void Function(double done)? progress}) async {
+    String? upId;
+    await sendPieces(src, (piece, offset, last) async {
+      final r = await _server.call('upload.put', {
+        'sessionId': id,
+        'name': src.name,
+        'data': base64Encode(piece),
+        'id': ?upId,
+        if (offset > 0) 'offset': offset,
+        if (!last) 'more': true,
+      }, const Duration(minutes: 2)) as Map<String, dynamic>;
+      upId = r['id'] as String;
+    }, progress);
+    return upId!;
   }
 
   Future<void> setMode(String mode) =>

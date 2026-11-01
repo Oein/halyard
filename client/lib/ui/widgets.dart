@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -6,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../core/transfer.dart';
 import 'theme.dart';
 
 bool get isMac => !kIsWeb && (Platform.isMacOS || Platform.isIOS);
@@ -282,7 +284,6 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showToast(
   VoidCallback? onAction,
 }) {
   if (!context.mounted) return null;
-  final width = MediaQuery.sizeOf(context).width;
   final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
   return messenger.showSnackBar(
     SnackBar(
@@ -290,13 +291,81 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showToast(
       duration: const Duration(seconds: 5),
       // With an action Flutter keeps a snack bar until it is dismissed.
       persist: false,
-      margin: isDesktop && width > 600 ? EdgeInsets.only(left: width - 400, right: 16, bottom: 16) : null,
+      margin: _toastMargin(context),
       action: actionLabel == null ? null : SnackBarAction(label: actionLabel, onPressed: onAction ?? () {}),
     ),
   );
 }
 
 Future<void> showError(BuildContext context, Object e) async => showToast(context, e.toString());
+
+EdgeInsets? _toastMargin(BuildContext context) {
+  final width = MediaQuery.sizeOf(context).width;
+  return isDesktop && width > 600 ? EdgeInsets.only(left: width - 400, right: 16, bottom: 16) : null;
+}
+
+/// Runs [run]; if it is still going after [after], shows [label] and the
+/// progress it reports in a snack bar until it ends.
+Future<T> withProgressToast<T>(
+  BuildContext context,
+  String label,
+  Future<T> Function(void Function(double done) progress) run, {
+  Duration after = const Duration(seconds: 1),
+}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final margin = _toastMargin(context);
+  final done = ValueNotifier<double?>(null);
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? bar;
+  var gone = false;
+  final timer = Timer(after, () {
+    bar = messenger?.showSnackBar(
+      SnackBar(
+        content: ProgressToast(label: label, done: done),
+        duration: const Duration(days: 1),
+        persist: true,
+        margin: margin,
+      ),
+    );
+    bar?.closed.whenComplete(() => gone = true);
+  });
+  try {
+    return await run((v) => done.value = v);
+  } finally {
+    timer.cancel();
+    // Another toast may already have pushed this one out.
+    if (!gone) {
+      try {
+        bar?.close();
+      } catch (_) {}
+    }
+  }
+}
+
+/// A snack bar's body: what is going on, and how far along it is.
+class ProgressToast extends StatelessWidget {
+  const ProgressToast({super.key, required this.label, required this.done});
+  final String label;
+  final ValueListenable<double?> done;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: done,
+    builder: (context, v, _) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(label, overflow: TextOverflow.ellipsis)),
+            if (v != null) Text('${(v * 100).floor()}%'),
+          ],
+        ),
+        const SizedBox(height: 8),
+        LinearProgressIndicator(value: v),
+      ],
+    ),
+  );
+}
 
 /// Runs [action], reporting failures in a snack bar.
 Future<T?> guard<T>(BuildContext context, Future<T> Function() action) async {
@@ -405,16 +474,13 @@ class EmptyState extends StatelessWidget {
   }
 }
 
-/// A file dropped from the desktop: its name, and how to read it.
-typedef DroppedFile = (String name, Future<Uint8List> Function() read);
-
 /// Takes files dragged in from Finder or Explorer, showing [label] over
 /// [child] while they hover. Folders are left out. Only while its page is
 /// on top: a drop lands on every target under the pointer, covered or not.
 class FileDropZone extends StatefulWidget {
   const FileDropZone({super.key, required this.child, required this.onFiles, required this.label});
   final Widget child;
-  final void Function(List<DroppedFile> files) onFiles;
+  final void Function(List<UploadSource> files) onFiles;
   final String label;
 
   @override
@@ -428,7 +494,7 @@ class _FileDropZoneState extends State<FileDropZone> {
     setState(() => _over = false);
     final files = [
       for (final f in d.files)
-        if (f is! DropItemDirectory) (f.name, f.readAsBytes),
+        if (f is! DropItemDirectory) UploadSource(f.name, f.length, f.openRead),
     ];
     if (files.length < d.files.length) showToast(context, '폴더는 올릴 수 없어 뺐습니다');
     if (files.isNotEmpty) widget.onFiles(files);

@@ -355,6 +355,30 @@ func TestUploadAttachment(t *testing.T) {
 	}
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "see", Attachments: []string{up.ID}})
 	await(t, c, "echo with attachment", eventKind(s.ID, proto.KindAssistantText, "echo: see\n\nAttached file: "+up.Path))
+
+	// A large file goes up in pieces and shows up only when the last is in.
+	first := call[proto.UploadPutResult](t, c, "upload.put", proto.UploadPutParams{SessionID: s.ID, Name: "big.bin", Data: []byte("abc"), More: true})
+	if _, err := os.Stat(first.Path); !os.IsNotExist(err) {
+		t.Fatalf("half an upload is visible: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.Call(ctx, "upload.put", proto.UploadPutParams{SessionID: s.ID, ID: first.ID, Offset: 5, Data: []byte("x")}, nil); err == nil {
+		t.Fatal("a piece at the wrong offset should be refused")
+	}
+	first = call[proto.UploadPutResult](t, c, "upload.put", proto.UploadPutParams{SessionID: s.ID, Name: "big.bin", Data: []byte("abc"), More: true})
+	call[proto.UploadPutResult](t, c, "upload.put", proto.UploadPutParams{SessionID: s.ID, ID: first.ID, Offset: 3, Data: []byte("def"), More: true})
+	last := call[proto.UploadPutResult](t, c, "upload.put", proto.UploadPutParams{SessionID: s.ID, ID: first.ID, Offset: 6, Data: []byte("g")})
+	if b, err := os.ReadFile(last.Path); err != nil || string(b) != "abcdefg" || last.ID != first.ID {
+		t.Fatalf("pieced upload = %q, %v (%+v)", b, err, last)
+	}
+	got := call[proto.UploadGetResult](t, c, "upload.get", proto.UploadGetParams{SessionID: s.ID, ID: last.ID})
+	if string(got.Data) != "abcdefg" {
+		t.Fatalf("upload.get = %q", got.Data)
+	}
+	if err := c.Call(ctx, "upload.put", proto.UploadPutParams{SessionID: s.ID, ID: "../x", Offset: 1, Data: []byte("x")}, nil); err == nil {
+		t.Fatal("an id with a path in it should be refused")
+	}
 }
 
 func TestWorktreeSessionsAndModes(t *testing.T) {

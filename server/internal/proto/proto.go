@@ -608,10 +608,17 @@ type PortClosed struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// UploadPutParams attaches a file to a session, whole or in pieces. A
+// large file goes up in order: the first piece without an ID, the rest
+// with the ID it returned, the offset they start at, and More on all but
+// the last. The file only appears once the last piece is in.
 type UploadPutParams struct {
 	SessionID string `json:"sessionId"`
 	Name      string `json:"name"`
 	Data      []byte `json:"data"`
+	ID        string `json:"id,omitempty"`
+	Offset    int64  `json:"offset,omitempty"`
+	More      bool   `json:"more,omitempty"`
 }
 
 type UploadPutResult struct {
