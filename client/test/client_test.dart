@@ -17,6 +17,7 @@ import 'package:remote_cl/state/session_controller.dart';
 import 'package:remote_cl/ui/agents.dart';
 import 'package:remote_cl/ui/attachments.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
+import 'package:remote_cl/ui/jobs.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/split_layout.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
@@ -984,6 +985,65 @@ void main() {
     await tester.dragUntilVisible(find.text('seq 5'), find.byType(ListView), const Offset(0, 300));
     await tester.pumpAndSettle();
     expect(find.textContaining('line 4'), findsOneWidget);
+  });
+
+  testWidgets('background sessions list what needs you, and recent ones only', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final now = DateTime.now().toUtc();
+    final conn = _FnConn(key, (method, _) {
+      if (method == 'job.list') {
+        return [
+          {
+            'id': 'aaaa1111',
+            'name': 'research',
+            'state': 'blocked',
+            'needsYou': true,
+            'needs': 'pick a plan',
+            'updatedAt': now.toIso8601String(),
+          },
+          {
+            'id': 'bbbb2222',
+            'intent': 'fix the build',
+            'state': 'working',
+            'tempo': 'active',
+            'detail': 'running tests',
+            'updatedAt': now.toIso8601String(),
+          },
+          {
+            'id': 'cccc3333',
+            'name': 'old',
+            'state': 'done',
+            'updatedAt': now.subtract(const Duration(days: 3)).toIso8601String(),
+          },
+        ];
+      }
+      return const [];
+    });
+    await tester.runAsync(conn.refresh);
+    expect(conn.jobs, hasLength(3));
+    expect([for (final j in conn.recentJobs) j.id], ['aaaa1111', 'bbbb2222']);
+    expect(jobStatus(conn.jobs[0]), SessionState.waiting);
+    expect(jobStatus(conn.jobs[1]), SessionState.working);
+    expect(jobStatus(conn.jobs[2]), SessionState.exited);
+    expect(conn.jobTerminal(conn.jobs[0]).id, 'job:aaaa1111');
+
+    var tapped = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: Column(
+            children: [for (final j in conn.recentJobs) JobRow(job: j, onTap: () => tapped++)],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('research'), findsOneWidget);
+    expect(find.text('pick a plan'), findsOneWidget);
+    expect(find.text('fix the build'), findsOneWidget);
+    expect(find.text('running tests'), findsOneWidget);
+    await tester.tap(find.text('research'));
+    expect(tapped, 1);
   });
 
   testWidgets('an image Claude read opens from its tool row', (tester) async {

@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -733,4 +734,74 @@ func hasText(evs []proto.Event, text string) bool {
 		}
 	}
 	return false
+}
+
+// Claude Code's background sessions show up, follow their state file, and
+// open in a terminal through `claude attach`.
+func TestBackgroundJobs(t *testing.T) {
+	e := start(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go e.mgr.RunJobs(ctx)
+	c, _ := e.pair("desk")
+	dir := filepath.Join(claude.JobsDir(), "ab12cd34")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(state string, needs bool) {
+		tempo, what := "active", ""
+		if needs {
+			// As Claude Code writes it while a question waits.
+			tempo, what = "blocked", "pick a plan"
+		}
+		b, _ := json.Marshal(map[string]any{
+			"state": state, "detail": "reading the docs", "tempo": tempo, "needs": what,
+			"intent": "research the API", "name": "research", "sessionId": "ab12cd34-0000-4000-8000-000000000000",
+			"cwd": "/tmp", "template": "bg", "updatedAt": time.Now().UTC().Format(time.RFC3339Nano),
+		})
+		if err := os.WriteFile(filepath.Join(dir, "state.json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("working", false)
+	_ = os.WriteFile(filepath.Join(claude.JobsDir(), "pins.json"), []byte("[]"), 0o600)
+
+	jobs := call[[]proto.BackgroundJob](t, c, "job.list", nil)
+	if len(jobs) != 1 || jobs[0].ID != "ab12cd34" || jobs[0].Name != "research" || jobs[0].NeedsYou {
+		t.Fatalf("jobs %+v", jobs)
+	}
+	write("working", true)
+	await(t, c, "jobs.changed", func(p client.Push) bool {
+		if p.Event != proto.PushJobsChanged {
+			return false
+		}
+		var js []proto.BackgroundJob
+		_ = json.Unmarshal(p.Data, &js)
+		return len(js) == 1 && js[0].NeedsYou && js[0].Needs == "pick a plan"
+	})
+
+	call[struct{}](t, c, "terminal.attach", proto.TerminalAttachParams{ID: "job:ab12cd34", Cols: 80, Rows: 24})
+	termHas := func(text string) func(client.Push) bool {
+		var seen []byte
+		return func(p client.Push) bool {
+			if p.Event != proto.PushTerminalData {
+				return false
+			}
+			var d proto.TerminalData
+			_ = json.Unmarshal(p.Data, &d)
+			seen = append(seen, d.Data...)
+			return d.SessionID == "job:ab12cd34" && bytes.Contains(seen, []byte(text))
+		}
+	}
+	await(t, c, "attached", termHas("attached to ab12cd34"))
+	call[struct{}](t, c, "terminal.input", proto.TerminalInputParams{ID: "job:ab12cd34", Data: []byte("1")})
+	await(t, c, "key reached the job", termHas(`got "1"`))
+
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel2()
+	for _, id := range []string{"job:nothere1", "job:../../x", "job:ffffffff"} {
+		if err := c.Call(ctx2, "terminal.attach", proto.TerminalAttachParams{ID: id}, nil); err == nil {
+			t.Fatalf("%s should not attach", id)
+		}
+	}
 }

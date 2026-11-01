@@ -41,6 +41,23 @@ class ServerConn extends ChangeNotifier {
   ServerInfo? info;
   List<Project> projects = [];
   final Map<String, SessionInfo> sessions = {};
+
+  /// Claude Code's background sessions on the server, most recent first.
+  List<BackgroundJob> jobs = [];
+
+  /// Background sessions worth listing: unfinished ones, and ones that
+  /// finished in the last day.
+  List<BackgroundJob> get recentJobs {
+    final since = DateTime.now().subtract(const Duration(days: 1));
+    return [
+      for (final j in jobs)
+        if (!j.done || (j.updatedAt?.isAfter(since) ?? false)) j,
+    ];
+  }
+
+  /// The terminal of background session [job], through `claude attach`.
+  SessionController jobTerminal(BackgroundJob job) =>
+      _controllers.putIfAbsent(job.terminalId, () => SessionController(this, job.terminalId, null));
   final Map<String, SessionController> _controllers = {};
   late final ports = PortForwarder((method, [params]) => call(method, params));
   bool _disposed = false;
@@ -220,7 +237,8 @@ class ServerConn extends ChangeNotifier {
       status = LinkStatus.connected;
       notifyListeners();
       for (final ctl in _controllers.values) {
-        unawaited(ctl.resync());
+        // Background session terminals have no timeline to load.
+        if (!ctl.id.startsWith('job:')) unawaited(ctl.resync());
       }
       unawaited(_registerPush());
     } catch (e) {
@@ -280,6 +298,11 @@ class ServerConn extends ChangeNotifier {
       final s = sessions[ctl.id];
       if (s != null) ctl.updateInfo(s);
     }
+    try {
+      jobs = [for (final j in await call('job.list') as List) BackgroundJob.fromJson(j as Map<String, dynamic>)];
+    } on RpcException {
+      jobs = []; // an rcld from before background sessions
+    }
     notifyListeners();
   }
 
@@ -301,6 +324,9 @@ class ServerConn extends ChangeNotifier {
         final id = (d as Map)['id'] as String;
         sessions.remove(id);
         _controllers.remove(id)?.markRemoved();
+        notifyListeners();
+      case 'jobs.changed':
+        jobs = [for (final j in d as List) BackgroundJob.fromJson(j as Map<String, dynamic>)];
         notifyListeners();
       case 'projects.changed':
         projects = [for (final x in d as List) Project.fromJson(x as Map<String, dynamic>)];

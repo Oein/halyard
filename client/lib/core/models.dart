@@ -354,6 +354,49 @@ class QuestionOption {
   final String description;
 }
 
+/// One of Claude Code's background sessions (`claude agents`), run by its
+/// own daemon on the server. Its terminal is `job:<id>`.
+class BackgroundJob {
+  BackgroundJob({
+    required this.id,
+    this.name = '',
+    this.intent = '',
+    this.state = '',
+    this.detail = '',
+    this.tempo = '',
+    this.needsYou = false,
+    this.needs = '',
+    this.result = '',
+    this.cwd = '',
+    this.updatedAt,
+  });
+  final String id;
+  final String name, intent, state, detail, tempo, needs, result, cwd;
+  final bool needsYou;
+  final DateTime? updatedAt;
+
+  String get title => name.isNotEmpty ? name : (intent.isNotEmpty ? intent : id);
+  bool get done => state == 'done' || state == 'failed' || state == 'stopped';
+  bool get active => !done && !needsYou && tempo != 'idle';
+
+  /// The terminal id for terminal.* calls.
+  String get terminalId => 'job:$id';
+
+  factory BackgroundJob.fromJson(Map<String, dynamic> j) => BackgroundJob(
+    id: j['id'] as String,
+    name: j['name'] as String? ?? '',
+    intent: j['intent'] as String? ?? '',
+    state: j['state'] as String? ?? '',
+    detail: j['detail'] as String? ?? '',
+    tempo: j['tempo'] as String? ?? '',
+    needsYou: j['needsYou'] as bool? ?? false,
+    needs: j['needs'] as String? ?? '',
+    result: j['result'] as String? ?? '',
+    cwd: j['cwd'] as String? ?? '',
+    updatedAt: _time(j['updatedAt']),
+  );
+}
+
 class ServerInfo {
   ServerInfo({
     required this.version,

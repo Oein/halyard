@@ -22,6 +22,22 @@ import (
 // an untrusted folder). Prompts containing "perm" ask for permission to
 // run a Bash command first.
 func fakeClaude(args []string) {
+	if len(args) == 2 && args[0] == "attach" {
+		// `claude attach <id>`: a background session's screen, echoing keys.
+		old, err := term.MakeRaw(0)
+		if err == nil {
+			defer term.Restore(0, old)
+		}
+		fmt.Printf("attached to %s\r\n", args[1])
+		buf := make([]byte, 256)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if err != nil {
+				return
+			}
+			fmt.Printf("got %q\r\n", buf[:n])
+		}
+	}
 	var id, settingsPath, worktree string
 	mode := "default"
 	resume, allowBypass := false, false

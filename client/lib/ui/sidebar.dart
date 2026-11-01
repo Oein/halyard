@@ -10,6 +10,7 @@ import '../app.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
+import 'jobs.dart';
 import 'files_screen.dart';
 import 'history_screen.dart';
 import 'theme.dart';
@@ -242,6 +243,7 @@ class _SidebarState extends State<Sidebar> {
     final waiting = conn.waitingSessions;
     final scratch = conn.sessionsOf(null);
     final archived = conn.archivedSessions;
+    final jobs = conn.recentJobs;
     final app = AppScope.of(context);
     final projects = conn.projectsByActivity;
     _order = [
@@ -285,6 +287,17 @@ class _SidebarState extends State<Sidebar> {
                         child: SectionLabel('응답 필요 · ${waiting.length}', color: p.amber),
                       ),
                       for (final s in waiting) _NeedsYou(conn: conn, s: s, onTap: () => widget.onOpen(s.id)),
+                      const SizedBox(height: 8),
+                    ],
+                    if (jobs.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                        child: Tooltip(
+                          message: 'claude --bg, /background로 띄운 세션입니다. 누르면 터미널로 엽니다.',
+                          child: SectionLabel('백그라운드 에이전트 · ${jobs.length}'),
+                        ),
+                      ),
+                      for (final j in jobs) JobRow(job: j, onTap: () => showJobTerminal(context, conn, j)),
                       const SizedBox(height: 8),
                     ],
                     Padding(

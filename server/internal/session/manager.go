@@ -39,6 +39,8 @@ type Notifier interface {
 	Permission(req proto.PermissionRequest)
 	PermissionResolved(sessionID, requestID, behavior string)
 	SessionBtw(sessionID string, b proto.Btw)
+	// JobsChanged reports Claude Code's background sessions.
+	JobsChanged(jobs []proto.BackgroundJob)
 	// Alert is for push notifications: the session finished a turn or
 	// needs an answer.
 	Alert(sessionID, title, body string)
@@ -53,6 +55,8 @@ type Manager struct {
 	mu    sync.Mutex
 	lives map[string]*live
 	seqs  map[string]seqCache // LastSeq of sessions that are not running
+
+	jobs jobs
 }
 
 type seqCache struct {
@@ -505,6 +509,13 @@ func (m *Manager) Input(id, text string, attachments []string) error {
 }
 
 func (m *Manager) Key(id, key string) error {
+	if job, ok := jobID(id); ok {
+		p, err := m.jobProcess(job)
+		if err != nil {
+			return err
+		}
+		return p.Key(key)
+	}
 	l := m.get(id)
 	if l == nil {
 		return ErrStopped
@@ -945,6 +956,9 @@ func readTail(path string, max int64) (text string, size int64, truncated bool, 
 
 // Process gives the API access to a running session's terminal.
 func (m *Manager) Process(id string) (*claude.Process, error) {
+	if job, ok := jobID(id); ok {
+		return m.jobProcess(job)
+	}
 	l := m.get(id)
 	if l == nil {
 		return nil, ErrStopped
@@ -1080,6 +1094,7 @@ func (m *Manager) RunCleanup(ctx context.Context) {
 
 // Shutdown stops every running claude. Sessions resume on next start.
 func (m *Manager) Shutdown() {
+	m.stopJobProcesses()
 	m.mu.Lock()
 	ls := make([]*live, 0, len(m.lives))
 	for _, l := range m.lives {

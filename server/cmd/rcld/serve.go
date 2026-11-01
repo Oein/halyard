@@ -100,6 +100,7 @@ func serve(args []string) error {
 	log.Printf("rcld %s listening on %s (server id %s, tunnel %s)", version, cfg.ListenAddr, hub.ServerID(), cfg.Tunnel.Mode)
 
 	go mgr.RunCleanup(ctx)
+	go mgr.RunJobs(ctx)
 	go func() {
 		err := tunnel.Run(ctx, cfg, func(u string) {
 			hub.SetPublicURL(u)

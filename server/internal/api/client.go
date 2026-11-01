@@ -462,6 +462,9 @@ func (c *client) handle(req proto.Request) (any, error) {
 		}
 		return empty{}, proc.Write(p.Data)
 
+	case "job.list":
+		return orEmpty(m.Jobs()), nil
+
 	case "task.output":
 		p, err := decode[proto.TaskOutputParams](req.Params)
 		if err != nil {

@@ -54,6 +54,7 @@ const (
 	PushPermission         = "permission.request"  // PermissionRequest
 	PushPermissionResolved = "permission.resolved" // {"sessionId","requestId","behavior"}
 	PushTerminalData       = "terminal.data"       // TerminalData, attached only
+	PushJobsChanged        = "jobs.changed"        // []BackgroundJob
 	PushServerInfo         = "server.info"         // ServerInfo, when it changes (e.g. URL)
 	PushSessionBtw         = "session.btw"         // SessionBtw, subscribers only
 	PushPortData           = "port.data"           // PortData, the stream's opener only
@@ -278,6 +279,25 @@ type TerminalData struct {
 	Data      []byte `json:"data"` // base64 in JSON
 	// Reset means Data is a replay of the scrollback; clear the screen first.
 	Reset bool `json:"reset,omitempty"`
+}
+
+// BackgroundJob is one of Claude Code's background sessions (`claude
+// agents`). Its terminal is "job:<id>" for terminal.*, opened with
+// `claude attach`.
+type BackgroundJob struct {
+	ID        string    `json:"id"` // the short id `claude attach` takes
+	SessionID string    `json:"sessionId,omitempty"`
+	Name      string    `json:"name,omitempty"`
+	Intent    string    `json:"intent,omitempty"` // what it was asked to do
+	State     string    `json:"state"`            // e.g. working, blocked, done
+	Detail    string    `json:"detail,omitempty"` // what it is doing now
+	Tempo     string    `json:"tempo,omitempty"`  // active, idle or blocked
+	NeedsYou  bool      `json:"needsYou,omitempty"`
+	Needs     string    `json:"needs,omitempty"`  // what it waits for
+	Result    string    `json:"result,omitempty"` // its final report
+	Cwd       string    `json:"cwd,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 type ServerInfo struct {

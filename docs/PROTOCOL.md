@@ -78,12 +78,13 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.interrupt` | `{id}` | `{}` (Esc 전송) |
 | `session.key` | `{id, key}` | `{}`. key는 `enter esc up down left right tab shift-tab backspace ctrl-c ctrl-d ctrl-l` 중 하나 |
 | `permission.respond` | 아래 참고 | `{}` |
-| `terminal.attach` | `{id, cols?, rows?}` | `{}`. 이후 `terminal.data` 푸시가 옴. 첫 푸시는 `reset: true` |
+| `terminal.attach` | `{id, cols?, rows?}` | `{}`. 이후 `terminal.data` 푸시가 옴. 첫 푸시는 `reset: true`. `id`가 `job:<id>`이면 Claude Code 백그라운드 세션을 `claude attach`로 연 터미널 (`terminal.*`, `session.key` 모두) |
 | `terminal.detach` | `{id}` | `{}` |
 | `terminal.resize` | `{id, cols, rows}` | `{}` |
 | `terminal.input` | `{id, data(base64)}` | `{}` |
 | `upload.put` | `{sessionId, name, data(base64), id?, offset?, more?}` | `{id, path}`. 한 번에 20 MB 이하. 큰 파일은 조각으로 순서대로 보낸다: 첫 조각은 `id` 없이, 나머지는 받은 `id`와 시작 `offset`으로. 마지막 조각만 `more`를 뺀다. 마지막 조각이 들어와야 파일이 생긴다 |
 | `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |
+| `job.list` | | `BackgroundJob[]`: Claude Code 백그라운드 세션(`claude agents`), 최근 것부터. `{id, sessionId?, name?, intent?, state, detail?, tempo?, needsYou?, needs?, result?, cwd?, createdAt, updatedAt}` |
 | `task.output` | `{sessionId, taskId}` | `{task, text, size, truncated?}`. 백그라운드 작업(`SessionInfo.tasks`) 출력 파일의 마지막 64KB |
 | `port.list` | | `[{port, pid?, process?, command?, cwd?}]`. 루프백으로 닿는 LISTEN 중인 TCP 포트 |
 | `port.open` | `{port}` | `{stream}`. 서버의 `127.0.0.1:port`(없으면 `[::1]`)에 TCP로 연결. 서버가 보내는 바이트는 `port.data` 푸시로 온다 |
@@ -118,6 +119,7 @@ ExitPlanMode는 훅의 allow를 Claude Code가 따르지 않고 늘 터미널에
 | `session.event` | `{sessionId, events: Event[]}` | 해당 세션을 구독한 클라이언트 |
 | `session.removed` | `{id}` | 모든 클라이언트 |
 | `projects.changed` | `Project[]` | 모든 클라이언트 |
+| `jobs.changed` | `BackgroundJob[]` | 모든 클라이언트. 백그라운드 세션 목록이 바뀔 때 |
 | `permission.request` | `PermissionRequest` | 모든 클라이언트 |
 | `permission.resolved` | `{sessionId, requestId, behavior}` | 모든 클라이언트 |
 | `terminal.data` | `{sessionId, data(base64), reset?}` | attach한 클라이언트 |

@@ -246,6 +246,10 @@ func (h *Hub) ProjectsChanged() {
 	h.each(func(c *client) { c.push(proto.PushProjectsChanged, ps) })
 }
 
+func (h *Hub) JobsChanged(jobs []proto.BackgroundJob) {
+	h.each(func(c *client) { c.push(proto.PushJobsChanged, orEmpty(jobs)) })
+}
+
 func (h *Hub) Permission(req proto.PermissionRequest) {
 	h.each(func(c *client) { c.push(proto.PushPermission, req) })
 }
