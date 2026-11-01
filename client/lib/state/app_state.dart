@@ -1,5 +1,6 @@
 // Everything the app keeps across screens: this device's identity, the
-// paired servers, and the connection to the one in use.
+// paired servers, and a live connection to each of them, one of which is
+// shown.
 import 'dart:async';
 import 'dart:io';
 
@@ -21,7 +22,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final List<ServerProfile> servers;
   String deviceName;
   ThemeMode themeMode;
+
+  /// The connection shown.
   ServerConn? conn;
+
+  /// Every open connection by server id. They all stay up, so switching
+  /// servers is instant instead of a fresh handshake and state load.
+  final Map<String, ServerConn> _conns = {};
 
   static Future<AppState> load() async {
     final storage = await AppStorage.open();
@@ -41,6 +48,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final last = await storage.get('lastServer');
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
     if (pick != null) s._open(pick);
+    for (final p in servers) {
+      if (p.paired && p != pick) s._connect(p);
+    }
     s._watchLocal();
     return s;
   }
@@ -58,19 +68,27 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _open(ServerProfile p, {String? pairCode}) {
+    conn = _connect(p, pairCode: pairCode);
+    _storage.set('lastServer', p.serverId);
+    notifyListeners();
+  }
+
+  /// The connection to [p], opened if there is none. A pairing code always
+  /// starts a fresh one.
+  ServerConn _connect(ServerProfile p, {String? pairCode}) {
+    final have = _conns[p.serverId];
+    if (have != null && pairCode == null) return have;
+    have?.dispose();
     // After a reboot the local rcld is gone; the connection keeps retrying
     // until it is back.
     if (p.local) unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local rcld: $e')));
-    conn?.dispose();
-    conn = ServerConn(
+    return _conns[p.serverId] = ServerConn(
       profile: p,
       identity: identity,
       deviceName: deviceName,
       pairCode: pairCode,
       onProfileChanged: _saveServers,
     )..start();
-    _storage.set('lastServer', p.serverId);
-    notifyListeners();
   }
 
   Future<void> _saveServers() async {
@@ -141,12 +159,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> forget(ServerProfile p) async {
     servers.removeWhere((s) => s.serverId == p.serverId);
-    if (conn?.profile.serverId == p.serverId) {
-      conn?.dispose();
+    final gone = _conns.remove(p.serverId);
+    if (conn == gone) {
       conn = null;
       final next = servers.firstOrNull;
       if (next != null) _open(next);
     }
+    // After the switch, so nothing shows a closed connection meanwhile.
+    gone?.dispose();
+    notifyListeners();
     await _saveServers();
   }
 
@@ -193,12 +214,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    conn?.focused = state == AppLifecycleState.resumed;
+    for (final c in _conns.values) {
+      c.focused = state == AppLifecycleState.resumed;
+    }
     if (state == AppLifecycleState.resumed) {
-      if (conn?.profile.local ?? false) {
+      if (_conns.values.any((c) => c.profile.local)) {
         unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local rcld: $e')));
       }
-      conn?.wake();
+      for (final c in _conns.values) {
+        c.wake();
+      }
     }
   }
 }
