@@ -2,6 +2,7 @@
 // paired servers, and a live connection to each of them, one of which is
 // shown.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -44,6 +45,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     s.zoom = double.tryParse(await storage.get('zoom') ?? '') ?? 1;
     s.sidebarWidth = double.tryParse(await storage.get('sidebarWidth') ?? '') ?? defaultSidebarWidth;
     s.inspectorWidth = double.tryParse(await storage.get('inspectorWidth') ?? '') ?? defaultInspectorWidth;
+    s.terminalDefault = await storage.get('terminalDefault') == 'true';
+    try {
+      final v = jsonDecode(await storage.get('sessionViews') ?? '{}') as Map<String, dynamic>;
+      s._views.addAll(v.map((k, v) => MapEntry(k, v == true)));
+    } catch (_) {}
     WidgetsBinding.instance.addObserver(s);
     final last = await storage.get('lastServer');
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
@@ -198,6 +204,32 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(_storage.set('sidebarWidth', '$sidebarWidth'));
       unawaited(_storage.set('inspectorWidth', '$inspectorWidth'));
     }
+  }
+
+  /// Sessions shown as the bare Claude Code terminal (true) or as the
+  /// chat (false). Sessions nobody chose for follow [terminalDefault].
+  final Map<String, bool> _views = {};
+  bool terminalDefault = false;
+
+  bool terminalView(String sessionId) => _views[sessionId] ?? terminalDefault;
+
+  void setTerminalView(String sessionId, bool on) {
+    _views.remove(sessionId);
+    if (on != terminalDefault) _views[sessionId] = on;
+    // Oldest choices go first; the map keeps insertion order.
+    while (_views.length > 500) {
+      _views.remove(_views.keys.first);
+    }
+    notifyListeners();
+    unawaited(_storage.set('sessionViews', jsonEncode(_views)));
+  }
+
+  Future<void> setTerminalDefault(bool on) async {
+    terminalDefault = on;
+    _views.removeWhere((_, v) => v == on);
+    notifyListeners();
+    await _storage.set('terminalDefault', '$on');
+    await _storage.set('sessionViews', jsonEncode(_views));
   }
 
   Future<void> setThemeMode(ThemeMode m) async {

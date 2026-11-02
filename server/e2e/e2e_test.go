@@ -549,6 +549,22 @@ func TestLazySession(t *testing.T) {
 	await(t, c, "scratch echo", eventKind(sc.ID, proto.KindAssistantText, "echo: hello"))
 }
 
+// A session started from the terminal view, and left before anything was
+// said, starts again rather than resuming a conversation that never was.
+func TestStartWithoutMessage(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("laptop")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{Lazy: true})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	call[proto.SessionInfo](t, c, "session.resume", proto.IDParams{ID: s.ID})
+	await(t, c, "idle after start", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	call[proto.SessionInfo](t, c, "session.resume", proto.IDParams{ID: s.ID})
+	await(t, c, "idle after second start", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hi"})
+	await(t, c, "echo", eventKind(s.ID, proto.KindAssistantText, "echo: hi"))
+}
+
 func TestPortForward(t *testing.T) {
 	e := start(t)
 	c, _ := e.pair("laptop")

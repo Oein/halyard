@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pasteboard/pasteboard.dart';
 
+import '../app.dart';
 import '../core/models.dart';
 import '../core/transfer.dart';
 import '../state/server_conn.dart';
@@ -37,9 +38,6 @@ class SessionScreen extends StatelessWidget {
 
 // Drafts survive switching between sessions.
 final _drafts = <String, String>{};
-
-void openTerminal(BuildContext context, SessionController ctl) =>
-    Navigator.push(context, MaterialPageRoute(builder: (_) => TerminalScreen(ctl: ctl)));
 
 class SessionView extends StatefulWidget {
   const SessionView({
@@ -98,12 +96,28 @@ class _SessionViewState extends State<SessionView> {
   (int, int)? _at;
   int _atAsked = 0; // the latest lookup, so slower earlier ones are dropped
 
+  /// Shown as the bare Claude Code terminal instead of the chat. The
+  /// app remembers it per session; without one (tests) it is kept here.
+  bool _termLocal = false;
+  bool get _termView => AppScope.maybeOf(context)?.terminalView(widget.sessionId) ?? _termLocal;
+
+  void _setTermView(bool on) {
+    final app = context.getInheritedWidgetOfExactType<AppScope>()?.notifier;
+    if (app != null) {
+      app.setTerminalView(widget.sessionId, on);
+    } else {
+      setState(() => _termLocal = on);
+    }
+    // The panel under the chat would be a second copy of the same screen.
+    if (on && widget.terminalOpen) widget.onToggleTerminal?.call();
+  }
+
   void _terminal() {
-    if (!ctl.running) return;
+    if (!ctl.running || _termView) return;
     if (widget.onToggleTerminal != null) {
       widget.onToggleTerminal!();
     } else {
-      openTerminal(context, ctl);
+      _setTermView(true);
     }
   }
 
@@ -478,7 +492,7 @@ class _SessionViewState extends State<SessionView> {
 
   /// Commands that answer in the TUI open the terminal next to the chat.
   void _maybeShowTerminal(String sent) {
-    if (!sent.startsWith('/') || widget.terminalOpen || widget.onToggleTerminal == null) return;
+    if (!sent.startsWith('/') || _termView || widget.terminalOpen || widget.onToggleTerminal == null) return;
     final name = sent.substring(1).split(RegExp(r'\s')).first;
     if (_commands.any((c) => c.name == name && c.terminal)) widget.onToggleTerminal!();
   }
@@ -588,6 +602,7 @@ class _SessionViewState extends State<SessionView> {
             );
           }
           final compact = MediaQuery.sizeOf(context).width < 600;
+          final term = _termView;
           final items = buildItems(
             ctl.events,
             ctl.results,
@@ -603,20 +618,23 @@ class _SessionViewState extends State<SessionView> {
             body: Column(
               children: [
                 if (widget.embedded) _header(context, info),
-                Expanded(
-                  child: FileDropZone(
-                    label: '놓으면 메시지에 첨부합니다',
-                    onFiles: _upload,
-                    // This Mac's own rcld reads the folder where it is.
-                    onFolders: widget.conn.profile.local ? _insertPaths : null,
-                    child: AttachmentScope(
-                      load: ctl.download,
-                      read: ctl.readPath,
-                      child: PortScope(conn: widget.conn, child: _conversation(context, items, info, compact)),
+                if (term)
+                  Expanded(child: _terminalView(context, info, compact))
+                else
+                  Expanded(
+                    child: FileDropZone(
+                      label: '놓으면 메시지에 첨부합니다',
+                      onFiles: _upload,
+                      // This Mac's own rcld reads the folder where it is.
+                      onFolders: widget.conn.profile.local ? _insertPaths : null,
+                      child: AttachmentScope(
+                        load: ctl.download,
+                        read: ctl.readPath,
+                        child: PortScope(conn: widget.conn, child: _conversation(context, items, info, compact)),
+                      ),
                     ),
                   ),
-                ),
-                if (widget.terminalOpen && info != null && info.running) ...[
+                if (!term && widget.terminalOpen && info != null && info.running) ...[
                   MouseRegion(
                     cursor: SystemMouseCursors.resizeRow,
                     child: GestureDetector(
@@ -647,23 +665,55 @@ class _SessionViewState extends State<SessionView> {
     );
   }
 
+  /// The whole session as Claude Code's own screen. Permission requests
+  /// still come through the app's hooks, so their cards stay above it.
+  Widget _terminalView(BuildContext context, SessionInfo? info, bool compact) {
+    final running = info?.running ?? false;
+    final fresh = info?.fresh ?? false;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ..._pendingCards(context, compact),
+        if (ctl.pending.isNotEmpty) const SizedBox(height: 8),
+        Expanded(
+          child: running
+              ? TerminalPanel(key: ValueKey('fullterm-${widget.sessionId}'), ctl: ctl)
+              : EmptyState(
+                  icon: Icons.terminal,
+                  title: fresh ? '터미널에서 Claude Code를 시작합니다' : 'Claude Code가 멈춰 있습니다',
+                  body: ctl.error,
+                  action: FilledButton.icon(
+                    onPressed: () => guard(context, ctl.resume),
+                    icon: const Icon(Icons.play_arrow, size: 16),
+                    label: Text(fresh ? '시작' : '재개'),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _pendingCards(BuildContext context, bool compact) => [
+    for (final r in ctl.pending)
+      Padding(
+        padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 8, compact ? 10 : 24, 0),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 860, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+            child: SingleChildScrollView(
+              child: PermissionCard(key: ValueKey(r.requestId), ctl: ctl, req: r, compact: compact),
+            ),
+          ),
+        ),
+      ),
+  ];
+
   Widget _conversation(BuildContext context, List<TimelineItem> items, SessionInfo? info, bool compact) {
     return Column(
       children: [
         Expanded(child: _timeline(context, items, info, compact)),
         if (info?.state == SessionState.working) const LinearProgressIndicator(minHeight: 2),
-        for (final r in ctl.pending)
-          Padding(
-            padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 8, compact ? 10 : 24, 0),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: 860, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
-                child: SingleChildScrollView(
-                  child: PermissionCard(key: ValueKey(r.requestId), ctl: ctl, req: r, compact: compact),
-                ),
-              ),
-            ),
-          ),
+        ..._pendingCards(context, compact),
         if (ctl.terminalPrompt)
           Padding(
             padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 8, compact ? 10 : 24, 0),
@@ -712,7 +762,11 @@ class _SessionViewState extends State<SessionView> {
         ],
       ),
       actions: [
-        IconBtn(icon: Icons.terminal, tooltip: '터미널', onPressed: ctl.running ? () => openTerminal(context, ctl) : null),
+        IconBtn(
+          icon: _termView ? Icons.chat_bubble_outline : Icons.terminal,
+          tooltip: _termView ? '채팅으로 보기' : '터미널로 보기',
+          onPressed: () => _setTermView(!_termView),
+        ),
         IconBtn(icon: Icons.info_outline, tooltip: '세션 정보', onPressed: () => _showInspectorSheet(context)),
         _moreMenu(info),
       ],
@@ -864,7 +918,11 @@ class _SessionViewState extends State<SessionView> {
                 Pill(info!.modelName!, color: p.muted, background: p.panel2, bold: false),
               ],
               const SizedBox(width: 8),
-              if (w >= 680)
+              _ViewSwitch(terminal: _termView, onChanged: _setTermView),
+              const SizedBox(width: 4),
+              if (_termView)
+                const SizedBox.shrink()
+              else if (w >= 680)
                 OutlinedButton.icon(
                   onPressed: ctl.running ? _terminal : null,
                   icon: const Icon(Icons.terminal, size: 15),
@@ -1378,6 +1436,45 @@ class _ModeItem extends StatelessWidget {
           ),
           if (danger && current) Icon(Icons.check, size: 15, color: p.red),
         ],
+      ),
+    );
+  }
+}
+
+/// Chat or the bare terminal, for the session header.
+class _ViewSwitch extends StatelessWidget {
+  const _ViewSwitch({required this.terminal, required this.onChanged});
+  final bool terminal;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    Widget seg(bool on, IconData icon, String tip) {
+      final sel = terminal == on;
+      return Tooltip(
+        message: tip,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: sel ? null : () => onChanged(on),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(color: sel ? p.panel2 : null, borderRadius: BorderRadius.circular(6)),
+            child: Icon(icon, size: 15, color: sel ? p.text : p.muted),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [seg(false, Icons.chat_bubble_outline, '채팅으로 보기'), seg(true, Icons.terminal, '터미널로 보기')],
       ),
     );
   }

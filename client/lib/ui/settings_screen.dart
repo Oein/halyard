@@ -62,6 +62,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                     ),
                   ),
+                  SwitchListTile(
+                    title: const Text('세션을 터미널로 열기'),
+                    subtitle: const Text('채팅 대신 Claude Code 화면을 그대로 보여 줍니다. 세션마다 위쪽 버튼으로 바꿀 수 있습니다.'),
+                    value: app.terminalDefault,
+                    onChanged: app.setTerminalDefault,
+                  ),
                 ],
               ),
               const _Section('이 서버'),

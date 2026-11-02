@@ -105,6 +105,10 @@ func fakeClaude(args []string) {
 	transcript := claude.TranscriptPath(cwd, id)
 	if resume {
 		transcript = claude.FindTranscript(cwd, id)
+		if _, err := os.Stat(transcript); err != nil {
+			fmt.Printf("No conversation found with session ID: %s\n", id)
+			os.Exit(1)
+		}
 	}
 	_ = os.MkdirAll(filepath.Dir(transcript), 0o700)
 	hookCwd, hookTranscript := cwd, transcript

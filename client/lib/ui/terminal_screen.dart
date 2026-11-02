@@ -125,15 +125,3 @@ class _TerminalPanelState extends State<TerminalPanel> {
     );
   }
 }
-
-/// Full-screen terminal, for phones.
-class TerminalScreen extends StatelessWidget {
-  const TerminalScreen({super.key, required this.ctl});
-  final SessionController ctl;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(ctl.info?.title ?? '터미널')),
-    body: TerminalPanel(ctl: ctl),
-  );
-}

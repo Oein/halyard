@@ -895,6 +895,58 @@ void main() {
     await tester.runAsync(() => dir.delete(recursive: true));
   });
 
+  testWidgets('a session can be used as the bare terminal, started from there', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    var state = 'new';
+    final calls = <String>[];
+    final conn = _FnConn(key, (method, params) {
+      calls.add(method);
+      switch (method) {
+        case 'session.subscribe':
+          return {
+            'session': {'id': 's', 'state': state},
+            'events': const [],
+          };
+        case 'session.resume':
+          state = 'idle';
+          return {'id': 's', 'state': state};
+      }
+      return method.endsWith('.list') || method == 'session.events' ? const [] : {};
+    });
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 's', embedded: true),
+        ),
+      ),
+    );
+    await tester.pump();
+    conn.controller('s').updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'new'}));
+    await tester.pump();
+    expect(find.byType(TerminalPanel), findsNothing);
+    expect(find.byType(TextField), findsWidgets);
+
+    await tester.tap(find.byTooltip('터미널로 보기'));
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing, reason: 'no composer in the terminal view');
+    expect(find.text('터미널에서 Claude Code를 시작합니다'), findsOneWidget);
+
+    await tester.tap(find.text('시작'));
+    await tester.pump();
+    await tester.pump();
+    expect(calls, contains('session.resume'));
+    expect(find.byType(TerminalPanel), findsOneWidget);
+    expect(calls, contains('terminal.attach'));
+
+    await tester.tap(find.byTooltip('채팅으로 보기'));
+    await tester.pump();
+    expect(find.byType(TerminalPanel), findsNothing);
+    expect(calls, contains('terminal.detach'));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('the terminal keeps the server sized to it through attaches, restarts and other devices', () async {
     final calls = <String>[];
     final attach = Completer<void>();

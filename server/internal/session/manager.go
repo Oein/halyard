@@ -212,6 +212,11 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	token := randHex(16)
 	// Bypass stays reachable through Shift+Tab, so the app can switch to it.
 	args := []string{"--settings", settings, "--allow-dangerously-skip-permissions"}
+	// A session started from the terminal and left before anything was
+	// said has no transcript to resume: it starts again under its id.
+	if s.Started && s.Worktree == "" && !transcriptExists(s.Cwd, s.ClaudeID) {
+		s.Started = false
+	}
 	if s.Started {
 		args = append(args, "--resume", s.ClaudeID)
 	} else {
@@ -1121,4 +1126,12 @@ func randHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func transcriptExists(cwd, id string) bool {
+	if id == "" {
+		return false
+	}
+	_, err := os.Stat(claude.FindTranscript(cwd, id))
+	return err == nil
 }

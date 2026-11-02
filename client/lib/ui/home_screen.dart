@@ -133,6 +133,18 @@ class _HomeScreenState extends State<HomeScreen> {
           shortcut: mod(LogicalKeyboardKey.backquote),
           onSelected: running ? _cmd(() => _toggleTerminal(_selected!)) : null,
         ),
+        Command(
+          _selected != null && app.terminalView(_selected!) ? '채팅으로 보기' : '터미널로 보기',
+          shortcut: mod(LogicalKeyboardKey.keyJ),
+          onSelected: _selected == null
+              ? null
+              : _cmd(() {
+                  final id = _selected!;
+                  final on = !app.terminalView(id);
+                  app.setTerminalView(id, on);
+                  if (on) setState(() => _terminals.remove(id));
+                }),
+        ),
         null,
         // Ctrl+Tab on every platform, as in browsers.
         Command(
