@@ -74,7 +74,11 @@ class _SessionViewState extends State<SessionView> {
   final _focus = FocusNode();
   final _scroll = ScrollController();
   final List<(String id, String name)> _attachments = [];
-  bool _uploading = false;
+
+  /// Uploads in flight; a message sent meanwhile waits for them.
+  final Set<Future<void>> _inFlight = {};
+  bool get _uploading => _inFlight.isNotEmpty;
+  bool _uploadFailed = false;
   bool _sending = false;
   bool _switchingMode = false;
   double _terminalHeight = 320;
@@ -164,10 +168,29 @@ class _SessionViewState extends State<SessionView> {
 
   Future<void> _send([String? text]) async {
     final t = (text ?? _input.text).trimRight();
-    if ((t.isEmpty && _attachments.isEmpty) || _sending) return;
+    if ((t.isEmpty && _attachments.isEmpty && !_uploading) || _sending) return;
     setState(() => _sending = true);
+    // Files still going up belong with this message: wait for them, and
+    // send nothing if one fails, rather than the text without it.
+    if (_uploading) {
+      _uploadFailed = false;
+      while (_inFlight.isNotEmpty) {
+        await Future.wait([..._inFlight]);
+      }
+      if (!mounted) return;
+      if (_uploadFailed) {
+        setState(() => _sending = false);
+        showToast(context, '첨부 파일을 올리지 못해 메시지를 보내지 않았습니다');
+        return;
+      }
+    }
+    final sent = [..._attachments];
+    if (t.isEmpty && sent.isEmpty) {
+      setState(() => _sending = false);
+      return;
+    }
     final ok = await guard(context, () async {
-      await ctl.send(t, attachments: [for (final a in _attachments) a.$1]);
+      await ctl.send(t, attachments: [for (final a in sent) a.$1]);
       return true;
     });
     if (!mounted) return;
@@ -178,7 +201,7 @@ class _SessionViewState extends State<SessionView> {
         // Keep anything typed while it was being sent.
         final rest = _input.text.startsWith(t) ? _input.text.substring(t.length).trimLeft() : _input.text;
         _input.text = rest;
-        _attachments.clear();
+        _attachments.removeWhere(sent.contains);
       }
     });
   }
@@ -190,14 +213,27 @@ class _SessionViewState extends State<SessionView> {
   }
 
   Future<void> _upload(List<UploadSource> files) async {
-    setState(() => _uploading = true);
+    final run = _uploadAll(files);
+    setState(() => _inFlight.add(run));
+    try {
+      await run;
+    } finally {
+      _inFlight.remove(run);
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _uploadAll(List<UploadSource> files) async {
     for (final (i, f) in files.indexed) {
       if (!mounted) break;
       final label = files.length > 1 ? '${f.name} 올리는 중 (${i + 1}/${files.length})' : '${f.name} 올리는 중';
       final id = await guard(context, () => withProgressToast(context, label, (p) => ctl.upload(f, progress: p)));
-      if (id != null) _attachments.add((id, f.name));
+      if (id != null) {
+        if (mounted) setState(() => _attachments.add((id, f.name)));
+      } else {
+        _uploadFailed = true;
+      }
     }
-    if (mounted) setState(() => _uploading = false);
   }
 
   /// Types [paths] into the message at the cursor, as "@" mentions.
@@ -1049,9 +1085,24 @@ class _SessionViewState extends State<SessionView> {
                               onDeleted: () => setState(() => _attachments.remove(a)),
                             ),
                           if (_uploading)
-                            const Padding(
-                              padding: EdgeInsets.all(8),
-                              child: SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                            Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const SizedBox.square(
+                                    dimension: 14,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  ),
+                                  if (_sending) ...[
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '올리기가 끝나면 보냅니다',
+                                      style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
                         ],
                       ),

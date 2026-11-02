@@ -156,7 +156,16 @@ func (m *Manager) RemoveJob(id string) error {
 	cmd := exec.CommandContext(ctx, path, "rm", id)
 	cmd.Dir, _ = os.UserHomeDir()
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("claude rm %s: %v: %s", id, err, strings.TrimSpace(string(out)))
+		// Claude Code cannot remove a session its daemon lost track of;
+		// nothing runs it, so its files can go.
+		j, _ := m.job(id)
+		if claude.JobLive(id, j.SessionID) {
+			return fmt.Errorf("claude rm %s: %v: %s", id, err, strings.TrimSpace(string(out)))
+		}
+		log.Printf("job %s: claude rm failed (%s); no daemon runs it, removing its files", id, strings.TrimSpace(string(out)))
+		if err := os.RemoveAll(filepath.Join(claude.JobsDir(), id)); err != nil {
+			return err
+		}
 	}
 	list := claude.ListJobs()
 	m.jobs.mu.Lock()

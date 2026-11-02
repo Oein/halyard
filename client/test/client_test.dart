@@ -21,6 +21,7 @@ import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/jobs.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/split_layout.dart';
+import 'package:remote_cl/ui/session_view.dart';
 import 'package:remote_cl/ui/share_server.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
 import 'package:remote_cl/ui/tasks.dart';
@@ -836,6 +837,61 @@ void main() {
     await platform('performOperation', [file.path]);
     await tester.pump();
     expect(got, hasLength(1));
+    await tester.runAsync(() => dir.delete(recursive: true));
+  });
+
+  testWidgets('a message sent while a file goes up waits for it, and carries it', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('up')))!;
+    final file = File('${dir.path}/shot.png');
+    await tester.runAsync(() => file.writeAsBytes([1, 2, 3]));
+    final upload = Completer<Map<String, dynamic>>();
+    final inputs = <Map>[];
+    final conn = _FnConn(key, (method, params) {
+      switch (method) {
+        case 'upload.put':
+          return upload.future;
+        case 'session.input':
+          inputs.add(params as Map);
+          return {};
+      }
+      return method.endsWith('.list') || method == 'session.events' ? const [] : {};
+    });
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 's'),
+        ),
+      ),
+    );
+    await tester.pump();
+    Future<void> platform(String method, Object args) => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'desktop_drop',
+      const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+      (_) {},
+    );
+    await platform('entered', [300.0, 300.0]);
+    await platform('updated', [310.0, 300.0]);
+    await platform('performOperation', [file.path]);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).last, 'look at this');
+    await tester.testTextInput.receiveAction(TextInputAction.newline);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(inputs, isEmpty, reason: 'sent before the image was up');
+    expect(find.text('올리기가 끝나면 보냅니다'), findsOneWidget);
+
+    upload.complete({'id': 'ab12-shot.png', 'path': '/u/ab12-shot.png'});
+    for (var i = 0; i < 40 && inputs.isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(inputs.single['text'], 'look at this');
+    expect(inputs.single['attachments'], ['ab12-shot.png']);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() => dir.delete(recursive: true));
   });
 

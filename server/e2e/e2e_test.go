@@ -850,7 +850,8 @@ func TestBackgroundJobs(t *testing.T) {
 	// A session whose folder is gone says so, and can be removed.
 	gone := filepath.Join(claude.JobsDir(), "dead0000")
 	_ = os.MkdirAll(gone, 0o700)
-	b, _ := json.Marshal(map[string]any{"state": "working", "name": "old", "cwd": filepath.Join(work, "deleted")})
+	// Marked working, but its daemon lost it: claude rm refuses it.
+	b, _ := json.Marshal(map[string]any{"state": "working", "name": "stuck", "cwd": filepath.Join(work, "deleted")})
 	_ = os.WriteFile(filepath.Join(gone, "state.json"), b, 0o600)
 	await(t, c, "the dead session listed", func(p client.Push) bool {
 		var js []proto.BackgroundJob

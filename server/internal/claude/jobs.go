@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
+	"syscall"
 	"time"
 
 	"remotecl/server/internal/proto"
@@ -93,4 +95,28 @@ func CwdProblem(dir string) string {
 		return "denied"
 	}
 	return ""
+}
+
+// JobLive reports whether Claude Code's daemon runs background session id
+// (sessionID is its full session id): the daemon is up and its roster
+// names the session. A session the daemon lost (it crashed, or the machine
+// slept through it) keeps a "working" state.json that `claude rm` and
+// `claude stop` refuse to touch.
+func JobLive(id, sessionID string) bool {
+	b, err := os.ReadFile(filepath.Join(ConfigDir(), "daemon", "roster.json"))
+	if err != nil {
+		return false
+	}
+	var r struct {
+		SupervisorPid int             `json:"supervisorPid"`
+		Workers       json.RawMessage `json:"workers"`
+	}
+	if json.Unmarshal(b, &r) != nil {
+		return true // unknown shape: assume it might be
+	}
+	if r.SupervisorPid <= 0 || syscall.Kill(r.SupervisorPid, 0) == syscall.ESRCH {
+		return false
+	}
+	w := string(r.Workers)
+	return strings.Contains(w, id) || (sessionID != "" && strings.Contains(w, sessionID))
 }

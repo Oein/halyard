@@ -23,7 +23,12 @@ import (
 // run a Bash command first.
 func fakeClaude(args []string) {
 	if len(args) == 2 && args[0] == "rm" {
-		// `claude rm <id>`: forget a background session.
+		// `claude rm <id>`: forget a background session. Like Claude Code,
+		// it refuses one still marked working that its daemon lost.
+		if b, _ := os.ReadFile(filepath.Join(claude.JobsDir(), args[1], "state.json")); strings.Contains(string(b), `"stuck"`) {
+			fmt.Printf("couldn't remove %s — the background service may be restarting. Try again in a moment.\n", args[1])
+			os.Exit(1)
+		}
 		if err := os.RemoveAll(filepath.Join(claude.JobsDir(), args[1])); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
