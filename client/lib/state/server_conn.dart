@@ -251,6 +251,8 @@ class ServerConn extends ChangeNotifier {
       for (final ctl in _controllers.values) {
         // Background session terminals have no timeline to load.
         if (!ctl.id.startsWith('job:')) unawaited(ctl.resync());
+        // A new connection starts with no terminal attached.
+        ctl.reattachTerminal();
       }
       unawaited(_registerPush());
     } catch (e) {

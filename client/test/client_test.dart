@@ -895,6 +895,51 @@ void main() {
     await tester.runAsync(() => dir.delete(recursive: true));
   });
 
+  test('the terminal keeps the server sized to it through attaches, restarts and other devices', () async {
+    final calls = <String>[];
+    final attach = Completer<void>();
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      final p = params as Map;
+      calls.add(switch (method) {
+        'terminal.attach' || 'terminal.resize' => '$method ${p['cols']}x${p['rows']}',
+        _ => method,
+      });
+      return method == 'terminal.attach' && !attach.isCompleted ? attach.future.then((_) => {}) : {};
+    });
+    final ctl = SessionController(conn, 's', null);
+    final t = ctl.terminal..resize(100, 30);
+    final attached = ctl.attachTerminal();
+    // The view is laid out again before the server answers.
+    t.resize(120, 50);
+    attach.complete();
+    await attached;
+    await pumpEventQueue();
+    expect(calls, ['terminal.attach 100x30', 'terminal.resize 120x50']);
+
+    // Claude stops and starts again in a new process: attach to it.
+    calls.clear();
+    ctl.updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle'}));
+    ctl.updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'exited'}));
+    t.resize(120, 40); // not attached: nothing to tell
+    ctl.updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle'}));
+    await pumpEventQueue();
+    expect(calls, ['terminal.attach 120x40']);
+
+    // Typing claims the size back from another device, now and then.
+    calls.clear();
+    t.textInput('a');
+    t.textInput('b');
+    await pumpEventQueue();
+    expect(calls, ['terminal.resize 120x40', 'terminal.input', 'terminal.input']);
+
+    // A new connection attaches again; closing the view detaches.
+    calls.clear();
+    ctl.reattachTerminal();
+    await pumpEventQueue();
+    await ctl.detachTerminal();
+    expect(calls, ['terminal.attach 120x40', 'terminal.detach']);
+  });
+
   testWidgets('a plan is approved, or sent back with feedback, from its card', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final calls = <Map>[];

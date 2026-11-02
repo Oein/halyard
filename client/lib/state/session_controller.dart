@@ -169,11 +169,18 @@ class SessionController extends ChangeNotifier {
     // /clear (or a resume) moved the session to a new transcript, numbered
     // from 1 again: the live events would all look like duplicates.
     if (!_syncing && _transcriptId.isNotEmpty && s.transcriptId != _transcriptId) unawaited(resync());
+    final was = info;
     info = s;
     _pending
       ..clear()
       ..addEntries(s.pending.map((p) => MapEntry(p.requestId, p)));
-    if (!s.running) _terminalAttached = false;
+    if (!s.running) {
+      _terminalAttached = false;
+    } else if (was != null && !was.running) {
+      // Claude started again: a new process, which the open terminal
+      // must attach to (and size) afresh.
+      reattachTerminal();
+    }
     _checkTerminalPrompt();
     notifyListeners();
   }
@@ -327,9 +334,21 @@ class SessionController extends ChangeNotifier {
 
   Terminal? _terminal;
   bool _terminalAttached = false;
+  DateTime _sizeClaimed = DateTime(0);
 
   Terminal get terminal => _terminal ??= Terminal(maxLines: 5000)
     ..onOutput = (data) {
+      // Another device may have resized the terminal to its own screen
+      // since; typing here claims it back (the server skips a resize to
+      // the size it already has).
+      final now = DateTime.now();
+      if (_terminalAttached && now.difference(_sizeClaimed) > const Duration(seconds: 2)) {
+        _sizeClaimed = now;
+        final t = _terminal!;
+        unawaited(
+          _server.call('terminal.resize', {'id': id, 'cols': t.viewWidth, 'rows': t.viewHeight}).catchError((_) {}),
+        );
+      }
       unawaited(_server.call('terminal.input', {'id': id, 'data': base64Encode(utf8.encode(data))}).catchError((_) {}));
     }
     ..onResize = (w, h, pw, ph) {
@@ -338,14 +357,44 @@ class SessionController extends ChangeNotifier {
       }
     };
 
+  /// Terminal views showing this session; it stays attached while any is.
+  int _terminalViews = 0;
+  Future<void>? _attaching;
+
   Future<void> attachTerminal() async {
-    final t = terminal;
-    await _server.call('terminal.attach', {'id': id, 'cols': t.viewWidth, 'rows': t.viewHeight});
-    _terminalAttached = true;
+    _terminalViews++;
+    await _attachTerminal();
+  }
+
+  Future<void> _attachTerminal() => _attaching ??= () async {
+    try {
+      final t = terminal;
+      final cols = t.viewWidth, rows = t.viewHeight;
+      await _server.call('terminal.attach', {'id': id, 'cols': cols, 'rows': rows});
+      _terminalAttached = true;
+      // The view can be laid out again while attaching; that resize was
+      // not sent, so send the size it has now.
+      if (t.viewWidth != cols || t.viewHeight != rows) {
+        unawaited(
+          _server.call('terminal.resize', {'id': id, 'cols': t.viewWidth, 'rows': t.viewHeight}).catchError((_) {}),
+        );
+      }
+    } finally {
+      _attaching = null;
+    }
+  }();
+
+  /// Attaches the open terminal again: after a reconnect, or when Claude
+  /// starts again in a new process.
+  void reattachTerminal() {
+    if (_terminalViews == 0) return;
+    _terminalAttached = false;
+    unawaited(_attachTerminal().catchError((_) {}));
   }
 
   Future<void> detachTerminal() async {
-    if (!_terminalAttached) return;
+    if (_terminalViews > 0) _terminalViews--;
+    if (_terminalViews > 0 || !_terminalAttached) return;
     _terminalAttached = false;
     await _server.call('terminal.detach', {'id': id}).catchError((_) {});
   }
