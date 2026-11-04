@@ -446,9 +446,23 @@ class ServerConn extends ChangeNotifier {
   Future<GitHubStatus> githubStatus() async =>
       GitHubStatus.fromJson(await call('github.status') as Map<String, dynamic>);
 
-  Future<List<GitHubRepo>> githubRepos() async => [
-    for (final r in await call('github.repos') as List) GitHubRepo.fromJson(r as Map<String, dynamic>),
+  Future<List<GitHubOwner>> githubOwners() async => [
+    for (final o in await call('github.owners') as List) GitHubOwner.fromJson(o as Map<String, dynamic>),
   ];
+
+  /// One page of [owner]'s repositories, and whether there are more.
+  Future<(List<GitHubRepo>, bool)> githubRepos(GitHubOwner owner, {String query = '', int page = 1}) async {
+    final r = await call('github.repos', {
+      'kind': owner.kind,
+      'owner': ?owner.login,
+      if (query.isNotEmpty) 'query': query,
+      'page': page,
+    }) as Map<String, dynamic>;
+    return (
+      [for (final x in r['repos'] as List) GitHubRepo.fromJson(x as Map<String, dynamic>)],
+      r['more'] as bool? ?? false,
+    );
+  }
 
   Project? projectById(String? id) => id == null ? null : projects.where((p) => p.id == id).firstOrNull;
 

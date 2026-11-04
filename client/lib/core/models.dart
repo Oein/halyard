@@ -731,6 +731,26 @@ class GitHubRepo {
   );
 }
 
+/// Where repositories are browsed from: the account, an organization,
+/// or what others shared with the account.
+class GitHubOwner {
+  GitHubOwner({required this.kind, this.login});
+  final String kind;
+  final String? login;
+
+  bool get shared => kind == 'shared';
+  String get label => login ?? '공유받은 저장소';
+
+  factory GitHubOwner.fromJson(Map<String, dynamic> j) =>
+      GitHubOwner(kind: j['kind'] as String, login: j['login'] as String?);
+
+  @override
+  bool operator ==(Object other) => other is GitHubOwner && other.kind == kind && other.login == login;
+
+  @override
+  int get hashCode => Object.hash(kind, login);
+}
+
 /// Claude Code's permission modes.
 /// A slash command offered when typing "/" in the composer.
 class SlashCommand {

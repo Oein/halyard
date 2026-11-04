@@ -1,5 +1,7 @@
 // Adding a project: clone a GitHub repository with the server's gh login,
 // pick a folder on the server, or clone any git URL.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
@@ -114,7 +116,15 @@ class _GitHubTab extends StatefulWidget {
 
 class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMixin {
   GitHubStatus? _status;
+  List<GitHubOwner> _owners = const [];
+  GitHubOwner? _owner;
   List<GitHubRepo>? _repos;
+  bool _more = false;
+  bool _loadingMore = false;
+  String? _moreError;
+  int _page = 0;
+  int _asked = 0; // the latest listing, so slower earlier ones are dropped
+  Timer? _searching;
   String? _error;
   final _query = TextEditingController();
   final _name = TextEditingController();
@@ -130,6 +140,14 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
     _load();
   }
 
+  @override
+  void dispose() {
+    _searching?.cancel();
+    _query.dispose();
+    _name.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     setState(() {
       _error = null;
@@ -140,11 +158,95 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
       if (!mounted) return;
       setState(() => _status = st);
       if (!st.loggedIn) return;
-      final repos = await widget.conn.githubRepos();
-      if (mounted) setState(() => _repos = repos);
+      final owners = await widget.conn.githubOwners();
+      if (!mounted) return;
+      setState(() {
+        _owners = owners;
+        _owner = owners.contains(_owner) ? _owner : owners.firstOrNull;
+      });
+      await _list();
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     }
+  }
+
+  /// Lists the chosen owner from its first page.
+  Future<void> _list() async {
+    final owner = _owner;
+    if (owner == null) return;
+    final asked = ++_asked;
+    setState(() {
+      _repos = null;
+      _more = false;
+      _loadingMore = false;
+      _moreError = null;
+      _page = 0;
+      _error = null;
+    });
+    try {
+      final (repos, more) = await widget.conn.githubRepos(owner, query: _query.text.trim());
+      if (!mounted || asked != _asked) return;
+      setState(() {
+        _repos = repos;
+        _more = more;
+        _page = 1;
+      });
+    } catch (e) {
+      if (mounted && asked == _asked) setState(() => _error = e.toString());
+    }
+  }
+
+  /// The next page, when the end of the list comes into view.
+  Future<void> _loadMore() async {
+    final owner = _owner;
+    if (owner == null || _loadingMore || !_more || _moreError != null) return;
+    final asked = _asked;
+    setState(() => _loadingMore = true);
+    try {
+      final (repos, more) = await widget.conn.githubRepos(owner, query: _query.text.trim(), page: _page + 1);
+      if (!mounted || asked != _asked) return;
+      setState(() {
+        _repos = [..._repos!, ...repos];
+        _more = more;
+        _page++;
+        _loadingMore = false;
+      });
+    } catch (e) {
+      if (!mounted || asked != _asked) return;
+      setState(() {
+        _moreError = e.toString();
+        _loadingMore = false;
+      });
+    }
+  }
+
+  void _search(String _) {
+    _searching?.cancel();
+    _searching = Timer(const Duration(milliseconds: 400), _list);
+    setState(() {});
+  }
+
+  /// The row past the end: building it means the end came into view.
+  Widget _moreRow(BuildContext context) {
+    if (_moreError != null) {
+      return Padding(
+        padding: const EdgeInsets.all(8),
+        child: Center(
+          child: TextButton(
+            onPressed: () {
+              setState(() => _moreError = null);
+              unawaited(_loadMore());
+            },
+            child: const Text('더 불러오지 못했습니다. 다시 시도'),
+          ),
+        ),
+      );
+    }
+    if (!_loadingMore) WidgetsBinding.instance.addPostFrameCallback((_) => _loadMore());
+    return const Padding(
+      padding: EdgeInsets.all(12),
+      child: Center(child: SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))),
+    );
   }
 
   Future<void> _clone() async {
@@ -179,12 +281,7 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
         action: OutlinedButton(onPressed: _load, child: const Text('다시 확인')),
       );
     }
-    final q = _query.text.trim().toLowerCase();
-    final repos = (_repos ?? const <GitHubRepo>[])
-        .where(
-          (r) => q.isEmpty || r.fullName.toLowerCase().contains(q) || (r.description ?? '').toLowerCase().contains(q),
-        )
-        .toList();
+    final repos = _repos ?? const <GitHubRepo>[];
     final dest =
         '${widget.conn.info?.projectsDir ?? '~/projects'}/${_name.text.isEmpty ? (_picked?.name ?? '…') : _name.text}';
     return Padding(
@@ -216,11 +313,54 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
             ],
           ),
           const SizedBox(height: 10),
-          TextField(
-            controller: _query,
-            autofocus: true,
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 16), hintText: '저장소 검색'),
-            onChanged: (_) => setState(() {}),
+          Row(
+            children: [
+              Container(
+                height: 40,
+                padding: const EdgeInsets.only(left: 12, right: 6),
+                constraints: const BoxConstraints(maxWidth: 220),
+                decoration: BoxDecoration(
+                  border: Border.all(color: p.border),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<GitHubOwner>(
+                    value: _owner,
+                    isDense: true,
+                    isExpanded: false,
+                    borderRadius: BorderRadius.circular(8),
+                    items: [
+                      for (final o in _owners)
+                        DropdownMenuItem(
+                          value: o,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 170),
+                            child: Text(o.label, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                    ],
+                    onChanged: (o) {
+                      if (o == null || o == _owner) return;
+                      _searching?.cancel();
+                      setState(() => _owner = o);
+                      unawaited(_list());
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _query,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search, size: 16),
+                    hintText: _owner == null ? '저장소 검색' : '${_owner!.label}에서 검색',
+                  ),
+                  onChanged: _search,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           Expanded(
@@ -232,10 +372,14 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
               clipBehavior: Clip.antiAlias,
               child: _repos == null
                   ? const Center(child: CircularProgressIndicator())
+                  : repos.isEmpty
+                  ? EmptyState(icon: Icons.search_off, title: _query.text.trim().isEmpty ? '저장소가 없습니다' : '찾는 저장소가 없습니다')
                   : ListView.separated(
-                      itemCount: repos.length,
+                      key: ValueKey(_asked), // a new listing starts at the top
+                      itemCount: repos.length + (_more ? 1 : 0),
                       separatorBuilder: (_, _) => const Divider(),
                       itemBuilder: (context, i) {
+                        if (i == repos.length) return _moreRow(context);
                         final r = repos[i];
                         final added = r.projectId != null;
                         final picked = _picked?.fullName == r.fullName;

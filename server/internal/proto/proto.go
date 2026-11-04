@@ -480,6 +480,30 @@ type GitHubRepo struct {
 	ProjectID string `json:"projectId,omitempty"`
 }
 
+// Where repositories are browsed from.
+const (
+	GitHubOwnerUser   = "user"
+	GitHubOwnerOrg    = "org"
+	GitHubOwnerShared = "shared" // others' repositories shared with the account
+)
+
+type GitHubOwner struct {
+	Login string `json:"login,omitempty"`
+	Kind  string `json:"kind"`
+}
+
+type GitHubReposParams struct {
+	Owner string `json:"owner,omitempty"`
+	Kind  string `json:"kind"`
+	Query string `json:"query,omitempty"`
+	Page  int    `json:"page,omitempty"` // from 1
+}
+
+type GitHubRepoPage struct {
+	Repos []GitHubRepo `json:"repos"`
+	More  bool         `json:"more"`
+}
+
 // SessionImportParams adopts a Claude Code session that was started
 // outside rcld (found with session.history) so it can be resumed here.
 type SessionImportParams struct {

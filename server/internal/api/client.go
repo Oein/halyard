@@ -228,9 +228,15 @@ func (c *client) handle(req proto.Request) (any, error) {
 		return m.UpdateProject(p)
 	case "github.status":
 		return session.GitHubStatus(c.ctx), nil
+	case "github.owners":
+		owners, err := session.GitHubOwners(c.ctx)
+		return orEmpty(owners), err
 	case "github.repos":
-		repos, err := m.GitHubRepos(c.ctx)
-		return orEmpty(repos), err
+		p, err := decode[proto.GitHubReposParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.GitHubRepos(c.ctx, p)
 	case "session.setWorktree":
 		p, err := decode[proto.SessionSetWorktreeParams](req.Params)
 		if err != nil {

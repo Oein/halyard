@@ -15,6 +15,7 @@ import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/port_forward.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/state/session_controller.dart';
+import 'package:remote_cl/ui/add_project_dialog.dart';
 import 'package:remote_cl/ui/agents.dart';
 import 'package:remote_cl/ui/attachments.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
@@ -893,6 +894,82 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() => dir.delete(recursive: true));
+  });
+
+  testWidgets('repositories list by owner, a page at a time, and search on the server', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final asked = <Map>[];
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'github.status') return {'loggedIn': true, 'login': 'me'};
+      if (method == 'github.owners') {
+        return [
+          {'login': 'me', 'kind': 'user'},
+          {'login': 'acme', 'kind': 'org'},
+          {'kind': 'shared'},
+        ];
+      }
+      if (method == 'github.repos') {
+        final p = params as Map;
+        asked.add(p);
+        final owner = p['owner'] as String? ?? 'friend';
+        final page = p['page'] as int;
+        final q = p['query'] as String? ?? '';
+        return {
+          'repos': [
+            for (var i = 0; i < 30; i++)
+              {
+                'fullName': '$owner/r$q$page-$i',
+                'name': 'r$q$page-$i',
+                'owner': owner,
+                'updatedAt': '2026-11-03T01:52:21Z',
+              },
+          ],
+          'more': page < 2,
+        };
+      }
+      return method.endsWith('.list') ? const [] : {};
+    });
+    final nav = GlobalKey<NavigatorState>();
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(MaterialApp(navigatorKey: nav, theme: buildTheme(Brightness.dark), home: const Scaffold()));
+    unawaited(showAddProjectDialog(nav.currentContext!, conn));
+    await tester.pumpAndSettle();
+
+    // The account opens first, one page of it.
+    expect(asked.single['owner'], 'me');
+    expect(asked.single['kind'], 'user');
+    expect(find.textContaining('r1-0', findRichText: true), findsOneWidget);
+
+    // The search box's cursor blinks, so nothing ever settles for good.
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    // Scrolling to the end brings the next page, and the last stops there.
+    final list = find.descendant(of: find.byType(ListView).first, matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.textContaining('r2-29', findRichText: true), 400, scrollable: list);
+    await settle();
+    expect(asked.map((p) => p['page']), [1, 2]);
+
+    // Choosing an organization lists it from the start.
+    await tester.tap(find.byType(DropdownButton<GitHubOwner>));
+    await settle();
+    expect(find.text('공유받은 저장소').last, findsOneWidget);
+    await tester.tap(find.text('acme').last);
+    await settle();
+    expect(asked.last, {'kind': 'org', 'owner': 'acme', 'page': 1});
+
+    // Typing searches once it settles, not per letter.
+    await tester.enterText(find.byType(TextField).first, 'a');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.enterText(find.byType(TextField).first, 'api');
+    await tester.pump(const Duration(seconds: 1));
+    await settle();
+    expect(asked.last, {'kind': 'org', 'owner': 'acme', 'query': 'api', 'page': 1});
+    expect(asked.where((p) => p['query'] == 'a'), isEmpty);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a session can be used as the bare terminal, started from there', (tester) async {

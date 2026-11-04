@@ -51,7 +51,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `project.clone` | `{repo?, url?, name?}` | `Project`. `repo`(`owner/name`)는 서버의 `gh`로, `url`은 git으로 `projectsDir/name`에 clone |
 | `project.update` | `{id, name?, alwaysWorktree?}` | `Project` |
 | `github.status` | — | `{loggedIn, login?, error?}` (서버의 `gh` 로그인) |
-| `github.repos` | — | `GitHubRepo[]` `{fullName, name, owner, private, description, language, updatedAt, projectId?}`. `projectId`는 이미 clone된 프로젝트 |
+| `github.owners` | — | `GitHubOwner[]` `{login?, kind}`. `kind`: `user`(계정), `org`, `shared`(다른 사람이 공유한 저장소, `login` 없음) |
+| `github.repos` | `{owner?, kind, query?, page?}` | `{repos: GitHubRepo[], more}`. 한 페이지 30개, 최근 업데이트 순(검색은 관련도 순). `GitHubRepo`: `{fullName, name, owner, private, description, language, updatedAt, projectId?}`. `projectId`는 이미 clone된 프로젝트 |
 | `project.rename` | `{id, name}` | `Project` |
 | `project.remove` | `{id}` | `{}`. 디스크에서는 아무것도 지우지 않음. 실행 중인 세션이 있으면 거부 |
 | `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 rcld 밖에서 시작한 세션도 포함 |
