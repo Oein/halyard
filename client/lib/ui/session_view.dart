@@ -49,6 +49,7 @@ class SessionView extends StatefulWidget {
     this.onToggleInspector,
     this.terminalOpen = false,
     this.onToggleTerminal,
+    this.focusRequest = 0,
   });
   final ServerConn conn;
   final String sessionId;
@@ -61,6 +62,9 @@ class SessionView extends StatefulWidget {
   /// Desktop: the terminal opens as a panel under the conversation.
   final bool terminalOpen;
   final VoidCallback? onToggleTerminal;
+
+  /// Changes when the keyboard moved to this view, so typing lands here.
+  final int focusRequest;
 
   @override
   State<SessionView> createState() => _SessionViewState();
@@ -160,6 +164,12 @@ class _SessionViewState extends State<SessionView> {
   }
 
   @override
+  void didUpdateWidget(SessionView old) {
+    super.didUpdateWidget(old);
+    if (widget.focusRequest != old.focusRequest && widget.focusRequest != 0 && !_termView) _focus.requestFocus();
+  }
+
+  @override
   void dispose() {
     _input.dispose();
     _focus.dispose();
@@ -183,7 +193,13 @@ class _SessionViewState extends State<SessionView> {
   Future<void> _send([String? text]) async {
     final t = (text ?? _input.text).trimRight();
     if ((t.isEmpty && _attachments.isEmpty && !_uploading) || _sending) return;
-    setState(() => _sending = true);
+    // The message has left the input: what is typed from now on is the
+    // next one, not more of this one.
+    final typed = text == null;
+    setState(() {
+      _sending = true;
+      if (typed) _input.clear();
+    });
     // Files still going up belong with this message: wait for them, and
     // send nothing if one fails, rather than the text without it.
     if (_uploading) {
@@ -191,9 +207,13 @@ class _SessionViewState extends State<SessionView> {
       while (_inFlight.isNotEmpty) {
         await Future.wait([..._inFlight]);
       }
-      if (!mounted) return;
+      if (!mounted) {
+        if (typed) _restore(t);
+        return;
+      }
       if (_uploadFailed) {
         setState(() => _sending = false);
+        if (typed) _restore(t);
         showToast(context, '첨부 파일을 올리지 못해 메시지를 보내지 않았습니다');
         return;
       }
@@ -207,17 +227,29 @@ class _SessionViewState extends State<SessionView> {
       await ctl.send(t, attachments: [for (final a in sent) a.$1]);
       return true;
     });
+    if (typed && ok != true) _restore(t);
     if (!mounted) return;
     if (ok == true) _maybeShowTerminal(t);
     setState(() {
       _sending = false;
-      if (ok == true && text == null) {
-        // Keep anything typed while it was being sent.
-        final rest = _input.text.startsWith(t) ? _input.text.substring(t.length).trimLeft() : _input.text;
-        _input.text = rest;
-        _attachments.removeWhere(sent.contains);
-      }
+      if (ok == true && typed) _attachments.removeWhere(sent.contains);
     });
+  }
+
+  /// A message that did not go back in the input, before anything typed
+  /// since; into the draft when the view has already closed.
+  void _restore(String t) {
+    if (t.isEmpty) return;
+    String join(String rest) => rest.isEmpty ? t : '$t\n$rest';
+    if (!mounted) {
+      _drafts[widget.sessionId] = join(_drafts[widget.sessionId] ?? '');
+      return;
+    }
+    final all = join(_input.text);
+    _input.value = TextEditingValue(
+      text: all,
+      selection: TextSelection.collapsed(offset: all.length),
+    );
   }
 
   Future<void> _attach() async {
@@ -677,7 +709,11 @@ class _SessionViewState extends State<SessionView> {
         if (ctl.pending.isNotEmpty) const SizedBox(height: 8),
         Expanded(
           child: running
-              ? TerminalPanel(key: ValueKey('fullterm-${widget.sessionId}'), ctl: ctl)
+              ? TerminalPanel(
+                  key: ValueKey('fullterm-${widget.sessionId}'),
+                  ctl: ctl,
+                  focusRequest: widget.focusRequest,
+                )
               : EmptyState(
                   icon: Icons.terminal,
                   title: fresh ? '터미널에서 Claude Code를 시작합니다' : 'Claude Code가 멈춰 있습니다',

@@ -76,9 +76,15 @@ class _HomeScreenState extends State<HomeScreen> {
   bool get _top => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
 
   // Windows and Linux: menu shortcuts work wherever the focus is. The
-  // macOS menu bar handles its own.
+  // macOS menu bar handles its own, all but the [Command.keyOnly] ones.
   bool _onKey(KeyEvent e) {
-    if (isMac || !_top) return false;
+    if (!_top) return false;
+    final kb = HardwareKeyboard.instance;
+    if (e is! KeyUpEvent && e.logicalKey == LogicalKeyboardKey.tab && kb.isControlPressed && !kb.isMetaPressed) {
+      _cycleTab(kb.isShiftPressed ? -1 : 1);
+      return true;
+    }
+    if (isMac) return false;
     return dispatchShortcut(_menus(), e);
   }
 
@@ -146,16 +152,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 }),
         ),
         null,
-        // Ctrl+Tab on every platform, as in browsers.
+        // Ctrl+Tab on every platform, as in browsers, through all the
+        // panes; _onKey takes the keys, so a terminal or text field does
+        // not get them first.
         Command(
           '다음 탭',
           shortcut: const SingleActivator(LogicalKeyboardKey.tab, control: true),
-          onSelected: _layout.focused.tabs.length > 1 ? _cmd(() => _cycleTab(1)) : null,
+          keyOnly: true,
+          onSelected: _layout.tabs.length > 1 ? _cmd(() => _cycleTab(1)) : null,
         ),
         Command(
           '이전 탭',
           shortcut: const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true),
-          onSelected: _layout.focused.tabs.length > 1 ? _cmd(() => _cycleTab(-1)) : null,
+          keyOnly: true,
+          onSelected: _layout.tabs.length > 1 ? _cmd(() => _cycleTab(-1)) : null,
         ),
         null,
         Command(
@@ -304,7 +314,14 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  void _cycleTab(int step) => setState(() => _layout.cycle(step));
+  /// Bumped when the keyboard moves between tabs, for the focused pane
+  /// to take the focus.
+  int _focusRequest = 0;
+
+  void _cycleTab(int step) => setState(() {
+    _layout.cycle(step);
+    _focusRequest++;
+  });
 
   void _closeOthers(String id) => setState(() {
     final others = [...?_layout.groupOf(id)?.tabs]..remove(id);
@@ -748,6 +765,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             : null,
                         terminalOpen: _terminals.contains(sel),
                         onToggleTerminal: () => _toggleTerminal(sel),
+                        focusRequest: focused ? _focusRequest : 0,
                       ),
                     ),
             ),

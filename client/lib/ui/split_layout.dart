@@ -86,11 +86,19 @@ class PaneLayout {
     g.selected = id;
   }
 
-  /// Ctrl+Tab: the next tab of the focused group.
+  /// Ctrl+Tab: the next tab, going on into the next group past the last
+  /// tab of this one.
   void cycle(int step) {
-    final g = focused;
-    if (g.tabs.length < 2) return;
-    g.selected = g.tabs[(g.tabs.indexOf(g.selected ?? '') + step) % g.tabs.length];
+    final all = [
+      for (final g in groups)
+        for (final t in g.tabs) (g, t),
+    ];
+    if (all.length < 2) return;
+    // An empty focused group has no place in the order: start at its edge.
+    final at = all.indexWhere((e) => e.$1 == focused && e.$2 == focused.selected);
+    final (g, tab) = all[at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step) % all.length];
+    g.selected = tab;
+    focused = g;
   }
 
   /// The next group, in reading order.

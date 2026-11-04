@@ -84,11 +84,14 @@ RelativeRect menuAt(BuildContext context, Offset global) {
 
 /// One menu command.
 class Command {
-  const Command(this.label, {this.shortcut, this.onSelected, this.danger = false});
+  const Command(this.label, {this.shortcut, this.onSelected, this.danger = false, this.keyOnly = false});
   final String label;
   final SingleActivator? shortcut;
   final VoidCallback? onSelected;
   final bool danger;
+
+  /// The app handles the shortcut itself: the macOS menu bar only shows it.
+  final bool keyOnly;
 }
 
 /// A menu: commands, separators (null) and submenus.
@@ -172,7 +175,13 @@ class MacMenuBar extends StatelessWidget {
         case null:
           groups.add([]);
         case Command c:
-          groups.last.add(PlatformMenuItem(label: c.label, shortcut: c.shortcut, onSelected: c.onSelected));
+          groups.last.add(
+            PlatformMenuItem(
+              label: c.keyOnly && c.shortcut != null ? '${c.label}  ${shortcutLabel(c.shortcut!)}' : c.label,
+              shortcut: c.keyOnly ? null : c.shortcut,
+              onSelected: c.onSelected,
+            ),
+          );
         case CommandMenu m:
           groups.last.add(PlatformMenu(label: m.label, menus: _items(m.items)));
       }

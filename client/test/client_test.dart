@@ -883,6 +883,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(inputs, isEmpty, reason: 'sent before the image was up');
     expect(find.text('올리기가 끝나면 보냅니다'), findsOneWidget);
+    // It has left the input; this is the next message, not more of it.
+    final field = find.byType(TextField).last;
+    expect(tester.widget<TextField>(field).controller!.text, '');
+    await tester.enterText(field, 'next one');
 
     upload.complete({'id': 'ab12-shot.png', 'path': '/u/ab12-shot.png'});
     for (var i = 0; i < 40 && inputs.isEmpty; i++) {
@@ -891,9 +895,74 @@ void main() {
     }
     expect(inputs.single['text'], 'look at this');
     expect(inputs.single['attachments'], ['ab12-shot.png']);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.widget<TextField>(field).controller!.text, 'next one');
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() => dir.delete(recursive: true));
+  });
+
+  testWidgets('a message that fails to send comes back to the input', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final sending = Completer<Map<String, dynamic>>();
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'session.input') return sending.future;
+      return method.endsWith('.list') || method == 'session.events' ? const [] : {};
+    });
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'fail'),
+        ),
+      ),
+    );
+    await tester.pump();
+    final field = find.byType(TextField).last;
+    String text() => tester.widget<TextField>(field).controller!.text;
+    await tester.enterText(field, 'first');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(text(), '');
+
+    await tester.enterText(field, 'second');
+    sending.completeError(Exception('offline'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(text(), 'first\nsecond');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('Ctrl+Tab goes through the tabs of every pane', () {
+    final l = PaneLayout()
+      ..open('a')
+      ..open('b');
+    l.split(l.focused, SplitSide.right, move: 'b');
+    l.open('c');
+    final order = <String?>[];
+    final start = l.focused.selected;
+    for (var i = 0; i < 3; i++) {
+      l.cycle(1);
+      order.add(l.focused.selected);
+    }
+    expect(order.toSet(), {'a', 'b', 'c'});
+    expect(l.focused.selected, start, reason: 'wraps around');
+    l.cycle(1);
+    l.cycle(-1);
+    expect(l.focused.selected, start);
+
+    // One tab in each pane is still something to switch between.
+    final two = PaneLayout()
+      ..open('x')
+      ..open('y');
+    two.split(two.focused, SplitSide.right, move: 'y');
+    final was = two.focused;
+    two.cycle(1);
+    expect(two.focused, isNot(was));
+
+    final one = PaneLayout()..open('x');
+    one.cycle(1);
+    expect(one.focused.selected, 'x');
   });
 
   testWidgets('repositories list by owner, a page at a time, and search on the server', (tester) async {

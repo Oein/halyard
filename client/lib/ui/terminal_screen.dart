@@ -11,9 +11,12 @@ import 'widgets.dart';
 
 /// The raw Claude Code TUI: a panel under the conversation on desktop.
 class TerminalPanel extends StatefulWidget {
-  const TerminalPanel({super.key, required this.ctl, this.onClose});
+  const TerminalPanel({super.key, required this.ctl, this.onClose, this.focusRequest = 0});
   final SessionController ctl;
   final VoidCallback? onClose;
+
+  /// Changes when the keyboard moved to this view, so typing lands here.
+  final int focusRequest;
 
   @override
   State<TerminalPanel> createState() => _TerminalPanelState();
@@ -21,6 +24,7 @@ class TerminalPanel extends StatefulWidget {
 
 class _TerminalPanelState extends State<TerminalPanel> {
   final _controller = TerminalController();
+  final _focus = FocusNode();
   String? _error;
 
   static bool get _touch => !kIsWeb && (Platform.isIOS || Platform.isAndroid);
@@ -39,9 +43,16 @@ class _TerminalPanelState extends State<TerminalPanel> {
   }
 
   @override
+  void didUpdateWidget(TerminalPanel old) {
+    super.didUpdateWidget(old);
+    if (widget.focusRequest != old.focusRequest && widget.focusRequest != 0) _focus.requestFocus();
+  }
+
+  @override
   void dispose() {
     unawaited(widget.ctl.detachTerminal());
     _controller.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -83,6 +94,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
             child: TerminalView(
               widget.ctl.terminal,
               controller: _controller,
+              focusNode: _focus,
               autofocus: true,
               // Input goes through the IME, so Korean and other composed
               // text works (see the patch in packages/xterm).
