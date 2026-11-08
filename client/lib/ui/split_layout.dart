@@ -133,21 +133,31 @@ class PaneLayout {
     return g;
   }
 
-  /// Moves tab [id] to the end of group [to].
-  void move(String id, PaneGroup to) {
+  /// Moves tab [id] into group [to], before the tab now at [index], or
+  /// to the end; within its own group, that reorders it.
+  void move(String id, PaneGroup to, {int? index}) {
     final from = groupOf(id);
-    if (from == null || from == to) return;
-    _move(id, from, to);
+    if (from == null) return;
+    if (from == to) {
+      if (index == null) return;
+      final i = to.tabs.indexOf(id);
+      to.tabs.removeAt(i);
+      // Taking it out shifts the tabs after it one place left.
+      to.tabs.insert((index > i ? index - 1 : index).clamp(0, to.tabs.length), id);
+      to.selected = id;
+    } else {
+      _move(id, from, to, index: index);
+    }
     focused = to;
   }
 
-  void _move(String id, PaneGroup from, PaneGroup to) {
+  void _move(String id, PaneGroup from, PaneGroup to, {int? index}) {
     final i = from.tabs.indexOf(id);
     from.tabs.removeAt(i);
     if (from.selected == id) {
       from.selected = from.tabs.isEmpty ? null : from.tabs[(i - 1).clamp(0, from.tabs.length - 1)];
     }
-    to.tabs.add(id);
+    to.tabs.insert((index ?? to.tabs.length).clamp(0, to.tabs.length), id);
     to.selected = id;
     if (from.tabs.isEmpty) removeGroup(from);
   }

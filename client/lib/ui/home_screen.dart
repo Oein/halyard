@@ -730,7 +730,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onCloseOthers: _closeOthers,
             onSplit: (id, side) => _split(side, group: g, tab: g.tabs.length > 1 ? id : null),
             onCloseGroup: () => _closeGroup(g),
-            onDrop: (id) => setState(() => _layout.move(id, g)),
+            onDrop: (id, index) => setState(() => _layout.move(id, g, index: index)),
           ),
           Expanded(
             child: _PaneBody(
@@ -846,8 +846,9 @@ class _Tabs extends StatelessWidget {
   final void Function(String id, SplitSide side) onSplit;
   final VoidCallback onCloseGroup;
 
-  /// A tab dragged onto this tab bar.
-  final ValueChanged<String> onDrop;
+  /// A tab dragged onto this tab bar: before the tab at index, or at the
+  /// end when it lands past the last one.
+  final void Function(String id, int index) onDrop;
 
   Future<void> _menu(BuildContext context, String id, Offset at) async {
     final v = await showMenu<String>(
@@ -926,8 +927,10 @@ class _Tabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return DragTarget<String>(
-      onWillAcceptWithDetails: (d) => !group.tabs.contains(d.data),
-      onAcceptWithDetails: (d) => onDrop(d.data),
+      // Past the last tab: to the end. The tabs themselves take drops
+      // aimed at them, before this does.
+      onWillAcceptWithDetails: (d) => group.tabs.length > 1 || !group.tabs.contains(d.data),
+      onAcceptWithDetails: (d) => onDrop(d.data, group.tabs.length),
       builder: (context, candidates, _) => Container(
         height: 41,
         decoration: BoxDecoration(
@@ -969,7 +972,11 @@ class _Tabs extends StatelessWidget {
                             ),
                           ),
                           childWhenDragging: Opacity(opacity: 0.4, child: _tab(context, id, s)),
-                          child: _tab(context, id, s),
+                          child: _TabSlot(
+                            id: id,
+                            onDrop: (dragged, after) => onDrop(dragged, group.tabs.indexOf(id) + (after ? 1 : 0)),
+                            child: _tab(context, id, s),
+                          ),
                         ),
                       ),
                 ],
@@ -985,6 +992,59 @@ class _Tabs extends StatelessWidget {
             const SizedBox(width: 6),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// One tab as a drop target: a tab dropped on its left half goes before
+/// it, on its right half after it, with a line marking where.
+class _TabSlot extends StatefulWidget {
+  const _TabSlot({required this.id, required this.onDrop, required this.child});
+  final String id;
+  final void Function(String dragged, bool after) onDrop;
+  final Widget child;
+
+  @override
+  State<_TabSlot> createState() => _TabSlotState();
+}
+
+class _TabSlotState extends State<_TabSlot> {
+  bool? _after; // where a tab over this one would go; null when none is
+
+  bool _afterAt(Offset global) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return true;
+    return box.globalToLocal(global).dx > box.size.width / 2;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (d) => d.data != widget.id,
+      onMove: (d) {
+        final a = _afterAt(d.offset);
+        if (a != _after) setState(() => _after = a);
+      },
+      onLeave: (_) => setState(() => _after = null),
+      onAcceptWithDetails: (d) {
+        final after = _afterAt(d.offset);
+        setState(() => _after = null);
+        widget.onDrop(d.data, after);
+      },
+      builder: (context, candidates, _) => Stack(
+        children: [
+          widget.child,
+          if (candidates.isNotEmpty && _after != null)
+            Positioned(
+              top: 4,
+              bottom: 4,
+              left: _after! ? null : 0,
+              right: _after! ? 0 : null,
+              child: Container(width: 2, color: p.accent),
+            ),
+        ],
       ),
     );
   }

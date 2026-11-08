@@ -933,6 +933,36 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  test('a tab dragged along its bar or onto another lands where it was dropped', () {
+    final l = PaneLayout()
+      ..open('a')
+      ..open('b')
+      ..open('c')
+      ..open('d');
+    List<String> tabs() => l.focused.tabs;
+    l.move('a', l.focused, index: 3); // before d
+    expect(tabs(), ['b', 'c', 'a', 'd']);
+    expect(l.focused.selected, 'a');
+    l.move('d', l.focused, index: 0);
+    expect(tabs(), ['d', 'b', 'c', 'a']);
+    l.move('b', l.focused, index: 4); // past the end
+    expect(tabs(), ['d', 'c', 'a', 'b']);
+    l.move('c', l.focused, index: 2); // just after itself: stays
+    expect(tabs(), ['d', 'c', 'a', 'b']);
+    l.move('c', l.focused); // onto its own bar, nowhere in particular
+    expect(tabs(), ['d', 'c', 'a', 'b']);
+
+    // Into another pane, between its tabs.
+    final first = l.focused;
+    final other = l.split(first, SplitSide.right, move: 'b')!;
+    l.move('a', other, index: 0);
+    expect(other.tabs, ['a', 'b']);
+    expect(first.tabs, ['d', 'c']);
+    expect(l.focused, other);
+    l.move('d', other, index: 1);
+    expect(other.tabs, ['a', 'd', 'b']);
+  });
+
   test('Ctrl+Tab goes through the tabs of every pane', () {
     final l = PaneLayout()
       ..open('a')
