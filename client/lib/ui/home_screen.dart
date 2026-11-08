@@ -881,13 +881,12 @@ class _Tabs extends StatelessWidget {
   Widget _tab(BuildContext context, String id, SessionInfo s) {
     final p = Palette.of(context);
     final selected = id == group.selected;
-    return Material(
+    // The selected tab is open at the bottom, over the bar's bottom line,
+    // so it runs into the session below it.
+    final tab = Material(
       color: selected ? p.bg : Colors.transparent,
       shape: selected
-          ? RoundedRectangleBorder(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
-              side: BorderSide(color: focused || !split ? p.border : p.border.withValues(alpha: 0.5)),
-            )
+          ? const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(8)))
           : const RoundedRectangleBorder(),
       child: GestureDetector(
         // Middle-click closes, right-click offers more, as tabs do in
@@ -924,6 +923,11 @@ class _Tabs extends StatelessWidget {
         ),
       ),
     );
+    if (!selected) return tab;
+    return CustomPaint(
+      foregroundPainter: _OpenTabBorder(focused || !split ? p.border : p.border.withValues(alpha: 0.5)),
+      child: tab,
+    );
   }
 
   @override
@@ -939,60 +943,67 @@ class _Tabs extends StatelessWidget {
         decoration: BoxDecoration(
           color: candidates.isNotEmpty ? p.accentSoft : p.panel,
           border: Border(
-            bottom: BorderSide(color: p.border),
             // The focused pane's tab bar is marked when there are several.
             top: BorderSide(color: split && focused ? p.accent : Colors.transparent, width: 2),
           ),
         ),
-        child: Row(
+        // The bottom line goes under the tabs, for the selected one to
+        // cover.
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            Expanded(
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.only(left: 8, top: 4),
-                children: [
-                  for (final id in group.tabs)
-                    if (conn.sessions[id] case final s?)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 2),
-                        child: Draggable<String>(
-                          data: id,
-                          dragAnchorStrategy: pointerDragAnchorStrategy,
-                          feedback: Material(
-                            color: p.panel2,
-                            elevation: 4,
-                            borderRadius: BorderRadius.circular(6),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  StatusIcon(s.state, size: 11),
-                                  const SizedBox(width: 8),
-                                  Text(s.title, style: TextStyle(color: p.text, fontSize: 13)),
-                                ],
+            Positioned(left: 0, right: 0, bottom: 0, child: Container(height: 1, color: p.border)),
+            Row(
+              children: [
+                Expanded(
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(left: 8, top: 4),
+                    children: [
+                      for (final id in group.tabs)
+                        if (conn.sessions[id] case final s?)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 2),
+                            child: Draggable<String>(
+                              data: id,
+                              dragAnchorStrategy: pointerDragAnchorStrategy,
+                              feedback: Material(
+                                color: p.panel2,
+                                elevation: 4,
+                                borderRadius: BorderRadius.circular(6),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      StatusIcon(s.state, size: 11),
+                                      const SizedBox(width: 8),
+                                      Text(s.title, style: TextStyle(color: p.text, fontSize: 13)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              childWhenDragging: Opacity(opacity: 0.4, child: _tab(context, id, s)),
+                              child: _TabSlot(
+                                id: id,
+                                onDrop: (dragged, after) => onDrop(dragged, group.tabs.indexOf(id) + (after ? 1 : 0)),
+                                child: _tab(context, id, s),
                               ),
                             ),
                           ),
-                          childWhenDragging: Opacity(opacity: 0.4, child: _tab(context, id, s)),
-                          child: _TabSlot(
-                            id: id,
-                            onDrop: (dragged, after) => onDrop(dragged, group.tabs.indexOf(id) + (after ? 1 : 0)),
-                            child: _tab(context, id, s),
-                          ),
-                        ),
-                      ),
-                ],
-              ),
+                    ],
+                  ),
+                ),
+                IconBtn(
+                  icon: Icons.vertical_split_outlined,
+                  tooltip: '오른쪽으로 분할 ($modKey\\)',
+                  size: 15,
+                  onPressed: () => onSplit(group.selected ?? '', SplitSide.right),
+                ),
+                if (split) IconBtn(icon: Icons.close, tooltip: '영역 닫기', size: 15, onPressed: onCloseGroup),
+                const SizedBox(width: 6),
+              ],
             ),
-            IconBtn(
-              icon: Icons.vertical_split_outlined,
-              tooltip: '오른쪽으로 분할 ($modKey\\)',
-              size: 15,
-              onPressed: () => onSplit(group.selected ?? '', SplitSide.right),
-            ),
-            if (split) IconBtn(icon: Icons.close, tooltip: '영역 닫기', size: 15, onPressed: onCloseGroup),
-            const SizedBox(width: 6),
           ],
         ),
       ),
@@ -1002,6 +1013,36 @@ class _Tabs extends StatelessWidget {
 
 /// One tab as a drop target: a tab dropped on its left half goes before
 /// it, on its right half after it, with a line marking where.
+/// The selected tab's outline: left, top and right, rounded at the top,
+/// and open at the bottom.
+class _OpenTabBorder extends CustomPainter {
+  _OpenTabBorder(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const r = 8.0;
+    final w = size.width - 0.5, h = size.height;
+    final path = Path()
+      ..moveTo(0.5, h)
+      ..lineTo(0.5, r)
+      ..arcToPoint(const Offset(r, 0.5), radius: const Radius.circular(r - 0.5))
+      ..lineTo(w - r + 0.5, 0.5)
+      ..arcToPoint(Offset(w, r), radius: const Radius.circular(r - 0.5))
+      ..lineTo(w, h);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_OpenTabBorder old) => old.color != color;
+}
+
 class _TabSlot extends StatefulWidget {
   const _TabSlot({required this.id, required this.onDrop, required this.child});
   final String id;
