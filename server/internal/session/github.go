@@ -145,6 +145,25 @@ func (m *Manager) GitHubRepos(ctx context.Context, p proto.GitHubReposParams) (p
 	return res, nil
 }
 
+// GitHubReposLegacy answers apps that ask for github.repos without an
+// owner: the account's own repositories, recently updated first, as one
+// list.
+func (m *Manager) GitHubReposLegacy(ctx context.Context) ([]proto.GitHubRepo, error) {
+	out, err := gh(ctx, "api", "user/repos?affiliation=owner&sort=updated&per_page=100", "--jq", ".[] | "+ghRepoJSON)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := parseRepos(out)
+	if err != nil {
+		return nil, err
+	}
+	cloned := m.clonedRepos()
+	for i := range repos {
+		repos[i].ProjectID = cloned[strings.ToLower(repos[i].FullName)]
+	}
+	return repos, nil
+}
+
 // parseRepos reads a listing of one JSON object per repository.
 func parseRepos(out []byte) ([]proto.GitHubRepo, error) {
 	repos := []proto.GitHubRepo{}

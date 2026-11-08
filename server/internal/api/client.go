@@ -236,6 +236,11 @@ func (c *client) handle(req proto.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if p.Kind == "" {
+			// An app from before owners and pages: a plain list.
+			repos, err := m.GitHubReposLegacy(c.ctx)
+			return orEmpty(repos), err
+		}
 		return m.GitHubRepos(c.ctx, p)
 	case "session.setWorktree":
 		p, err := decode[proto.SessionSetWorktreeParams](req.Params)
