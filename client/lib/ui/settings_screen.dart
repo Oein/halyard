@@ -86,16 +86,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Icons.terminal,
         '터미널',
         () => [
+          const _Section('색'),
+          const TerminalThemePicker(),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('앱 테마와 따로 고를 수 있습니다. 새 색 조합은 화면 → 테마에서 만듭니다.', style: TextStyle(fontSize: 12, color: p.muted)),
+          ),
           const _Section('글꼴'),
           _Card(
             children: [const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 12), child: TerminalSettings())],
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              '터미널 색은 테마를 따릅니다. 화면 → 테마에서 바꾸거나 직접 만들 수 있습니다.',
-              style: TextStyle(fontSize: 12, color: p.muted),
-            ),
           ),
         ],
       ),

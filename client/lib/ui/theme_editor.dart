@@ -344,6 +344,131 @@ class _TerminalPreviewState extends State<TerminalPreview> {
   }
 }
 
+/// The terminal's colors, apart from the app's: any theme's, or the app
+/// theme's own.
+class TerminalThemePicker extends StatelessWidget {
+  const TerminalThemePicker({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final p = Palette.of(context);
+    final follow = app.terminalThemeId == null || app.themeById(app.terminalThemeId!) == null;
+    final current = app.themeFor(Theme.of(context).brightness);
+    Widget card({
+      required String id,
+      required String name,
+      required TerminalTheme t,
+      required bool on,
+      required VoidCallback tap,
+    }) => SizedBox(
+      width: 168,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Tooltip(
+            message: '터미널 색: $name',
+            child: InkWell(
+              key: ValueKey('term-$id'),
+              borderRadius: BorderRadius.circular(9),
+              onTap: tap,
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: on ? p.accent : p.border, width: on ? 2 : 1),
+                ),
+                padding: EdgeInsets.all(on ? 1 : 2),
+                child: ClipRRect(borderRadius: BorderRadius.circular(6), child: _TerminalSwatch(t)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              if (on) ...[Icon(Icons.check, size: 14, color: p.accent), const SizedBox(width: 4)],
+              Expanded(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, fontWeight: on ? FontWeight.w600 : null),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    return Wrap(
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        card(id: 'follow', name: '앱 테마 따라가기', t: current.terminal, on: follow, tap: () => app.setTerminalTheme(null)),
+        for (final th in app.themes)
+          card(
+            id: th.id,
+            name: th.name,
+            t: th.terminal,
+            on: !follow && app.terminalThemeId == th.id,
+            tap: () => app.setTerminalTheme(th.id),
+          ),
+      ],
+    );
+  }
+}
+
+/// A terminal's colors at a glance: a prompt line and the ANSI colors.
+class _TerminalSwatch extends StatelessWidget {
+  const _TerminalSwatch(this.t);
+  final TerminalTheme t;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget dot(Color c) => Container(
+      width: 9,
+      height: 9,
+      margin: const EdgeInsets.only(right: 3),
+      decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(2)),
+    );
+    final style = TextStyle(fontFamily: monoFont, fontFamilyFallback: monoFallback, fontSize: 10.5, height: 1.3);
+    return Container(
+      height: 64,
+      color: t.background,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: '❯ ',
+                  style: TextStyle(color: t.blue),
+                ),
+                TextSpan(
+                  text: 'claude ',
+                  style: TextStyle(color: t.foreground),
+                ),
+                TextSpan(
+                  text: '✓',
+                  style: TextStyle(color: t.green),
+                ),
+              ],
+            ),
+            style: style,
+          ),
+          const Spacer(),
+          Row(
+            children: [
+              for (final c in [t.red, t.green, t.yellow, t.blue, t.magenta, t.cyan, t.white]) dot(c),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The terminal's font, size, line spacing and cursor.
 class TerminalSettings extends StatelessWidget {
   const TerminalSettings({super.key});
@@ -451,7 +576,7 @@ class TerminalSettings extends StatelessWidget {
         const SizedBox(height: 12),
         SizedBox(
           height: 190,
-          child: TerminalPreview(theme: app.themeFor(Theme.of(context).brightness).terminal, prefs: prefs),
+          child: TerminalPreview(theme: app.terminalFor(Theme.of(context).brightness), prefs: prefs),
         ),
         const SizedBox(height: 8),
         Row(

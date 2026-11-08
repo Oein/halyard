@@ -121,6 +121,9 @@ void main() {
     expect(again.terminalPrefs.fontFamily, 'Menlo');
     expect(again.terminalPrefs.fontSize, 16);
     expect(again.terminalPrefs.cursor, TerminalCursorType.underline);
+    expect(again.terminalThemeId, isNull);
+    await again.setTerminalTheme('dracula');
+    expect((await AppState.forTest(AppStorage(kv), key)).terminalThemeId, 'dracula');
 
     // A deleted theme in use gives way to the built-in one.
     await again.deleteTheme(again.darkTheme);
@@ -203,6 +206,28 @@ void main() {
     expect(app.customThemes.single.ui['accent'], const Color(0xFFFF0000));
     expect(app.customThemes.single.ui['bg'], Palette.dark.bg, reason: 'copied from the theme in use');
     expect(app.darkTheme.name, '내 테마');
+  });
+
+  testWidgets('the terminal can take another theme\'s colors than the app\'s', (tester) async {
+    final (app, w) = await settings(tester);
+    await tester.pumpWidget(w);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('터미널').first);
+    await tester.pumpAndSettle();
+    TerminalView view() => tester.widget<TerminalView>(find.byType(TerminalView));
+    expect(view().theme.background, app.darkTheme.terminal.background);
+
+    await tester.tap(find.byKey(const ValueKey('term-dracula')));
+    await tester.pumpAndSettle();
+    expect(app.terminalThemeId, 'dracula');
+    expect(app.darkTheme.id, 'halyard-dark', reason: 'the app keeps its theme');
+    expect(view().theme.background, const Color(0xFF282A36));
+    expect(app.terminalFor(Brightness.light).background, const Color(0xFF282A36));
+
+    await tester.tap(find.byKey(const ValueKey('term-follow')));
+    await tester.pumpAndSettle();
+    expect(app.terminalThemeId, isNull);
+    expect(view().theme.background, app.darkTheme.terminal.background);
   });
 
   testWidgets('the session terminal draws in the theme and the chosen font', (tester) async {

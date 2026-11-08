@@ -11,6 +11,9 @@ import 'package:flutter/widgets.dart';
 
 import '../core/models.dart';
 import '../core/noise.dart';
+
+import 'package:xterm/xterm.dart' show TerminalTheme;
+
 import '../ui/themes.dart';
 import '../data/storage.dart';
 import 'local_server.dart';
@@ -82,6 +85,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {}
     darkThemeId = await storage.get('darkTheme') ?? darkThemeId;
     lightThemeId = await storage.get('lightTheme') ?? lightThemeId;
+    final term = await storage.get('terminalTheme');
+    terminalThemeId = term == null || term.isEmpty ? null : term;
     try {
       terminalPrefs = TerminalPrefs.fromJson(
         jsonDecode(await storage.get('terminalPrefs') ?? '{}') as Map<String, dynamic>,
@@ -105,6 +110,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final dark = b == Brightness.dark;
     final t = themeById(dark ? darkThemeId : lightThemeId);
     return t != null && t.dark == dark ? t : builtInThemes[dark ? 0 : 1];
+  }
+
+  /// The theme whose terminal colors the terminal uses; null follows the
+  /// app's theme.
+  String? terminalThemeId;
+
+  /// The terminal's colors under the app's [b] theme.
+  TerminalTheme terminalFor(Brightness b) {
+    final id = terminalThemeId;
+    return (id == null ? null : themeById(id))?.terminal ?? themeFor(b).terminal;
+  }
+
+  Future<void> setTerminalTheme(String? id) async {
+    terminalThemeId = id;
+    notifyListeners();
+    await _storage.set('terminalTheme', id ?? '');
   }
 
   AppTheme get darkTheme => themeFor(Brightness.dark);

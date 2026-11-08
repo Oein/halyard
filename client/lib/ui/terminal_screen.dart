@@ -66,7 +66,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
     // The theme's terminal colors and the chosen font; the defaults where
     // there is no app state (tests).
     final app = AppScope.maybeOf(context);
-    final theme = app?.themeFor(Theme.of(context).brightness).terminal ?? TerminalThemes.defaultTheme;
+    final theme = app?.terminalFor(Theme.of(context).brightness) ?? TerminalThemes.defaultTheme;
     final prefs = app?.terminalPrefs ?? const TerminalPrefs();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
