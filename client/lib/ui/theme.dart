@@ -126,8 +126,8 @@ TextStyle mono(BuildContext context, {double size = 12, Color? color, FontWeight
 double get controlHeight => isDesktop ? 28 : 40;
 double get smallControlHeight => isDesktop ? 22 : 32;
 
-ThemeData buildTheme(Brightness b) {
-  final p = b == Brightness.dark ? Palette.dark : Palette.light;
+ThemeData buildTheme(Brightness b, {Palette? palette}) {
+  final p = palette ?? (b == Brightness.dark ? Palette.dark : Palette.light);
   final scheme = ColorScheme(
     brightness: b,
     primary: p.accent,

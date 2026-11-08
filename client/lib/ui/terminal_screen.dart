@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:xterm/xterm.dart';
 
+import '../app.dart';
 import '../state/session_controller.dart';
 import 'theme.dart';
+import 'themes.dart';
 import 'widgets.dart';
 
 /// The raw Claude Code TUI: a panel under the conversation on desktop.
@@ -61,6 +63,11 @@ class _TerminalPanelState extends State<TerminalPanel> {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    // The theme's terminal colors and the chosen font; the defaults where
+    // there is no app state (tests).
+    final app = AppScope.maybeOf(context);
+    final theme = app?.themeFor(Theme.of(context).brightness).terminal ?? TerminalThemes.defaultTheme;
+    final prefs = app?.terminalPrefs ?? const TerminalPrefs();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -90,7 +97,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
         if (_error != null) Padding(padding: const EdgeInsets.all(12), child: Text(_error!)),
         Expanded(
           child: Container(
-            color: TerminalThemes.defaultTheme.background,
+            color: theme.background,
             child: TerminalView(
               widget.ctl.terminal,
               controller: _controller,
@@ -100,8 +107,9 @@ class _TerminalPanelState extends State<TerminalPanel> {
               // text works (see the patch in packages/xterm).
               backgroundOpacity: 1,
               // Claude Code's own colours assume a dark terminal by default.
-              theme: TerminalThemes.defaultTheme,
-              textStyle: const TerminalStyle(fontSize: 13, fontFamily: monoFont, fontFamilyFallback: monoFallback),
+              theme: theme,
+              textStyle: prefs.style,
+              cursorType: prefs.cursor,
               padding: const EdgeInsets.all(6),
             ),
           ),

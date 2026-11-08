@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/models.dart';
 import '../core/noise.dart';
+import '../ui/themes.dart';
 import '../data/storage.dart';
 import 'local_server.dart';
 import 'server_conn.dart';
@@ -36,20 +37,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final identity = await storage.identity();
     final servers = await storage.servers();
     final name = await storage.get('deviceName') ?? _defaultDeviceName();
-    final theme = switch (await storage.get('theme')) {
-      'light' => ThemeMode.light,
-      'system' => ThemeMode.system,
-      _ => ThemeMode.dark,
-    };
-    final s = AppState._(storage, identity, servers, name, theme);
-    s.zoom = double.tryParse(await storage.get('zoom') ?? '') ?? 1;
-    s.sidebarWidth = double.tryParse(await storage.get('sidebarWidth') ?? '') ?? defaultSidebarWidth;
-    s.inspectorWidth = double.tryParse(await storage.get('inspectorWidth') ?? '') ?? defaultInspectorWidth;
-    s.terminalDefault = await storage.get('terminalDefault') == 'true';
-    try {
-      final v = jsonDecode(await storage.get('sessionViews') ?? '{}') as Map<String, dynamic>;
-      s._views.addAll(v.map((k, v) => MapEntry(k, v == true)));
-    } catch (_) {}
+    final s = AppState._(storage, identity, servers, name, ThemeMode.dark);
+    await s._loadPrefs();
     WidgetsBinding.instance.addObserver(s);
     final last = await storage.get('lastServer');
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
@@ -59,6 +48,106 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     s._watchLocal();
     return s;
+  }
+
+  /// An app state with no servers, for tests.
+  @visibleForTesting
+  static Future<AppState> forTest(AppStorage storage, DhKeyPair identity) async {
+    final s = AppState._(storage, identity, [], 'test', ThemeMode.dark);
+    await s._loadPrefs();
+    return s;
+  }
+
+  /// This device's display preferences.
+  Future<void> _loadPrefs() async {
+    final storage = _storage;
+    themeMode = switch (await storage.get('theme')) {
+      'light' => ThemeMode.light,
+      'system' => ThemeMode.system,
+      _ => ThemeMode.dark,
+    };
+    zoom = double.tryParse(await storage.get('zoom') ?? '') ?? 1;
+    sidebarWidth = double.tryParse(await storage.get('sidebarWidth') ?? '') ?? defaultSidebarWidth;
+    inspectorWidth = double.tryParse(await storage.get('inspectorWidth') ?? '') ?? defaultInspectorWidth;
+    unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
+    terminalDefault = await storage.get('terminalDefault') == 'true';
+    try {
+      final v = jsonDecode(await storage.get('sessionViews') ?? '{}') as Map<String, dynamic>;
+      _views.addAll(v.map((k, v) => MapEntry(k, v == true)));
+    } catch (_) {}
+    try {
+      for (final t in jsonDecode(await storage.get('themes') ?? '[]') as List) {
+        customThemes.add(AppTheme.fromJson(t as Map<String, dynamic>));
+      }
+    } catch (_) {}
+    darkThemeId = await storage.get('darkTheme') ?? darkThemeId;
+    lightThemeId = await storage.get('lightTheme') ?? lightThemeId;
+    try {
+      terminalPrefs = TerminalPrefs.fromJson(
+        jsonDecode(await storage.get('terminalPrefs') ?? '{}') as Map<String, dynamic>,
+      );
+    } catch (_) {}
+  }
+
+  // Themes: one for dark mode and one for light, from the built-in ones
+  // and those made in the editor.
+
+  final List<AppTheme> customThemes = [];
+  String darkThemeId = 'halyard-dark', lightThemeId = 'halyard-light';
+  TerminalPrefs terminalPrefs = const TerminalPrefs();
+
+  List<AppTheme> get themes => [...builtInThemes, ...customThemes];
+
+  AppTheme? themeById(String id) => themes.where((t) => t.id == id).firstOrNull;
+
+  /// The theme for [b], falling back to the built-in one if it is gone.
+  AppTheme themeFor(Brightness b) {
+    final dark = b == Brightness.dark;
+    final t = themeById(dark ? darkThemeId : lightThemeId);
+    return t != null && t.dark == dark ? t : builtInThemes[dark ? 0 : 1];
+  }
+
+  AppTheme get darkTheme => themeFor(Brightness.dark);
+  AppTheme get lightTheme => themeFor(Brightness.light);
+
+  /// Shows [t]: it becomes the theme for its brightness, and unless the
+  /// app follows the system, that brightness is shown.
+  Future<void> useTheme(AppTheme t) async {
+    if (t.dark) {
+      darkThemeId = t.id;
+    } else {
+      lightThemeId = t.id;
+    }
+    if (themeMode != ThemeMode.system) themeMode = t.dark ? ThemeMode.dark : ThemeMode.light;
+    notifyListeners();
+    await _storage.set(t.dark ? 'darkTheme' : 'lightTheme', t.id);
+    await _storage.set('theme', themeMode.name);
+  }
+
+  /// Adds or replaces a theme made in the editor.
+  Future<void> saveTheme(AppTheme t) async {
+    final i = customThemes.indexWhere((x) => x.id == t.id);
+    if (i < 0) {
+      customThemes.add(t);
+    } else {
+      customThemes[i] = t;
+    }
+    notifyListeners();
+    await _saveThemes();
+  }
+
+  Future<void> deleteTheme(AppTheme t) async {
+    customThemes.removeWhere((x) => x.id == t.id);
+    notifyListeners();
+    await _saveThemes();
+  }
+
+  Future<void> _saveThemes() => _storage.set('themes', jsonEncode([for (final t in customThemes) t.toJson()]));
+
+  void setTerminalPrefs(TerminalPrefs p, {bool save = true}) {
+    terminalPrefs = p;
+    notifyListeners();
+    if (save) unawaited(_storage.set('terminalPrefs', jsonEncode(p.toJson())));
   }
 
   static String _defaultDeviceName() {
@@ -192,6 +281,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Desktop pane widths, dragged by their edges.
   static const defaultSidebarWidth = 264.0, defaultInspectorWidth = 288.0;
+
+  /// How much a split pane without the focus darkens: 0 not at all.
+  static const defaultUnfocusedDim = 0.35, maxDim = 0.8;
+  double unfocusedDim = defaultUnfocusedDim;
+
+  void setUnfocusedDim(double v, {bool save = false}) {
+    unfocusedDim = v.clamp(0, maxDim);
+    notifyListeners();
+    if (save) unawaited(_storage.set('unfocusedDim', '$unfocusedDim'));
+  }
+
   double sidebarWidth = defaultSidebarWidth;
   double inspectorWidth = defaultInspectorWidth;
 

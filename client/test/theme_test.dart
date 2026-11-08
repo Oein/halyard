@@ -1,0 +1,231 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_cl/app.dart';
+import 'package:remote_cl/core/noise.dart';
+import 'package:remote_cl/data/storage.dart';
+import 'package:remote_cl/state/app_state.dart';
+import 'package:remote_cl/state/server_conn.dart';
+import 'package:remote_cl/ui/settings_screen.dart';
+import 'package:remote_cl/ui/terminal_screen.dart';
+import 'package:remote_cl/ui/theme.dart';
+import 'package:remote_cl/ui/theme_editor.dart';
+import 'package:remote_cl/ui/themes.dart';
+import 'package:xterm/xterm.dart';
+
+class _Mem implements KeyValueStore {
+  final data = <String, String>{};
+  @override
+  Future<String?> read(String key) async => data[key];
+  @override
+  Future<void> write(String key, String value) async => data[key] = value;
+  @override
+  Future<void> delete(String key) async => data.remove(key);
+}
+
+class _Conn extends ServerConn {
+  _Conn(DhKeyPair key)
+    : super(
+        profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
+        identity: key,
+        deviceName: 't',
+        onProfileChanged: () async {},
+      );
+
+  @override
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async =>
+      method.endsWith('.list') ? const [] : <String, dynamic>{};
+}
+
+List<String> _hexes(Palette p) => [
+  for (final c in [
+    p.bg, p.panel, p.panel2, p.border, p.code, p.text, p.muted, p.idle, p.accent, p.onAccent, p.accentSoft, //
+    p.accentLine, p.green, p.red, p.redSoft, p.amber, p.amberSoft, p.amberLine, p.addBg, p.delBg, p.select, p.hover,
+  ])
+    colorHex(c),
+];
+
+void main() {
+  test('the built-in themes are whole, and the Halyard ones are the palettes as they were', () {
+    expect(_hexes(builtInThemes.first.palette), _hexes(Palette.dark));
+    expect(_hexes(builtInThemes[1].palette), _hexes(Palette.light));
+    expect(builtInThemes.map((t) => t.id).toSet(), hasLength(builtInThemes.length));
+    for (final t in builtInThemes) {
+      expect(t.ui.keys, containsAll(uiColorKeys), reason: t.name);
+      expect(t.term.keys, containsAll(termColorKeys), reason: t.name);
+      final back = AppTheme.fromJson(t.toJson());
+      expect(_hexes(back.palette), _hexes(t.palette), reason: t.name);
+      expect(back.terminal.brightCyan, t.terminal.brightCyan);
+      expect(back.brightness, t.brightness);
+    }
+    final sol = builtInThemes.firstWhere((t) => t.id == 'solarized-dark');
+    expect(sol.palette.bg, const Color(0xFF002B36));
+    expect(sol.terminal.background, const Color(0xFF002B36));
+    // Colors a theme leaves out are worked out from the ones it names.
+    expect(sol.palette.accentSoft, const Color(0xFF268BD2).withAlpha(0x24));
+  });
+
+  test('a theme from JSON needs a name and every color, written as hex', () {
+    final good = builtInThemes[2].toJson();
+    expect(AppTheme.fromJson({...good, 'id': null}).id, startsWith('custom-'));
+    expect(() => AppTheme.fromJson({...good, 'name': ' '}), throwsFormatException);
+    expect(
+      () => AppTheme.fromJson({
+        ...good,
+        'ui': {...good['ui'] as Map}..remove('accent'),
+      }),
+      throwsFormatException,
+    );
+    expect(() => AppTheme.fromJson({...good, 'terminal': 'x'}), throwsFormatException);
+    expect(
+      () => AppTheme.fromJson({
+        ...good,
+        'ui': {...good['ui'] as Map, 'bg': 'blue'},
+      }),
+      throwsFormatException,
+    );
+    expect(parseHex('#abc'), const Color(0xFFAABBCC));
+    expect(parseHex('80FF0000'), const Color(0x80FF0000));
+    expect(colorHex(const Color(0x80FF0000)), '#80FF0000');
+    expect(colorHex(const Color(0xFF0A0B0C)), '#0A0B0C');
+  });
+
+  test('choosing, saving and deleting themes, and the terminal font, last across launches', () async {
+    final kv = _Mem();
+    final key = await DhKeyPair.generate();
+    final app = await AppState.forTest(AppStorage(kv), key);
+    expect(app.darkTheme.id, 'halyard-dark');
+    expect(app.themeMode, ThemeMode.dark);
+
+    // A light theme shows light mode; a dark one goes back.
+    await app.useTheme(builtInThemes.firstWhere((t) => t.id == 'github-light'));
+    expect(app.themeMode, ThemeMode.light);
+    expect(app.lightTheme.id, 'github-light');
+    final custom = builtInThemes.firstWhere((t) => t.id == 'dracula').copyWith(id: 'custom-1', name: 'Mine');
+    await app.saveTheme(custom);
+    await app.useTheme(custom);
+    expect(app.themeMode, ThemeMode.dark);
+    expect(app.darkTheme.name, 'Mine');
+
+    // Following the system, choosing only sets the theme for its side.
+    await app.setThemeMode(ThemeMode.system);
+    await app.useTheme(builtInThemes.firstWhere((t) => t.id == 'solarized-light'));
+    expect(app.themeMode, ThemeMode.system);
+    app.setTerminalPrefs(const TerminalPrefs(fontFamily: 'Menlo', fontSize: 16, cursor: TerminalCursorType.underline));
+
+    final again = await AppState.forTest(AppStorage(kv), key);
+    expect(again.themeMode, ThemeMode.system);
+    expect(again.darkTheme.name, 'Mine');
+    expect(again.lightTheme.id, 'solarized-light');
+    expect(again.terminalPrefs.fontFamily, 'Menlo');
+    expect(again.terminalPrefs.fontSize, 16);
+    expect(again.terminalPrefs.cursor, TerminalCursorType.underline);
+
+    // A deleted theme in use gives way to the built-in one.
+    await again.deleteTheme(again.darkTheme);
+    expect(again.darkTheme.id, 'halyard-dark');
+    expect((await AppState.forTest(AppStorage(kv), key)).customThemes, isEmpty);
+
+    expect(
+      TerminalPrefs.fromJson({'fontSize': 99, 'lineHeight': 0.1, 'cursor': 'nope'}).fontSize,
+      TerminalPrefs.maxSize,
+    );
+  });
+
+  Future<(AppState, Widget)> settings(WidgetTester tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final app = (await tester.runAsync(() => AppState.forTest(AppStorage(_Mem()), key)))!;
+    final conn = _Conn(key);
+    await tester.binding.setSurfaceSize(const Size(1100, 900));
+    return (
+      app,
+      AppScope(
+        state: app,
+        child: ListenableBuilder(
+          listenable: app,
+          builder: (context, _) => MaterialApp(
+            theme: buildTheme(Brightness.light, palette: app.lightTheme.palette),
+            darkTheme: buildTheme(Brightness.dark, palette: app.darkTheme.palette),
+            themeMode: app.themeMode,
+            home: SettingsScreen(conn: conn),
+          ),
+        ),
+      ),
+    );
+  }
+
+  testWidgets('settings list categories on the left; a theme card is chosen with a tap', (tester) async {
+    final (app, w) = await settings(tester);
+    await tester.pumpWidget(w);
+    await tester.pumpAndSettle();
+    for (final c in ['화면', '터미널', '이 서버', '이 기기', '서버 목록']) {
+      expect(find.text(c), findsWidgets);
+    }
+    expect(find.byType(ThemeCard), findsNWidgets(builtInThemes.length));
+
+    await tester.tap(find.byTooltip('Dracula 쓰기'));
+    await tester.pumpAndSettle();
+    expect(app.darkTheme.id, 'dracula');
+    expect(Theme.of(tester.element(find.byType(SettingsScreen))).extension<Palette>()!.bg, const Color(0xFF282A36));
+
+    await tester.tap(find.text('터미널').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(TerminalSettings), findsOneWidget);
+    expect(find.byType(ThemeCard), findsNothing);
+    final preview = tester.widget<TerminalView>(find.byType(TerminalView));
+    expect(preview.theme.background, const Color(0xFF282A36), reason: 'the terminal follows the theme');
+    await tester.tap(find.text('밑줄'));
+    await tester.pumpAndSettle();
+    expect(app.terminalPrefs.cursor, TerminalCursorType.underline);
+  });
+
+  testWidgets('a new theme starts from the current one and is saved with the colors picked', (tester) async {
+    final (app, w) = await settings(tester);
+    await tester.pumpWidget(w);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('새 테마'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ThemeEditor), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, '이름'), '내 테마');
+
+    await tester.tap(find.text('강조색'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'HEX (#RRGGBB, #AARRGGBB)'), '#FF0000');
+    await tester.tap(find.text('확인'));
+    await tester.pumpAndSettle();
+    expect(find.text('#FF0000'), findsOneWidget);
+
+    await tester.tap(find.text('저장하고 쓰기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ThemeEditor), findsNothing);
+    expect(app.customThemes.single.name, '내 테마');
+    expect(app.customThemes.single.ui['accent'], const Color(0xFFFF0000));
+    expect(app.customThemes.single.ui['bg'], Palette.dark.bg, reason: 'copied from the theme in use');
+    expect(app.darkTheme.name, '내 테마');
+  });
+
+  testWidgets('the session terminal draws in the theme and the chosen font', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final app = (await tester.runAsync(() => AppState.forTest(AppStorage(_Mem()), key)))!;
+    await app.useTheme(builtInThemes.firstWhere((t) => t.id == 'nord'));
+    app.setTerminalPrefs(const TerminalPrefs(fontFamily: 'Menlo', fontSize: 18, lineHeight: 1.4));
+    final conn = _Conn(key);
+    await tester.pumpWidget(
+      AppScope(
+        state: app,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark, palette: app.darkTheme.palette),
+          home: Scaffold(body: TerminalPanel(ctl: conn.controller('s'))),
+        ),
+      ),
+    );
+    await tester.pump();
+    final v = tester.widget<TerminalView>(find.byType(TerminalView));
+    expect(v.theme.background, const Color(0xFF2E3440));
+    expect(v.textStyle.fontFamily, 'Menlo');
+    expect(v.textStyle.fontSize, 18);
+    expect(v.textStyle.height, 1.4);
+    await tester.pumpWidget(const SizedBox());
+  });
+}

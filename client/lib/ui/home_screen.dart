@@ -363,7 +363,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (added != null && added.startSession && mounted) await _newSession(added.project);
   }
 
-  void _settings() => showPanel(context, SettingsScreen(conn: conn), width: 720, height: 680);
+  void _settings() => showPanel(context, SettingsScreen(conn: conn), width: 860, height: 680);
 
   void _about() => showAboutDialog(
     context: context,
@@ -811,7 +811,10 @@ class _PaneBodyState extends State<_PaneBody> {
         fit: StackFit.expand,
         children: [
           widget.child,
-          if (widget.dim) IgnorePointer(child: ColoredBox(color: p.bg.withValues(alpha: 0.35))),
+          if (widget.dim && AppScope.of(context).unfocusedDim > 0)
+            IgnorePointer(
+              child: ColoredBox(color: p.bg.withValues(alpha: AppScope.of(context).unfocusedDim)),
+            ),
           if (candidates.isNotEmpty) DropHint(_side),
         ],
       ),
