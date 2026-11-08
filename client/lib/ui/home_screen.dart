@@ -1077,7 +1077,9 @@ class _TabSlotState extends State<_TabSlot> {
         setState(() => _after = null);
         widget.onDrop(d.data, after);
       },
+      // Passthrough: the tab keeps the bar's full height.
       builder: (context, candidates, _) => Stack(
+        fit: StackFit.passthrough,
         children: [
           widget.child,
           if (candidates.isNotEmpty && _after != null)

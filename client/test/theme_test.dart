@@ -7,7 +7,10 @@ import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/app_state.dart';
 import 'package:remote_cl/state/server_conn.dart';
+import 'package:remote_cl/ui/home_screen.dart';
 import 'package:remote_cl/ui/settings_screen.dart';
+import 'package:remote_cl/ui/split_layout.dart';
+import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/ui/terminal_screen.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/theme_editor.dart';
@@ -251,6 +254,35 @@ void main() {
     expect(v.textStyle.fontFamily, 'Menlo');
     expect(v.textStyle.fontSize, 18);
     expect(v.textStyle.height, 1.4);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the selected tab reaches the bottom of its bar, into the session', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final app = (await tester.runAsync(() => AppState.forTest(AppStorage(_Mem()), key)))!;
+    final conn = _Conn(key);
+    for (final id in ['a', 'b']) {
+      conn.sessions[id] = SessionInfo.fromJson({'id': id, 'state': 'idle', 'title': 'tab $id'});
+    }
+    conn.layout = PaneLayout()
+      ..open('a')
+      ..open('b');
+    await tester.binding.setSurfaceSize(const Size(1300, 800));
+    await tester.pumpWidget(
+      AppScope(
+        state: app,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: HomeScreen(conn: conn),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final tab = tester.getRect(find.ancestor(of: find.text('tab b'), matching: find.byType(Material)).first);
+    final bar = tester.getRect(find.ancestor(of: find.text('tab b'), matching: find.byType(ListView)).first);
+    expect(tab.bottom, bar.bottom);
+    expect(tab.top, bar.top + 4);
     await tester.pumpWidget(const SizedBox());
   });
 }
