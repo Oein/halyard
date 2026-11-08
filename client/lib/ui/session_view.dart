@@ -642,6 +642,8 @@ class _SessionViewState extends State<SessionView> {
             running: info?.running ?? false,
             shell: info?.shell,
             shellOutput: info?.shellOutput,
+            streaming: info?.streaming,
+            streamingCut: info?.streamingCut ?? false,
             interrupts: info?.interrupts ?? const {},
           );
           return Scaffold(

@@ -73,6 +73,8 @@ class SessionInfo {
     this.shell,
     this.shellOutput,
     this.interrupts = const {},
+    this.streaming,
+    this.streamingCut = false,
   });
 
   final String id;
@@ -113,6 +115,13 @@ class SessionInfo {
   /// What [shell] has printed so far (its last 8KB).
   final String? shellOutput;
 
+  /// The reply Claude is writing, read off its terminal before the
+  /// transcript has it: drawn text, without its markdown.
+  final String? streaming;
+
+  /// Only the end of [streaming]: its start scrolled off the terminal.
+  final bool streamingCut;
+
   /// Seqs of events after which a turn was cut short by Esc before any
   /// reply: the transcript has no trace of those.
   final Set<int> interrupts;
@@ -152,6 +161,8 @@ class SessionInfo {
     shell: (j['shell'] as Map?)?['command'] as String?,
     shellOutput: (j['shell'] as Map?)?['output'] as String?,
     interrupts: {for (final n in (j['interrupts'] as List? ?? const [])) n as int},
+    streaming: j['streaming'] as String?,
+    streamingCut: j['streamingCut'] as bool? ?? false,
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".

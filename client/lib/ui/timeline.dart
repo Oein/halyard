@@ -39,6 +39,15 @@ class TextItem extends TimelineItem {
   int get seq => e.seq;
 }
 
+/// The reply Claude is writing, before the transcript has it.
+class StreamItem extends TimelineItem {
+  StreamItem(this.text, this.seq, {this.cut = false});
+  final String text;
+  final bool cut;
+  @override
+  final int seq;
+}
+
 class ThinkingItem extends TimelineItem {
   ThinkingItem(this.e);
   final TimelineEvent e;
@@ -109,6 +118,8 @@ List<TimelineItem> buildItems(
   String? shell,
   String? shellOutput,
   Set<int> interrupts = const {},
+  String? streaming,
+  bool streamingCut = false,
 }) {
   final out = <TimelineItem>[];
   final shown = <String>{};
@@ -195,6 +206,9 @@ List<TimelineItem> buildItems(
     }
     out.add(run);
   }
+  if (streaming != null && streaming.isNotEmpty) {
+    out.add(StreamItem(streaming, (events.lastOrNull?.seq ?? 0) + 2, cut: streamingCut));
+  }
   var afterPrompt = true;
   for (final it in out) {
     switch (it) {
@@ -226,7 +240,7 @@ class TimelineTile extends StatelessWidget {
       RunItem(:final e) ||
       OutputItem(:final e) => e.sidechain,
       ToolItem(:final use, :final result) => (use ?? result)!.sidechain,
-      BtwItem() => false,
+      BtwItem() || StreamItem() => false,
     };
     final body = switch (it) {
       UserItem() => _UserRow(it.e, queued: it.queued),
@@ -238,6 +252,7 @@ class TimelineTile extends StatelessWidget {
       RunItem() => _Run(it),
       OutputItem() => _Block(it.e.text),
       BtwItem() => _BtwCard(it.b),
+      StreamItem() => _Streaming(it),
     };
     if (it is BtwItem) return Padding(padding: const EdgeInsets.only(top: 14, bottom: 4), child: body);
     if (it is UserItem) return Padding(padding: const EdgeInsets.only(top: 14, bottom: 4), child: body);
@@ -253,6 +268,39 @@ class TimelineTile extends StatelessWidget {
           Expanded(child: body),
         ],
       ),
+    );
+  }
+}
+
+/// A reply as it is being written: the text so far, then a mark that
+/// more is coming. It gives way to the transcript's once that has it.
+class _Streaming extends StatelessWidget {
+  const _Streaming(this.it);
+  final StreamItem it;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (it.cut)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text('… 앞부분은 답변이 끝나면 보입니다', style: TextStyle(fontSize: 12, color: p.idle)),
+          ),
+        MarkdownText(it.text),
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Row(
+            children: [
+              SizedBox.square(dimension: 9, child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent)),
+              const SizedBox(width: 6),
+              Text('작성 중', style: TextStyle(fontSize: 12, color: p.muted)),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

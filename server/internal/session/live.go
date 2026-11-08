@@ -60,7 +60,11 @@ type live struct {
 	agents    []proto.AgentInfo
 	tasks     []proto.TaskInfo
 	shell     *proto.RunningShell
-	startedAt time.Time // agents left unfinished before this belong to an earlier run
+	// The reply being written, off the screen (see stream.go).
+	streaming   claude.Streaming
+	streamTimer *time.Timer
+	workEnded   time.Time
+	startedAt   time.Time // agents left unfinished before this belong to an earlier run
 
 	stateTimer *time.Timer
 	lastState  time.Time
@@ -200,7 +204,7 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 	tasksChanged := l.updateTasksLocked(evs)
 	shellDone := false
 	title, prompt := "", ""
-	interrupted := false
+	interrupted, settled := false, false
 	for _, e := range evs {
 		switch e.Kind {
 		case proto.KindShell, proto.KindInterrupted:
@@ -219,6 +223,7 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 		case proto.KindAssistantText:
 			if !e.Sidechain {
 				l.lastText = e.Text
+				settled = true
 			}
 		case proto.KindInterrupted:
 			interrupted = true
@@ -226,6 +231,10 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 	}
 	l.mu.Unlock()
 	l.m.n.SessionEvents(l.id, evs)
+	if settled {
+		// The reply streaming in is in the transcript now.
+		l.checkStream()
+	}
 	if title != "" {
 		if _, err := l.m.store.UpdateSession(l.id, func(s *store.Session) {
 			if !s.TitleSet {
@@ -289,6 +298,10 @@ func (l *live) watchScreen(b []byte) {
 	hit := l.screen.Feed(b)
 	l.btwOutputLocked(b)
 	_, _ = l.term.Write(b)
+	// Replies stream in as the TUI draws them, a few times a second.
+	if l.streamTimer == nil {
+		l.streamTimer = time.AfterFunc(streamEvery, l.checkStream)
+	}
 	// Read the screen once the TUI has finished drawing.
 	if l.menuCheck == nil {
 		l.menuCheck = time.AfterFunc(250*time.Millisecond, l.checkMenu)
@@ -679,6 +692,13 @@ func (l *live) setState(state string, force bool) {
 	// does not: every session does that when rcld restarts.
 	active := state != l.state && (state == proto.StateWorking || state == proto.StateWaiting ||
 		l.state == proto.StateWorking || l.state == proto.StateWaiting)
+	if l.state == proto.StateWorking && state != proto.StateWorking {
+		l.workEnded = time.Now()
+		// Keep the reply up until the transcript has it, or let it go.
+		if l.streamTimer == nil {
+			l.streamTimer = time.AfterFunc(streamEvery, l.checkStream)
+		}
+	}
 	l.state = state
 	l.mu.Unlock()
 	if active {
@@ -739,6 +759,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 		sh := *l.shell // watchShell updates it
 		info.Shell = &sh
 	}
+	info.Streaming, info.StreamingCut = l.streaming.Text, l.streaming.Cut
 	return info
 }
 

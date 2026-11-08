@@ -941,3 +941,32 @@ func TestFileCompletion(t *testing.T) {
 		t.Fatalf("top level: %+v", got)
 	}
 }
+
+// A reply shows as Claude writes it, read off the terminal, and gives way
+// to the transcript's once that has it.
+func TestStreamingReply(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("laptop")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "stream please"})
+	streaming := func(prefix string) func(client.Push) bool {
+		return func(p client.Push) bool {
+			if p.Event != proto.PushSessionState {
+				return false
+			}
+			var info proto.SessionInfo
+			_ = json.Unmarshal(p.Data, &info)
+			return info.ID == s.ID && strings.HasPrefix(info.Streaming, prefix) && info.Streaming != ""
+		}
+	}
+	await(t, c, "the start of the reply", streaming("Streaming replies"))
+	await(t, c, "more of it", streaming("Streaming replies show up before"))
+	full := "Streaming replies show up before the transcript has them."
+	await(t, c, "the transcript's reply", eventKind(s.ID, proto.KindAssistantText, full))
+	got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID})
+	if got.Streaming != "" {
+		t.Fatalf("still streaming once the transcript has it: %q", got.Streaming)
+	}
+}

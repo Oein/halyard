@@ -1071,6 +1071,42 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a reply shows as Claude writes it, then as the transcript has it', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 's', embedded: true),
+        ),
+      ),
+    );
+    final ctl = conn.controller('s');
+    ctl.addEvents([ev(1, EventKind.user, text: 'write a list')]);
+    ctl.updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'working', 'streaming': '1. Bowline\n2. Cleat'}));
+    await tester.pump();
+    expect(find.textContaining('Cleat', findRichText: true), findsOneWidget);
+    expect(find.text('작성 중'), findsOneWidget);
+    expect(find.text('… 앞부분은 답변이 끝나면 보입니다'), findsNothing);
+
+    // Only the end on the terminal: said so.
+    ctl.updateInfo(
+      SessionInfo.fromJson({'id': 's', 'state': 'working', 'streaming': '9. Hitch', 'streamingCut': true}),
+    );
+    await tester.pump();
+    expect(find.text('… 앞부분은 답변이 끝나면 보입니다'), findsOneWidget);
+
+    // The transcript's reply takes its place.
+    ctl.addEvents([ev(2, EventKind.assistantText, text: '1. Bowline\n2. Cleat\n9. Hitch')]);
+    ctl.updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle'}));
+    await tester.pump();
+    expect(find.text('작성 중'), findsNothing);
+    expect(find.textContaining('Hitch', findRichText: true), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a session can be used as the bare terminal, started from there', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     var state = 'new';

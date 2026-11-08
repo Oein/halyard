@@ -400,6 +400,20 @@ func fakeClaude(args []string) {
 					}()
 					continue
 				}
+				if strings.Contains(prompt, "stream") {
+					// Like Claude Code: the reply is drawn word by word, and
+					// written to the transcript only once it is whole.
+					words := strings.Fields("Streaming replies show up before the transcript has them.")
+					for i := range words {
+						fmt.Print("\x1b[2J\x1b[H❯ " + prompt + "\r\n\r\n● " + strings.Join(words[:i+1], " ") +
+							"\r\n\r\n" + strings.Repeat("─", 40) + "\r\n❯ \r\n")
+						time.Sleep(300 * time.Millisecond)
+					}
+					time.Sleep(600 * time.Millisecond)
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": strings.Join(words, " ")}}}})
+					hook("Stop", map[string]any{})
+					continue
+				}
 				if strings.Contains(prompt, "demo") {
 					// A richer turn for looking at the client's rendering.
 					tool := func(id, name string, input map[string]any, result string) {

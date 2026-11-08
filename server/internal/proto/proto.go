@@ -205,6 +205,11 @@ type SessionInfo struct {
 	// Shell is a "!" command the user ran that has not finished: Claude
 	// Code records it only once it ends.
 	Shell *RunningShell `json:"shell,omitempty"`
+	// Streaming is the reply Claude is writing, read off its terminal
+	// before the transcript has it; StreamingCut when only its end fits
+	// on the terminal.
+	Streaming    string `json:"streaming,omitempty"`
+	StreamingCut bool   `json:"streamingCut,omitempty"`
 }
 
 type RunningShell struct {
