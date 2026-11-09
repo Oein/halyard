@@ -126,7 +126,8 @@ func (l *live) start(proc *claude.Process, firstPrompt string) {
 }
 
 // watchAgents keeps l.agents up to date while claude runs, from the
-// subagents folder next to the transcript.
+// subagents folder next to the transcript, and notices background shells
+// whose output file says they ended.
 func (l *live) watchAgents() {
 	var cache claude.AgentCache
 	tick := time.NewTicker(1500 * time.Millisecond)
@@ -151,6 +152,13 @@ func (l *live) watchAgents() {
 		changed := !reflect.DeepEqual(agents, l.agents)
 		if changed {
 			l.agents = agents
+		}
+		// A background shell that ended without its notification reaching
+		// the transcript.
+		for i := range l.tasks {
+			if claude.EndFromOutput(&l.tasks[i]) {
+				changed = true
+			}
 		}
 		l.mu.Unlock()
 		if changed {
@@ -297,6 +305,7 @@ func (l *live) updateTasksLocked(evs []proto.Event) bool {
 		if t.Running && t.StartedAt.Before(l.startedAt) {
 			t.Running = false
 		}
+		claude.EndFromOutput(t)
 	}
 	if reflect.DeepEqual(tasks, l.tasks) {
 		return false

@@ -539,6 +539,15 @@ func fakeClaude(args []string) {
 					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": use, "name": "Bash", "input": map[string]any{"command": "./ticks", "description": "Print ticks", "run_in_background": true}}}}})
 					write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": use, "content": "Command running in background with ID: " + id + ". Output is being written to: " + out + ". You will be notified when it completes."}}}})
 					hook("Stop", map[string]any{})
+					if strings.Contains(prompt, "quiet") {
+						// It ends, Claude Code closing its output file, but no
+						// notification reaches the transcript.
+						go func() {
+							time.Sleep(3 * time.Second)
+							_ = os.WriteFile(out, []byte("tick 1\ntick 2\n\n[exited with code 3]\n"), 0o644)
+						}()
+						continue
+					}
 					go func() {
 						time.Sleep(3 * time.Second) // past the 2s between session updates
 						write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": "<task-notification>\n<task-id>" + id + "</task-id>\n<tool-use-id>" + use + "</tool-use-id>\n<output-file>" + out + "</output-file>\n<status>completed</status>\n<summary>Background command \"Print ticks\" completed (exit code 0)</summary>\n</task-notification>"}})

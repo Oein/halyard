@@ -728,6 +728,31 @@ func TestBackgroundTasks(t *testing.T) {
 	}
 }
 
+// A background command whose end Claude Code never reports in the
+// transcript still ends, by its output file.
+func TestBackgroundTaskEndsByItsOutput(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "bg quiet please"})
+	tasks := func(running bool) func(client.Push) bool {
+		return func(p client.Push) bool {
+			var info proto.SessionInfo
+			_ = json.Unmarshal(p.Data, &info)
+			return p.Event == proto.PushSessionState && info.ID == s.ID && len(info.Tasks) == 1 && info.Tasks[0].Running == running
+		}
+	}
+	await(t, c, "a running task", tasks(true))
+	p := await(t, c, "the task ending", tasks(false))
+	var info proto.SessionInfo
+	_ = json.Unmarshal(p.Data, &info)
+	if info.Tasks[0].Status != "failed" || info.Tasks[0].EndedAt.IsZero() {
+		t.Fatalf("ended %+v", info.Tasks[0])
+	}
+}
+
 // A command that cd's elsewhere must not move the session: rcld would look
 // for the transcript under the new folder and show an empty conversation.
 func TestSessionStaysInItsFolder(t *testing.T) {

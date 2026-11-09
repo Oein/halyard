@@ -2,11 +2,13 @@ package claude
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"remotecl/server/internal/proto"
 )
@@ -106,4 +108,52 @@ func TaskOutputPath(transcript, id string) string {
 	dir, file := filepath.Split(transcript)
 	return filepath.Join(os.TempDir(), "claude-"+strconv.Itoa(os.Getuid()), filepath.Base(filepath.Clean(dir)),
 		strings.TrimSuffix(file, ".jsonl"), "tasks", id+".output")
+}
+
+var exitedLine = regexp.MustCompile(`\[exited with code (-?\d+)\]\s*$`)
+
+// TaskEnded reads how a background shell ended from its output file:
+// Claude Code ends the file with "[exited with code N]" when the command
+// exits. Its task notification may never reach the transcript (Claude
+// does not take another turn), so the file is the surer sign.
+func TaskEnded(outputFile string) (code int, at time.Time, ok bool) {
+	f, err := os.Open(outputFile)
+	if err != nil {
+		return 0, time.Time{}, false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, time.Time{}, false
+	}
+	const tail = 256
+	if fi.Size() > tail {
+		if _, err := f.Seek(-tail, io.SeekEnd); err != nil {
+			return 0, time.Time{}, false
+		}
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, tail))
+	m := exitedLine.FindSubmatch(b)
+	if m == nil {
+		return 0, time.Time{}, false
+	}
+	code, _ = strconv.Atoi(string(m[1]))
+	return code, fi.ModTime(), true
+}
+
+// EndFromOutput marks a running background shell ended when its output
+// file says so, and reports whether it changed t.
+func EndFromOutput(t *proto.TaskInfo) bool {
+	if !t.Running || t.Kind != "shell" || t.OutputFile == "" {
+		return false
+	}
+	code, at, ok := TaskEnded(t.OutputFile)
+	if !ok {
+		return false
+	}
+	t.Running, t.EndedAt, t.Status = false, at, "completed"
+	if code != 0 {
+		t.Status = "failed"
+	}
+	return true
 }
