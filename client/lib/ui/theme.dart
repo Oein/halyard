@@ -8,8 +8,19 @@ import 'widgets.dart';
 const uiFont = 'Inter';
 const monoFont = 'JetBrainsMono';
 // Inter has no Hangul; fall back to each platform's own Korean font.
-const fontFallback = ['Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'sans-serif'];
-const monoFallback = ['Menlo', 'Consolas', 'Apple SD Gothic Neo', 'Malgun Gothic', 'monospace'];
+// Claude Code draws with symbols (⏺ ⎿ ✻ ⏵ ✔ …) neither Inter nor
+// JetBrains Mono has; the bundled Noto symbol fonts draw them as text
+// before the system can pick a color emoji (macOS turns ⏺ into one).
+const symbolFallback = ['NotoSansSymbols2', 'NotoSansSymbols'];
+const fontFallback = [
+  'Apple SD Gothic Neo',
+  'Malgun Gothic',
+  'Noto Sans KR',
+  'Noto Sans CJK KR',
+  ...symbolFallback,
+  'sans-serif',
+];
+const monoFallback = [...symbolFallback, 'Menlo', 'Consolas', 'Apple SD Gothic Neo', 'Malgun Gothic', 'monospace'];
 
 @immutable
 class Palette extends ThemeExtension<Palette> {
