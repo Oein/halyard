@@ -222,6 +222,12 @@ func service(args []string) error {
 		return err
 	}
 	self, _ = filepath.EvalSymlinks(self)
+	if runtime.GOOS == "windows" {
+		if system {
+			return errors.New("on Windows, rcld service install registers a task for this user; there is no --system")
+		}
+		return installWindowsTask(self)
+	}
 	user := os.Getenv("USER")
 	if user == "" {
 		user = "root"
@@ -262,6 +268,11 @@ func installCloudflared() error {
 		return fmt.Errorf("no cloudflared build for %s; install it yourself", arch)
 	}
 	url := "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-" + arch
+	name := "cloudflared"
+	if runtime.GOOS == "windows" {
+		url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-" + arch + ".exe"
+		name += ".exe"
+	}
 	dir := filepath.Join(cfg.DataDir(), "bin")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -286,7 +297,7 @@ func installCloudflared() error {
 	}
 	tmp.Chmod(0o755)
 	tmp.Close()
-	dest := filepath.Join(dir, "cloudflared")
+	dest := filepath.Join(dir, name)
 	if err := os.Rename(tmp.Name(), dest); err != nil {
 		return err
 	}
