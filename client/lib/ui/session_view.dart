@@ -725,8 +725,11 @@ class _SessionViewState extends State<SessionView> {
                         read: ctl.readPath,
                         child: PortScope(
                           conn: widget.conn,
-                          child: RewindScope(
+                          child: ChatActions(
                             onRewind: info != null && info.running && info.state == SessionState.idle ? _rewind : null,
+                            onSendNow: info?.state == SessionState.working
+                                ? () async => guard(context, ctl.sendNow)
+                                : null,
                             child: _conversation(context, items, info, compact),
                           ),
                         ),

@@ -1071,6 +1071,38 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a queued message is sent now from the chat while Claude works', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final calls = <String>[];
+    final conn = _FnConn(key, (method, params) {
+      calls.add(method);
+      return method.endsWith('.list') ? const [] : {};
+    });
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'sn', embedded: true),
+        ),
+      ),
+    );
+    final ctl = conn.controller('sn');
+    ctl.addEvents([ev(1, EventKind.user, text: 'long job'), ev(2, EventKind.queued, text: 'do this first')]);
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'sn', 'state': 'working'}));
+    await tester.pump();
+    expect(find.text('do this first'), findsOneWidget);
+    await tester.tap(find.text('지금 보내기'));
+    await tester.pump();
+    expect(calls, contains('session.sendNow'));
+
+    // Nothing to cut short once Claude is idle.
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'sn', 'state': 'idle'}));
+    await tester.pump();
+    expect(find.text('지금 보내기'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a prompt rewinds the session to before it, and comes back to the input', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final calls = <Map>[];

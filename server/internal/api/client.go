@@ -432,6 +432,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return empty{}, m.Interrupt(p.ID)
+	case "session.sendNow":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, m.SendNow(p.ID)
 	case "session.key":
 		p, err := decode[proto.SessionKeyParams](req.Params)
 		if err != nil {

@@ -213,6 +213,16 @@ func (p *Process) SendText(text string) error {
 	return p.Write([]byte("\r"))
 }
 
+// SendNow sends the messages queued while Claude works, cutting its turn
+// short: Ctrl+X then Ctrl+S, a chord Claude Code reads as two keys.
+func (p *Process) SendNow() error {
+	if err := p.Write([]byte{0x18}); err != nil {
+		return err
+	}
+	time.Sleep(150 * time.Millisecond)
+	return p.Write([]byte{0x13})
+}
+
 func (p *Process) Key(name string) error {
 	seq, ok := Keys[name]
 	if !ok {

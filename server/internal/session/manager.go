@@ -532,6 +532,22 @@ func (m *Manager) Key(id, key string) error {
 
 func (m *Manager) Interrupt(id string) error { return m.Key(id, "esc") }
 
+// SendNow stops the turn Claude is on and sends the messages waiting in
+// its queue at once: Claude Code's Ctrl+X Ctrl+S.
+func (m *Manager) SendNow(id string) error {
+	l := m.get(id)
+	if l == nil {
+		return ErrStopped
+	}
+	l.mu.Lock()
+	state := l.state
+	l.mu.Unlock()
+	if state != proto.StateWorking {
+		return errors.New("Claude is not working; nothing is waiting to be sent")
+	}
+	return l.proc.SendNow()
+}
+
 func (m *Manager) Kill(id string) error {
 	l := m.get(id)
 	if l == nil {

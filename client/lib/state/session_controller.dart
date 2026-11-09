@@ -306,6 +306,10 @@ class SessionController extends ChangeNotifier {
     return r['text'] as String? ?? '';
   }
 
+  /// Sends the messages queued while Claude works at once, cutting its
+  /// turn short (Ctrl+X Ctrl+S in Claude Code).
+  Future<void> sendNow() => _server.call('session.sendNow', {'id': id});
+
   Future<void> setMode(String mode) =>
       _server.call('session.setMode', {'id': id, 'mode': mode}, const Duration(seconds: 15));
   Future<void> interrupt() => _server.call('session.interrupt', {'id': id});

@@ -320,18 +320,23 @@ class _ClaudeAvatar extends StatelessWidget {
   }
 }
 
-/// Rewinding a session to before a prompt, offered on the prompts in the
-/// chat while the session can do it.
-class RewindScope extends InheritedWidget {
-  const RewindScope({super.key, required this.onRewind, required super.child});
+/// What the chat's messages offer to do with the session: rewinding to
+/// before a prompt, and sending queued messages now.
+class ChatActions extends InheritedWidget {
+  const ChatActions({super.key, required this.onRewind, this.onSendNow, required super.child});
 
   /// Null while it cannot rewind (Claude stopped or working).
   final Future<void> Function(TimelineEvent prompt)? onRewind;
 
-  static RewindScope? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<RewindScope>();
+  /// Sends the messages waiting in Claude Code's queue at once, cutting
+  /// the turn short; null while Claude is not working.
+  final Future<void> Function()? onSendNow;
+
+  static ChatActions? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<ChatActions>();
 
   @override
-  bool updateShouldNotify(RewindScope old) => (old.onRewind == null) != (onRewind == null);
+  bool updateShouldNotify(ChatActions old) =>
+      (old.onRewind == null) != (onRewind == null) || (old.onSendNow == null) != (onSendNow == null);
 }
 
 class _UserRow extends StatefulWidget {
@@ -350,7 +355,7 @@ class _UserRowState extends State<_UserRow> {
   Widget build(BuildContext context) {
     final e = widget.e;
     final queued = widget.queued;
-    final scope = RewindScope.of(context);
+    final scope = ChatActions.of(context);
     final rewindable = scope != null && e.uuid != null && !e.sidechain && !queued;
     final touch =
         Theme.of(context).platform == TargetPlatform.iOS || Theme.of(context).platform == TargetPlatform.android;
@@ -439,6 +444,24 @@ class _UserRowState extends State<_UserRow> {
                         Icon(Icons.schedule, size: 12, color: p.muted),
                         const SizedBox(width: 4),
                         Text('대기 중 · Claude가 이어서 읽습니다', style: TextStyle(fontSize: 11, color: p.muted)),
+                        if (ChatActions.of(context)?.onSendNow case final send?) ...[
+                          const SizedBox(width: 8),
+                          SelectionContainer.disabled(
+                            child: Tooltip(
+                              message: '지금 하던 일을 멈추고 이 메시지를 바로 보냅니다',
+                              child: TextButton.icon(
+                                onPressed: send,
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  textStyle: const TextStyle(fontSize: 11),
+                                ),
+                                icon: const Icon(Icons.send, size: 12),
+                                label: const Text('지금 보내기'),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

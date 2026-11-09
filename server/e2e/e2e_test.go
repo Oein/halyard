@@ -1059,3 +1059,28 @@ func TestRewind(t *testing.T) {
 		t.Fatalf("stopped: %s", got)
 	}
 }
+
+// Send now: a message typed while Claude works goes in at once, cutting
+// the turn short, as Ctrl+X Ctrl+S does in Claude Code.
+func TestSendNow(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.Call(ctx, "session.sendNow", proto.IDParams{ID: s.ID}, nil); err == nil {
+		t.Fatal("nothing to send while idle")
+	}
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hang on"})
+	await(t, c, "working", stateIs(s.ID, proto.StateWorking))
+	// Typed, not submitted: the fake's stand-in for Claude Code's queue.
+	call[struct{}](t, c, "terminal.input", proto.TerminalInputParams{ID: s.ID, Data: []byte("do this first")})
+	time.Sleep(300 * time.Millisecond)
+	call[struct{}](t, c, "session.sendNow", proto.IDParams{ID: s.ID})
+	await(t, c, "the message answered", eventKind(s.ID, proto.KindAssistantText, "sent now: do this first"))
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}).State; got != proto.StateIdle {
+		t.Fatalf("state %s after the turn", got)
+	}
+}

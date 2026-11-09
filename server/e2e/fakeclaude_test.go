@@ -448,6 +448,18 @@ func fakeClaude(args []string) {
 					hook("Stop", map[string]any{})
 				})
 				s = s[1:]
+			case !pasting && s[0] == 0x18 && hanging != "":
+				s = s[1:] // the first key of Ctrl+X Ctrl+S
+			case !pasting && s[0] == 0x13 && hanging != "":
+				// Send now: the turn ends where it was, and the message typed
+				// meanwhile goes in.
+				s = s[1:]
+				queued := string(text)
+				text, hanging = nil, ""
+				msg++
+				write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": queued}})
+				write(map[string]any{"type": "assistant", "message": map[string]any{"id": fmt.Sprintf("msg_%d", msg), "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "sent now: " + queued}}}})
+				hook("Stop", map[string]any{})
 			case !pasting && s[0] == 0x03:
 				// Ctrl+C empties the input box.
 				text = nil
