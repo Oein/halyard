@@ -8,3 +8,4 @@ analyzer:
     - macos/**
     - linux/**
     - packages/**
+    - android/**

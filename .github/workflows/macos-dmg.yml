@@ -1,0 +1,39 @@
+# Builds Halyard.dmg for macOS, with rcld for both architectures inside
+# (client/macos/bundle_rcld.sh). The app is not notarized: open it the
+# first time with right-click → Open. Run it by hand only.
+name: macOS DMG
+
+on:
+  workflow_dispatch:
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # rcld's version comes from git describe
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build
+        working-directory: client
+        run: flutter build macos --release
+      - name: Package
+        run: |
+          app=$(ls -d client/build/macos/Build/Products/Release/*.app | head -n 1)
+          test -f "$app/Contents/Resources/rcld-darwin-arm64"
+          mkdir dmg
+          cp -R "$app" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Halyard -srcfolder dmg -ov -format UDZO Halyard.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Halyard-macos-${{ github.sha }}
+          path: Halyard.dmg
+          if-no-files-found: error
