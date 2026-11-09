@@ -207,6 +207,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     )..start();
   }
 
+  /// Names [p] on this device only; empty takes the alias away.
+  Future<void> setAlias(ServerProfile p, String alias) async {
+    p.alias = alias.trim().isEmpty ? null : alias.trim();
+    await _saveServers();
+  }
+
   Future<void> _saveServers() async {
     await _storage.saveServers(servers);
     _watchLocal();

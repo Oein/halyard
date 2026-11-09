@@ -285,4 +285,41 @@ void main() {
     expect(tab.top, bar.top + 4);
     await tester.pumpWidget(const SizedBox());
   });
+
+  test('a server keeps its alias across launches, and shows it instead of its own name', () async {
+    final p = ServerProfile(serverId: 'x', name: 'WIN-13R5HOLR39J', url: 'https://a', serverKey: Uint8List(32));
+    expect(p.label, 'WIN-13R5HOLR39J');
+    expect(p.aliased, isNull);
+    final kv = _Mem();
+    final key = await DhKeyPair.generate();
+    final app = await AppState.forTest(AppStorage(kv), key);
+    app.servers.add(p);
+    await app.setAlias(p, '  windev  ');
+    expect(p.label, 'windev');
+    expect(p.aliased, 'WIN-13R5HOLR39J');
+    final back = (await AppStorage(kv).servers()).single;
+    expect(back.alias, 'windev');
+    expect(back.label, 'windev');
+    await app.setAlias(back, '');
+    expect(back.alias, isNull);
+    expect(back.label, 'WIN-13R5HOLR39J');
+  });
+
+  testWidgets('settings name the server on this device', (tester) async {
+    final (app, w) = await settings(tester);
+    await tester.pumpWidget(w);
+    await tester.pumpAndSettle();
+    final c = tester.widget<SettingsScreen>(find.byType(SettingsScreen)).conn;
+    app.servers.add(c.profile);
+    await tester.tap(find.text('이 서버').first);
+    await tester.pumpAndSettle();
+    expect(find.text('없음 · 이 기기에서만 쓰는 이름입니다'), findsOneWidget);
+    await tester.tap(find.text('별칭'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'windev');
+    await tester.tap(find.text('확인'));
+    await tester.pumpAndSettle();
+    expect(c.profile.alias, 'windev');
+    expect(find.text('windev'), findsWidgets);
+  });
 }

@@ -18,6 +18,7 @@ class ServerProfile {
     this.paired = false,
     this.local = false,
     this.lastSession,
+    this.alias,
   });
 
   /// Stable id derived from the server key; also the rendezvous key.
@@ -36,8 +37,18 @@ class ServerProfile {
   /// The session last shown for this server, opened again when it is.
   String? lastSession;
 
-  /// The local server is "이 Mac" until its owner names it.
-  String get label => local && (name.isEmpty || name == Platform.localHostname) ? '이 Mac' : name;
+  /// What this device calls the server, whatever the server calls itself.
+  String? alias;
+
+  /// The name shown: the alias if there is one; the local server is
+  /// "이 Mac" until its owner names it.
+  String get label {
+    if (alias?.trim().isNotEmpty ?? false) return alias!.trim();
+    return local && (name.isEmpty || name == Platform.localHostname) ? '이 Mac' : name;
+  }
+
+  /// The server's own name when an alias stands in for it.
+  String? get aliased => (alias?.trim().isNotEmpty ?? false) && name.isNotEmpty && name != alias!.trim() ? name : null;
 
   Map<String, dynamic> toJson() => {
     'serverId': serverId,
@@ -48,6 +59,7 @@ class ServerProfile {
     'paired': paired,
     if (local) 'local': true,
     'lastSession': ?lastSession,
+    if (alias?.trim().isNotEmpty ?? false) 'alias': alias!.trim(),
   };
 
   factory ServerProfile.fromJson(Map<String, dynamic> j) => ServerProfile(
@@ -59,6 +71,7 @@ class ServerProfile {
     paired: j['paired'] as bool? ?? false,
     local: j['local'] as bool? ?? false,
     lastSession: j['lastSession'] as String?,
+    alias: j['alias'] as String?,
   );
 }
 

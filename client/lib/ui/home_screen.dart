@@ -498,6 +498,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 showPanel(context, const PairScreen(), width: 620, height: 600);
               } else if (v == 'share') {
                 showShareServer(context, conn);
+              } else if (v == 'alias') {
+                editAlias(context, conn.profile);
               } else if (v == 'local') {
                 guard(context, app.useLocal);
               } else {
@@ -517,10 +519,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 CheckedPopupMenuItem(
                   value: s.serverId,
                   checked: s.serverId == conn.profile.serverId,
-                  child: item(s.name, where(s)),
+                  child: item(s.label, where(s)),
                 ),
               const PopupMenuDivider(),
               PopupMenuItem(value: 'share', enabled: conn.connected, child: Text('다른 기기에서 ${conn.profile.label} 연결…')),
+              PopupMenuItem(value: 'alias', child: Text('${conn.profile.label} 별칭 정하기…')),
               const PopupMenuItem(value: '+', child: Text('서버 추가…')),
             ],
             child: Container(

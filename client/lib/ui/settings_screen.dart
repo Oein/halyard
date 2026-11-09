@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../core/models.dart';
+import '../data/storage.dart';
 import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
@@ -106,12 +107,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _Card(
             children: [
               ListTile(
-                title: const Text('이름'),
-                subtitle: Text(conn.profile.label),
+                title: const Text('별칭'),
+                subtitle: Text(
+                  conn.profile.alias ?? '없음 · 이 기기에서만 쓰는 이름입니다',
+                  style: conn.profile.alias == null ? TextStyle(color: p.muted) : null,
+                ),
+                trailing: const Icon(Icons.edit_outlined, size: 16),
+                onTap: () => editAlias(context, conn.profile),
+              ),
+              ListTile(
+                title: const Text('서버 이름'),
+                subtitle: Text(conn.profile.name.isEmpty ? conn.profile.label : conn.profile.name),
                 trailing: const Icon(Icons.edit_outlined, size: 16),
                 enabled: conn.connected,
                 onTap: () async {
-                  final n = await promptText(context, title: '서버 이름', initial: conn.profile.label);
+                  final n = await promptText(
+                    context,
+                    title: '서버 이름',
+                    initial: conn.profile.name,
+                    hint: '이 서버에 연결된 모든 기기에 보입니다',
+                  );
                   if (n == null || !context.mounted) return;
                   await guard(context, () => conn.renameServer(n));
                 },
@@ -395,4 +410,19 @@ class _Row extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Asks for [p]'s alias: what this device calls the server. Empty takes
+/// it away, back to the server's own name.
+Future<void> editAlias(BuildContext context, ServerProfile p) async {
+  final app = AppScope.read(context);
+  final a = await promptText(
+    context,
+    title: '서버 별칭',
+    initial: p.alias ?? '',
+    label: '별칭',
+    hint: p.name.isEmpty ? '이 기기에서만 쓰는 이름' : '비우면 "${p.name}"(으)로 보입니다',
+  );
+  if (a == null) return;
+  await app.setAlias(p, a);
 }
