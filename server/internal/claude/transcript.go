@@ -96,6 +96,9 @@ type Parser struct {
 	seq       int64
 	lastTitle string
 	queue     []queued // Claude Code's input queue, oldest first
+	// nearest maps every entry seen to itself if it gave events, else to
+	// the nearest entry before it that did ("" at the start).
+	nearest map[string]string
 }
 
 // queued is a message waiting in Claude Code's input queue. Only what the
@@ -107,18 +110,21 @@ type queued struct {
 
 // line is the subset of a transcript entry the parser reads.
 type line struct {
-	Type        string          `json:"type"`
-	Subtype     string          `json:"subtype"`
-	IsSidechain bool            `json:"isSidechain"`
-	IsMeta      bool            `json:"isMeta"`
-	IsSummary   bool            `json:"isCompactSummary"`
-	Timestamp   time.Time       `json:"timestamp"`
-	AITitle     string          `json:"aiTitle"`
-	Summary     string          `json:"summary"`
-	Content     json.RawMessage `json:"content"`
-	Message     json.RawMessage `json:"message"`
-	Operation   string          `json:"operation"`
-	Attachment  *attachment     `json:"attachment"`
+	UUID          string          `json:"uuid"`
+	ParentUUID    string          `json:"parentUuid"`
+	LogicalParent string          `json:"logicalParentUuid"` // across a compaction
+	Type          string          `json:"type"`
+	Subtype       string          `json:"subtype"`
+	IsSidechain   bool            `json:"isSidechain"`
+	IsMeta        bool            `json:"isMeta"`
+	IsSummary     bool            `json:"isCompactSummary"`
+	Timestamp     time.Time       `json:"timestamp"`
+	AITitle       string          `json:"aiTitle"`
+	Summary       string          `json:"summary"`
+	Content       json.RawMessage `json:"content"`
+	Message       json.RawMessage `json:"message"`
+	Operation     string          `json:"operation"`
+	Attachment    *attachment     `json:"attachment"`
 }
 
 type attachment struct {
@@ -173,6 +179,31 @@ var (
 	ansi          = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 )
 
+// link records l in the chain of entries and returns the nearest entry
+// before it that gave events: "" at the start of the conversation, "?"
+// when its parent is not in this transcript.
+func (p *Parser) link(l line) string {
+	if l.UUID == "" {
+		return ""
+	}
+	if p.nearest == nil {
+		p.nearest = map[string]string{}
+	}
+	up := l.ParentUUID
+	if up == "" {
+		up = l.LogicalParent
+	}
+	parent := ""
+	if up != "" {
+		var ok bool
+		if parent, ok = p.nearest[up]; !ok {
+			parent = "?"
+		}
+	}
+	p.nearest[l.UUID] = parent // until it turns out to give events
+	return parent
+}
+
 // Parse converts one transcript line. Lines it does not understand yield
 // nothing: the format is Claude Code's private one and grows new entry
 // types often.
@@ -182,13 +213,20 @@ func (p *Parser) Parse(raw []byte) []proto.Event {
 		return nil
 	}
 	var out []proto.Event
+	parent := p.link(l)
 	emit := func(e proto.Event) {
 		p.seq++
 		e.Seq = p.seq
 		e.Time = l.Timestamp
 		e.Sidechain = l.IsSidechain
+		e.UUID, e.Parent = l.UUID, parent
 		out = append(out, e)
 	}
+	defer func() {
+		if l.UUID != "" && len(out) > 0 {
+			p.nearest[l.UUID] = l.UUID
+		}
+	}()
 	switch l.Type {
 	case "ai-title", "summary":
 		t := l.AITitle

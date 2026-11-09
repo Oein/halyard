@@ -481,6 +481,7 @@ func (m *Manager) timeline(id string) ([]proto.Event, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	evs, _ = claude.Active(evs, "")
 	return evs, err
 }
 

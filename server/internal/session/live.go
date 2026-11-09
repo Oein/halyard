@@ -61,6 +61,13 @@ type live struct {
 	tasks     []proto.TaskInfo
 	shell     *proto.RunningShell
 	// The reply being written, off the screen (see stream.go).
+	// leaf is where the conversation was rewound to until the next
+	// message is written ("" for its end); active caches what is shown.
+	leaf        string
+	rewinding   bool
+	active      []proto.Event
+	activeLen   int
+	activeLeaf  string
 	streaming   claude.Streaming
 	streamTimer *time.Timer
 	workEnded   time.Time
@@ -201,6 +208,11 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 		return
 	}
 	l.events = append(l.events, evs...)
+	for _, e := range evs {
+		if e.UUID != "" && !e.Sidechain {
+			l.leaf = "" // written after a rewind: the conversation goes on from there
+		}
+	}
 	tasksChanged := l.updateTasksLocked(evs)
 	shellDone := false
 	title, prompt := "", ""
@@ -741,12 +753,12 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	info.State = l.state
-	info.TranscriptID = l.claudeID
+	info.TranscriptID = l.viewLocked()
 	if l.mode != "" {
 		info.PermissionMode = l.mode
 	}
-	if n := len(l.events); n > 0 {
-		info.LastSeq = l.events[n-1].Seq
+	if active := l.activeLocked(); len(active) > 0 {
+		info.LastSeq = active[len(active)-1].Seq
 	}
 	info.Status = l.status
 	info.ExitError = l.exitErr
@@ -766,7 +778,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 func (l *live) snapshot() []proto.Event {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return append([]proto.Event(nil), l.events...)
+	return append([]proto.Event(nil), l.activeLocked()...)
 }
 
 func (l *live) seqCache() seqCache {

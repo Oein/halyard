@@ -1071,6 +1071,59 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a prompt rewinds the session to before it, and comes back to the input', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final calls = <Map>[];
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'session.rewind') {
+        calls.add(params as Map);
+        return {'text': 'second try'};
+      }
+      return method.endsWith('.list') ? const [] : {};
+    });
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'rw', embedded: true),
+        ),
+      ),
+    );
+    final ctl = conn.controller('rw');
+    ctl.addEvents([
+      TimelineEvent.fromJson({'seq': 1, 'kind': 'user', 'text': 'first', 'uuid': 'u1'}),
+      ev(2, EventKind.assistantText, text: 'one'),
+      TimelineEvent.fromJson({'seq': 3, 'kind': 'user', 'text': 'second try', 'uuid': 'u3'}),
+      ev(4, EventKind.assistantText, text: 'two'),
+    ]);
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'rw', 'state': 'working'}));
+    await tester.pump();
+
+    // Hovering a prompt offers it; not while Claude works.
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(find.text('second try')));
+    await mouse.moveTo(tester.getCenter(find.text('second try')));
+    await tester.pump();
+    final button = find.byKey(const ValueKey('rewind-u3'));
+    expect(button, findsOneWidget);
+    expect(tester.widget<IconButton>(button).onPressed, isNull);
+
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'rw', 'state': 'idle'}));
+    await tester.pump();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('이 메시지 전으로 되돌릴까요?'), findsOneWidget);
+    await tester.tap(find.text('대화만'));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(calls.single, {'id': 'rw', 'uuid': 'u3', 'restore': 'Restore conversation'});
+    final input = tester.widget<TextField>(find.byType(TextField).last).controller!;
+    expect(input.text, 'second try');
+    await mouse.removePointer();
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a selection runs across lines and messages, and copies as one', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});

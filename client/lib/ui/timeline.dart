@@ -320,13 +320,73 @@ class _ClaudeAvatar extends StatelessWidget {
   }
 }
 
-class _UserRow extends StatelessWidget {
+/// Rewinding a session to before a prompt, offered on the prompts in the
+/// chat while the session can do it.
+class RewindScope extends InheritedWidget {
+  const RewindScope({super.key, required this.onRewind, required super.child});
+
+  /// Null while it cannot rewind (Claude stopped or working).
+  final Future<void> Function(TimelineEvent prompt)? onRewind;
+
+  static RewindScope? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<RewindScope>();
+
+  @override
+  bool updateShouldNotify(RewindScope old) => (old.onRewind == null) != (onRewind == null);
+}
+
+class _UserRow extends StatefulWidget {
   const _UserRow(this.e, {this.queued = false});
   final TimelineEvent e;
   final bool queued;
 
   @override
+  State<_UserRow> createState() => _UserRowState();
+}
+
+class _UserRowState extends State<_UserRow> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
+    final e = widget.e;
+    final queued = widget.queued;
+    final scope = RewindScope.of(context);
+    final rewindable = scope != null && e.uuid != null && !e.sidechain && !queued;
+    final touch =
+        Theme.of(context).platform == TargetPlatform.iOS || Theme.of(context).platform == TargetPlatform.android;
+    final row = _row(context, e, queued);
+    if (!rewindable) return row;
+    final p = Palette.of(context);
+    final can = scope.onRewind != null;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          row,
+          if (_hover || touch)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: SelectionContainer.disabled(
+                child: Tooltip(
+                  message: can ? '이 메시지 전으로 되돌리기' : '되돌리기는 Claude가 실행 중이고 쉬고 있을 때만 됩니다',
+                  child: IconButton(
+                    key: ValueKey('rewind-${e.uuid}'),
+                    icon: Icon(Icons.history, size: 16, color: can ? p.muted : p.idle),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: can ? () => scope.onRewind!(e) : null,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, TimelineEvent e, bool queued) {
     final p = Palette.of(context);
     final (text, files) = splitAttachments(e.text);
     return Row(

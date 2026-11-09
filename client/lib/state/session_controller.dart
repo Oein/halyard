@@ -294,6 +294,18 @@ class SessionController extends ChangeNotifier {
     return upId!;
   }
 
+  /// Takes the session back to before the prompt [uuid] (Esc Esc in
+  /// Claude Code): [restore] is "Restore code and conversation",
+  /// "Restore conversation" or "Restore code". Returns the prompt's text.
+  Future<String> rewind(String uuid, String restore) async {
+    final r = await _server.call('session.rewind', {
+      'id': id,
+      'uuid': uuid,
+      'restore': restore,
+    }, const Duration(seconds: 45)) as Map<String, dynamic>;
+    return r['text'] as String? ?? '';
+  }
+
   Future<void> setMode(String mode) =>
       _server.call('session.setMode', {'id': id, 'mode': mode}, const Duration(seconds: 15));
   Future<void> interrupt() => _server.call('session.interrupt', {'id': id});

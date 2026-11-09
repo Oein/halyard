@@ -77,6 +77,12 @@ type Event struct {
 	Truncated bool            `json:"truncated,omitempty"`
 	Sidechain bool            `json:"sidechain,omitempty"`
 	Images    int             `json:"images,omitempty"`
+	// UUID is the transcript entry the event came from, and Parent the
+	// nearest entry before it in the conversation that has events ("?"
+	// when the chain leads somewhere unknown). Rewinding makes the
+	// conversation branch: see claude.Active.
+	UUID   string `json:"uuid,omitempty"`
+	Parent string `json:"parent,omitempty"`
 }
 
 // Event kinds.
@@ -491,6 +497,22 @@ const (
 	GitHubOwnerOrg    = "org"
 	GitHubOwnerShared = "shared" // others' repositories shared with the account
 )
+
+// SessionRewindParams takes a running session back to before one of its
+// prompts, the way Esc Esc does in Claude Code. Restore is one of
+// "Restore code and conversation" (the default), "Restore conversation",
+// "Restore code".
+type SessionRewindParams struct {
+	ID      string `json:"id"`
+	UUID    string `json:"uuid"`
+	Restore string `json:"restore,omitempty"`
+}
+
+// SessionRewindResult is the prompt rewound to, for the app to offer
+// again.
+type SessionRewindResult struct {
+	Text string `json:"text"`
+}
 
 type GitHubOwner struct {
 	Login string `json:"login,omitempty"`

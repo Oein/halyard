@@ -33,6 +33,9 @@ func (l *live) checkMenu() {
 		go l.interruptedOnScreen()
 	}
 	menu := l.screenMenuLocked()
+	if l.rewinding {
+		menu = nil // rcld is going through the rewind screens itself
+	}
 	if menu != nil {
 		// Hook requests and the trust dialog are answered their own way.
 		for _, p := range l.pending {

@@ -269,6 +269,7 @@ class TimelineEvent {
     this.truncated = false,
     this.sidechain = false,
     this.images = 0,
+    this.uuid,
   });
 
   final int seq;
@@ -283,6 +284,10 @@ class TimelineEvent {
   final bool truncated;
   final bool sidechain;
   final int images;
+
+  /// The transcript entry it came from: a prompt's is what rewinding to it
+  /// names.
+  final String? uuid;
 
   factory TimelineEvent.fromJson(Map<String, dynamic> j) {
     final input = j['input'];
@@ -299,6 +304,7 @@ class TimelineEvent {
       truncated: j['truncated'] as bool? ?? false,
       sidechain: j['sidechain'] as bool? ?? false,
       images: j['images'] as int? ?? 0,
+      uuid: j['uuid'] as String?,
     );
   }
 }

@@ -333,6 +333,16 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.Resume(p.ID)
+	case "session.rewind":
+		p, err := decode[proto.SessionRewindParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		text, err := m.Rewind(p.ID, p.UUID, p.Restore)
+		if err != nil {
+			return nil, err
+		}
+		return proto.SessionRewindResult{Text: text}, nil
 	case "session.kill":
 		p, err := decode[proto.IDParams](req.Params)
 		if err != nil {

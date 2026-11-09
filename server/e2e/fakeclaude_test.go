@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/term"
@@ -129,17 +130,46 @@ func fakeClaude(args []string) {
 		}
 		return out
 	}
-	write := func(v any) {
+	// Entries chain by uuid, as Claude Code's do; a rewind makes the next
+	// one a child of an earlier entry.
+	var lastUUID string
+	if resume {
+		// Claude Code goes on from the transcript's last entry.
+		if b, err := os.ReadFile(transcript); err == nil {
+			for _, ln := range strings.Split(string(b), "\n") {
+				var e struct {
+					UUID string `json:"uuid"`
+				}
+				if json.Unmarshal([]byte(ln), &e) == nil && e.UUID != "" {
+					lastUUID = e.UUID
+				}
+			}
+		}
+	}
+	var writeMu sync.Mutex
+	write := func(v any) string {
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		f, err := os.OpenFile(transcript, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
-			return
+			return ""
 		}
+		var u string
 		if m, ok := v.(map[string]any); ok {
 			m["cwd"] = hookCwd
+			if m["type"] == "user" || m["type"] == "assistant" {
+				u = fmt.Sprintf("u-%d-%d", os.Getpid(), time.Now().UnixNano())
+				m["uuid"] = u
+				if lastUUID != "" {
+					m["parentUuid"] = lastUUID
+				}
+				lastUUID = u
+			}
 		}
 		b, _ := json.Marshal(v)
 		f.Write(append(b, '\n'))
 		f.Close()
+		return u
 	}
 
 	old, err := term.MakeRaw(0)
@@ -203,6 +233,48 @@ func fakeClaude(args []string) {
 		write(map[string]any{"type": "ai-title", "aiTitle": "Fake session"})
 	}
 
+	// Esc Esc: the rewind screens. A single Esc interrupts, once it is
+	// clear no second one follows.
+	type sent struct{ text, uuid, parent string }
+	var prompts []sent
+	var escTimer *time.Timer
+	rewind, rwSel, rwOpt := 0, 0, 0 // rewind: 1 the list, 2 the confirm screen
+	var rwOptions []string
+	box := func(text string) {
+		fmt.Print("\x1b[2J\x1b[H────────────────────────────────────────\r\n❯ " + text + "\r\n────────────────────────────────────────\r\n")
+	}
+	drawRewind := func() {
+		fmt.Print("\x1b[2J\x1b[H▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔\r\n   Rewind\r\n")
+		if rewind == 1 {
+			fmt.Print("   Restore the code and/or conversation to the point before…\r\n")
+			for i, p := range prompts {
+				cur := "  "
+				if i == rwSel {
+					cur = "❯ "
+				}
+				first, rest, _ := strings.Cut(p.text, "\n")
+				if rest != "" {
+					first += "…"
+				}
+				fmt.Print("   " + cur + first + "\r\n     No code changes\r\n")
+			}
+			cur := "  "
+			if rwSel == len(prompts) {
+				cur = "❯ "
+			}
+			fmt.Print("   " + cur + "(current)\r\n   Enter to continue · Esc to cancel\r\n")
+			return
+		}
+		first, _, _ := strings.Cut(prompts[rwSel].text, "\n")
+		fmt.Print("   Confirm you want to restore to the point before you sent this message:\r\n   │ " + first + "\r\n   │ (3s ago)\r\n\r\n")
+		for i, o := range rwOptions {
+			cur := "  "
+			if i == rwOpt {
+				cur = "❯ "
+			}
+			fmt.Printf("   %s%d. %s\r\n", cur, i+1, o)
+		}
+	}
 	var text []byte
 	pasting := false
 	hanging := "" // the prompt being thought about, until Esc
@@ -250,6 +322,62 @@ func fakeClaude(args []string) {
 	for chunk := range in {
 		s := string(chunk)
 		for len(s) > 0 {
+			if rewind > 0 {
+				switch {
+				case strings.HasPrefix(s, "\x1b[A"):
+					s = s[3:]
+					if rewind == 1 {
+						rwSel = max(0, rwSel-1)
+					} else {
+						rwOpt = max(0, rwOpt-1)
+					}
+					drawRewind()
+				case strings.HasPrefix(s, "\x1b[B"):
+					s = s[3:]
+					if rewind == 1 {
+						rwSel = min(len(prompts), rwSel+1)
+					} else {
+						rwOpt = min(len(rwOptions)-1, rwOpt+1)
+					}
+					drawRewind()
+				case s[0] == '\x1b':
+					s, rewind = s[1:], 0
+					box("")
+				case s[0] == '\r' && rewind == 1:
+					s = s[1:]
+					if rwSel == len(prompts) {
+						rewind = 0
+						box("")
+						continue
+					}
+					rewind, rwOpt = 2, 0
+					rwOptions = []string{"Restore conversation", "Summarize from here", "Never mind"}
+					if strings.Contains(prompts[rwSel].text, "edit") {
+						rwOptions = []string{"Restore code and conversation", "Restore conversation", "Restore code", "Never mind"}
+					}
+					drawRewind()
+				case s[0] == '\r':
+					s = s[1:]
+					rewind = 0
+					p, choice := prompts[rwSel], rwOptions[rwOpt]
+					if strings.HasPrefix(choice, "Restore code") {
+						_ = os.WriteFile(filepath.Join(cwd, "restored-code"), []byte(p.text), 0o644)
+					}
+					if strings.HasSuffix(choice, "conversation") {
+						writeMu.Lock()
+						lastUUID = p.parent
+						writeMu.Unlock()
+						prompts = prompts[:rwSel]
+						text = []byte(p.text)
+						box(p.text)
+						continue
+					}
+					box("")
+				default:
+					s = s[1:]
+				}
+				continue
+			}
 			if pick > 0 {
 				switch {
 				case strings.HasPrefix(s, "\x1b[A"):
@@ -308,9 +436,22 @@ func fakeClaude(args []string) {
 				fmt.Printf("\x1b[2J\x1b[H❯ %s\r\n\r\n  ⎿  Interrupted · What should Claude do instead?\r\n\r\n────────────────\r\n❯ %s\r\n────────────────\r\n  %s\r\n", hanging, hanging, footers[mode])
 				text, hanging = []byte(hanging), ""
 				s = s[1:]
+			case !pasting && s[0] == '\x1b' && escTimer != nil && escTimer.Stop():
+				// The second Esc: the rewind list, on "(current)".
+				escTimer = nil
+				s = s[1:]
+				rewind, rwSel = 1, len(prompts)
+				drawRewind()
 			case !pasting && s[0] == '\x1b':
-				write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "[Request interrupted by user]"}}}})
-				hook("Stop", map[string]any{})
+				escTimer = time.AfterFunc(500*time.Millisecond, func() {
+					write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "[Request interrupted by user]"}}}})
+					hook("Stop", map[string]any{})
+				})
+				s = s[1:]
+			case !pasting && s[0] == 0x03:
+				// Ctrl+C empties the input box.
+				text = nil
+				box("")
 				s = s[1:]
 			case !pasting && s[0] == 0x15:
 				// Ctrl+U clears the input box (a line at a time in Claude Code).
@@ -357,7 +498,11 @@ func fakeClaude(args []string) {
 				}
 				msg++
 				mid := fmt.Sprintf("msg_%d", msg)
-				write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": prompt}})
+				writeMu.Lock()
+				parent := lastUUID
+				writeMu.Unlock()
+				u := write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": prompt}})
+				prompts = append(prompts, sent{prompt, u, parent})
 				hook("UserPromptSubmit", map[string]any{"prompt": prompt})
 				if strings.Contains(prompt, "hang") {
 					// Thinks until Esc, never replying.

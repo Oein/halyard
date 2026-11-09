@@ -970,3 +970,67 @@ func TestStreamingReply(t *testing.T) {
 		t.Fatalf("still streaming once the transcript has it: %q", got.Streaming)
 	}
 }
+
+// Rewinding goes through Claude Code's own rewind screens; the chat then
+// shows the conversation from before the prompt, and goes on from there.
+func TestRewind(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("laptop")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	for _, p := range []string{"first", "second\nwith a second line", "third"} {
+		call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: p})
+		await(t, c, "echo "+p, eventKind(s.ID, proto.KindAssistantText, "echo: "+p))
+	}
+	texts := func() []string {
+		var out []string
+		for _, e := range call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID}) {
+			if e.Kind == proto.KindUser || e.Kind == proto.KindAssistantText {
+				out = append(out, e.Text)
+			}
+		}
+		return out
+	}
+	var second string
+	for _, e := range call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID}) {
+		if e.Kind == proto.KindUser && strings.HasPrefix(e.Text, "second") {
+			second = e.UUID
+		}
+	}
+	if second == "" {
+		t.Fatal("prompts carry their uuid")
+	}
+	before := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}).TranscriptID
+
+	// Code only: nothing to restore after a prompt that changed nothing.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := c.Call(ctx, "session.rewind", proto.SessionRewindParams{ID: s.ID, UUID: second, Restore: claude.RestoreCode}, nil)
+	if err == nil || !strings.Contains(err.Error(), "no code changes") {
+		t.Fatalf("code only: %v", err)
+	}
+
+	res := call[proto.SessionRewindResult](t, c, "session.rewind", proto.SessionRewindParams{ID: s.ID, UUID: second})
+	if res.Text != "second\nwith a second line" {
+		t.Fatalf("rewound to %q", res.Text)
+	}
+	if got := strings.Join(texts(), " / "); got != "first / echo: first" {
+		t.Fatalf("after the rewind: %s", got)
+	}
+	if after := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}).TranscriptID; after == before {
+		t.Fatal("the view changed, so clients fetch it again")
+	}
+	// rcld emptied the input box Claude Code put the prompt back in.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "again"})
+	await(t, c, "echo again", eventKind(s.ID, proto.KindAssistantText, "echo: again"))
+	if got := strings.Join(texts(), " / "); got != "first / echo: first / again / echo: again" {
+		t.Fatalf("going on: %s", got)
+	}
+
+	// A stopped session shows the same branch.
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	if got := strings.Join(texts(), " / "); got != "first / echo: first / again / echo: again" {
+		t.Fatalf("stopped: %s", got)
+	}
+}

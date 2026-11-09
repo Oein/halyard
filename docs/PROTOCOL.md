@@ -69,6 +69,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.import` | `{projectId, claudeSessionId}` | `SessionInfo`. history에 있는 세션을 가져옴 |
 | `session.resume` | `{id}` | `SessionInfo` (`claude --resume`으로 실행) |
 | `session.kill` | `{id}` | `{}` |
+| `session.rewind` | `{id, uuid, restore?}` | `{text}`. 프롬프트(`uuid`) 전으로 되돌림(Claude Code의 Esc Esc 화면을 rcld가 조작). `restore`: `Restore code and conversation`(기본, 코드 변경이 없으면 대화만), `Restore conversation`, `Restore code`. 실행 중이고 `idle`일 때만. `text`는 그 프롬프트로, Claude Code가 입력창에 되돌려 놓은 것은 rcld가 지운다. transcript는 갈래로 남으므로 이벤트는 현재 갈래만 보내고(`uuid`/`parent`로 계산), 갈래에서 빠진 이벤트가 생기면 `transcriptId`가 `<id>#<빠진 수>`로 바뀌어 클라이언트가 다시 받는다 |
 | `session.delete` | `{id}` | `{}`. scratch 세션이면 폴더도 삭제 |
 | `session.rename` | `{id, title}` | `SessionInfo` |
 | `session.archive` | `{id, archived}` | `SessionInfo` |

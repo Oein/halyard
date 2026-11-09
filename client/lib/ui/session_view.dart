@@ -252,6 +252,65 @@ class _SessionViewState extends State<SessionView> {
     );
   }
 
+  /// Takes the session back to before [prompt], as Esc Esc does in Claude
+  /// Code; the prompt comes back to the input to change and send again.
+  Future<void> _rewind(TimelineEvent prompt) async {
+    final p = Palette.of(context);
+    final restore = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('이 메시지 전으로 되돌릴까요?'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: p.panel2, borderRadius: BorderRadius.circular(8)),
+                child: Text(prompt.text, maxLines: 4, overflow: TextOverflow.ellipsis),
+              ),
+              const SizedBox(height: 12),
+              const Text('이 메시지와 그 뒤의 대화가 사라지고, 메시지는 입력창으로 돌아옵니다.'),
+              const SizedBox(height: 6),
+              Text(
+                '코드는 Claude가 이 메시지 뒤에 파일 편집 도구로 바꾼 것만 되돌립니다. Bash로 바꾼 파일은 그대로이고, 그 사이 직접 고친 내용도 덮어씁니다.',
+                style: TextStyle(fontSize: 12, color: p.muted),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
+          TextButton(onPressed: () => Navigator.pop(context, 'Restore code'), child: const Text('코드만')),
+          OutlinedButton(onPressed: () => Navigator.pop(context, 'Restore conversation'), child: const Text('대화만')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'Restore code and conversation'),
+            child: const Text('대화와 코드'),
+          ),
+        ],
+      ),
+    );
+    if (restore == null || !mounted) return;
+    final text = await guard(context, () => ctl.rewind(prompt.uuid!, restore));
+    if (text == null || !mounted) return;
+    if (restore == 'Restore code') {
+      showToast(context, '코드를 그 메시지 전으로 되돌렸습니다');
+      return;
+    }
+    // The prompt back in the input, before anything typed meanwhile.
+    final body = splitAttachments(text).$1.trimRight();
+    final rest = _input.text;
+    final all = rest.trim().isEmpty ? body : '$body\n$rest';
+    _input.value = TextEditingValue(
+      text: all,
+      selection: TextSelection.collapsed(offset: all.length),
+    );
+    _focus.requestFocus();
+  }
+
   Future<void> _attach() async {
     final files = await FilePicker.pickFiles();
     if (files.isEmpty || !mounted) return;
@@ -664,7 +723,13 @@ class _SessionViewState extends State<SessionView> {
                       child: AttachmentScope(
                         load: ctl.download,
                         read: ctl.readPath,
-                        child: PortScope(conn: widget.conn, child: _conversation(context, items, info, compact)),
+                        child: PortScope(
+                          conn: widget.conn,
+                          child: RewindScope(
+                            onRewind: info != null && info.running && info.state == SessionState.idle ? _rewind : null,
+                            child: _conversation(context, items, info, compact),
+                          ),
+                        ),
                       ),
                     ),
                   ),
