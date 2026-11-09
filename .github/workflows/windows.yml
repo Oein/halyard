@@ -1,0 +1,48 @@
+# Builds Halyard for Windows: a zip to unpack anywhere and an installer.
+# Unsigned, so SmartScreen asks once (More info → Run anyway). Run it by
+# hand only.
+name: Windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build
+        working-directory: client
+        run: flutter build windows --release
+      - name: Add the C++ runtime
+        shell: pwsh
+        run: |
+          $out = "client/build/windows/x64/runner/Release"
+          foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            Copy-Item "$env:WINDIR\System32\$dll" $out
+          }
+          Test-Path "$out\Halyard.exe" -PathType Leaf | Out-Null
+      - name: Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path client/build/windows/x64/runner/Release/* -DestinationPath dist/Halyard-windows-x64.zip
+      - name: Installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $env:HALYARD_VERSION = (git describe --tags --always) -replace '^v', ''
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" client/windows/installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Halyard-windows-${{ github.sha }}
+          path: |
+            dist/Halyard-windows-x64.zip
+            dist/Halyard-Setup.exe
+          if-no-files-found: error
