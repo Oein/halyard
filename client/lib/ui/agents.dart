@@ -241,14 +241,16 @@ class _AgentScreenState extends State<AgentScreen> {
           read: widget.ctl.readPath,
           child: StickyFold(
             padding: 20,
-            child: ListView.builder(
-              reverse: true,
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-              itemCount: items.length,
-              itemBuilder: (context, i) {
-                final item = items[items.length - 1 - i];
-                return TimelineTile(item, key: ValueKey(item.seq));
-              },
+            child: SelectionArea(
+              child: ListView.builder(
+                reverse: true,
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                itemCount: items.length,
+                itemBuilder: (context, i) {
+                  final item = items[items.length - 1 - i];
+                  return TimelineTile(item, key: ValueKey(item.seq));
+                },
+              ),
             ),
           ),
         ),

@@ -1071,6 +1071,52 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a selection runs across lines and messages, and copies as one', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 's', embedded: true),
+        ),
+      ),
+    );
+    final ctl = conn.controller('s');
+    ctl.addEvents([
+      ev(1, EventKind.user, text: 'first question'),
+      ev(2, EventKind.assistantText, text: 'Alpha paragraph.\n\nBeta paragraph.'),
+      ev(3, EventKind.assistantText, text: 'Gamma reply.'),
+    ]);
+    ctl.updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle'}));
+    await tester.pump();
+
+    final from = tester.getTopLeft(find.textContaining('Alpha', findRichText: true)) + const Offset(1, 6);
+    final to = tester.getBottomRight(find.textContaining('Gamma', findRichText: true)) - const Offset(1, 4);
+    final g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await g.moveTo(to);
+    await tester.pump();
+    await g.up();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(copied, isNotNull);
+    expect(copied, contains('Alpha paragraph.'));
+    expect(copied, contains('Beta paragraph.'));
+    expect(copied, contains('Gamma reply'));
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a reply shows as Claude writes it, then as the transcript has it', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});

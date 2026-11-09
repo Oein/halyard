@@ -289,7 +289,7 @@ class _PlanMenuState extends State<_PlanMenu> {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: p.border),
               ),
-              child: SingleChildScrollView(child: MarkdownText(plan)),
+              child: SelectionArea(child: SingleChildScrollView(child: MarkdownText(plan))),
             ),
           ),
         ],

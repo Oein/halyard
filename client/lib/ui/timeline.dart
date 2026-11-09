@@ -360,7 +360,7 @@ class _UserRow extends StatelessWidget {
               children: [
                 for (final (i, part) in splitPasted(text).indexed)
                   switch (part) {
-                    (final t, false) => SelectableText(t, style: queued ? TextStyle(color: p.muted) : null),
+                    (final t, false) => Text(t, style: queued ? TextStyle(color: p.muted) : null),
                     (final t, true) => Padding(
                       padding: EdgeInsets.only(top: i == 0 ? 0 : 4, bottom: 4),
                       child: _Pasted(t),
@@ -446,7 +446,7 @@ class _Pasted extends StatelessWidget {
             ),
           ],
         ),
-        body: SelectableText(text, style: mono(context)),
+        body: Text(text, style: mono(context)),
       ),
     );
   }
@@ -481,7 +481,7 @@ class _BtwCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            SelectableText(b.question, style: const TextStyle(fontWeight: FontWeight.w500)),
+            Text(b.question, style: const TextStyle(fontWeight: FontWeight.w500)),
             const SizedBox(height: 6),
             if (b.asking)
               Row(
@@ -515,7 +515,8 @@ class MarkdownText extends StatelessWidget {
       padding: const EdgeInsets.only(top: 3),
       child: MarkdownBody(
         data: text,
-        selectable: true,
+        // Not selectable on its own: the chat around it selects as one, so
+        // a selection can run across paragraphs and messages.
         styleSheet: MarkdownStyleSheet.fromTheme(t).copyWith(
           p: t.textTheme.bodyMedium,
           code: mono(context, size: 12.5).copyWith(backgroundColor: p.panel2),
@@ -638,7 +639,7 @@ class _CodeBlockState extends State<_CodeBlock> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-            child: SelectableText(widget.code, style: mono(context, size: 12.5)),
+            child: Text(widget.code, style: mono(context, size: 12.5)),
           ),
         ],
       ),
@@ -788,7 +789,7 @@ class _Block extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    Widget body = SelectableText(text, style: mono(context, color: p.muted));
+    Widget body = Text(text, style: mono(context, color: p.muted));
     if (maxHeight != null) {
       body = ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight!),
@@ -1182,7 +1183,7 @@ class _Path extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
-    child: SelectableText(path, style: mono(context, color: Palette.of(context).accent)),
+    child: Text(path, style: mono(context, color: Palette.of(context).accent)),
   );
 }
 
@@ -1208,7 +1209,7 @@ class _CodeState extends State<_Code> {
       children: [
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: SelectableText(shown, style: mono(context)),
+          child: Text(shown, style: mono(context)),
         ),
         if (cut)
           Align(
@@ -1316,24 +1317,27 @@ class TimelineList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final index = {for (final (i, item) in items.indexed) item.seq: items.length - 1 - i};
-    return ListView.builder(
-      controller: controller,
-      reverse: true,
-      findChildIndexCallback: (key) => key is ValueKey<int> ? index[key.value] : null,
-      padding: padding,
-      itemCount: items.length + (older != null ? 1 : 0),
-      itemBuilder: (context, i) {
-        if (i == items.length) return older;
-        final item = items[items.length - 1 - i];
-        return Align(
-          key: ValueKey(item.seq),
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 860),
-            child: SizedBox(width: double.infinity, child: TimelineTile(item)),
-          ),
-        );
-      },
+    // One selection for the whole chat, across lines and messages.
+    return SelectionArea(
+      child: ListView.builder(
+        controller: controller,
+        reverse: true,
+        findChildIndexCallback: (key) => key is ValueKey<int> ? index[key.value] : null,
+        padding: padding,
+        itemCount: items.length + (older != null ? 1 : 0),
+        itemBuilder: (context, i) {
+          if (i == items.length) return older;
+          final item = items[items.length - 1 - i];
+          return Align(
+            key: ValueKey(item.seq),
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 860),
+              child: SizedBox(width: double.infinity, child: TimelineTile(item)),
+            ),
+          );
+        },
+      ),
     );
   }
 }
