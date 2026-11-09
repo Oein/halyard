@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hinshun/vt10x"
+
 	"remotecl/server/internal/client"
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/ipc"
@@ -398,4 +400,78 @@ func printEvent(e proto.Event) {
 	case proto.KindCompact:
 		fmt.Println("  [context compacted]")
 	}
+}
+
+// devScreen prints what a session's terminal shows now: Claude Code's own
+// screen, for seeing why a session is stuck without the app.
+func devScreen(args []string) error {
+	fs := flag.NewFlagSet("dev screen", flag.ExitOnError)
+	sessionID := fs.String("session", "", "the session (default: the newest running one)")
+	cols := fs.Int("cols", 100, "terminal width")
+	rows := fs.Int("rows", 40, "terminal height")
+	wait := fs.Duration("wait", 2*time.Second, "how long to collect output")
+	fs.Parse(args)
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	var info statusInfo
+	if err := ipc.Call(cfg.SocketPath(), 5*time.Second, ipc.Request{Op: ipc.OpInfo}, &info); err != nil {
+		return errors.New("rcld is not running")
+	}
+	url := info.PublicURL
+	if url == "" {
+		url = "http://" + info.Listen
+	}
+	ctx := context.Background()
+	c, err := devConnect(ctx, cfg, url)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if *sessionID == "" {
+		var list []proto.SessionInfo
+		if err := c.Call(ctx, "session.list", nil, &list); err != nil {
+			return err
+		}
+		var newest time.Time
+		for _, s := range list {
+			if s.State != proto.StateExited && s.State != proto.StateNew && s.LastActiveAt.After(newest) {
+				*sessionID, newest = s.ID, s.LastActiveAt
+			}
+		}
+		if *sessionID == "" {
+			return errors.New("no running session")
+		}
+	}
+	term := vt10x.New(vt10x.WithSize(*cols, *rows))
+	got := 0
+	if err := c.Call(ctx, "terminal.attach", proto.TerminalAttachParams{ID: *sessionID, Cols: *cols, Rows: *rows}, nil); err != nil {
+		return err
+	}
+	for end := time.After(*wait); ; {
+		select {
+		case p, ok := <-c.Pushes:
+			if !ok {
+				return errors.New("disconnected")
+			}
+			if p.Event != proto.PushTerminalData {
+				continue
+			}
+			var d proto.TerminalData
+			if json.Unmarshal(p.Data, &d) == nil && d.SessionID == *sessionID {
+				got += len(d.Data)
+				_, _ = term.Write(d.Data)
+			}
+			continue
+		case <-end:
+		}
+		break
+	}
+	_ = c.Call(ctx, "terminal.detach", proto.IDParams{ID: *sessionID}, nil)
+	fmt.Printf("session %s (%d bytes)\n", *sessionID, got)
+	for _, l := range strings.Split(term.String(), "\n") {
+		fmt.Println(strings.TrimRight(l, " "))
+	}
+	return nil
 }

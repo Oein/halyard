@@ -63,10 +63,14 @@ func main() {
 	case "install-cloudflared":
 		err = installCloudflared()
 	case "dev":
-		if len(args) < 1 || args[0] != "chat" {
-			fatal("usage: rcld dev chat [flags]")
+		switch {
+		case len(args) > 0 && args[0] == "chat":
+			err = devChat(args[1:])
+		case len(args) > 0 && args[0] == "screen":
+			err = devScreen(args[1:])
+		default:
+			fatal("usage: rcld dev chat|screen [flags]")
 		}
-		err = devChat(args[1:])
 	case "version", "--version", "-v":
 		fmt.Println("rcld", version)
 	case "help", "--help", "-h":

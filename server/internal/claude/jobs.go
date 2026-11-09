@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"remotecl/server/internal/proto"
@@ -114,7 +113,7 @@ func JobLive(id, sessionID string) bool {
 	if json.Unmarshal(b, &r) != nil {
 		return true // unknown shape: assume it might be
 	}
-	if r.SupervisorPid <= 0 || syscall.Kill(r.SupervisorPid, 0) == syscall.ESRCH {
+	if r.SupervisorPid <= 0 || processGone(r.SupervisorPid) {
 		return false
 	}
 	w := string(r.Workers)

@@ -6,15 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
-
-	"github.com/creack/pty"
 )
 
 const (
@@ -52,8 +48,7 @@ type Spec struct {
 
 // Process is one claude TUI running in a PTY.
 type Process struct {
-	cmd *exec.Cmd
-	pty *os.File
+	pty tty
 
 	// writeMu guards every use of the PTY's descriptor other than the
 	// read loop's, and closed, so none races with the close.
@@ -79,15 +74,13 @@ func Start(s Spec) (*Process, error) {
 	if s.Rows <= 0 {
 		s.Rows = DefaultRows
 	}
-	cmd := exec.Command(s.Path, s.Args...)
-	cmd.Dir = s.Dir
-	cmd.Env = append(cleanEnv(os.Environ()), "TERM=xterm-256color", "COLORTERM=truecolor")
-	cmd.Env = append(cmd.Env, s.Env...)
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(s.Cols), Rows: uint16(s.Rows)})
+	env := append(cleanEnv(os.Environ()), "TERM=xterm-256color", "COLORTERM=truecolor")
+	env = append(env, s.Env...)
+	t, err := startTTY(s.Path, s.Args, s.Dir, env, s.Cols, s.Rows)
 	if err != nil {
 		return nil, err
 	}
-	p := &Process{cmd: cmd, pty: f, subs: map[int]func([]byte){}, cols: s.Cols, rows: s.Rows, done: make(chan struct{})}
+	p := &Process{pty: t, subs: map[int]func([]byte){}, cols: s.Cols, rows: s.Rows, done: make(chan struct{})}
 	go p.readLoop()
 	return p, nil
 }
@@ -149,7 +142,7 @@ func (p *Process) readLoop() {
 			break
 		}
 	}
-	err := p.cmd.Wait()
+	err := p.pty.Wait()
 	p.writeMu.Lock()
 	p.closed = true
 	p.pty.Close()
@@ -194,7 +187,7 @@ func (p *Process) setsize(cols, rows int) error {
 	if p.closed {
 		return ErrExited
 	}
-	return pty.Setsize(p.pty, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	return p.pty.Resize(cols, rows)
 }
 
 // SendText types a prompt and submits it. The text goes in as a bracketed
@@ -264,7 +257,7 @@ func (p *Process) Done() <-chan struct{} { return p.done }
 // Err is why the process exited; valid after Done is closed.
 func (p *Process) Err() error { return p.exitErr }
 
-func (p *Process) Pid() int { return p.cmd.Process.Pid }
+func (p *Process) Pid() int { return p.pty.Pid() }
 
 // Stop asks claude to exit and kills it if it has not after a grace period.
 func (p *Process) Stop() {
@@ -274,11 +267,11 @@ func (p *Process) Stop() {
 	default:
 	}
 	p.stopping.Store(true)
-	_ = p.cmd.Process.Signal(syscall.SIGHUP)
+	_ = p.pty.Hangup()
 	select {
 	case <-p.done:
 	case <-time.After(3 * time.Second):
-		_ = p.cmd.Process.Kill()
+		_ = p.pty.Kill()
 		<-p.done
 	}
 }
