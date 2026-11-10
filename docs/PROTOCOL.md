@@ -79,7 +79,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.unsubscribe` | `{id}` | `{}` |
 | `session.events` | `{id, beforeSeq?, limit?}` | `Event[]` (과거 방향으로 페이지 조회) |
 | `session.agent` | `{id, agentId}` | `{agent, events}`. Claude가 Agent 도구로 띄운 subagent 하나와 그 타임라인 전체. 실행 중인 세션의 `SessionInfo.agents`에 `AgentInfo` 목록(`id, type, description, toolUseId, background, running, startedAt, updatedAt, activity, tools`)이 실림 |
-| `session.input` | `{id, text, attachments?}` | `{}`. 프롬프트나 슬래시 커맨드. `!`로 시작하는 셸 명령은 Claude Code가 끝난 뒤에야 기록하므로, 실행 중에는 `SessionInfo.shell`(`{command, startedAt, output?, truncated?}`, output은 지금까지 출력의 마지막 8KB)에 실림. Claude의 답변도 끝나야 기록되므로, 쓰는 동안에는 터미널 화면에서 읽은 글(마크다운 표시 없이)이 `SessionInfo.streaming`에 실리고, 화면 위로 시작 부분이 밀려났으면 `streamingCut`이 true. transcript에 답변이 들어오면 비워짐 |
+| `session.input` | `{id, text, attachments?}` | `{}`. 프롬프트나 슬래시 커맨드. `!`로 시작하는 셸 명령은 Claude Code가 끝난 뒤에야 기록하므로, 실행 중에는 `SessionInfo.shell`(`{command, startedAt, output?, truncated?}`, output은 지금까지 출력의 마지막 8KB)에 실림. Claude의 답변도 끝나야 기록되므로, 쓰는 동안에는 터미널 화면에서 읽은 글(마크다운 표시 없이)이 `SessionInfo.streaming`에 실리고, 화면 위로 시작 부분이 밀려났으면 `streamingCut`이 true. transcript에 답변이 들어오면 비워짐. Claude가 쉬는 동안 Claude Code가 입력창에 흐리게 제안하는 다음 프롬프트는 `SessionInfo.suggestion`에 실림(Tab으로 받는 그것) |
 | `session.interrupt` | `{id}` | `{}` (Esc 전송). 응답 전에 멈추면 대화 기록에 흔적이 없어서, rcld가 화면의 `Interrupted ·` 줄로 알아채고 세션을 `idle`로 바꾼다. 그 마지막 이벤트 seq를 `SessionInfo.interrupts`에 남기고, Claude Code가 입력창에 되돌려 놓은 프롬프트는 지운다 |
 | `session.key` | `{id, key}` | `{}`. key는 `enter esc up down left right tab shift-tab backspace ctrl-c ctrl-d ctrl-l` 중 하나 |
 | `permission.respond` | 아래 참고 | `{}` |

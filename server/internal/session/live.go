@@ -63,6 +63,8 @@ type live struct {
 	// The reply being written, off the screen (see stream.go).
 	// leaf is where the conversation was rewound to until the next
 	// message is written ("" for its end); active caches what is shown.
+	dim         claude.DimMarker
+	suggestion  string // the prompt Claude Code suggests in its input box
 	leaf        string
 	rewinding   bool
 	active      []proto.Event
@@ -318,14 +320,17 @@ func (l *live) watchScreen(b []byte) {
 	l.mu.Lock()
 	hit := l.screen.Feed(b)
 	l.btwOutputLocked(b)
-	_, _ = l.term.Write(b)
+	_, _ = l.term.Write(l.dim.Rewrite(b))
 	// Replies stream in as the TUI draws them, a few times a second.
 	if l.streamTimer == nil {
 		l.streamTimer = time.AfterFunc(streamEvery, l.checkStream)
 	}
 	// Read the screen once the TUI has finished drawing.
 	if l.menuCheck == nil {
-		l.menuCheck = time.AfterFunc(250*time.Millisecond, l.checkMenu)
+		l.menuCheck = time.AfterFunc(250*time.Millisecond, func() {
+			l.checkMenu()
+			l.checkSuggestion()
+		})
 	} else {
 		l.menuCheck.Reset(250 * time.Millisecond)
 	}
@@ -781,6 +786,9 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 		info.Shell = &sh
 	}
 	info.Streaming, info.StreamingCut = l.streaming.Text, l.streaming.Cut
+	if l.state == proto.StateIdle {
+		info.Suggestion = l.suggestion
+	}
 	return info
 }
 

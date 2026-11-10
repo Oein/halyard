@@ -151,6 +151,18 @@ class _SessionViewState extends State<SessionView> {
         _paste();
         return KeyEventResult.handled;
       }
+      // Tab takes Claude Code's suggestion into an empty input, as in
+      // Claude Code.
+      if (event.logicalKey == LogicalKeyboardKey.tab &&
+          _input.text.isEmpty &&
+          _suggestion != null &&
+          !HardwareKeyboard.instance.isShiftPressed &&
+          !HardwareKeyboard.instance.isControlPressed &&
+          !HardwareKeyboard.instance.isMetaPressed &&
+          !HardwareKeyboard.instance.isAltPressed) {
+        _takeSuggestion();
+        return KeyEventResult.handled;
+      }
       if (event.logicalKey == LogicalKeyboardKey.escape && ctl.busy) {
         guard(context, ctl.interrupt);
         return KeyEventResult.handled;
@@ -250,6 +262,22 @@ class _SessionViewState extends State<SessionView> {
       text: all,
       selection: TextSelection.collapsed(offset: all.length),
     );
+  }
+
+  /// The prompt Claude Code suggests next, while Claude is idle.
+  String? get _suggestion {
+    final info = ctl.info ?? widget.conn.sessions[widget.sessionId];
+    return info?.state == SessionState.idle ? info?.suggestion : null;
+  }
+
+  void _takeSuggestion() {
+    final s = _suggestion;
+    if (s == null) return;
+    _input.value = TextEditingValue(
+      text: s,
+      selection: TextSelection.collapsed(offset: s.length),
+    );
+    _focus.requestFocus();
   }
 
   /// Takes the session back to before [prompt], as Esc Esc does in Claude
@@ -1295,6 +1323,21 @@ class _SessionViewState extends State<SessionView> {
                             ),
                         ],
                       ),
+                    // No Tab on a phone: the suggestion is a chip to tap.
+                    if (!isDesktop && !busy && _suggestion != null)
+                      ValueListenableBuilder(
+                        valueListenable: _input,
+                        builder: (context, v, _) => v.text.isNotEmpty
+                            ? const SizedBox.shrink()
+                            : Align(
+                                alignment: Alignment.centerLeft,
+                                child: ActionChip(
+                                  avatar: const Icon(Icons.subdirectory_arrow_right, size: 14),
+                                  label: Text(_suggestion!, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  onPressed: _takeSuggestion,
+                                ),
+                              ),
+                      ),
                     TextField(
                       controller: _input,
                       focusNode: _focus,
@@ -1317,7 +1360,12 @@ class _SessionViewState extends State<SessionView> {
                         ],
                       ),
                       decoration: InputDecoration(
-                        hintText: busy ? 'Claude가 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다' : 'Claude에게 메시지 — / 로 명령',
+                        hintText: busy
+                            ? 'Claude가 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다'
+                            : _suggestion != null
+                            ? (isDesktop ? '$_suggestion   ⇥ Tab' : _suggestion)
+                            : 'Claude에게 메시지 — / 로 명령',
+                        hintMaxLines: 2,
                         filled: false,
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,

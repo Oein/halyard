@@ -50,3 +50,19 @@ func (l *live) broadcastNow() {
 		l.m.n.SessionState(l.info(s))
 	}
 }
+
+// checkSuggestion reads the prompt Claude Code suggests in its input box,
+// once the screen has settled, and sends it on when it changed.
+func (l *live) checkSuggestion() {
+	l.mu.Lock()
+	s := ""
+	if l.state == proto.StateIdle && !l.rewinding {
+		s = claude.Suggestion(l.term)
+	}
+	changed := s != l.suggestion
+	l.suggestion = s
+	l.mu.Unlock()
+	if changed {
+		l.broadcastNow()
+	}
+}

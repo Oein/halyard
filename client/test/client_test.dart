@@ -1072,6 +1072,38 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Tab takes the prompt Claude Code suggests into an empty input', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'sg', embedded: true),
+        ),
+      ),
+    );
+    final ctl = conn.controller('sg');
+    ctl.addEvents([ev(1, EventKind.user, text: 'outline it'), ev(2, EventKind.assistantText, text: 'done')]);
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'sg', 'state': 'idle', 'suggestion': 'now write the tests'}));
+    await tester.pump();
+    final field = find.byType(TextField).last;
+    expect(find.textContaining('now write the tests'), findsWidgets);
+    await tester.tap(field);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text, 'now write the tests');
+
+    // Not over something typed, and not while Claude works.
+    tester.widget<TextField>(field).controller!.text = 'mine';
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text, 'mine');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('updates that leave the conversation as it was rebuild none of its rows', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});

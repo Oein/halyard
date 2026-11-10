@@ -566,6 +566,14 @@ func fakeClaude(args []string) {
 					}()
 					continue
 				}
+				if strings.Contains(prompt, "suggest") {
+					// Claude Code's prompt suggestion: dim in the empty input box.
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "echo: " + prompt}}}})
+					hook("Stop", map[string]any{})
+					time.Sleep(500 * time.Millisecond)
+					fmt.Print("\x1b[2J\x1b[H● echo\r\n\r\n" + strings.Repeat("─", 40) + "\r\n❯ \x1b[2mnow write the tests\x1b[22m\r\n" + strings.Repeat("─", 40) + "\r\n")
+					continue
+				}
 				if strings.Contains(prompt, "stream") {
 					// Like Claude Code: the reply is drawn word by word, and
 					// written to the transcript only once it is whole.

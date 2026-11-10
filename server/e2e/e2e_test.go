@@ -1114,3 +1114,25 @@ func TestHistoryBringsBackArchived(t *testing.T) {
 		t.Fatal("still archived")
 	}
 }
+
+// The prompt Claude Code suggests in its input box reaches the app while
+// Claude is idle.
+func TestSuggestion(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "suggest something"})
+	await(t, c, "the suggestion", func(p client.Push) bool {
+		var info proto.SessionInfo
+		_ = json.Unmarshal(p.Data, &info)
+		return p.Event == proto.PushSessionState && info.ID == s.ID && info.Suggestion == "now write the tests"
+	})
+	// Working on the next prompt, there is none.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hang on"})
+	await(t, c, "working", stateIs(s.ID, proto.StateWorking))
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}).Suggestion; got != "" {
+		t.Fatalf("suggestion while working: %q", got)
+	}
+}

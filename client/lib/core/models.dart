@@ -75,6 +75,7 @@ class SessionInfo {
     this.interrupts = const {},
     this.streaming,
     this.streamingCut = false,
+    this.suggestion,
   });
 
   final String id;
@@ -122,6 +123,10 @@ class SessionInfo {
   /// Only the end of [streaming]: its start scrolled off the terminal.
   final bool streamingCut;
 
+  /// The next prompt Claude Code suggests while Claude is idle (Tab takes
+  /// it in Claude Code, and in the app).
+  final String? suggestion;
+
   /// Seqs of events after which a turn was cut short by Esc before any
   /// reply: the transcript has no trace of those.
   final Set<int> interrupts;
@@ -163,6 +168,7 @@ class SessionInfo {
     interrupts: {for (final n in (j['interrupts'] as List? ?? const [])) n as int},
     streaming: j['streaming'] as String?,
     streamingCut: j['streamingCut'] as bool? ?? false,
+    suggestion: (j['suggestion'] as String?)?.isEmpty ?? true ? null : j['suggestion'] as String,
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".
