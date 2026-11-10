@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -190,27 +191,59 @@ func (p *Process) setsize(cols, rows int) error {
 	return p.pty.Resize(cols, rows)
 }
 
-// SendText types a prompt and submits it. The text goes in as a bracketed
-// paste so newlines stay inside the prompt instead of submitting it; the
-// Enter that submits follows separately, or the TUI may fold it into the
-// paste.
+// SendText types a prompt and submits it.
+//
+// It is typed, not pasted: Claude Code wraps a pasted prompt of several
+// lines in <pasted_content> and shows it folded, as if the user had
+// pasted it. Line breaks go in as LF, which Claude Code's input takes as a
+// new line (CR submits), and the text goes in small pieces with a pause
+// between them, since a large piece arriving at once is taken for a paste
+// too. The Enter that submits follows separately.
 func (p *Process) SendText(text string) error {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if text == "" {
 		return p.Write([]byte("\r"))
 	}
-	var err error
-	if strings.HasPrefix(text, "/") && !strings.Contains(text, "\n") {
-		// Typed rather than pasted so the slash command menu sees it.
-		err = p.Write([]byte(text))
-	} else {
-		err = p.Write([]byte("\x1b[200~" + text + "\x1b[201~"))
-	}
-	if err != nil {
-		return err
+	for i, piece := range typingPieces(text) {
+		if i > 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := p.Write([]byte(piece)); err != nil {
+			return err
+		}
 	}
 	time.Sleep(150 * time.Millisecond)
 	return p.Write([]byte("\r"))
+}
+
+// typingPieces cuts text into what SendText writes at a time: lines, and
+// long lines in pieces of at most 200 bytes, never inside a character.
+//
+// A first character that switches Claude Code's input mode when typed
+// ("#", "?") goes in as a paste of its own, which is taken as text, and a
+// tab, which would start completion, as spaces.
+func typingPieces(text string) []string {
+	const most = 200
+	text = strings.ReplaceAll(text, "\t", "    ")
+	var out []string
+	if r := text[0]; r == '#' || r == '?' {
+		out = append(out, "\x1b[200~"+text[:1]+"\x1b[201~")
+		text = text[1:]
+	}
+	for _, line := range strings.SplitAfter(text, "\n") {
+		for len(line) > most {
+			cut := most
+			for cut > 0 && !utf8.RuneStart(line[cut]) {
+				cut--
+			}
+			out = append(out, line[:cut])
+			line = line[cut:]
+		}
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // SendNow sends the messages queued while Claude works, cutting its turn
