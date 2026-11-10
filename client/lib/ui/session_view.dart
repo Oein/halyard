@@ -694,16 +694,11 @@ class _SessionViewState extends State<SessionView> {
           }
           final compact = MediaQuery.sizeOf(context).width < 600;
           final term = _termView;
-          final items = buildItems(
-            ctl.events,
-            ctl.results,
-            btws: ctl.btws,
-            running: info?.running ?? false,
-            shell: info?.shell,
-            shellOutput: info?.shellOutput,
-            streaming: info?.streaming,
-            streamingCut: info?.streamingCut ?? false,
-            interrupts: info?.interrupts ?? const {},
+          final items = withStreaming(
+            _timelineItems(info),
+            ctl.events.lastOrNull?.seq ?? 0,
+            info?.streaming,
+            cut: info?.streamingCut ?? false,
           );
           return Scaffold(
             backgroundColor: p.bg,
@@ -813,6 +808,36 @@ class _SessionViewState extends State<SessionView> {
         ),
       ),
   ];
+
+  // The chat's items, built again only when what they come from changed:
+  // the session pushes many updates (its status, other sessions) that
+  // leave the conversation as it was.
+  Object? _itemsKey;
+  List<TimelineItem> _items = const [];
+
+  List<TimelineItem> _timelineItems(SessionInfo? info) {
+    final interrupts = info?.interrupts ?? const <int>{};
+    final key = Object.hash(
+      ctl.revision,
+      info?.running ?? false,
+      info?.shell,
+      info?.shellOutput,
+      Object.hashAllUnordered(interrupts),
+    );
+    if (key != _itemsKey) {
+      _itemsKey = key;
+      _items = buildItems(
+        ctl.events,
+        ctl.results,
+        btws: ctl.btws,
+        running: info?.running ?? false,
+        shell: info?.shell,
+        shellOutput: info?.shellOutput,
+        interrupts: interrupts,
+      );
+    }
+    return _items;
+  }
 
   Widget _conversation(BuildContext context, List<TimelineItem> items, SessionInfo? info, bool compact) {
     return Column(

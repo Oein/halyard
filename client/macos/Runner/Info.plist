@@ -49,5 +49,10 @@
 	<string>Claude Code sessions run in folders you choose, which may be on an external drive.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>Claude Code sessions run in folders you choose, which may be on a network drive.</string>
+	<!-- Impeller (Flutter's default renderer on macOS) drew stray lines,
+	     a blue window and broken glyphs under GPU load; Skia on Metal does
+	     not. -->
+	<key>FLTEnableImpeller</key>
+	<false/>
 </dict>
 </plist>

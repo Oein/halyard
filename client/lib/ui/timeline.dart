@@ -39,6 +39,24 @@ class TextItem extends TimelineItem {
   int get seq => e.seq;
 }
 
+/// [items] with the reply Claude is writing at their end, if any. Kept
+/// apart from [buildItems] so the rest of the list stays the same while
+/// the reply streams in.
+List<TimelineItem> withStreaming(List<TimelineItem> items, int lastSeq, String? streaming, {bool cut = false}) {
+  if (streaming == null || streaming.isEmpty) return items;
+  final s = StreamItem(streaming, lastSeq + 2, cut: cut);
+  final last = items.lastOrNull;
+  s.lead =
+      last == null ||
+      last is UserItem ||
+      last is NoteItem ||
+      last is OutputItem ||
+      last is BtwItem ||
+      last is SummaryItem ||
+      last is RunItem;
+  return [...items, s];
+}
+
 /// The reply Claude is writing, before the transcript has it.
 class StreamItem extends TimelineItem {
   StreamItem(this.text, this.seq, {this.cut = false});
@@ -118,8 +136,6 @@ List<TimelineItem> buildItems(
   String? shell,
   String? shellOutput,
   Set<int> interrupts = const {},
-  String? streaming,
-  bool streamingCut = false,
 }) {
   final out = <TimelineItem>[];
   final shown = <String>{};
@@ -205,9 +221,6 @@ List<TimelineItem> buildItems(
       run.output = TimelineEvent(seq: seq, kind: EventKind.shellOutput, text: shellOutput);
     }
     out.add(run);
-  }
-  if (streaming != null && streaming.isNotEmpty) {
-    out.add(StreamItem(streaming, (events.lastOrNull?.seq ?? 0) + 2, cut: streamingCut));
   }
   var afterPrompt = true;
   for (final it in out) {
@@ -1390,7 +1403,7 @@ class DiffView extends StatelessWidget {
 /// The conversation, newest at the bottom, with [older] above the oldest
 /// item. Rows are found by key, not position, so a new message at the
 /// bottom does not hand an opened row's state to its neighbour.
-class TimelineList extends StatelessWidget {
+class TimelineList extends StatefulWidget {
   const TimelineList({super.key, required this.items, this.controller, this.padding, this.older});
   final List<TimelineItem> items;
   final ScrollController? controller;
@@ -1398,27 +1411,45 @@ class TimelineList extends StatelessWidget {
   final Widget? older;
 
   @override
+  State<TimelineList> createState() => _TimelineListState();
+}
+
+class _TimelineListState extends State<TimelineList> {
+  /// Each item's row, kept while the item is: a row given the same widget
+  /// again is not rebuilt, so a long chat does not lay out and parse its
+  /// markdown again whenever anything about the session changes.
+  Map<TimelineItem, Widget> _rows = {};
+
+  @override
   Widget build(BuildContext context) {
+    final items = widget.items;
     final index = {for (final (i, item) in items.indexed) item.seq: items.length - 1 - i};
+    final rows = <TimelineItem, Widget>{};
+    Widget row(TimelineItem item) => rows[item] ??=
+        _rows[item] ??
+        Align(
+          key: ValueKey(item.seq),
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860),
+            child: SizedBox(width: double.infinity, child: TimelineTile(item)),
+          ),
+        );
+    for (final item in items) {
+      if (_rows[item] case final w?) rows[item] = w;
+    }
+    _rows = rows;
     // One selection for the whole chat, across lines and messages.
     return SelectionArea(
       child: ListView.builder(
-        controller: controller,
+        controller: widget.controller,
         reverse: true,
         findChildIndexCallback: (key) => key is ValueKey<int> ? index[key.value] : null,
-        padding: padding,
-        itemCount: items.length + (older != null ? 1 : 0),
+        padding: widget.padding,
+        itemCount: items.length + (widget.older != null ? 1 : 0),
         itemBuilder: (context, i) {
-          if (i == items.length) return older;
-          final item = items[items.length - 1 - i];
-          return Align(
-            key: ValueKey(item.seq),
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 860),
-              child: SizedBox(width: double.infinity, child: TimelineTile(item)),
-            ),
-          );
+          if (i == items.length) return widget.older;
+          return row(items[items.length - 1 - i]);
         },
       ),
     );

@@ -39,9 +39,14 @@ class SessionController extends ChangeNotifier {
   /// /btw side questions, oldest first.
   final List<Btw> btws = [];
 
+  /// Goes up whenever [events], [results] or [btws] change, so what is
+  /// built from them is built again only then.
+  int revision = 0;
+
   void updateBtw(Btw b) {
     final i = btws.indexWhere((x) => x.id == b.id);
     i < 0 ? btws.add(b) : btws[i] = b;
+    revision++;
     notifyListeners();
   }
 
@@ -68,6 +73,7 @@ class SessionController extends ChangeNotifier {
           // A different transcript, or our copy is not a prefix of it.
           events.clear();
           results.clear();
+          revision++;
           _transcriptId = s.transcriptId;
           if (since != 0) continue; // fetch it from the start
         }
@@ -75,6 +81,7 @@ class SessionController extends ChangeNotifier {
         btws
           ..clear()
           ..addAll([for (final b in r['btws'] as List? ?? const []) Btw.fromJson(b as Map<String, dynamic>)]);
+        revision++;
         _append(evs);
         break;
       }
@@ -101,6 +108,7 @@ class SessionController extends ChangeNotifier {
       for (final e in older) {
         _index(e);
       }
+      revision++;
     } catch (e) {
       error = e.toString();
     } finally {
@@ -135,7 +143,10 @@ class SessionController extends ChangeNotifier {
       _index(e);
       changed = true;
     }
-    if (changed) notifyListeners();
+    if (changed) {
+      revision++;
+      notifyListeners();
+    }
   }
 
   /// Waiting on a prompt only the terminal can answer: the session waits,

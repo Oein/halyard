@@ -137,6 +137,11 @@ TextStyle mono(BuildContext context, {double size = 12, Color? color, FontWeight
 double get controlHeight => isDesktop ? 28 : 40;
 double get smallControlHeight => isDesktop ? 22 : 32;
 
+final _themes = Expando<ThemeData>();
+
+/// The app theme for a palette, made once per palette.
+ThemeData themeFor(Brightness b, Palette p) => _themes[p] ??= buildTheme(b, palette: p);
+
 ThemeData buildTheme(Brightness b, {Palette? palette}) {
   final p = palette ?? (b == Brightness.dark ? Palette.dark : Palette.light);
   final scheme = ColorScheme(

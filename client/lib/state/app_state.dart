@@ -309,6 +309,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Desktop pane widths, dragged by their edges.
   static const defaultSidebarWidth = 264.0, defaultInspectorWidth = 288.0;
 
+  /// Flutter's frame timing graphs over the app, for finding out why it
+  /// stutters or flickers. Not kept across launches.
+  bool performanceOverlay = false;
+
+  void setPerformanceOverlay(bool on) {
+    performanceOverlay = on;
+    notifyListeners();
+  }
+
   /// How much a split pane without the focus darkens: 0 not at all.
   static const defaultUnfocusedDim = 0.35, maxDim = 0.8;
   double unfocusedDim = defaultUnfocusedDim;

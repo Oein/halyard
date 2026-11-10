@@ -28,6 +28,7 @@ import 'package:remote_cl/ui/sticky_fold.dart';
 import 'package:remote_cl/ui/tasks.dart';
 import 'package:remote_cl/ui/terminal_screen.dart';
 import 'package:remote_cl/ui/theme.dart';
+import 'package:remote_cl/ui/themes.dart';
 import 'package:remote_cl/ui/timeline.dart';
 import 'package:remote_cl/ui/widgets.dart';
 
@@ -1069,6 +1070,48 @@ void main() {
     expect(asked.last, {'kind': 'org', 'owner': 'acme', 'query': 'api', 'page': 1});
     expect(asked.where((p) => p['query'] == 'a'), isEmpty);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('updates that leave the conversation as it was rebuild none of its rows', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'rb', embedded: true),
+        ),
+      ),
+    );
+    final ctl = conn.controller('rb');
+    ctl.addEvents([ev(1, EventKind.user, text: 'hi'), ev(2, EventKind.assistantText, text: '**hello**')]);
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'rb', 'state': 'working'}));
+    await tester.pump();
+    List<Widget> rows() => tester.widgetList(find.byType(TimelineTile)).toList();
+    final before = rows();
+    expect(before, hasLength(2));
+
+    // A status update, then a reply streaming in: the rows stay the same widgets.
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'rb', 'state': 'working', 'title': 'Renamed'}));
+    await tester.pump();
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'rb', 'state': 'working', 'streaming': 'Wri'}));
+    await tester.pump();
+    final during = rows();
+    expect(during, hasLength(3));
+    expect(before.every((w) => during.any((d) => identical(d, w))), isTrue);
+
+    // A new event builds the list again.
+    ctl.addEvents([ev(3, EventKind.assistantText, text: 'Written')]);
+    await tester.pump();
+    expect(before.any((w) => rows().any((d) => identical(d, w))), isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('a theme is the same object until its palette changes', () {
+    final t = builtInThemes[2];
+    expect(identical(t.palette, t.palette), isTrue);
+    expect(identical(themeFor(Brightness.dark, t.palette), themeFor(Brightness.dark, t.palette)), isTrue);
   });
 
   testWidgets('a queued message is sent now from the chat while Claude works', (tester) async {

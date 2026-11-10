@@ -37,6 +37,9 @@ class MainFlutterWindow: NSWindow {
 
   override func layoutIfNeeded() {
     super.layoutIfNeeded()
+    // Runs on every layout pass; placeTrafficLights only touches frames
+    // that are off, so it does not make more layout (and redraws of the
+    // title bar under the Flutter view) out of none.
     placeTrafficLights()
   }
 
@@ -54,12 +57,15 @@ class MainFlutterWindow: NSWindow {
     // Grow the titlebar container to the app's bar so the buttons are not
     // clipped, keeping it pinned to the top of the window.
     var frame = container.frame
-    if frame.height != titleBarHeight {
+    let top = self.frame.height - titleBarHeight
+    if frame.height != titleBarHeight || frame.origin.y != top {
       frame.size.height = titleBarHeight
-      frame.origin.y = self.frame.height - titleBarHeight
+      frame.origin.y = top
       container.frame = frame
     }
-    if let bar = close.superview, bar.frame.height != titleBarHeight {
+    if let bar = close.superview,
+      bar.frame.height != titleBarHeight || bar.frame.width != container.frame.width
+    {
       bar.frame = NSRect(x: 0, y: 0, width: container.frame.width, height: titleBarHeight)
     }
 
@@ -67,7 +73,10 @@ class MainFlutterWindow: NSWindow {
     let gap = spacing > 0 ? spacing : 20
     let y = (titleBarHeight - close.frame.height) / 2
     for (i, button) in [close, mini, zoom].enumerated() {
-      button.setFrameOrigin(NSPoint(x: trafficLightX + CGFloat(i) * gap, y: y))
+      let origin = NSPoint(x: trafficLightX + CGFloat(i) * gap, y: y)
+      if button.frame.origin != origin {
+        button.setFrameOrigin(origin)
+      }
     }
   }
 }

@@ -70,6 +70,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _Card(
             children: [const Padding(padding: EdgeInsets.fromLTRB(16, 12, 16, 12), child: DimSetting())],
           ),
+          const _Section('진단'),
+          _Card(
+            children: [
+              SwitchListTile(
+                title: const Text('렌더링 성능 그래프'),
+                subtitle: const Text(
+                  '위 그래프는 GPU가 그리는 시간, 아래는 앱이 화면을 만드는 시간입니다. 빨간 막대가 튀면 그 프레임이 늦었습니다. 앱을 다시 열면 꺼집니다.',
+                ),
+                value: app.performanceOverlay,
+                onChanged: app.setPerformanceOverlay,
+              ),
+            ],
+          ),
           const _Section('세션'),
           _Card(
             children: [

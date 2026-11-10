@@ -29,8 +29,9 @@ class RemoteClApp extends StatelessWidget {
         builder: (context, _) => MaterialApp(
           title: 'Halyard',
           debugShowCheckedModeBanner: false,
-          theme: buildTheme(Brightness.light, palette: state.lightTheme.palette),
-          darkTheme: buildTheme(Brightness.dark, palette: state.darkTheme.palette),
+          theme: themeFor(Brightness.light, state.lightTheme.palette),
+          darkTheme: themeFor(Brightness.dark, state.darkTheme.palette),
+          showPerformanceOverlay: state.performanceOverlay,
           themeMode: state.themeMode,
           builder: (context, child) => desktopFrame(
             // ⌘⇧= is what "⌘+" means on most keyboards; the menu's ⌘= covers

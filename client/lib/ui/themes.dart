@@ -114,9 +114,13 @@ class AppTheme {
 
   bool get dark => brightness == Brightness.dark;
 
-  Palette get palette => paletteFrom(ui, brightness);
+  /// Worked out once: a new palette each time would make a new app
+  /// theme on every rebuild, and Flutter animates between themes.
+  late final Palette palette = paletteFrom(ui, brightness);
 
-  TerminalTheme get terminal {
+  late final TerminalTheme terminal = _terminal();
+
+  TerminalTheme _terminal() {
     Color t(String k) => term[k] ?? _fallbackTerm[k]!;
     return TerminalTheme(
       cursor: t('cursor'),
