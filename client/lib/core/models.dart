@@ -504,6 +504,7 @@ class HistoryEntry {
     this.firstPrompt,
     this.modifiedAt,
     required this.known,
+    this.archived = false,
   });
   final String claudeSessionId;
   final String title;
@@ -511,12 +512,16 @@ class HistoryEntry {
   final DateTime? modifiedAt;
   final bool known;
 
+  /// The app's session for it is in the archive.
+  final bool archived;
+
   factory HistoryEntry.fromJson(Map<String, dynamic> j) => HistoryEntry(
     claudeSessionId: j['claudeSessionId'] as String,
     title: j['title'] as String? ?? '',
     firstPrompt: j['firstPrompt'] as String?,
     modifiedAt: _time(j['modifiedAt']),
     known: j['known'] as bool? ?? false,
+    archived: j['archived'] as bool? ?? false,
   );
 }
 

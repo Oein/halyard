@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 /// Claude Code sessions recorded in a project, including ones started on
@@ -25,6 +26,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
       () => widget.conn.call('session.import', {'projectId': widget.project.id, 'claudeSessionId': h.claudeSessionId}),
     );
     if (r == null || !mounted) return;
+    // A session in the archive comes out of it: rcld does that on import,
+    // and its state update brings it back to the sidebar.
     final s = SessionInfo.fromJson(r as Map<String, dynamic>);
     widget.conn.sessions[s.id] = s;
     Navigator.pop(context, s.id);
@@ -72,7 +75,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: h.known ? const Text('앱에 있음') : const Icon(Icons.chevron_right),
+                trailing: switch (h) {
+                  HistoryEntry(archived: true) => Text(
+                    '보관됨 · 꺼내기',
+                    style: TextStyle(color: Palette.of(context).accent),
+                  ),
+                  HistoryEntry(known: true) => const Text('앱에 있음 · 열기'),
+                  _ => const Icon(Icons.chevron_right),
+                },
                 onTap: () => _open(h),
               );
             },

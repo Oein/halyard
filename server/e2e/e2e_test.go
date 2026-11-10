@@ -1084,3 +1084,33 @@ func TestSendNow(t *testing.T) {
 		t.Fatalf("state %s after the turn", got)
 	}
 }
+
+// An archived session picked from a project's past sessions comes back out
+// of the archive.
+func TestHistoryBringsBackArchived(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := filepath.Join(t.TempDir(), "proj")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "keep me"})
+	await(t, c, "echo", eventKind(s.ID, proto.KindAssistantText, "echo: keep me"))
+	call[proto.SessionInfo](t, c, "session.archive", proto.SessionArchiveParams{ID: s.ID, Archived: true})
+
+	hist := call[[]proto.HistoryEntry](t, c, "project.history", proto.IDParams{ID: p.ID})
+	if len(hist) != 1 || !hist[0].Known || !hist[0].Archived {
+		t.Fatalf("history %+v", hist)
+	}
+	back := call[proto.SessionInfo](t, c, "session.import", proto.SessionImportParams{ProjectID: p.ID, ClaudeSessionID: hist[0].ClaudeSessionID})
+	if back.ID != s.ID || back.Archived {
+		t.Fatalf("picked from history: %+v", back)
+	}
+	if hist := call[[]proto.HistoryEntry](t, c, "project.history", proto.IDParams{ID: p.ID}); hist[0].Archived {
+		t.Fatal("still archived")
+	}
+}

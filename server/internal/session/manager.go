@@ -838,15 +838,16 @@ func (m *Manager) History(projectID string) ([]proto.HistoryEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	known := map[string]bool{}
+	known := map[string]bool{} // by Claude session id: whether archived
 	for _, s := range m.store.Sessions() {
-		known[s.ClaudeID] = true
+		known[s.ClaudeID] = s.Archived
 	}
 	out := make([]proto.HistoryEntry, 0, len(sums))
 	for _, s := range sums {
+		archived, ok := known[s.ID]
 		out = append(out, proto.HistoryEntry{
 			ClaudeSessionID: s.ID, Title: s.Title, FirstPrompt: s.FirstPrompt,
-			ModifiedAt: s.ModTime, Size: s.Size, Known: known[s.ID],
+			ModifiedAt: s.ModTime, Size: s.Size, Known: ok, Archived: archived,
 		})
 	}
 	return out, nil
@@ -863,6 +864,10 @@ func (m *Manager) Import(p proto.SessionImportParams) (proto.SessionInfo, error)
 	}
 	for _, s := range m.store.Sessions() {
 		if s.ClaudeID == p.ClaudeSessionID {
+			// Picked from History: wanted back, out of the archive too.
+			if s.Archived {
+				return m.Archive(s.ID, false)
+			}
 			return m.Info(s.ID)
 		}
 	}

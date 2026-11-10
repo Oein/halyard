@@ -55,7 +55,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `github.repos` | `{owner?, kind, query?, page?}` | `{repos: GitHubRepo[], more}`. 한 페이지 30개, 최근 업데이트 순(검색은 관련도 순). `GitHubRepo`: `{fullName, name, owner, private, description, language, updatedAt, projectId?}`. `projectId`는 이미 clone된 프로젝트 |
 | `project.rename` | `{id, name}` | `Project` |
 | `project.remove` | `{id}` | `{}`. 디스크에서는 아무것도 지우지 않음. 실행 중인 세션이 있으면 거부 |
-| `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 rcld 밖에서 시작한 세션도 포함 |
+| `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 rcld 밖에서 시작한 세션도 포함. `known`은 앱에 이미 있는 세션, `archived`는 그 세션이 보관함에 있음 |
 | `fs.complete` | `{sessionId, query}` | `[{path, dir?}]`. `@` 언급용. 세션 폴더 안에서 `query`와 맞는 파일·폴더 최대 50개, 잘 맞는 순서. 경로는 세션 폴더 기준이고 폴더는 `/`로 끝남. git 저장소면 `git ls-files`(무시된 파일 제외), 아니면 폴더를 훑음. `query`가 비면 맨 위 단계 |
 | `fs.list` | `{path, showHidden?}` | `{path, parent, entries:[{name, dir, git, size}]}` |
 | `fs.read` | `{path, offset?, limit?}` | `{data(base64), size}`. 한 번에 최대 4 MB. 큰 파일은 `offset`을 늘려 가며 나눠 받음. `size`는 파일 전체 크기 |
@@ -66,7 +66,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.commands` | `{id}` | `[{name, description, hint?, source?, terminal?}]`. "/" 자동완성용. Claude Code 기본 명령 + 프로젝트·사용자의 `.claude/commands/*.md`와 `skills/*/SKILL.md`(`source` `project`·`user`), claude.ai에서 동기화된 skill(`anthropic-skills:<이름>`, `synced`), 설치된 플러그인의 명령과 skill(`<플러그인>:<이름>`, `plugin`). `terminal`은 결과가 TUI에만 나오는 명령 |
 | `session.setWorktree` | `{id, on}` | `SessionInfo`. 시작 전(`new`) 세션의 worktree 사용 여부 (`wantWorktree`) |
 | `session.setMode` | `{id, mode}` | `{}`. `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions` 중 하나. 화면 하단 표시가 그 모드가 될 때까지 Shift+Tab을 보냄. `new` 세션이면 그 모드로 시작하도록 저장만 함 |
-| `session.import` | `{projectId, claudeSessionId}` | `SessionInfo`. history에 있는 세션을 가져옴 |
+| `session.import` | `{projectId, claudeSessionId}` | `SessionInfo`. history에 있는 세션을 가져옴. 이미 있는 세션이면 그 세션이고, 보관함에 있었으면 꺼냄 |
 | `session.resume` | `{id}` | `SessionInfo` (`claude --resume`으로 실행) |
 | `session.kill` | `{id}` | `{}` |
 | `session.sendNow` | `{id}` | `{}`. 작업 중에 대기열에 들어간 메시지를 바로 보냄(Claude Code의 Ctrl+X Ctrl+S): 진행 중인 턴은 거기서 끊긴다. `working`일 때만 |

@@ -544,8 +544,10 @@ type HistoryEntry struct {
 	FirstPrompt     string    `json:"firstPrompt,omitempty"`
 	ModifiedAt      time.Time `json:"modifiedAt"`
 	Size            int64     `json:"size"`
-	// Known is true when rcld already tracks this session.
-	Known bool `json:"known"`
+	// Known is true when rcld already tracks this session; Archived when
+	// that session is in the archive.
+	Known    bool `json:"known"`
+	Archived bool `json:"archived,omitempty"`
 }
 
 type SessionRenameParams struct {
