@@ -825,12 +825,17 @@ class _Run extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final out = it.output;
+    final multiline = it.e.text.contains('\n');
     final header = Row(
       children: [
         SizedBox(
-          width: _gutter,
+          width: 18,
           child: it.shell
-              ? Text('!', style: mono(context, color: p.accent))
+              ? Text(
+                  '!',
+                  style: mono(context, color: p.accent, weight: FontWeight.w600),
+                )
               : Icon(Icons.chevron_right, size: 14, color: p.muted),
         ),
         Expanded(
@@ -838,7 +843,7 @@ class _Run extends StatelessWidget {
             it.e.text.split('\n').first,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: mono(context, color: p.muted),
+            style: mono(context, color: p.text),
           ),
         ),
         if (it.running) ...[
@@ -846,52 +851,51 @@ class _Run extends StatelessWidget {
           SizedBox.square(dimension: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.accent)),
           const SizedBox(width: 6),
           Text('실행 중', style: TextStyle(fontSize: 11.5, color: p.muted)),
+        ] else if (out != null) ...[
+          const SizedBox(width: 8),
+          Text(
+            out.text.trim().isEmpty ? '출력 없음' : '${out.text.trimRight().split('\n').length}줄',
+            style: TextStyle(fontSize: 11.5, color: p.muted),
+          ),
         ],
       ],
     );
-    final out = it.output;
-    if (it.running) {
-      // Open while it runs, following the end of the output.
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: header),
-          if (out != null) _Block(out.text.trimRight(), maxHeight: 220, follow: true),
-        ],
+    // Nothing more to show than the line itself.
+    if (out == null && !multiline && !it.running) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: [
+            const SizedBox(width: _gutter - 18),
+            Expanded(child: header),
+          ],
+        ),
       );
     }
-    final multiline = it.e.text.contains('\n');
-    if (out == null && !multiline) return Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: header);
+    // One card, like a tool call: the command on its bar, then the command
+    // and what it printed in one block, as a terminal shows them.
     return _Expandable(
+      card: true,
+      open: it.running,
       header: header,
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [if (multiline) _Block(it.e.text), if (out != null) _Block(out.text.isEmpty ? '(출력 없음)' : out.text)],
+      body: ShellView(
+        command: it.e.text,
+        prompt: it.shell ? r'$ ' : '',
+        output: out?.text,
+        running: it.running,
+        follow: it.running,
       ),
     );
   }
 }
 
 class _Block extends StatelessWidget {
-  const _Block(this.text, {this.maxHeight, this.follow = false});
+  const _Block(this.text);
   final String text;
-
-  /// Scrolls past this height.
-  final double? maxHeight;
-
-  /// Keeps the end in view (output still growing).
-  final bool follow;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    Widget body = Text(text, style: mono(context, color: p.muted));
-    if (maxHeight != null) {
-      body = ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight!),
-        child: SingleChildScrollView(reverse: follow, child: body),
-      );
-    }
     return Padding(
       padding: const EdgeInsets.only(left: _gutter, top: 4),
       child: Container(
@@ -902,23 +906,36 @@ class _Block extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: p.border),
         ),
-        child: body,
+        child: Text(text, style: mono(context, color: p.muted)),
       ),
     );
   }
 }
 
 class _Expandable extends StatefulWidget {
-  const _Expandable({required this.header, required this.body});
+  const _Expandable({required this.header, required this.body, this.card = false, this.open = false});
   final Widget header;
   final Widget body;
+
+  /// A bordered card, its header a bar and its body below it, as tool
+  /// calls show.
+  final bool card;
+
+  /// Open to begin with (and kept open: a command still running).
+  final bool open;
 
   @override
   State<_Expandable> createState() => _ExpandableState();
 }
 
 class _ExpandableState extends State<_Expandable> with Foldable, AutomaticKeepAliveClientMixin {
-  bool _open = false;
+  late bool _open = widget.open;
+
+  @override
+  void didUpdateWidget(_Expandable old) {
+    super.didUpdateWidget(old);
+    if (widget.open && !old.open) _open = true;
+  }
 
   // An opened block stays open when scrolled out of sight and back.
   @override
@@ -938,6 +955,34 @@ class _ExpandableState extends State<_Expandable> with Foldable, AutomaticKeepAl
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (widget.card) {
+      final p = Palette.of(context);
+      return Container(
+        key: trackFold(_open),
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        decoration: BoxDecoration(
+          border: Border.all(color: p.border),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Material(
+              color: p.panel,
+              child: InkWell(
+                onTap: () => _set(!_open),
+                child: SizedBox(
+                  height: 32,
+                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: widget.header),
+                ),
+              ),
+            ),
+            if (_open) Container(color: p.code, padding: const EdgeInsets.fromLTRB(10, 8, 10, 10), child: widget.body),
+          ],
+        ),
+      );
+    }
     return Column(
       key: trackFold(_open),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1158,8 +1203,20 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (use != null) ToolInputView(name: use.toolName, input: use.input ?? const {}),
-                  if ((_imagePath(), AttachmentScope.of(context)?.read) case (final path?, final read?))
+                  if (use?.toolName == 'Bash')
+                    // The command and its output in one block, as a terminal shows them.
+                    ShellView(
+                      command: '${use!.input?['command'] ?? ''}',
+                      output: result?.text,
+                      error: failed,
+                      truncated: result?.truncated ?? false,
+                      running: result == null,
+                    )
+                  else if (use != null)
+                    ToolInputView(name: use.toolName, input: use.input ?? const {}),
+                  if (use?.toolName == 'Bash')
+                    const SizedBox.shrink()
+                  else if ((_imagePath(), AttachmentScope.of(context)?.read) case (final path?, final read?))
                     Container(
                       alignment: Alignment.centerLeft,
                       padding: const EdgeInsets.only(top: 8),
@@ -1318,6 +1375,124 @@ class _CodeState extends State<_Code> {
             child: TextButton(onPressed: () => setState(() => _all = false), child: Text('${widget.maxLines}줄만 보기')),
           ),
       ],
+    );
+  }
+}
+
+/// A shell command and what it printed, in one block the way a terminal
+/// shows them: the command after its prompt, the output right below.
+class ShellView extends StatefulWidget {
+  const ShellView({
+    super.key,
+    required this.command,
+    this.prompt = r'$ ',
+    this.output,
+    this.error = false,
+    this.truncated = false,
+    this.running = false,
+    this.follow = false,
+    this.boxed = false,
+    this.maxLines = 30,
+  });
+  final String command;
+  final String prompt;
+
+  /// Null while there is none yet.
+  final String? output;
+  final bool error;
+
+  /// rcld cut the output short.
+  final bool truncated;
+  final bool running;
+
+  /// Scrolls to keep the end in view, for output still coming.
+  final bool follow;
+
+  /// Draws its own box (inside a tool row, the row is the box).
+  final bool boxed;
+  final int maxLines;
+
+  @override
+  State<ShellView> createState() => _ShellViewState();
+}
+
+class _ShellViewState extends State<ShellView> {
+  bool _all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final style = mono(context);
+    final out = widget.output?.trimRight();
+    final lines = out?.split('\n') ?? const <String>[];
+    final cut = !widget.follow && !_all && lines.length > widget.maxLines;
+    final shown = cut ? lines.take(widget.maxLines).join('\n') : out;
+    final cmd = widget.command.trimRight().split('\n');
+    Widget text = Text.rich(
+      TextSpan(
+        children: [
+          for (final (i, l) in cmd.indexed) ...[
+            if (i > 0) const TextSpan(text: '\n'),
+            TextSpan(
+              text: i == 0 ? widget.prompt : ' ' * widget.prompt.length,
+              style: TextStyle(color: p.accent),
+            ),
+            TextSpan(
+              text: l,
+              style: TextStyle(color: p.text),
+            ),
+          ],
+          if (out != null) ...[
+            const TextSpan(text: '\n'),
+            if (out.isEmpty && !widget.running)
+              TextSpan(
+                text: '(출력 없음)',
+                style: TextStyle(color: p.idle),
+              )
+            else
+              TextSpan(
+                text: shown,
+                style: TextStyle(color: widget.error ? p.red : p.muted),
+              ),
+          ],
+        ],
+      ),
+      style: style,
+    );
+    text = SingleChildScrollView(scrollDirection: Axis.horizontal, child: text);
+    if (widget.follow) {
+      text = ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 220),
+        child: SingleChildScrollView(reverse: true, child: text),
+      );
+    }
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        text,
+        if (cut)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: () => setState(() => _all = true), child: Text('출력 ${lines.length}줄 모두 보기')),
+          )
+        else if (_all)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: () => setState(() => _all = false), child: Text('${widget.maxLines}줄만 보기')),
+          ),
+        if (widget.truncated) Text('서버에서 출력을 잘랐습니다', style: TextStyle(fontSize: 11, color: p.muted)),
+      ],
+    );
+    if (!widget.boxed) return body;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: p.code,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: p.border),
+      ),
+      child: body,
     );
   }
 }

@@ -1072,6 +1072,46 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a shell command and its output show in one block', (tester) async {
+    final use = TimelineEvent(
+      seq: 1,
+      kind: EventKind.toolUse,
+      toolName: 'Bash',
+      toolUseId: 't',
+      input: {'command': 'ls server'},
+    );
+    final res = TimelineEvent(seq: 2, kind: EventKind.toolResult, toolUseId: 't', text: 'go.mod');
+    final run = RunItem(TimelineEvent(seq: 3, kind: EventKind.shell, text: 'git status'), shell: true)
+      ..output = TimelineEvent(seq: 4, kind: EventKind.shellOutput, text: '?? notes.txt');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: Column(
+            children: [
+              ToolRow(use: use, result: res),
+              TimelineTile(run),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.descendant(of: find.byType(ToolRow), matching: find.byType(InkWell)).first);
+    await tester.tap(find.textContaining('git status', findRichText: true).first);
+    await tester.pump();
+    final blocks = tester.widgetList<ShellView>(find.byType(ShellView)).toList();
+    expect(blocks.map((b) => (b.command, b.output)), [('ls server', 'go.mod'), ('git status', '?? notes.txt')]);
+    for (final b in find.byType(ShellView).evaluate()) {
+      // Command and output in the same text.
+      final text = (b.findRenderObject() != null)
+          ? find.descendant(of: find.byWidget(b.widget), matching: find.byType(RichText))
+          : null;
+      final plain = tester.widget<RichText>(text!.first).text.toPlainText();
+      expect(plain, contains(r'$ '));
+      expect(plain.split('\n'), hasLength(2));
+    }
+  });
+
   testWidgets('Tab takes the prompt Claude Code suggests into an empty input', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
