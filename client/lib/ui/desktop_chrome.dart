@@ -293,9 +293,13 @@ class InBarMenu extends StatelessWidget {
 /// The app's title bar: drag to move, double-click to maximize, window
 /// buttons on Windows and Linux, room for the traffic lights on a Mac.
 class TitleBar extends StatefulWidget {
-  const TitleBar({super.key, this.menus = const [], this.center, this.trailing = const []});
+  const TitleBar({super.key, this.menus = const [], this.center, this.leading = const [], this.trailing = const []});
   final List<CommandMenu> menus;
   final Widget? center;
+
+  /// At the left edge, right after the macOS window buttons: what acts on
+  /// the left of the window (the sidebar).
+  final List<Widget> leading;
   final List<Widget> trailing;
 
   @override
@@ -336,7 +340,9 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
     final row = Row(
       children: [
         // macOS draws the traffic lights over this space.
-        SizedBox(width: mac ? 88 : 12),
+        SizedBox(width: mac ? 84 : 8),
+        ...widget.leading,
+        const SizedBox(width: 4),
         Icon(Icons.terminal_rounded, size: 15, color: p.accent),
         const SizedBox(width: 6),
         if (!mac && desktop && widget.menus.isNotEmpty) InBarMenu(menus: widget.menus),
@@ -440,11 +446,16 @@ class PaneResizer extends StatefulWidget {
     required this.onEnd,
     required this.onReset,
     this.axis = Axis.horizontal,
+    this.onDragTo,
   });
 
   /// How far the pointer moved right (down, for [Axis.vertical]) since the
   /// last call.
   final ValueChanged<double> onDrag;
+
+  /// Where the pointer is now, in global coordinates; called along with
+  /// [onDrag], for panes that follow the pointer rather than its moves.
+  final ValueChanged<Offset>? onDragTo;
   final VoidCallback onEnd;
   final VoidCallback onReset;
 
@@ -476,7 +487,12 @@ class _PaneResizerState extends State<PaneResizer> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onHorizontalDragStart: h ? start : null,
-        onHorizontalDragUpdate: h ? (d) => widget.onDrag(d.delta.dx) : null,
+        onHorizontalDragUpdate: h
+            ? (d) {
+                widget.onDrag(d.delta.dx);
+                widget.onDragTo?.call(d.globalPosition);
+              }
+            : null,
         onHorizontalDragEnd: h ? end : null,
         onVerticalDragStart: h ? null : start,
         onVerticalDragUpdate: h ? null : (d) => widget.onDrag(d.delta.dy),

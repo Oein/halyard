@@ -130,6 +130,10 @@ class _HomeScreenState extends State<HomeScreen> {
           onSelected: _cmd(() => setState(() => _sidebar = !_sidebar)),
         ),
         Command(
+          app.compactHeader ? '세션 헤더 자세히' : '세션 헤더 간단히',
+          onSelected: _cmd(() => app.setCompactHeader(!app.compactHeader)),
+        ),
+        Command(
           _inspector ? '정보 패널 숨기기' : '정보 패널 보기',
           shortcut: mod(LogicalKeyboardKey.keyI),
           onSelected: _cmd(() => setState(() => _inspector = !_inspector)),
@@ -318,6 +322,37 @@ class _HomeScreenState extends State<HomeScreen> {
   /// to take the focus.
   int _focusRequest = 0;
 
+  // Dragging the sidebar's edge: it follows the pointer, folds away when
+  // dragged far enough left, and comes back if dragged right again before
+  // letting go.
+  final _bodyKey = GlobalKey();
+  bool _sidebarDrag = false, _sidebarFolded = false;
+
+  /// Left of this (from the window's left edge), the sidebar folds.
+  static const _foldAt = 120.0;
+
+  void _dragSidebar(AppState app, Offset global) {
+    final box = _bodyKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final x = box.globalToLocal(global).dx;
+    final folded = x < _foldAt;
+    if (!_sidebarDrag || folded != _sidebarFolded) {
+      setState(() {
+        _sidebarDrag = true;
+        _sidebarFolded = folded;
+      });
+    }
+    if (!folded) app.setPaneWidths(sidebar: x);
+  }
+
+  void _endSidebarDrag(AppState app) {
+    setState(() {
+      if (_sidebarFolded) _sidebar = false;
+      _sidebarDrag = _sidebarFolded = false;
+    });
+    app.setPaneWidths(save: true);
+  }
+
   void _cycleTab(int step) => setState(() {
     _layout.cycle(step);
     _focusRequest++;
@@ -437,16 +472,37 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Scaffold(
             body: Column(
               children: [
-                TitleBar(menus: menus, center: _titleCenter(context), trailing: _titleTrailing(context)),
+                TitleBar(
+                  menus: menus,
+                  leading: [
+                    // The sidebar's toggle sits by the sidebar, the
+                    // inspector's at the right end, as in Xcode or Finder.
+                    IconBtn(
+                      icon: _sidebar ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+                      mirrored: true,
+                      tooltip: _sidebar ? '사이드바 숨기기 (${modKey}B)' : '사이드바 보기 (${modKey}B)',
+                      onPressed: () => setState(() => _sidebar = !_sidebar),
+                    ),
+                  ],
+                  center: _titleCenter(context),
+                  trailing: _titleTrailing(context),
+                ),
                 Expanded(
                   child: Row(
+                    key: _bodyKey,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (_sidebar) ...[
-                        SizedBox(width: app.sidebarWidth, child: sidebar),
+                      if (_sidebar || _sidebarDrag) ...[
+                        // Folded while dragged past its fold point: kept in
+                        // the tree (an empty box) so the drag goes on.
+                        if (_sidebarFolded)
+                          const SizedBox.shrink()
+                        else
+                          SizedBox(width: app.sidebarWidth, child: sidebar),
                         PaneResizer(
-                          onDrag: (dx) => app.setPaneWidths(sidebar: app.sidebarWidth + dx),
-                          onEnd: () => app.setPaneWidths(save: true),
+                          onDrag: (_) {},
+                          onDragTo: (global) => _dragSidebar(app, global),
+                          onEnd: () => _endSidebarDrag(app),
                           onReset: () => app.setPaneWidths(sidebar: AppState.defaultSidebarWidth, save: true),
                         ),
                       ],
@@ -612,10 +668,9 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       IconBtn(
-        icon: _sidebar ? Icons.view_sidebar_outlined : Icons.view_sidebar,
-        mirrored: true,
-        tooltip: '사이드바 (${modKey}B)',
-        onPressed: () => setState(() => _sidebar = !_sidebar),
+        icon: _inspector ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+        tooltip: _inspector ? '정보 패널 숨기기 (${modKey}I)' : '정보 패널 보기 (${modKey}I)',
+        onPressed: () => setState(() => _inspector = !_inspector),
       ),
       IconBtn(icon: Icons.settings_outlined, tooltip: '설정', onPressed: _settings),
     ];
@@ -760,12 +815,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         sessionId: sel,
                         embedded: true,
                         inspectorShown: _showInspector && focused,
-                        onToggleInspector: _roomForInspector
-                            ? () => setState(() {
-                                _layout.focused = g;
-                                _inspector = !(_inspector && focused);
-                              })
-                            : null,
                         terminalOpen: _terminals.contains(sel),
                         onToggleTerminal: () => _toggleTerminal(sel),
                         focusRequest: focused ? _focusRequest : 0,

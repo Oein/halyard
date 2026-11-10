@@ -74,6 +74,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     inspectorWidth = double.tryParse(await storage.get('inspectorWidth') ?? '') ?? defaultInspectorWidth;
     unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
     terminalDefault = await storage.get('terminalDefault') == 'true';
+    compactHeader = await storage.get('compactHeader') == 'true';
     try {
       final v = jsonDecode(await storage.get('sessionViews') ?? '{}') as Map<String, dynamic>;
       _views.addAll(v.map((k, v) => MapEntry(k, v == true)));
@@ -308,6 +309,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Desktop pane widths, dragged by their edges.
   static const defaultSidebarWidth = 264.0, defaultInspectorWidth = 288.0;
+
+  /// Session headers in one line (title only) rather than two.
+  bool compactHeader = false;
+
+  void setCompactHeader(bool on) {
+    compactHeader = on;
+    notifyListeners();
+    unawaited(_storage.set('compactHeader', '$on'));
+  }
 
   /// Flutter's frame timing graphs over the app, for finding out why it
   /// stutters or flickers. Not kept across launches.

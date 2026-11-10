@@ -1,12 +1,14 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/app.dart';
 import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/app_state.dart';
 import 'package:remote_cl/state/server_conn.dart';
+import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/home_screen.dart';
 import 'package:remote_cl/ui/settings_screen.dart';
 import 'package:remote_cl/ui/split_layout.dart';
@@ -321,5 +323,88 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.profile.alias, 'windev');
     expect(find.text('windev'), findsWidgets);
+  });
+
+  testWidgets('the sidebar toggle is at the left, the inspector one at the right, and headers fold to a line', (
+    tester,
+  ) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final app = (await tester.runAsync(() => AppState.forTest(AppStorage(_Mem()), key)))!;
+    final conn = _Conn(key);
+    conn.sessions['a'] = SessionInfo.fromJson({'id': 'a', 'state': 'idle', 'title': 'Fix the bug', 'cwd': '/w/app'});
+    conn.layout = PaneLayout()..open('a');
+    await tester.binding.setSurfaceSize(const Size(1300, 800));
+    await tester.pumpWidget(
+      AppScope(
+        state: app,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: HomeScreen(conn: conn),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final left = tester.getCenter(find.byTooltip('사이드바 숨기기 (Ctrl+B)'));
+    final right = tester.getCenter(find.byTooltip('정보 패널 숨기기 (Ctrl+I)'));
+    expect(left.dx, lessThan(200));
+    expect(right.dx, greaterThan(1100));
+    expect(find.byTooltip('정보 패널 보기'), findsNothing, reason: 'no longer in each session header');
+
+    expect(find.textContaining('/w/app'), findsOneWidget);
+    await tester.tap(find.byTooltip('헤더 간단히'));
+    await tester.pump();
+    expect(app.compactHeader, isTrue);
+    expect(find.textContaining('/w/app'), findsNothing);
+    await tester.tap(find.byTooltip('헤더 자세히'));
+    await tester.pump();
+    expect(find.textContaining('/w/app'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the sidebar edge follows the pointer, folds the sidebar past the left, and brings it back', (
+    tester,
+  ) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final app = (await tester.runAsync(() => AppState.forTest(AppStorage(_Mem()), key)))!;
+    final conn = _Conn(key);
+    await tester.binding.setSurfaceSize(const Size(1300, 800));
+    await tester.pumpWidget(
+      AppScope(
+        state: app,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: HomeScreen(conn: conn),
+        ),
+      ),
+    );
+    await tester.pump();
+    final edge = find.byType(PaneResizer).first;
+    final start = tester.getCenter(edge);
+    final g = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+    await g.moveTo(start + const Offset(30, 0)); // past the drag slop
+    await tester.pump();
+    await g.moveTo(Offset(350, start.dy));
+    await tester.pump();
+    expect(app.sidebarWidth, closeTo(350, 1), reason: 'the width is where the pointer is');
+
+    await g.moveTo(Offset(60, start.dy));
+    await tester.pump();
+    expect(find.byTooltip('사이드바 숨기기 (Ctrl+B)'), findsOneWidget, reason: 'not closed while still held');
+    expect(tester.getCenter(find.byType(PaneResizer).first).dx, lessThan(20), reason: 'folded away');
+
+    await g.moveTo(Offset(300, start.dy));
+    await tester.pump();
+    expect(app.sidebarWidth, closeTo(300, 1));
+    expect(tester.getCenter(find.byType(PaneResizer).first).dx, closeTo(302, 4));
+
+    await g.moveTo(Offset(40, start.dy));
+    await tester.pump();
+    await g.up();
+    await tester.pump();
+    expect(find.byTooltip('사이드바 보기 (Ctrl+B)'), findsOneWidget, reason: 'let go folded: closed');
+    expect(app.sidebarWidth, closeTo(300, 1), reason: 'opens again at its last width');
+    await tester.pump(const Duration(seconds: 1)); // the edge's double-click timer
+    await tester.pumpWidget(const SizedBox());
   });
 }

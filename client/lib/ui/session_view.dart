@@ -46,7 +46,6 @@ class SessionView extends StatefulWidget {
     required this.sessionId,
     this.embedded = false,
     this.inspectorShown = false,
-    this.onToggleInspector,
     this.terminalOpen = false,
     this.onToggleTerminal,
     this.focusRequest = 0,
@@ -57,7 +56,6 @@ class SessionView extends StatefulWidget {
   /// Shown inside the desktop shell rather than as its own route.
   final bool embedded;
   final bool inspectorShown;
-  final VoidCallback? onToggleInspector;
 
   /// Desktop: the terminal opens as a panel under the conversation.
   final bool terminalOpen;
@@ -979,8 +977,11 @@ class _SessionViewState extends State<SessionView> {
       ?info?.branch,
       if (info != null) info.cwd.replaceFirst(widget.conn.info?.home ?? '\u0000', '~'),
     ].join(' · ');
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 12, 12, 12),
+    // Compact: the title alone, on a shorter bar; the folder is its tooltip.
+    final app = AppScope.maybeOf(context);
+    final compact = app?.compactHeader ?? false;
+    final header = Container(
+      padding: EdgeInsets.fromLTRB(24, compact ? 5 : 12, 12, compact ? 5 : 12),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: p.border)),
       ),
@@ -994,18 +995,22 @@ class _SessionViewState extends State<SessionView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      info?.title ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    Tooltip(
+                      message: compact ? crumb : '',
+                      child: Text(
+                        info?.title ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600),
+                      ),
                     ),
-                    Text(
-                      crumb,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: mono(context, color: p.muted),
-                    ),
+                    if (!compact)
+                      Text(
+                        crumb,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: mono(context, color: p.muted),
+                      ),
                   ],
                 ),
               ),
@@ -1092,11 +1097,11 @@ class _SessionViewState extends State<SessionView> {
                 )
               else
                 IconBtn(icon: Icons.terminal, tooltip: '터미널 ($modKey`)', onPressed: ctl.running ? _terminal : null),
-              if (widget.onToggleInspector != null)
+              if (app != null)
                 IconBtn(
-                  icon: widget.inspectorShown ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-                  tooltip: widget.inspectorShown ? '정보 패널 숨기기' : '정보 패널 보기',
-                  onPressed: widget.onToggleInspector,
+                  icon: compact ? Icons.unfold_more : Icons.unfold_less,
+                  tooltip: compact ? '헤더 자세히' : '헤더 간단히',
+                  onPressed: () => app.setCompactHeader(!compact),
                 ),
               _moreMenu(info),
             ],
@@ -1104,6 +1109,7 @@ class _SessionViewState extends State<SessionView> {
         },
       ),
     );
+    return header;
   }
 
   Widget _timeline(BuildContext context, List<TimelineItem> items, SessionInfo? info, bool compact) {
