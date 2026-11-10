@@ -40,9 +40,13 @@ class _HomeScreenState extends State<HomeScreen> {
   String? get _selected => _layout.focused.selected;
   List<String> get _tabs => _layout.tabs;
   String? _phoneOpen; // the session pushed full-screen on a phone
-  bool _inspector = true;
-  bool _sidebar = true;
-  final Set<String> _terminals = {};
+  // Kept by the app and the connection rather than here, since this
+  // screen goes away while another server is shown.
+  bool get _inspector => AppScope.read(context).inspectorOpen;
+  set _inspector(bool v) => AppScope.read(context).setPanels(inspector: v);
+  bool get _sidebar => AppScope.read(context).sidebarOpen;
+  set _sidebar(bool v) => AppScope.read(context).setPanels(sidebar: v);
+  late final Set<String> _terminals = conn.memory.putIfAbsent('terminals', () => <String>{}) as Set<String>;
   StreamSubscription<PermissionRequest>? _alerts;
   StreamSubscription<String>? _resolved;
   // The "waiting for you" toast and the request it is about.

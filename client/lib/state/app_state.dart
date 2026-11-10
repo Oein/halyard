@@ -75,6 +75,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
     terminalDefault = await storage.get('terminalDefault') == 'true';
     compactHeader = await storage.get('compactHeader') == 'true';
+    sidebarOpen = await storage.get('sidebarOpen') != 'false';
+    inspectorOpen = await storage.get('inspectorOpen') != 'false';
     try {
       final v = jsonDecode(await storage.get('sessionViews') ?? '{}') as Map<String, dynamic>;
       _views.addAll(v.map((k, v) => MapEntry(k, v == true)));
@@ -309,6 +311,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Desktop pane widths, dragged by their edges.
   static const defaultSidebarWidth = 264.0, defaultInspectorWidth = 288.0;
+
+  /// The sidebar and the inspector, shown or not: the window's, whichever
+  /// server it shows.
+  bool sidebarOpen = true, inspectorOpen = true;
+
+  void setPanels({bool? sidebar, bool? inspector}) {
+    sidebarOpen = sidebar ?? sidebarOpen;
+    inspectorOpen = inspector ?? inspectorOpen;
+    notifyListeners();
+    unawaited(_storage.set('sidebarOpen', '$sidebarOpen'));
+    unawaited(_storage.set('inspectorOpen', '$inspectorOpen'));
+  }
 
   /// Session headers in one line (title only) rather than two.
   bool compactHeader = false;

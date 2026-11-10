@@ -127,6 +127,11 @@ class ServerConn extends ChangeNotifier {
   /// to this server shows what was open.
   Object? layout;
 
+  /// What the screens remember about this server while the app runs
+  /// (projects folded in the sidebar, terminal panels open), by name, for
+  /// the same reason as [layout].
+  final Map<String, Object> memory = {};
+
   /// Whether the last session shown has been opened again since the app
   /// started, or something else was opened first.
   bool restored = false;

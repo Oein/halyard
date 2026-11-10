@@ -380,8 +380,30 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
         color: p.panel,
         border: Border(bottom: BorderSide(color: p.border)),
       ),
-      // Only a real desktop window can be dragged; a tablet just shows the bar.
-      child: desktop ? DragToMoveArea(child: row) : row,
+      // Only a real desktop window can be dragged; a tablet just shows the
+      // bar. The drag and double-click area lies under the bar's controls,
+      // not around them: wrapped around them (DragToMoveArea), its
+      // double-click recognizer made every button wait to see whether a
+      // second click came.
+      child: desktop
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (_) => windowManager.startDragging(),
+                  onDoubleTap: () async {
+                    if (await windowManager.isMaximized()) {
+                      await windowManager.unmaximize();
+                    } else {
+                      await windowManager.maximize();
+                    }
+                  },
+                ),
+                row,
+              ],
+            )
+          : row,
     );
   }
 }

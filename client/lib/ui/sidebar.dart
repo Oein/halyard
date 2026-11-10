@@ -39,8 +39,12 @@ class Sidebar extends StatefulWidget {
 
 class _SidebarState extends State<Sidebar> {
   // Projects the user folded or unfolded; others follow their activity.
-  final Map<String, bool> _open = {};
-  bool _showArchived = false;
+  // Remembered by the connection, so switching servers and back finds
+  // the projects folded as they were.
+  late final Map<String, bool> _open =
+      widget.conn.memory.putIfAbsent('sidebar.open', () => <String, bool>{}) as Map<String, bool>;
+  bool get _showArchived => widget.conn.memory['sidebar.archived'] == true;
+  set _showArchived(bool v) => widget.conn.memory['sidebar.archived'] = v;
 
   // Sessions picked for a bulk action: ⌘/Ctrl-click toggles, Shift-click
   // and dragging across rows pick a range, a long press starts on phones.

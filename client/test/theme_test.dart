@@ -407,4 +407,50 @@ void main() {
     await tester.pump(const Duration(seconds: 1)); // the edge's double-click timer
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('switching servers and back keeps the panels, folded projects and open terminals', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final app = (await tester.runAsync(() => AppState.forTest(AppStorage(_Mem()), key)))!;
+    final a = _Conn(key), b = _Conn(key);
+    for (final c in [a, b]) {
+      c.projects = [
+        Project.fromJson({'id': 'p', 'name': 'proj', 'path': '/p'}),
+      ];
+      c.sessions['s'] = SessionInfo.fromJson({'id': 's', 'projectId': 'p', 'state': 'idle', 'title': 'a session'});
+    }
+    await tester.binding.setSurfaceSize(const Size(1300, 800));
+    Future<void> show(ServerConn c) async {
+      await tester.pumpWidget(
+        AppScope(
+          state: app,
+          child: MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            home: HomeScreen(key: ValueKey(c), conn: c),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2)); // tooltips from the last taps go away
+    }
+
+    await show(a);
+    expect(find.text('a session'), findsOneWidget);
+    await tester.tap(find.text('proj')); // fold the project
+    await tester.pump();
+    expect(find.text('a session'), findsNothing);
+
+    await show(b);
+    expect(find.text('a session'), findsOneWidget, reason: 'the other server has its own');
+    await tester.tap(find.byTooltip('사이드바 숨기기 (Ctrl+B)'));
+    await tester.pump();
+
+    await show(a);
+    expect(find.byTooltip('사이드바 보기 (Ctrl+B)'), findsOneWidget, reason: 'the window keeps its sidebar hidden');
+    await tester.tap(find.byTooltip('사이드바 보기 (Ctrl+B)'));
+    await tester.pump();
+    expect(find.text('proj'), findsOneWidget);
+    expect(find.text('a session'), findsNothing, reason: 'still folded');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+  });
 }
