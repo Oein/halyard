@@ -497,6 +497,20 @@ func (c *client) handle(req proto.Request) (any, error) {
 
 	case "job.list":
 		return orEmpty(m.Jobs()), nil
+	case "shell.open":
+		p, err := decode[proto.ShellOpenParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.OpenShell(p)
+	case "shell.list":
+		return orEmpty(m.Shells()), nil
+	case "shell.close":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return empty{}, m.CloseShell(p.ID)
 	case "job.remove":
 		p, err := decode[proto.JobRemoveParams](req.Params)
 		if err != nil {

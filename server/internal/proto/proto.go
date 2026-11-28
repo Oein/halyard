@@ -55,6 +55,7 @@ const (
 	PushPermissionResolved = "permission.resolved" // {"sessionId","requestId","behavior"}
 	PushTerminalData       = "terminal.data"       // TerminalData, attached only
 	PushJobsChanged        = "jobs.changed"        // []BackgroundJob
+	PushShellsChanged      = "shells.changed"      // []ShellInfo
 	PushServerInfo         = "server.info"         // ServerInfo, when it changes (e.g. URL)
 	PushSessionBtw         = "session.btw"         // SessionBtw, subscribers only
 	PushPortData           = "port.data"           // PortData, the stream's opener only
@@ -500,6 +501,22 @@ const (
 	GitHubOwnerOrg    = "org"
 	GitHubOwnerShared = "shared" // others' repositories shared with the account
 )
+
+// ShellInfo is a plain shell rcld runs in a project's folder, for the
+// app's terminal: its terminal is reached as session "shell:<id>".
+type ShellInfo struct {
+	ID        string    `json:"id"`
+	ProjectID string    `json:"projectId,omitempty"`
+	Cwd       string    `json:"cwd"`
+	Shell     string    `json:"shell"`
+	StartedAt time.Time `json:"startedAt"`
+}
+
+// ShellOpenParams starts a shell in a project's folder, or in Cwd.
+type ShellOpenParams struct {
+	ProjectID string `json:"projectId,omitempty"`
+	Cwd       string `json:"cwd,omitempty"`
+}
 
 // SessionRewindParams takes a running session back to before one of its
 // prompts, the way Esc Esc does in Claude Code. Restore is one of

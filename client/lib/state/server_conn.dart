@@ -55,6 +55,52 @@ class ServerConn extends ChangeNotifier {
     ];
   }
 
+  /// Plain shells running on the server, oldest first.
+  List<ShellInfo> shells = [];
+
+  List<ShellInfo> shellsOf(String projectId) => [
+    for (final s in shells)
+      if (s.projectId == projectId) s,
+  ];
+
+  /// Starts a shell in [project]'s folder.
+  Future<ShellInfo> openShell(Project project) async {
+    final s = ShellInfo.fromJson(await call('shell.open', {'projectId': project.id}) as Map<String, dynamic>);
+    if (!shells.any((x) => x.id == s.id)) shells = [...shells, s];
+    notifyListeners();
+    return s;
+  }
+
+  /// Ends [shell] and what runs in it.
+  Future<void> closeShell(ShellInfo shell) async {
+    await call('shell.close', {'id': shell.id});
+    _dropShells({shell.id});
+    notifyListeners();
+  }
+
+  /// The terminal of [shell].
+  SessionController shellTerminal(ShellInfo shell) =>
+      _controllers.putIfAbsent(shell.terminalId, () => SessionController(this, shell.terminalId, null));
+
+  void _setShells(List<ShellInfo> list) {
+    final ids = {for (final s in list) s.id};
+    _dropShells({
+      for (final s in shells)
+        if (!ids.contains(s.id)) s.id,
+    });
+    shells = list;
+  }
+
+  void _dropShells(Set<String> ids) {
+    shells = [
+      for (final s in shells)
+        if (!ids.contains(s.id)) s,
+    ];
+    for (final id in ids) {
+      _controllers.remove('shell:$id')?.markRemoved();
+    }
+  }
+
   /// The terminal of background session [job], through `claude attach`.
   SessionController jobTerminal(BackgroundJob job) =>
       _controllers.putIfAbsent(job.terminalId, () => SessionController(this, job.terminalId, null));
@@ -322,6 +368,11 @@ class ServerConn extends ChangeNotifier {
     } on RpcException {
       jobs = []; // an rcld from before background sessions
     }
+    try {
+      _setShells([for (final s in await call('shell.list') as List) ShellInfo.fromJson(s as Map<String, dynamic>)]);
+    } on RpcException {
+      _setShells([]); // an rcld from before shells
+    }
     notifyListeners();
   }
 
@@ -343,6 +394,9 @@ class ServerConn extends ChangeNotifier {
         final id = (d as Map)['id'] as String;
         sessions.remove(id);
         _controllers.remove(id)?.markRemoved();
+        notifyListeners();
+      case 'shells.changed':
+        _setShells([for (final s in d as List) ShellInfo.fromJson(s as Map<String, dynamic>)]);
         notifyListeners();
       case 'jobs.changed':
         jobs = [for (final j in d as List) BackgroundJob.fromJson(j as Map<String, dynamic>)];

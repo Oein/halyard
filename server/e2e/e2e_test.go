@@ -1168,3 +1168,41 @@ func TestManualCompactEnds(t *testing.T) {
 	await(t, c, "compacting", stateIs(s.ID, proto.StateWorking))
 	await(t, c, "idle after it", stateIs(s.ID, proto.StateIdle))
 }
+
+// A plain shell in a project's folder, its terminal reached like a
+// session's.
+func TestShell(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := filepath.Join(t.TempDir(), "proj")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	sh := call[proto.ShellInfo](t, c, "shell.open", proto.ShellOpenParams{ProjectID: p.ID})
+	if sh.Cwd != dir || sh.ID == "" {
+		t.Fatalf("shell %+v", sh)
+	}
+	if got := call[[]proto.ShellInfo](t, c, "shell.list", nil); len(got) != 1 {
+		t.Fatalf("list %+v", got)
+	}
+	id := "shell:" + sh.ID
+	call[struct{}](t, c, "terminal.attach", proto.TerminalAttachParams{ID: id, Cols: 80, Rows: 24})
+	call[struct{}](t, c, "terminal.input", proto.TerminalInputParams{ID: id, Data: []byte("echo in-$(basename $PWD)-ok\r")})
+	var seen strings.Builder
+	await(t, c, "the command's output", func(p client.Push) bool {
+		if p.Event != proto.PushTerminalData {
+			return false
+		}
+		var d proto.TerminalData
+		_ = json.Unmarshal(p.Data, &d)
+		seen.Write(d.Data)
+		return d.SessionID == id && strings.Contains(seen.String(), "in-proj-ok")
+	})
+	call[struct{}](t, c, "shell.close", proto.IDParams{ID: sh.ID})
+	await(t, c, "the shell gone", func(p client.Push) bool {
+		var list []proto.ShellInfo
+		_ = json.Unmarshal(p.Data, &list)
+		return p.Event == proto.PushShellsChanged && len(list) == 0
+	})
+}

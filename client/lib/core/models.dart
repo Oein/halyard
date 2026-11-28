@@ -838,3 +838,23 @@ abstract final class PermissionMode {
     _ => '',
   };
 }
+
+/// A plain shell rcld runs in a project's folder. Its terminal is
+/// `shell:<id>`.
+class ShellInfo {
+  ShellInfo({required this.id, this.projectId, this.cwd = '', this.shell = '', this.startedAt});
+  final String id;
+  final String? projectId;
+  final String cwd, shell;
+  final DateTime? startedAt;
+
+  String get terminalId => 'shell:$id';
+
+  factory ShellInfo.fromJson(Map<String, dynamic> j) => ShellInfo(
+    id: j['id'] as String,
+    projectId: j['projectId'] as String?,
+    cwd: j['cwd'] as String? ?? '',
+    shell: j['shell'] as String? ?? '',
+    startedAt: DateTime.tryParse(j['startedAt'] as String? ?? '')?.toLocal(),
+  );
+}

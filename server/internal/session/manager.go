@@ -41,6 +41,8 @@ type Notifier interface {
 	SessionBtw(sessionID string, b proto.Btw)
 	// JobsChanged reports Claude Code's background sessions.
 	JobsChanged(jobs []proto.BackgroundJob)
+	// ShellsChanged reports the plain shells running.
+	ShellsChanged(shells []proto.ShellInfo)
 	// Alert is for push notifications: the session finished a turn or
 	// needs an answer.
 	Alert(sessionID, title, body string)
@@ -56,7 +58,8 @@ type Manager struct {
 	lives map[string]*live
 	seqs  map[string]seqCache // LastSeq of sessions that are not running
 
-	jobs jobs
+	jobs   jobs
+	shells shells
 }
 
 type seqCache struct {
@@ -988,6 +991,9 @@ func (m *Manager) Process(id string) (*claude.Process, error) {
 	if job, ok := jobID(id); ok {
 		return m.jobProcess(job)
 	}
+	if sh, ok := strings.CutPrefix(id, shellPrefix); ok {
+		return m.shellProcess(sh)
+	}
 	l := m.get(id)
 	if l == nil {
 		return nil, ErrStopped
@@ -1124,6 +1130,7 @@ func (m *Manager) RunCleanup(ctx context.Context) {
 // Shutdown stops every running claude. Sessions resume on next start.
 func (m *Manager) Shutdown() {
 	m.stopJobProcesses()
+	m.CloseShells()
 	m.mu.Lock()
 	ls := make([]*live, 0, len(m.lives))
 	for _, l := range m.lives {

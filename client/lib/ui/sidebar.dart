@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
 import 'jobs.dart';
+import 'shells.dart';
 import 'files_screen.dart';
 import 'history_screen.dart';
 import 'theme.dart';
@@ -352,6 +353,7 @@ class _SidebarState extends State<Sidebar> {
                                   ),
                                 ),
                               for (final s in conn.sessionsOf(pr.id)) _row(s),
+                              for (final sh in conn.shellsOf(pr.id)) ShellRow(conn: conn, shell: sh, title: pr.name),
                             ],
                           ),
                         ),
@@ -616,6 +618,8 @@ class _ProjectRow extends StatelessWidget {
 
   Future<void> _menu(BuildContext context, String v) async {
     switch (v) {
+      case 'shell':
+        await openProjectShell(context, conn, project);
       case 'files':
         await showPanel<void>(
           context,
@@ -671,6 +675,7 @@ class _ProjectRow extends StatelessWidget {
           items: [
             const PopupMenuItem(value: 'new', height: 32, child: Text('새 세션…')),
             const PopupMenuItem(value: 'files', height: 32, child: Text('파일 보기…')),
+            const PopupMenuItem(value: 'shell', height: 32, child: Text('터미널 열기')),
             const PopupMenuItem(value: 'history', height: 32, child: Text('지난 Claude Code 세션…')),
             if (project.git)
               CheckedPopupMenuItem(
@@ -748,6 +753,7 @@ class _ProjectRow extends StatelessWidget {
                   icon: Icon(Icons.more_horiz, size: 15, color: p.muted),
                   onSelected: (v) => _menu(context, v),
                   itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'shell', child: Text('터미널 열기')),
                     const PopupMenuItem(value: 'history', child: Text('지난 Claude Code 세션…')),
                     if (project.git)
                       CheckedPopupMenuItem(
