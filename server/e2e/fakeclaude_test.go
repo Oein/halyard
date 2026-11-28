@@ -595,6 +595,12 @@ func fakeClaude(args []string) {
 					// written to the transcript only once it is whole.
 					words := strings.Fields("Streaming replies show up before the transcript has them.")
 					for i := range words {
+						if i == 4 && strings.Contains(prompt, "flicker") {
+							// A frame without the reply: a spinner's
+							// redraw, a list over it.
+							fmt.Print("\x1b[2J\x1b[H✻ Thinking…\r\n" + strings.Repeat("─", 40) + "\r\n❯ \r\n")
+							time.Sleep(300 * time.Millisecond)
+						}
 						fmt.Print("\x1b[2J\x1b[H❯ " + prompt + "\r\n\r\n● " + strings.Join(words[:i+1], " ") +
 							"\r\n\r\n" + strings.Repeat("─", 40) + "\r\n❯ \r\n")
 						time.Sleep(300 * time.Millisecond)

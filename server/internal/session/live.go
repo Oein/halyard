@@ -73,6 +73,7 @@ type live struct {
 	activeLeaf  string
 	streaming   claude.Streaming
 	streamTimer *time.Timer
+	streamSeen  time.Time // when the reply streaming was last read off the screen
 	workEnded   time.Time
 	startedAt   time.Time // agents left unfinished before this belong to an earlier run
 

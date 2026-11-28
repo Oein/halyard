@@ -1206,3 +1206,37 @@ func TestShell(t *testing.T) {
 		return p.Event == proto.PushShellsChanged && len(list) == 0
 	})
 }
+
+// A frame that loses the reply for a moment does not take it away from
+// the app and put it back.
+func TestStreamingHoldsThroughAFrame(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("laptop")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "stream with a flicker"})
+	seen, gaps := false, 0
+	full := "Streaming replies show up before the transcript has them."
+	await(t, c, "the transcript's reply", func(p client.Push) bool {
+		if p.Event == proto.PushSessionState {
+			var info proto.SessionInfo
+			_ = json.Unmarshal(p.Data, &info)
+			if info.ID == s.ID {
+				if info.Streaming != "" {
+					seen = true
+				} else if seen {
+					gaps++
+				}
+			}
+		}
+		return eventKind(s.ID, proto.KindAssistantText, full)(p)
+	})
+	if !seen {
+		t.Fatal("never streamed")
+	}
+	// It is cleared only after the transcript has it (after this).
+	if gaps > 0 {
+		t.Fatalf("the reply went away %d times while streaming", gaps)
+	}
+}

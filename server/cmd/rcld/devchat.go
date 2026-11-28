@@ -490,6 +490,7 @@ func devEvents(args []string) error {
 	fs := flag.NewFlagSet("dev events", flag.ExitOnError)
 	sessionID := fs.String("session", "", "the session")
 	n := fs.Int("n", 15, "how many of the last events")
+	watch := fs.Duration("watch", 0, "then print the streaming reply as it changes, for this long")
 	fs.Parse(args)
 	cfg, err := config.Load()
 	if err != nil {
@@ -531,6 +532,35 @@ func devEvents(args []string) error {
 			t = t[:70]
 		}
 		fmt.Printf("  %5d %-15s %s %s\n", e.Seq, e.Kind, e.ToolName, t)
+	}
+	if *watch > 0 {
+		start, last := time.Now(), s.Streaming
+		for end := time.After(*watch); ; {
+			select {
+			case p, ok := <-c.Pushes:
+				if !ok {
+					return errors.New("disconnected")
+				}
+				var info proto.SessionInfo
+				if p.Event != proto.PushSessionState || json.Unmarshal(p.Data, &info) != nil || info.ID != *sessionID {
+					if p.Event == proto.PushSessionEvent {
+						fmt.Printf("%6dms events\n", time.Since(start).Milliseconds())
+					}
+					continue
+				}
+				if info.Streaming != last {
+					tail := info.Streaming
+					if r := []rune(tail); len(r) > 40 {
+						tail = string(r[len(r)-40:])
+					}
+					fmt.Printf("%6dms %-8s %5dB cut=%v …%q\n", time.Since(start).Milliseconds(), info.State, len(info.Streaming), info.StreamingCut, tail)
+					last = info.Streaming
+				}
+				continue
+			case <-end:
+			}
+			break
+		}
 	}
 	return nil
 }

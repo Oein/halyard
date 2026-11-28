@@ -1,6 +1,7 @@
 package session
 
 import (
+	"strings"
 	"time"
 
 	"remotecl/server/internal/claude"
@@ -13,6 +14,11 @@ const streamEvery = 200 * time.Millisecond
 // streamLinger keeps a reply up after the turn ends, until the transcript
 // has it; a reply cut short never reaches the transcript.
 const streamLinger = 5 * time.Second
+
+// streamHold keeps a reply up through a reading of the screen that lost
+// it: one taken while Claude Code redraws, or with a spinner or a list
+// coming and going, would otherwise take the reply away and put it back.
+const streamHold = 1500 * time.Millisecond
 
 // checkStream reads the reply Claude is writing off the screen and sends
 // it on when it changed. Claude Code writes a reply to the transcript
@@ -27,8 +33,21 @@ func (l *live) checkStream() {
 	var next claude.Streaming
 	switch {
 	case l.state == proto.StateWorking:
-		if s, ok := claude.ParseStreaming(l.term.String(), cols); ok && !claude.SettledIn(s, l.lastText) {
-			next = s
+		s, ok := claude.ParseStreaming(l.term.String(), cols)
+		held := l.streaming.Text != "" && time.Since(l.streamSeen) < streamHold && !claude.SettledIn(l.streaming, l.lastText)
+		switch {
+		case ok && claude.SettledIn(s, l.lastText):
+			// In the transcript now.
+		case ok && held && len(s.Text) < len(l.streaming.Text) && strings.HasPrefix(l.streaming.Text, s.Text):
+			next = l.streaming // part of it, mid-redraw
+		case ok:
+			next, l.streamSeen = s, time.Now()
+		case held:
+			next = l.streaming
+		}
+		if next.Text != "" && next == l.streaming && l.streamTimer == nil {
+			// Look again once the hold is over, output or not.
+			l.streamTimer = time.AfterFunc(streamHold, l.checkStream)
 		}
 	case time.Since(l.workEnded) < streamLinger && !claude.SettledIn(l.streaming, l.lastText):
 		next = l.streaming
