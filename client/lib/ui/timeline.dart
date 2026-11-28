@@ -1619,6 +1619,10 @@ class _TimelineListState extends State<TimelineList> {
       child: ListView.builder(
         controller: widget.controller,
         reverse: true,
+        // On a phone, dragging the conversation puts the keyboard away.
+        keyboardDismissBehavior: isDesktop
+            ? ScrollViewKeyboardDismissBehavior.manual
+            : ScrollViewKeyboardDismissBehavior.onDrag,
         findChildIndexCallback: (key) => key is ValueKey<int> ? index[key.value] : null,
         padding: widget.padding,
         itemCount: items.length + (widget.older != null ? 1 : 0),

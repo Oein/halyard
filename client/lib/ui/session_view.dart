@@ -68,7 +68,7 @@ class SessionView extends StatefulWidget {
   State<SessionView> createState() => _SessionViewState();
 }
 
-class _SessionViewState extends State<SessionView> {
+class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   late final SessionController ctl = widget.conn.controller(widget.sessionId);
   late final _input = TextEditingController(text: _drafts[widget.sessionId] ?? '');
   final _focus = FocusNode();
@@ -123,9 +123,17 @@ class _SessionViewState extends State<SessionView> {
     }
   }
 
+  /// The keyboard coming up or going changes the window's metrics only;
+  /// below a Scaffold nothing else rebuilds the input for it.
+  @override
+  void didChangeMetrics() {
+    if (!isDesktop && mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _input.addListener(() {
       _drafts[widget.sessionId] = _input.text;
       _updateSlash();
@@ -181,6 +189,7 @@ class _SessionViewState extends State<SessionView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _input.dispose();
     _focus.dispose();
     _slashScroll.dispose();
@@ -1275,6 +1284,20 @@ class _SessionViewState extends State<SessionView> {
     );
   }
 
+  /// The keyboard's height. Read off the window: a Scaffold above takes
+  /// the keyboard out of the MediaQuery it passes down.
+  static double _keyboard(BuildContext context) {
+    final v = View.of(context);
+    return v.viewInsets.bottom / v.devicePixelRatio;
+  }
+
+  int _inputLines(BuildContext context) {
+    if (isDesktop) return 10;
+    final v = View.of(context);
+    final free = v.physicalSize.height / v.devicePixelRatio - _keyboard(context);
+    return (free * 0.22 / 22).floor().clamp(3, 8);
+  }
+
   Widget _composer(BuildContext context, SessionInfo? info, bool compact) {
     final p = Palette.of(context);
     final busy = ctl.busy;
@@ -1297,6 +1320,11 @@ class _SessionViewState extends State<SessionView> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    // With the keyboard up on a phone: a grip to pull it
+                    // down by, apart from the text itself, where a drag
+                    // selects or scrolls.
+                    if (!isDesktop && _keyboard(context) > 0)
+                      _KeyboardGrip(onPull: () => FocusManager.instance.primaryFocus?.unfocus()),
                     if (_attachments.isNotEmpty || _uploading)
                       Wrap(
                         spacing: 6,
@@ -1348,7 +1376,10 @@ class _SessionViewState extends State<SessionView> {
                       controller: _input,
                       focusNode: _focus,
                       minLines: compact ? 1 : 2,
-                      maxLines: 10,
+                      // Past this many lines the input scrolls instead of
+                      // growing: on a phone, as many as fit in about a
+                      // fifth of what the keyboard leaves of the screen.
+                      maxLines: _inputLines(context),
                       textInputAction: TextInputAction.newline,
                       keyboardType: TextInputType.multiline,
                       contextMenuBuilder: (context, state) => AdaptiveTextSelectionToolbar.buttonItems(
@@ -1660,6 +1691,51 @@ class _ViewSwitch extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [seg(false, Icons.chat_bubble_outline, '채팅으로 보기'), seg(true, Icons.terminal, '터미널로 보기')],
+      ),
+    );
+  }
+}
+
+/// A grip at the top of the input: pulled down, it calls [onPull] (puts the
+/// keyboard away).
+class _KeyboardGrip extends StatefulWidget {
+  const _KeyboardGrip({required this.onPull});
+  final VoidCallback onPull;
+
+  @override
+  State<_KeyboardGrip> createState() => _KeyboardGripState();
+}
+
+class _KeyboardGripState extends State<_KeyboardGrip> {
+  double _pulled = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Semantics(
+      button: true,
+      label: '키보드 내리기',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onPull,
+        onVerticalDragStart: (_) => _pulled = 0,
+        onVerticalDragUpdate: (d) {
+          _pulled += d.delta.dy;
+          if (_pulled > 16) {
+            _pulled = double.negativeInfinity; // once per drag
+            widget.onPull();
+          }
+        },
+        child: SizedBox(
+          height: 18,
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(color: p.idle, borderRadius: BorderRadius.circular(2)),
+            ),
+          ),
+        ),
       ),
     );
   }

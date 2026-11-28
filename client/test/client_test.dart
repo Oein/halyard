@@ -1072,6 +1072,41 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('on a phone, a grip pulls the keyboard down, and a long input scrolls', (tester) async {
+    debugIsDesktop = false;
+    addTearDown(() => debugIsDesktop = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'kb', embedded: true),
+        ),
+      ),
+    );
+    conn.controller('kb').updateInfo(SessionInfo.fromJson({'id': 'kb', 'state': 'idle'}));
+    await tester.pump();
+    expect(find.bySemanticsLabel('키보드 내리기'), findsNothing, reason: 'no keyboard, no grip');
+    final field = find.byType(TextField).last;
+    expect(tester.widget<TextField>(field).maxLines, 8);
+
+    await tester.tap(field);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await tester.pump();
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<TextField>(field).maxLines, 5, reason: 'fewer lines above the keyboard');
+    final grip = find.bySemanticsLabel('키보드 내리기');
+    expect(grip, findsOneWidget);
+    await tester.drag(grip, const Offset(0, 40));
+    await tester.pump();
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a shell command and its output show in one block', (tester) async {
     final use = TimelineEvent(
       seq: 1,

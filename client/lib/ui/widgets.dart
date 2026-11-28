@@ -11,7 +11,11 @@ import '../core/transfer.dart';
 import 'theme.dart';
 
 bool get isMac => !kIsWeb && (Platform.isMacOS || Platform.isIOS);
-bool get isDesktop => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+bool get isDesktop => debugIsDesktop ?? (!kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux));
+
+/// Tests set this to try the phone layout on a desktop.
+@visibleForTesting
+bool? debugIsDesktop;
 
 /// Opens a file or URL with the system's default app (desktop only).
 Future<void> openExternal(String target) async {
