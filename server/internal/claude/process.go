@@ -101,6 +101,13 @@ var sessionEnv = map[string]bool{
 	"CLAUDE_CODE_SESSION_ATTENDED": true,
 	"CLAUDE_CODE_MESSAGING_SOCKET": true,
 	"CLAUDE_CODE_MESSAGING_TOKEN":  true,
+	// Set by hosts that embed Claude Code (its desktop app, the SDK).
+	"CLAUDE_CODE_BRIDGE_SESSION_ID":   true,
+	"CLAUDE_CODE_HOST_SESSION_ID":     true,
+	"CLAUDE_CODE_DESKTOP_APP_VERSION": true,
+	"CLAUDE_AGENT_SDK_VERSION":        true,
+	// A background job's worker: hooks inherited with it stay quiet.
+	"CLAUDE_JOB_DIR": true,
 }
 
 // cleanEnv drops variables that would make the child think it is nested

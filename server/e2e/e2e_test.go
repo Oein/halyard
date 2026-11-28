@@ -34,11 +34,11 @@ import (
 // The test binary doubles as claude and as "rcld hook".
 func TestMain(m *testing.M) {
 	if len(os.Args) >= 3 && os.Args[1] == "hook" {
-		hooks.RunHook(os.Args[2])
+		hooks.RunHook(os.Args[2], os.Args[3:]...)
 		return
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "statusline" {
-		hooks.RunStatusline()
+		hooks.RunStatusline(os.Args[2:]...)
 		return
 	}
 	if os.Getenv("FAKE_CLAUDE") == "1" {
@@ -260,6 +260,12 @@ func TestScratchSessionConversation(t *testing.T) {
 	if info.State != proto.StateWaiting || len(info.Pending) != 1 {
 		t.Fatalf("state %s pending %d", info.State, len(info.Pending))
 	}
+	// Typing now would answer the dialog on screen: refused.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if err := c.Call(ctx, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hello?"}, nil); err == nil || !strings.Contains(err.Error(), "answer it first") {
+		t.Fatalf("input over a permission prompt: %v", err)
+	}
+	cancel()
 	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: req.RequestID, Behavior: "deny", Message: "no thanks"})
 	await(t, c, "denied result", func(p client.Push) bool {
 		var se proto.SessionEvent
@@ -1135,4 +1141,30 @@ func TestSuggestion(t *testing.T) {
 	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}).Suggestion; got != "" {
 		t.Fatalf("suggestion while working: %q", got)
 	}
+}
+
+// Claude Code can keep secret-looking variables from hooks; the hooks
+// still reach rcld, with the way back in their arguments.
+func TestHooksWithoutEnvironment(t *testing.T) {
+	t.Setenv("FAKE_SCRUB", "1")
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle (SessionStart came through)", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hi"})
+	await(t, c, "working (UserPromptSubmit came through)", stateIs(s.ID, proto.StateWorking))
+	await(t, c, "echo", eventKind(s.ID, proto.KindAssistantText, "echo: hi"))
+}
+
+// A manual /compact may end without a Stop; the session is idle after it.
+func TestManualCompactEnds(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "/compact"})
+	await(t, c, "compacting", stateIs(s.ID, proto.StateWorking))
+	await(t, c, "idle after it", stateIs(s.ID, proto.StateIdle))
 }

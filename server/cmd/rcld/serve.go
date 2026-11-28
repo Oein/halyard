@@ -28,8 +28,8 @@ import (
 	"remotecl/server/internal/tunnel"
 )
 
-func runHook(event string) { hooks.RunHook(event) }
-func runStatusline()       { hooks.RunStatusline() }
+func runHook(event string, link []string) { hooks.RunHook(event, link...) }
+func runStatusline(link []string)         { hooks.RunStatusline(link...) }
 
 func serve(args []string) error {
 	cfg, err := config.Load()

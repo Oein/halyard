@@ -124,6 +124,15 @@ func fakeClaude(args []string) {
 		for _, m := range settings.Hooks[event] {
 			for _, h := range m.Hooks {
 				cmd := exec.Command("sh", "-c", h.Command)
+				if os.Getenv("FAKE_SCRUB") == "1" {
+					// CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: no secret-looking
+					// variables for hooks.
+					for _, kv := range os.Environ() {
+						if !strings.HasPrefix(kv, "RCLD_") {
+							cmd.Env = append(cmd.Env, kv)
+						}
+					}
+				}
 				cmd.Stdin = bytes.NewReader(in)
 				out, _ = cmd.Output()
 			}
@@ -474,6 +483,13 @@ func fakeClaude(args []string) {
 				prompt := string(text)
 				text = nil
 				if prompt == "" {
+					continue
+				}
+				if prompt == "/compact" {
+					// A manual compaction: no Stop after it.
+					hook("PreCompact", map[string]any{"trigger": "manual"})
+					time.Sleep(300 * time.Millisecond)
+					hook("PostCompact", map[string]any{"trigger": "manual"})
 					continue
 				}
 				if prompt == "/pick" || prompt == "/plan" {

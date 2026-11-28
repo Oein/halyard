@@ -64,6 +64,7 @@ type live struct {
 	// leaf is where the conversation was rewound to until the next
 	// message is written ("" for its end); active caches what is shown.
 	dim         claude.DimMarker
+	submits     int    // UserPromptSubmit hooks so far
 	suggestion  string // the prompt Claude Code suggests in its input box
 	leaf        string
 	rewinding   bool
@@ -477,6 +478,9 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 		time.AfterFunc(800*time.Millisecond, l.markReady)
 		l.setState(proto.StateIdle, true)
 	case "UserPromptSubmit":
+		l.mu.Lock()
+		l.submits++
+		l.mu.Unlock()
 		_, _ = l.m.store.UpdateSession(l.id, func(s *store.Session) { s.LastActiveAt = time.Now() })
 		l.setState(proto.StateWorking, true)
 	case "PreToolUse":
@@ -489,7 +493,17 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 	case "PermissionRequest":
 		return l.permission(ctx, p)
 	case "PreCompact":
-		l.setState(proto.StateWorking, false)
+		// Only a /compact the user asked for starts work of its own: an
+		// automatic one runs inside a turn, and PreCompact also fires for
+		// a compaction that is then called off.
+		if p.Trigger == "manual" {
+			l.setState(proto.StateWorking, false)
+		}
+	case "PostCompact":
+		// A manual /compact may end without a Stop.
+		if p.Trigger == "manual" {
+			l.setState(proto.StateIdle, true)
+		}
 	case "Stop", "StopFailure":
 		l.mu.Lock()
 		text := l.lastText
@@ -672,6 +686,22 @@ func (l *live) input(text string) error {
 	case <-time.After(60 * time.Second):
 		return errors.New("claude did not become ready")
 	}
+	// A dialog on screen (a permission, a question, a menu) would take the
+	// typed text and its Enter as an answer. One just answered leaves the
+	// screen a moment later, so it gets a little while to go.
+	var asking, idle bool
+	var submits int
+	for end := time.Now().Add(1500 * time.Millisecond); ; time.Sleep(100 * time.Millisecond) {
+		l.mu.Lock()
+		asking, idle, submits = len(l.pending) > 0, l.state == proto.StateIdle, l.submits
+		l.mu.Unlock()
+		if !asking || time.Now().After(end) {
+			break
+		}
+	}
+	if asking {
+		return errWaitingAnswer
+	}
 	if q, ok := isBtw(text); ok {
 		l.startBtw(q)
 	}
@@ -685,7 +715,38 @@ func (l *live) input(text string) error {
 		l.broadcast()
 		go l.watchShell(sh)
 	}
-	return l.proc.SendText(text)
+	if err := l.proc.SendText(text); err != nil {
+		return err
+	}
+	// An Enter can be lost (typed before the input caught up with the
+	// text); a prompt left in the box is submitted again, once. Only for
+	// a plain prompt to an idle Claude: those are what UserPromptSubmit
+	// reports.
+	trimmed := strings.TrimSpace(text)
+	if idle && trimmed != "" && !strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "!") {
+		go l.checkSubmitted(submits)
+	}
+	return nil
+}
+
+var errWaitingAnswer = errors.New("Claude is waiting for an answer on screen; answer it first")
+
+// checkSubmitted presses Enter again if, a while after a prompt was sent,
+// Claude has not taken it and it is still in the input box.
+func (l *live) checkSubmitted(before int) {
+	select {
+	case <-time.After(2500 * time.Millisecond):
+	case <-l.proc.Done():
+		return
+	}
+	l.mu.Lock()
+	taken := l.submits != before || l.state != proto.StateIdle || len(l.pending) > 0
+	l.mu.Unlock()
+	if taken || !inputHasText(l.term.String()) {
+		return
+	}
+	log.Printf("session %s: the prompt stayed in the input box; pressing Enter again", l.id)
+	_ = l.proc.Write([]byte("\r"))
 }
 
 func (l *live) setStatus(raw json.RawMessage) {

@@ -199,7 +199,9 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	if err != nil {
 		return err
 	}
-	settings, err := hooks.WriteSettings(dir, m.self, m.cfg.PermissionTimeout(), uploads)
+	token := randHex(16)
+	link := hooks.Link{Socket: m.cfg.SocketPath(), Session: s.ID, Token: token}
+	settings, err := hooks.WriteSettings(dir, m.self, link, m.cfg.PermissionTimeout(), uploads)
 	if err != nil {
 		return err
 	}
@@ -209,7 +211,6 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		// sandbox.
 		env = append(env, "IS_SANDBOX=1")
 	}
-	token := randHex(16)
 	// Bypass stays reachable through Shift+Tab, so the app can switch to it.
 	args := []string{"--settings", settings, "--allow-dangerously-skip-permissions"}
 	// A session started from the terminal and left before anything was

@@ -47,14 +47,23 @@ var toolEvents = map[string]bool{"PreToolUse": true, "PermissionRequest": true}
 // WriteSettings writes the session's settings file and returns its path.
 // self is the absolute path of the rcld executable. Claude may read the
 // folders in readable (absolute paths) without asking.
-func WriteSettings(dir, self string, permissionTimeout time.Duration, readable ...string) (string, error) {
+//
+// The hooks get the way back to rcld (link) as arguments, not only in the
+// environment: Claude Code can scrub variables named like secrets
+// (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB) from what hooks see, and the file is
+// only readable by its owner.
+func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration, readable ...string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	q := shellQuote(self)
+	tail := ""
+	if link.Socket != "" {
+		tail = " " + shellQuote(link.Socket) + " " + shellQuote(link.Session) + " " + shellQuote(link.Token)
+	}
 	hooks := map[string]any{}
 	for _, ev := range Events {
-		h := map[string]any{"type": "command", "command": q + " hook " + ev}
+		h := map[string]any{"type": "command", "command": q + " hook " + ev + tail}
 		if ev == "PermissionRequest" {
 			// Long enough for the user to pick up their phone.
 			h["timeout"] = int((permissionTimeout + 30*time.Second).Seconds())
@@ -72,7 +81,7 @@ func WriteSettings(dir, self string, permissionTimeout time.Duration, readable .
 		// confirmation dialog cannot be answered from there.
 		"skipDangerousModePermissionPrompt": true,
 		"hooks":                             hooks,
-		"statusLine":                        map[string]any{"type": "command", "command": q + " statusline", "padding": 0},
+		"statusLine":                        map[string]any{"type": "command", "command": q + " statusline" + tail, "padding": 0},
 	}
 	if len(readable) > 0 {
 		var allow []string
@@ -94,17 +103,33 @@ func shellQuote(s string) string {
 // RunHook implements "rcld hook <event>". It never fails loudly: a broken
 // daemon must not break the user's claude session, so on any error it
 // prints an empty object and lets Claude Code carry on as if no hook ran.
-func RunHook(event string) {
+func RunHook(event string, args ...string) {
 	payload, _ := readAllStdin()
-	out := forward(event, payload)
+	out := forward(event, payload, linkFrom(args))
 	if len(out) == 0 {
 		out = []byte("{}")
 	}
 	os.Stdout.Write(append(out, '\n'))
 }
 
-func forward(event string, payload []byte) []byte {
-	sock, session, token := os.Getenv(EnvSocket), os.Getenv(EnvSession), os.Getenv(EnvToken)
+// Link is how a hook reaches the session that runs it.
+type Link struct{ Socket, Session, Token string }
+
+// linkFrom reads the link from a hook's arguments, else its environment.
+// None in a background job's worker: it inherits the session's settings
+// and environment, but its hooks are about another conversation.
+func linkFrom(args []string) Link {
+	if os.Getenv("CLAUDE_JOB_DIR") != "" {
+		return Link{}
+	}
+	if len(args) == 3 {
+		return Link{Socket: args[0], Session: args[1], Token: args[2]}
+	}
+	return Link{Socket: os.Getenv(EnvSocket), Session: os.Getenv(EnvSession), Token: os.Getenv(EnvToken)}
+}
+
+func forward(event string, payload []byte, link Link) []byte {
+	sock, session, token := link.Socket, link.Session, link.Token
 	if sock == "" || session == "" || len(payload) == 0 || !json.Valid(payload) {
 		return nil
 	}
@@ -122,9 +147,10 @@ func forward(event string, payload []byte) []byte {
 
 // RunStatusline implements "rcld statusline": forward the payload, print
 // the line Claude Code shows under the prompt.
-func RunStatusline() {
+func RunStatusline(args ...string) {
 	payload, _ := readAllStdin()
-	sock, session, token := os.Getenv(EnvSocket), os.Getenv(EnvSession), os.Getenv(EnvToken)
+	link := linkFrom(args)
+	sock, session, token := link.Socket, link.Session, link.Token
 	if sock != "" && session != "" && json.Valid(payload) {
 		_ = ipc.Call(sock, 2*time.Second, ipc.Request{Op: ipc.OpStatus, Session: session, Token: token, Payload: payload}, nil)
 	}
@@ -181,6 +207,7 @@ type Payload struct {
 	Message          string            `json:"message"`
 	NotificationType string            `json:"notification_type"`
 	Error            string            `json:"error"`
+	Trigger          string            `json:"trigger"` // PreCompact, PostCompact: manual or auto
 }
 
 // Decision builds a PermissionRequest hook's output.

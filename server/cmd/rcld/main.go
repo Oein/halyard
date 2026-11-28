@@ -42,13 +42,14 @@ func main() {
 	case "serve":
 		err = serve(args)
 	case "hook":
-		if len(args) != 1 {
-			fatal("usage: rcld hook <event>")
+		// rcld hook <event> [<socket> <session> <token>]
+		if len(args) != 1 && len(args) != 4 {
+			fatal("usage: rcld hook <event> [<socket> <session> <token>]")
 		}
-		runHook(args[0])
+		runHook(args[0], args[1:])
 		return
 	case "statusline":
-		runStatusline()
+		runStatusline(args)
 		return
 	case "pair":
 		err = pair(args)
