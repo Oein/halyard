@@ -12,6 +12,7 @@ import '../core/models.dart';
 import 'attachments.dart';
 import 'ports_screen.dart';
 import 'sticky_fold.dart';
+import 'stream_text.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -315,7 +316,7 @@ class _Streaming extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 4),
             child: Text('… 앞부분은 답변이 끝나면 보입니다', style: TextStyle(fontSize: 12, color: p.idle)),
           ),
-        MarkdownText(it.text),
+        MarkdownText(screenToMarkdown(it.text)),
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Row(
@@ -1215,6 +1216,11 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (use?.toolName == 'Bash' && '${use!.input?['description'] ?? ''}'.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text('${use.input!['description']}', style: TextStyle(fontSize: 12, color: p.muted)),
+                    ),
                   if (use?.toolName == 'Bash')
                     // The command and its output in one block, as a terminal shows them.
                     ShellView(
@@ -1234,7 +1240,7 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
                       padding: const EdgeInsets.only(top: 8),
                       child: FileThumb(name: path.split('/').last, load: () => read(path)),
                     )
-                  else if (result != null && use?.toolName != 'TodoWrite') ...[
+                  else if (result != null && use?.toolName != 'TodoWrite' && !_routine(use, result)) ...[
                     if (use != null) const SizedBox(height: 8),
                     _ResultText(result),
                   ],
@@ -1264,7 +1270,7 @@ class ToolInputView extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _Path(s('file_path')),
+            _Path(s('file_path'), note: input['replace_all'] == true ? '모두 바꾸기' : null),
             DiffView(oldText: s('old_string'), newText: s('new_string')),
           ],
         );
@@ -1287,7 +1293,40 @@ class ToolInputView extends StatelessWidget {
           children: [_Path(s('file_path')), _Code(s('content'), maxLines: 30)],
         );
       case 'Read':
-        return _Path(s('file_path'));
+        final from = input['offset'], count = input['limit'];
+        return _Path(
+          s('file_path'),
+          note: from is num || count is num
+              ? [if (from is num) '$from줄부터', if (count is num) '$count줄'].join(' · ')
+              : null,
+        );
+      case 'Grep':
+        return _Fields([
+          ('찾기', s('pattern'), true),
+          ('위치', s('path'), true),
+          ('파일', [s('glob'), s('type')].where((x) => x.isNotEmpty).join(' · '), true),
+          (
+            '옵션',
+            [
+              if (input['-i'] == true) '대소문자 무시',
+              if (input['multiline'] == true) '여러 줄',
+              if (s('output_mode').isNotEmpty) s('output_mode'),
+              for (final k in const ['-A', '-B', '-C'])
+                if (input[k] is num) '$k ${input[k]}',
+              if (input['head_limit'] is num) '최대 ${input['head_limit']}개',
+            ].join(' · '),
+            false,
+          ),
+        ]);
+      case 'Glob':
+        return _Fields([('패턴', s('pattern'), true), ('위치', s('path'), true)]);
+      case 'WebFetch':
+        return _Fields([('주소', s('url'), true), ('질문', s('prompt'), false)]);
+      case 'WebSearch':
+        return _Fields([
+          ('검색', s('query'), false),
+          ('사이트', [for (final d in input['allowed_domains'] as List? ?? const []) '$d'].join(', '), true),
+        ]);
       case 'TodoWrite':
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1299,7 +1338,64 @@ class ToolInputView extends StatelessWidget {
       case 'Task' || 'Agent':
         return Text(s('prompt'), style: TextStyle(fontSize: 12, color: p.muted));
     }
-    return _Code(const JsonEncoder.withIndent('  ').convert(input), maxLines: 30);
+    // Anything else (MCP tools and the like): its fields, one by one.
+    return _Fields([
+      for (final MapEntry(:key, :value) in input.entries)
+        (
+          key,
+          value is String ? value : const JsonEncoder.withIndent('  ').convert(value),
+          value is! String || !value.contains(' ') || value.contains('\n'),
+        ),
+    ]);
+  }
+}
+
+/// Whether [result] says no more than that [use] went as asked ("The file
+/// has been updated"): not worth showing under the diff.
+bool _routine(TimelineEvent? use, TimelineEvent result) =>
+    !result.isError &&
+    const {'Edit', 'MultiEdit', 'Write', 'NotebookEdit'}.contains(use?.toolName) &&
+    result.text.split('\n').length <= 2;
+
+/// A tool's input as labelled fields; empty ones are left out. A field in
+/// code type is a path, a pattern or the like.
+class _Fields extends StatelessWidget {
+  const _Fields(this.fields);
+  final List<(String, String, bool)> fields;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final shown = [
+      for (final f in fields)
+        if (f.$2.trim().isNotEmpty) f,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (label, value, code) in shown)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 64,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: p.muted),
+                  ),
+                ),
+                Expanded(
+                  child: code ? _Code(value, maxLines: 12) : Text(value, style: const TextStyle(fontSize: 12.5)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
   }
 }
 
@@ -1342,14 +1438,34 @@ class TodoLine extends StatelessWidget {
 }
 
 class _Path extends StatelessWidget {
-  const _Path(this.path);
+  const _Path(this.path, {this.note});
   final String path;
 
+  /// How the tool was asked to go about it ("lines 10 on", "replace all").
+  final String? note;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Text(path, style: mono(context, color: Palette.of(context).accent)),
-  );
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: path,
+              style: mono(context, color: p.accent),
+            ),
+            if (note != null && note!.isNotEmpty)
+              TextSpan(
+                text: '  $note',
+                style: TextStyle(fontSize: 11.5, color: p.muted),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _Code extends StatefulWidget {
