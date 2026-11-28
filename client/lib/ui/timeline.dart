@@ -235,7 +235,11 @@ List<TimelineItem> buildItems(
   return out;
 }
 
-const _gutter = 38.0;
+/// The column at the left for the avatars; narrower on a phone, where
+/// every bit of width is the conversation's.
+double _gutterOf(BuildContext context) => _narrow(context) ? 28 : 38;
+
+bool _narrow(BuildContext context) => MediaQuery.sizeOf(context).width < 600;
 
 class TimelineTile extends StatelessWidget {
   const TimelineTile(this.item, {super.key});
@@ -267,15 +271,24 @@ class TimelineTile extends StatelessWidget {
       BtwItem() => _BtwCard(it.b),
       StreamItem() => _Streaming(it),
     };
-    if (it is BtwItem) return Padding(padding: const EdgeInsets.only(top: 14, bottom: 4), child: body);
-    if (it is UserItem) return Padding(padding: const EdgeInsets.only(top: 14, bottom: 4), child: body);
+    final narrow = _narrow(context);
+    if (it is BtwItem || it is UserItem) {
+      return Padding(
+        padding: EdgeInsets.only(top: narrow ? 10 : 14, bottom: narrow ? 2 : 4),
+        child: body,
+      );
+    }
     return Padding(
-      padding: EdgeInsets.only(top: it.lead ? 12 : 4, bottom: 2, left: sidechain ? 20 : 0),
+      padding: EdgeInsets.only(
+        top: it.lead ? (narrow ? 8 : 12) : (narrow ? 2 : 4),
+        bottom: 2,
+        left: sidechain ? (narrow ? 12 : 20) : 0,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: _gutter,
+            width: _gutterOf(context),
             child: it.lead ? const Align(alignment: Alignment.topLeft, child: _ClaudeAvatar()) : null,
           ),
           Expanded(child: body),
@@ -325,8 +338,8 @@ class _ClaudeAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Container(
-      width: 26,
-      height: 26,
+      width: _narrow(context) ? 22 : 26,
+      height: _narrow(context) ? 22 : 26,
       decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(7)),
       child: Icon(Icons.auto_awesome, size: 14, color: p.accent),
     );
@@ -372,51 +385,49 @@ class _UserRowState extends State<_UserRow> {
     final rewindable = scope != null && e.uuid != null && !e.sidechain && !queued;
     final touch =
         Theme.of(context).platform == TargetPlatform.iOS || Theme.of(context).platform == TargetPlatform.android;
-    final row = _row(context, e, queued);
-    if (!rewindable) return row;
+    if (!rewindable) return _row(context, e, queued);
     final p = Palette.of(context);
     final can = scope.onRewind != null;
+    // Its own column at the right, so it never covers the text; shown on
+    // hover with a mouse, always on a touch screen.
+    final button = SizedBox(
+      width: 28,
+      height: 28,
+      child: _hover || touch
+          ? SelectionContainer.disabled(
+              child: Tooltip(
+                message: can ? '이 메시지 전으로 되돌리기' : '되돌리기는 Claude가 실행 중이고 쉬고 있을 때만 됩니다',
+                child: IconButton(
+                  key: ValueKey('rewind-${e.uuid}'),
+                  icon: Icon(Icons.history, size: 16, color: can ? p.muted : p.idle),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                  onPressed: can ? () => scope.onRewind!(e) : null,
+                ),
+              ),
+            )
+          : null,
+    );
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          row,
-          if (_hover || touch)
-            Positioned(
-              top: 0,
-              right: 0,
-              child: SelectionContainer.disabled(
-                child: Tooltip(
-                  message: can ? '이 메시지 전으로 되돌리기' : '되돌리기는 Claude가 실행 중이고 쉬고 있을 때만 됩니다',
-                  child: IconButton(
-                    key: ValueKey('rewind-${e.uuid}'),
-                    icon: Icon(Icons.history, size: 16, color: can ? p.muted : p.idle),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: can ? () => scope.onRewind!(e) : null,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+      child: _row(context, e, queued, trailing: button),
     );
   }
 
-  Widget _row(BuildContext context, TimelineEvent e, bool queued) {
+  Widget _row(BuildContext context, TimelineEvent e, bool queued, {Widget? trailing}) {
     final p = Palette.of(context);
     final (text, files) = splitAttachments(e.text);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          width: _gutter,
+          width: _gutterOf(context),
           child: Align(
             alignment: Alignment.topLeft,
             child: Container(
-              width: 26,
-              height: 26,
+              width: _narrow(context) ? 22 : 26,
+              height: _narrow(context) ? 22 : 26,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: p.panel2,
@@ -483,6 +494,7 @@ class _UserRowState extends State<_UserRow> {
             ),
           ),
         ),
+        ?trailing,
       ],
     );
   }
@@ -557,7 +569,7 @@ class _BtwCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Padding(
-      padding: const EdgeInsets.only(left: _gutter),
+      padding: EdgeInsets.only(left: _gutterOf(context)),
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -779,7 +791,7 @@ class _Note extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(
-            width: _gutter,
+            width: _gutterOf(context),
             child: Icon(icon, size: 14, color: p.muted),
           ),
           Flexible(
@@ -802,7 +814,7 @@ class _Summary extends StatelessWidget {
       header: Row(
         children: [
           SizedBox(
-            width: _gutter,
+            width: _gutterOf(context),
             child: Icon(Icons.compress, size: 14, color: p.muted),
           ),
           Text('컨텍스트를 요약했습니다', style: mono(context, color: p.muted)),
@@ -811,7 +823,7 @@ class _Summary extends StatelessWidget {
         ],
       ),
       body: Padding(
-        padding: const EdgeInsets.only(left: _gutter),
+        padding: EdgeInsets.only(left: _gutterOf(context)),
         child: MarkdownText(e.text),
       ),
     );
@@ -866,7 +878,7 @@ class _Run extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
           children: [
-            const SizedBox(width: _gutter - 18),
+            SizedBox(width: _gutterOf(context) - 18),
             Expanded(child: header),
           ],
         ),
@@ -897,7 +909,7 @@ class _Block extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Padding(
-      padding: const EdgeInsets.only(left: _gutter, top: 4),
+      padding: EdgeInsets.only(left: _gutterOf(context), top: 4),
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.all(10),

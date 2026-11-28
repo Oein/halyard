@@ -586,6 +586,16 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   }
 
   /// Hangs the suggestions above [composer], as wide as it.
+  /// The space above the input, below the screen's top (and its notch), for
+  /// the command list; on a phone with the keyboard up it is little.
+  double _roomAbove(BuildContext context) {
+    final box = _composerKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return double.infinity;
+    return box.localToGlobal(Offset.zero).dy - MediaQuery.paddingOf(context).top - 12;
+  }
+
+  final _composerKey = GlobalKey();
+
   Widget _withSlashList(Widget composer) => LayoutBuilder(
     builder: (context, box) => OverlayPortal(
       controller: _slashPortal,
@@ -607,12 +617,16 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 controller: _slashScroll,
                 onHover: (i) => setState(() => _slashIndex = i),
                 onPick: (c) => _at != null ? _pickFile(c.name) : _pickSlash(c, run: true),
+                room: _roomAbove(context),
               ),
             ),
           ),
         ),
       ),
-      child: CompositedTransformTarget(link: _slashLink, child: composer),
+      child: CompositedTransformTarget(
+        link: _slashLink,
+        child: KeyedSubtree(key: _composerKey, child: composer),
+      ),
     ),
   );
 
@@ -1137,7 +1151,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   Widget _list(List<TimelineItem> items, bool compact) => TimelineList(
     items: items,
     controller: _scroll,
-    padding: EdgeInsets.fromLTRB(compact ? 12 : 24, 12, compact ? 12 : 24, 16),
+    padding: EdgeInsets.fromLTRB(compact ? 8 : 24, compact ? 6 : 12, compact ? 8 : 24, compact ? 8 : 16),
     older: ctl.hasOlder
         ? Center(
             child: Padding(
@@ -1304,7 +1318,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 10, compact ? 10 : 24, compact ? 8 : 16),
+        padding: EdgeInsets.fromLTRB(compact ? 6 : 24, compact ? 4 : 10, compact ? 6 : 24, compact ? 6 : 16),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 860),
@@ -1316,7 +1330,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 enabled: !isDesktop && _keyboard(context) > 0,
                 onPull: () => FocusManager.instance.primaryFocus?.unfocus(),
                 child: Container(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                  padding: compact ? const EdgeInsets.fromLTRB(10, 4, 4, 4) : const EdgeInsets.fromLTRB(12, 8, 8, 8),
                   decoration: BoxDecoration(
                     color: p.panel,
                     border: Border.all(color: p.border),
@@ -1457,14 +1471,22 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                   ),
                                 const SizedBox(width: 6),
                               ],
-                              FilledButton(
-                                onPressed: _sending ? null : _send,
-                                child: _sending
-                                    ? const SizedBox.square(
-                                        dimension: 14,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
-                                      )
-                                    : Text(compact || w < 520 ? '보내기' : '보내기 ⏎'),
+                              Tooltip(
+                                message: isDesktop ? '보내기 (⏎)' : '보내기',
+                                child: FilledButton(
+                                  onPressed: _sending ? null : _send,
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(40, 36),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  child: _sending
+                                      ? const SizedBox.square(
+                                          dimension: 14,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        )
+                                      : const Icon(Icons.send_rounded, size: 18, semanticLabel: '보내기'),
+                                ),
                               ),
                             ],
                           );
@@ -1491,7 +1513,11 @@ class _SlashList extends StatelessWidget {
     required this.controller,
     required this.onHover,
     required this.onPick,
+    this.room = double.infinity,
   });
+
+  /// How tall it can be: the space above the input.
+  final double room;
 
   /// File paths for an "@" mention rather than commands.
   final bool files;
@@ -1520,7 +1546,8 @@ class _SlashList extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: rowHeight * 8 + 8),
+            // The footer (26) under it; at least two rows, the list scrolls.
+            constraints: BoxConstraints(maxHeight: (room - 28).clamp(rowHeight * 2 + 8, rowHeight * 8 + 8)),
             child: ListView.builder(
               controller: controller,
               shrinkWrap: true,

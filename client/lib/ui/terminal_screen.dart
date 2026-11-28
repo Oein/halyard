@@ -29,6 +29,13 @@ class _TerminalPanelState extends State<TerminalPanel> {
   final _focus = FocusNode();
   String? _error;
 
+  static final _keyStyle = OutlinedButton.styleFrom(
+    minimumSize: const Size(0, 32),
+    padding: const EdgeInsets.symmetric(horizontal: 10),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.compact,
+  );
+
   static bool get _touch => !kIsWeb && (Platform.isIOS || Platform.isAndroid);
 
   @override
@@ -119,9 +126,18 @@ class _TerminalPanelState extends State<TerminalPanel> {
             top: false,
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.all(6),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: Row(
                 children: [
+                  // Puts the keyboard away, leaving the terminal to read.
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: OutlinedButton(
+                      style: _keyStyle,
+                      onPressed: () => _focus.unfocus(),
+                      child: const Tooltip(message: '키보드 내리기', child: Icon(Icons.keyboard_hide_outlined, size: 18)),
+                    ),
+                  ),
                   for (final (label, key) in const [
                     ('Esc', 'esc'),
                     ('Tab', 'tab'),
@@ -135,7 +151,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                   ])
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: OutlinedButton(onPressed: () => _key(key), child: Text(label)),
+                      child: OutlinedButton(style: _keyStyle, onPressed: () => _key(key), child: Text(label)),
                     ),
                 ],
               ),
