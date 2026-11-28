@@ -1096,7 +1096,7 @@ void main() {
     expect(calls, 1, reason: 'no refetching');
   });
 
-  testWidgets('on a phone, a grip pulls the keyboard down, and a long input scrolls', (tester) async {
+  testWidgets('on a phone, swiping the input box down puts the keyboard away, and a long input scrolls', (tester) async {
     debugIsDesktop = false;
     addTearDown(() => debugIsDesktop = null);
     tester.view.devicePixelRatio = 1;
@@ -1114,7 +1114,6 @@ void main() {
     );
     conn.controller('kb').updateInfo(SessionInfo.fromJson({'id': 'kb', 'state': 'idle'}));
     await tester.pump();
-    expect(find.bySemanticsLabel('키보드 내리기'), findsNothing, reason: 'no keyboard, no grip');
     final field = find.byType(TextField).last;
     expect(tester.widget<TextField>(field).maxLines, 8);
 
@@ -1123,9 +1122,10 @@ void main() {
     await tester.pump();
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
     expect(tester.widget<TextField>(field).maxLines, 5, reason: 'fewer lines above the keyboard');
-    final grip = find.bySemanticsLabel('키보드 내리기');
-    expect(grip, findsOneWidget);
-    await tester.drag(grip, const Offset(0, 40));
+    // Nothing shows for it; a swipe down on the box's edge, beside the text.
+    expect(find.bySemanticsLabel('키보드 내리기'), findsNothing);
+    final box = tester.getRect(find.ancestor(of: field, matching: find.byType(Container)).first);
+    await tester.dragFrom(Offset(box.center.dx, box.top + 3), const Offset(0, 40));
     await tester.pump();
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isFalse);
     await tester.pumpWidget(const SizedBox());
