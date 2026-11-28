@@ -410,7 +410,12 @@ func devScreen(args []string) error {
 	cols := fs.Int("cols", 100, "terminal width")
 	rows := fs.Int("rows", 40, "terminal height")
 	wait := fs.Duration("wait", 2*time.Second, "how long to collect output")
+	raw := fs.String("raw", "", "also save the bytes received to this file")
 	fs.Parse(args)
+	var rawOut []byte
+	if *raw != "" {
+		defer func() { _ = os.WriteFile(*raw, rawOut, 0o600) }()
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -461,6 +466,9 @@ func devScreen(args []string) error {
 			var d proto.TerminalData
 			if json.Unmarshal(p.Data, &d) == nil && d.SessionID == *sessionID {
 				got += len(d.Data)
+				if *raw != "" {
+					rawOut = append(rawOut, d.Data...)
+				}
 				_, _ = term.Write(d.Data)
 			}
 			continue
