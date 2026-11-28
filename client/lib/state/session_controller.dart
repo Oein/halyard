@@ -69,8 +69,11 @@ class SessionController extends ChangeNotifier {
         final r = await _server.call('session.subscribe', {'id': id, 'sinceSeq': since}) as Map<String, dynamic>;
         final s = SessionInfo.fromJson(r['session'] as Map<String, dynamic>);
         final evs = [for (final e in r['events'] as List) TimelineEvent.fromJson(e as Map<String, dynamic>)];
-        if (s.transcriptId != _transcriptId || (evs.isNotEmpty && events.isNotEmpty && evs.first.seq != since + 1)) {
-          // A different transcript, or our copy is not a prefix of it.
+        // A different transcript, or a different view of it (rcld names
+        // the view by how much a rewind left out): fetch it whole. Within
+        // the same view, numbers missing between events are what a rewind
+        // left out, not events missed.
+        if (s.transcriptId != _transcriptId) {
           events.clear();
           results.clear();
           revision++;
@@ -82,7 +85,7 @@ class SessionController extends ChangeNotifier {
           ..clear()
           ..addAll([for (final b in r['btws'] as List? ?? const []) Btw.fromJson(b as Map<String, dynamic>)]);
         revision++;
-        _append(evs);
+        _append(evs, whole: true);
         break;
       }
     } catch (e) {
@@ -130,11 +133,14 @@ class SessionController extends ChangeNotifier {
     _append(evs);
   }
 
-  void _append(List<TimelineEvent> evs) {
+  /// Adds [evs] after the events there are. [whole] means they are all the
+  /// server has after them, so a gap in their numbers is part of the
+  /// conversation (rewound turns left out) rather than events missed.
+  void _append(List<TimelineEvent> evs, {bool whole = false}) {
     var changed = false;
     for (final e in evs) {
       if (events.isNotEmpty && e.seq <= events.last.seq) continue; // duplicate
-      if (events.isNotEmpty && e.seq != events.last.seq + 1) {
+      if (!whole && events.isNotEmpty && e.seq != events.last.seq + 1) {
         // A gap: fetch what we missed.
         unawaited(resync());
         return;

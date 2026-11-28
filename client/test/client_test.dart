@@ -1072,6 +1072,30 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  test('a conversation with rewound turns left out keeps going', () async {
+    // rcld's view after a rewind: seqs 4..6 were rewound away.
+    var calls = 0;
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      calls++;
+      final since = (params as Map)['sinceSeq'] as int;
+      final all = [
+        for (final n in [1, 2, 3, 7, 8]) {'seq': n, 'kind': 'user', 'text': 'm$n'},
+      ];
+      return {
+        'session': {'id': 's', 'state': 'idle', 'transcriptId': 't#3'},
+        'events': all.where((e) => (e['seq'] as int) > since).toList(),
+      };
+    });
+    final ctl = SessionController(conn, 's', null);
+    await ctl.resync();
+    expect(ctl.events.map((e) => e.seq), [1, 2, 3, 7, 8], reason: 'the gap is not events missed');
+
+    // Live events go on from there.
+    ctl.addEvents([ev(9, EventKind.assistantText, text: 'next')]);
+    expect(ctl.events.map((e) => e.seq), [1, 2, 3, 7, 8, 9]);
+    expect(calls, 1, reason: 'no refetching');
+  });
+
   testWidgets('on a phone, a grip pulls the keyboard down, and a long input scrolls', (tester) async {
     debugIsDesktop = false;
     addTearDown(() => debugIsDesktop = null);

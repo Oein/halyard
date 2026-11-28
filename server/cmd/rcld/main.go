@@ -68,8 +68,10 @@ func main() {
 			err = devChat(args[1:])
 		case len(args) > 0 && args[0] == "screen":
 			err = devScreen(args[1:])
+		case len(args) > 0 && args[0] == "events":
+			err = devEvents(args[1:])
 		default:
-			fatal("usage: rcld dev chat|screen [flags]")
+			fatal("usage: rcld dev chat|screen|events [flags]")
 		}
 	case "version", "--version", "-v":
 		fmt.Println("rcld", version)

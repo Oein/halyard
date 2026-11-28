@@ -475,3 +475,54 @@ func devScreen(args []string) error {
 	}
 	return nil
 }
+
+// devEvents prints what a client is told about a session: its info and
+// its last events, to see what the app shows without the app.
+func devEvents(args []string) error {
+	fs := flag.NewFlagSet("dev events", flag.ExitOnError)
+	sessionID := fs.String("session", "", "the session")
+	n := fs.Int("n", 15, "how many of the last events")
+	fs.Parse(args)
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	var info statusInfo
+	if err := ipc.Call(cfg.SocketPath(), 5*time.Second, ipc.Request{Op: ipc.OpInfo}, &info); err != nil {
+		return errors.New("rcld is not running")
+	}
+	url := info.PublicURL
+	if url == "" {
+		url = "http://" + info.Listen
+	}
+	ctx := context.Background()
+	c, err := devConnect(ctx, cfg, url)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	var sub proto.SessionSubscribeResult
+	if err := c.Call(ctx, "session.subscribe", proto.SessionSubscribeParams{ID: *sessionID}, &sub); err != nil {
+		return err
+	}
+	s := sub.Session
+	fmt.Printf("state=%s transcript=%s lastSeq=%d pending=%d streaming=%dB suggestion=%q shell=%v tasks=%d agents=%d\n",
+		s.State, s.TranscriptID, s.LastSeq, len(s.Pending), len(s.Streaming), s.Suggestion, s.Shell != nil, len(s.Tasks), len(s.Agents))
+	for _, p := range s.Pending {
+		fmt.Printf("  pending %s %s\n", p.Kind, p.ToolName)
+	}
+	evs := sub.Events
+	fmt.Printf("subscribe gave %d events", len(evs))
+	if len(evs) > 0 {
+		fmt.Printf(", seq %d..%d", evs[0].Seq, evs[len(evs)-1].Seq)
+	}
+	fmt.Println()
+	for _, e := range evs[max(0, len(evs)-*n):] {
+		t := strings.ReplaceAll(e.Text, "\n", " ")
+		if len(t) > 70 {
+			t = t[:70]
+		}
+		fmt.Printf("  %5d %-15s %s %s\n", e.Seq, e.Kind, e.ToolName, t)
+	}
+	return nil
+}
