@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -58,6 +59,7 @@ type Process struct {
 
 	mu      sync.Mutex
 	buf     []byte // scrollback
+	base    modes  // the terminal modes where buf starts
 	subs    map[int]func([]byte)
 	nextSub int
 	cols    int
@@ -135,7 +137,15 @@ func (p *Process) readLoop() {
 			p.mu.Lock()
 			p.buf = append(p.buf, chunk...)
 			if len(p.buf) > scrollback {
-				p.buf = append([]byte(nil), p.buf[len(p.buf)-scrollback:]...)
+				// Keep a quarter more room than needed, so this is not a
+				// copy per read once the scrollback is full.
+				cut := len(p.buf) - scrollback*3/4
+				// Start at an escape, not inside one.
+				if i := bytes.IndexByte(p.buf[cut:min(cut+256, len(p.buf))], 0x1b); i >= 0 {
+					cut += i
+				}
+				p.base.scan(p.buf[:cut])
+				p.buf = append([]byte(nil), p.buf[cut:]...)
 			}
 			subs := make([]func([]byte), 0, len(p.subs))
 			for _, fn := range p.subs {
@@ -170,7 +180,11 @@ func (p *Process) Subscribe(fn func([]byte)) (snapshot []byte, cancel func()) {
 	id := p.nextSub
 	p.nextSub++
 	p.subs[id] = fn
-	return append([]byte(nil), p.buf...), func() {
+	// The modes set in output since dropped (the alternate screen, mouse
+	// reporting, bracketed paste) come first, or a terminal attached late
+	// would not have them.
+	snap := append(p.base.sequence(), p.buf...)
+	return snap, func() {
 		p.mu.Lock()
 		delete(p.subs, id)
 		p.mu.Unlock()
