@@ -216,6 +216,9 @@ type SessionInfo struct {
 	// it started, to open in the app. They go when the session's Claude
 	// does.
 	Ports []SharedPort `json:"ports,omitempty"`
+	// Agent is the coding agent the session runs; empty for Claude Code.
+	// Other agents show as their terminal.
+	Agent string `json:"agent,omitempty"`
 	// Streaming is the reply Claude is writing, read off its terminal
 	// before the transcript has it; StreamingCut when only its end fits
 	// on the terminal.
@@ -452,6 +455,15 @@ type SessionCreateParams struct {
 	// Lazy creates the session without starting claude; the first
 	// session.input starts it with that message.
 	Lazy bool `json:"lazy,omitempty"`
+	// Agent is the coding agent to run (agent.list); empty: Claude Code.
+	Agent string `json:"agent,omitempty"`
+}
+
+// CodingAgent is a coding agent rcld can run (agent.list).
+type CodingAgent struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
 }
 
 type SessionSetWorktreeParams struct {

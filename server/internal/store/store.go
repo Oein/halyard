@@ -57,6 +57,11 @@ type Session struct {
 	Btws []proto.Btw `json:"btws,omitempty"`
 	// Interrupts: see proto.SessionInfo.Interrupts.
 	Interrupts []int64 `json:"interrupts,omitempty"`
+	// Agent is the coding agent the session runs (agents.Catalog); empty
+	// for Claude Code. AgentSession is that agent's own id for the
+	// conversation, to resume it, once known.
+	Agent        string `json:"agent,omitempty"`
+	AgentSession string `json:"agentSession,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }

@@ -1,0 +1,186 @@
+package session
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/hinshun/vt10x"
+
+	"remotecl/server/internal/agents"
+	"remotecl/server/internal/claude"
+	"remotecl/server/internal/proto"
+	"remotecl/server/internal/store"
+)
+
+// Sessions of agents other than Claude Code run the same way, in a PTY,
+// but without Claude Code's hooks and transcript: the app shows them as
+// their terminal, and rcld follows their state from the screen.
+
+// launchAgent starts session s's agent (s.Agent is not Claude Code).
+func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
+	a, ok := agents.Find(s.Agent)
+	if !ok {
+		return fmt.Errorf("unknown agent %q", s.Agent)
+	}
+	path := a.Path()
+	if path == "" {
+		return fmt.Errorf("%s is not installed on the server", a.Name)
+	}
+	var args []string
+	switch {
+	case s.Started && s.AgentSession != "" && a.Resume != nil:
+		args = a.Resume(s.AgentSession)
+	case s.Started && a.ID == "codex":
+		// The last conversation in this folder (resume looks there by
+		// default).
+		args = []string{"resume", "--last"}
+	}
+	l := newLive(m, s, randHex(16))
+	l.agent = a
+	l.transcript = ""
+	m.mu.Lock()
+	if m.lives[s.ID] != nil {
+		m.mu.Unlock()
+		return ErrRunning
+	}
+	m.lives[s.ID] = l
+	m.mu.Unlock()
+	proc, err := claude.Start(claude.Spec{Path: path, Args: args, Dir: s.Cwd})
+	if err != nil {
+		m.mu.Lock()
+		delete(m.lives, s.ID)
+		m.mu.Unlock()
+		return fmt.Errorf("start %s: %w", a.Name, err)
+	}
+	if _, err := m.store.UpdateSession(s.ID, func(x *store.Session) {
+		x.Started = true
+		x.LastActiveAt = time.Now()
+	}); err != nil {
+		log.Printf("session %s: %v", s.ID, err)
+	}
+	log.Printf("session %s: %s started (pid %d) in %s", s.ID, a.Name, proc.Pid(), s.Cwd)
+	l.startAgent(proc, firstPrompt)
+	return nil
+}
+
+// agentSettle is how long an agent's screen stays still before rcld reads
+// its state off it.
+const agentSettle = 400 * time.Millisecond
+
+func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
+	l.proc = proc
+	cols, rows := proc.Size()
+	l.term = vt10x.New(vt10x.WithSize(cols, rows))
+	proc.Subscribe(l.watchAgentScreen)
+	l.broadcast()
+	go func() {
+		// An agent that never settles (a spinner from the start) still
+		// takes input after a while.
+		select {
+		case <-l.ready:
+		case <-time.After(20 * time.Second):
+			l.markReady()
+			l.setState(proto.StateIdle, false)
+		case <-proc.Done():
+		}
+	}()
+	if firstPrompt != "" {
+		go func() {
+			if err := l.input(firstPrompt); err != nil {
+				log.Printf("session %s: first prompt: %v", l.id, err)
+			}
+		}()
+	}
+	go l.wait()
+}
+
+// watchAgentScreen follows an agent's output: the screen, its OSC 7501
+// status reports, and, once the screen settles, its state.
+func (l *live) watchAgentScreen(b []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, _ = l.term.Write(b)
+	if st, ok := programStatus(b); ok {
+		l.osc = st
+	}
+	if l.menuCheck == nil {
+		l.menuCheck = time.AfterFunc(agentSettle, l.checkAgentScreen)
+	} else {
+		l.menuCheck.Reset(agentSettle)
+	}
+}
+
+// checkAgentScreen reads the agent's state once its screen has settled:
+// the first time, it is ready for input.
+func (l *live) checkAgentScreen() {
+	l.mu.Lock()
+	screen := l.term.String()
+	osc := l.osc
+	l.mu.Unlock()
+	l.markReady()
+	state := proto.StateIdle
+	switch {
+	case osc == "working":
+		state = proto.StateWorking
+	case osc == "blocked":
+		state = proto.StateWaiting
+	case osc == "idle" || osc == "done" || osc == "error":
+	case agentBusy(screen):
+		state = proto.StateWorking
+	}
+	l.setState(state, false)
+}
+
+// agentBusy tells, from its screen, whether an agent is in a turn: the
+// TUIs show how to stop one while it runs ("esc to interrupt", "Esc to
+// cancel").
+func agentBusy(screen string) bool {
+	s := strings.ToLower(screen)
+	return strings.Contains(s, "esc to interrupt") || strings.Contains(s, "esc to cancel") ||
+		strings.Contains(s, "to interrupt)") || strings.Contains(s, "esc to stop")
+}
+
+// programStatus reads the last OSC 7501 status report in b
+// ("ESC ] 7501 ; state=working : kind=… ST"), which Codex and others send.
+func programStatus(b []byte) (string, bool) {
+	i := bytes.LastIndex(b, []byte("\x1b]7501;"))
+	if i < 0 {
+		return "", false
+	}
+	rest := b[i+len("\x1b]7501;"):]
+	if j := bytes.IndexAny(rest, "\x07\x1b"); j >= 0 {
+		rest = rest[:j]
+	}
+	for _, f := range strings.Split(string(rest), ":") {
+		if v, ok := strings.CutPrefix(f, "state="); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// agentInput sends a prompt to an agent: pasted then submitted, or typed,
+// as its composer expects.
+func (l *live) agentInput(text string) error {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if strings.TrimSpace(text) == "" {
+		return errors.New("empty message")
+	}
+	if !l.agent.Paste {
+		return l.proc.SendText(text)
+	}
+	if err := l.proc.Write([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {
+		return err
+	}
+	// Enter in the same write as the paste is dropped by some (Codex).
+	time.Sleep(200 * time.Millisecond)
+	if err := l.proc.Write([]byte("\r")); err != nil {
+		return err
+	}
+	l.setState(proto.StateWorking, false)
+	return nil
+}

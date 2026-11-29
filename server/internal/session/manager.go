@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"remotecl/server/internal/agents"
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/hooks"
@@ -99,9 +100,21 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
 	}
+	agent := ""
+	if p.Agent != "" && p.Agent != agents.Claude {
+		a, ok := agents.Find(p.Agent)
+		if !ok {
+			return proto.SessionInfo{}, fmt.Errorf("unknown agent %q", p.Agent)
+		}
+		if a.Path() == "" {
+			return proto.SessionInfo{}, fmt.Errorf("%s is not installed on the server", a.Name)
+		}
+		agent = a.ID
+	}
 	now := time.Now()
 	s := store.Session{
-		ID: id, ClaudeID: id, ProjectID: p.ProjectID, Cwd: cwd,
+		Agent: agent,
+		ID:    id, ClaudeID: id, ProjectID: p.ProjectID, Cwd: cwd,
 		Title: strings.TrimSpace(p.Title), TitleSet: strings.TrimSpace(p.Title) != "",
 		PermissionMode: p.PermissionMode, Model: p.Model,
 		CreatedAt: now, LastActiveAt: now,
@@ -191,6 +204,9 @@ func (m *Manager) Resume(id string) (proto.SessionInfo, error) {
 }
 
 func (m *Manager) launch(s store.Session, firstPrompt string) error {
+	if s.Agent != "" && s.Agent != agents.Claude {
+		return m.launchAgent(s, firstPrompt)
+	}
 	path, err := m.cfg.Claude()
 	if err != nil {
 		return err
@@ -348,7 +364,7 @@ func baseInfo(s store.Session) proto.SessionInfo {
 		ID: s.ID, ProjectID: s.ProjectID, Scratch: s.Scratch(), Cwd: s.Cwd, Title: s.Title,
 		PermissionMode: s.PermissionMode, Model: s.Model, CreatedAt: s.CreatedAt,
 		LastActiveAt: s.LastActiveAt, Archived: s.Archived, TranscriptID: s.ClaudeID,
-		Interrupts: s.Interrupts,
+		Interrupts: s.Interrupts, Agent: s.Agent,
 	}
 }
 
@@ -1168,4 +1184,19 @@ func transcriptExists(cwd, id string) bool {
 	}
 	_, err := os.Stat(claude.FindTranscript(cwd, id))
 	return err == nil
+}
+
+// Agents lists the coding agents rcld knows, and whether each is
+// installed on this machine.
+func (m *Manager) Agents() []proto.CodingAgent {
+	var out []proto.CodingAgent
+	for _, a := range agents.Catalog {
+		installed := a.Path() != ""
+		if a.ID == agents.Claude {
+			_, err := m.cfg.Claude()
+			installed = err == nil
+		}
+		out = append(out, proto.CodingAgent{ID: a.ID, Name: a.Name, Installed: installed})
+	}
+	return out
 }

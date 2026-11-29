@@ -16,6 +16,7 @@ import (
 
 	"github.com/hinshun/vt10x"
 
+	"remotecl/server/internal/agents"
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/proto"
@@ -66,6 +67,8 @@ type live struct {
 	dim         claude.DimMarker
 	submits     int                      // UserPromptSubmit hooks so far
 	ports       map[int]proto.SharedPort // shared by Claude (share_port); gone with this live
+	agent       agents.Agent             // another agent than Claude Code (its ID set), see agent.go
+	osc         string                   // the agent's last OSC 7501 state
 	suggestion  string                   // the prompt Claude Code suggests in its input box
 	leaf        string
 	rewinding   bool
@@ -209,8 +212,10 @@ func (l *live) wait() {
 	l.mu.Lock()
 	cancel, done := l.tailCancel, l.tailDone
 	l.mu.Unlock()
-	cancel()
-	<-done
+	if cancel != nil { // no tail for other agents
+		cancel()
+		<-done
+	}
 	l.m.exited(l)
 	close(l.gone)
 }
@@ -730,6 +735,9 @@ func (l *live) input(text string) error {
 		return ErrStopped
 	case <-time.After(60 * time.Second):
 		return errors.New("claude did not become ready")
+	}
+	if l.agent.ID != "" {
+		return l.agentInput(text)
 	}
 	// A dialog on screen (a permission, a question, a menu) would take the
 	// typed text and its Enter as an answer. One just answered leaves the

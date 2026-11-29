@@ -503,6 +503,8 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.OpenShell(p)
+	case "agent.list":
+		return m.Agents(), nil
 	case "shell.list":
 		return orEmpty(m.Shells()), nil
 	case "shell.close":

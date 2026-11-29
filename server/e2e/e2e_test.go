@@ -1311,3 +1311,60 @@ func TestPermissionAnsweredInTerminal(t *testing.T) {
 		t.Fatalf("pending %d state %s", len(got.Pending), got.State)
 	}
 }
+
+// Another agent than Claude Code: started in its terminal, its state read
+// off the screen, prompts typed in.
+func TestOtherAgent(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf 'fake agent ready\\r\\n> '\n" +
+		"while IFS= read -r line; do printf '\\r\\nworking on %s (esc to interrupt)\\r\\n' \"$line\"; sleep 1; " +
+		"printf '\\033[2J\\033[Hdone: %s\\r\\n> ' \"$line\"; done\n"
+	if err := os.WriteFile(filepath.Join(bin, "aider"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	e := start(t)
+	c, _ := e.pair("desk")
+	list := call[[]proto.CodingAgent](t, c, "agent.list", nil)
+	found := false
+	for _, a := range list {
+		if a.ID == "aider" {
+			found = a.Installed
+		}
+	}
+	if !found || list[0].ID != "claude" {
+		t.Fatalf("agents %+v", list)
+	}
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{Agent: "aider"})
+	if s.Agent != "aider" {
+		t.Fatalf("agent %q", s.Agent)
+	}
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "terminal.attach", proto.TerminalAttachParams{ID: s.ID, Cols: 80, Rows: 24})
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hello"})
+	await(t, c, "working", stateIs(s.ID, proto.StateWorking))
+	var seen strings.Builder
+	await(t, c, "its answer", func(p client.Push) bool {
+		if p.Event != proto.PushTerminalData {
+			return false
+		}
+		var d proto.TerminalData
+		_ = json.Unmarshal(p.Data, &d)
+		seen.Write(d.Data)
+		return strings.Contains(seen.String(), "done: hello")
+	})
+	await(t, c, "idle again", stateIs(s.ID, proto.StateIdle))
+
+	if _, err := callErr(c, "session.create", proto.SessionCreateParams{Agent: "goose"}); err == nil || !strings.Contains(err.Error(), "not installed") {
+		t.Fatalf("an agent not installed: %v", err)
+	}
+}
+
+func callErr(c *client.Client, method string, params any) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var out json.RawMessage
+	err := c.Call(ctx, method, params, &out)
+	return out, err
+}
