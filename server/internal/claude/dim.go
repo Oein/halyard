@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/hinshun/vt10x"
+	"remotecl/server/internal/vt10x"
 )
 
 // vt10x keeps no "dim" attribute (SGR 2), and dim is how Claude Code
@@ -118,6 +118,9 @@ func Suggestion(term interface {
 		}
 		for x := start; x < cols; x++ {
 			g := term.Cell(x, y)
+			if g.WideTail() {
+				continue // the right half of the character before
+			}
 			if g.Char == ' ' || g.Char == 0 || g.Char == ' ' {
 				b.WriteRune(' ')
 				continue

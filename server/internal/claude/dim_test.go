@@ -3,7 +3,7 @@ package claude
 import (
 	"testing"
 
-	"github.com/hinshun/vt10x"
+	"remotecl/server/internal/vt10x"
 )
 
 func screenWith(chunks ...string) vt10x.Terminal {

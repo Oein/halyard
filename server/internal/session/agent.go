@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hinshun/vt10x"
+	"remotecl/server/internal/vt10x"
 
 	"remotecl/server/internal/agents"
 	"remotecl/server/internal/claude"

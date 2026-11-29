@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/hinshun/vt10x"
+	"remotecl/server/internal/vt10x"
 )
 
 func TestParseMenuModelPicker(t *testing.T) {
