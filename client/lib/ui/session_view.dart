@@ -1782,8 +1782,10 @@ class _PullDownState extends State<_PullDown> {
   }
 }
 
-/// The session's shell under the conversation: opened in its folder the
-/// first time, the same one after; it closes when the shell exits.
+/// The session's shells under the conversation, as in an editor: one
+/// shown, the others listed beside it (from two on), more with "+". The
+/// first opens in the session's folder the first time; the panel closes
+/// when the last one exits.
 class _SessionShell extends StatefulWidget {
   const _SessionShell({super.key, required this.conn, required this.sessionId, required this.cwd, this.onClose});
   final ServerConn conn;
@@ -1796,14 +1798,25 @@ class _SessionShell extends StatefulWidget {
 }
 
 class _SessionShellState extends State<_SessionShell> {
-  late Future<ShellInfo> _shell = widget.conn.sessionShell(widget.sessionId, widget.cwd);
-  ShellInfo? _open;
+  Object? _error;
+  bool _opening = false;
+
+  /// The shell shown; the first open when null or gone.
+  String? _selected;
+
+  /// Whether any shell ran here yet: the panel closes when the last one
+  /// exits, not before the first has opened.
+  bool _had = false;
 
   @override
   void initState() {
     super.initState();
     widget.conn.addListener(_check);
-    _shell.then((s) => _open = s, onError: (_) {});
+    if (widget.conn.sessionShellsOf(widget.sessionId).isEmpty) {
+      _add();
+    } else {
+      _had = true;
+    }
   }
 
   @override
@@ -1812,64 +1825,149 @@ class _SessionShellState extends State<_SessionShell> {
     super.dispose();
   }
 
-  /// The shell exited (exit, Ctrl+D): the panel goes with it.
   void _check() {
-    final s = _open;
-    if (s != null && !widget.conn.shells.any((x) => x.id == s.id)) {
-      _open = null;
+    if (!mounted) return;
+    if (_had && !_opening && widget.conn.sessionShellsOf(widget.sessionId).isEmpty) {
       widget.onClose?.call();
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _add() async {
+    setState(() {
+      _opening = true;
+      _error = null;
+    });
+    try {
+      final s = await widget.conn.newSessionShell(widget.sessionId, widget.cwd);
+      if (mounted) setState(() => _selected = s.id);
+      _had = true;
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    } finally {
+      if (mounted) setState(() => _opening = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    return FutureBuilder<ShellInfo>(
-      future: _shell,
-      builder: (context, snap) {
-        if (snap.hasError) {
-          return Center(
-            child: Column(
+    final shells = widget.conn.sessionShellsOf(widget.sessionId);
+    if (shells.isEmpty) {
+      if (_error == null) return const Center(child: CircularProgressIndicator());
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('셸을 열지 못했습니다: $_error', style: TextStyle(fontSize: 12, color: p.red)),
+            const SizedBox(height: 8),
+            Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('셸을 열지 못했습니다: ${snap.error}', style: TextStyle(fontSize: 12, color: p.red)),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    OutlinedButton(
-                      onPressed: () => setState(() {
-                        _shell = widget.conn.sessionShell(widget.sessionId, widget.cwd);
-                        _shell.then((s) => _open = s, onError: (_) {});
-                      }),
-                      child: const Text('다시 시도'),
-                    ),
-                    const SizedBox(width: 8),
-                    TextButton(onPressed: widget.onClose, child: const Text('닫기')),
-                  ],
-                ),
+                OutlinedButton(onPressed: _add, child: const Text('다시 시도')),
+                const SizedBox(width: 8),
+                TextButton(onPressed: widget.onClose, child: const Text('닫기')),
               ],
             ),
-          );
-        }
-        final shell = snap.data;
-        if (shell == null) return const Center(child: CircularProgressIndicator());
-        return TerminalPanel(
-          key: ValueKey(shell.id),
-          ctl: widget.conn.shellTerminal(shell),
-          title: '셸 · ${shell.shell}',
-          subtitle: shell.cwd,
-          onClose: widget.onClose,
-          actions: [
-            IconBtn(
-              icon: Icons.power_settings_new,
-              tooltip: '셸 끝내기',
-              size: 14,
-              onPressed: () => guard(context, () => widget.conn.closeShell(shell)),
-            ),
           ],
-        );
-      },
+        ),
+      );
+    }
+    final shell = shells.where((s) => s.id == _selected).firstOrNull ?? shells.last;
+    final panel = TerminalPanel(
+      key: ValueKey(shell.id),
+      ctl: widget.conn.shellTerminal(shell),
+      title: '셸 · ${shell.shell}',
+      subtitle: shell.cwd,
+      onClose: widget.onClose,
+      actions: [
+        IconBtn(icon: Icons.add, tooltip: '새 터미널', size: 14, onPressed: _opening ? null : _add),
+        IconBtn(
+          icon: Icons.delete_outline,
+          tooltip: '이 셸 끝내기',
+          size: 14,
+          onPressed: () => guard(context, () => widget.conn.closeShell(shell)),
+        ),
+      ],
+    );
+    if (shells.length < 2) return panel;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: panel),
+        Container(
+          width: 150,
+          decoration: BoxDecoration(
+            color: p.panel,
+            border: Border(left: BorderSide(color: p.border)),
+          ),
+          child: ListView(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            children: [
+              for (final (i, s) in shells.indexed)
+                _ShellTab(
+                  label: '${s.shell} ${i + 1}',
+                  selected: s.id == shell.id,
+                  onTap: () => setState(() => _selected = s.id),
+                  onClose: () => guard(context, () => widget.conn.closeShell(s)),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One shell in the list beside the panel; ending it on hover.
+class _ShellTab extends StatefulWidget {
+  const _ShellTab({required this.label, required this.selected, required this.onTap, required this.onClose});
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+
+  @override
+  State<_ShellTab> createState() => _ShellTabState();
+}
+
+class _ShellTabState extends State<_ShellTab> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final color = widget.selected ? p.accent : p.muted;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Container(
+          height: 28,
+          padding: const EdgeInsets.only(left: 10, right: 2),
+          decoration: BoxDecoration(
+            color: widget.selected ? p.select : null,
+            border: Border(left: BorderSide(color: widget.selected ? p.accent : Colors.transparent, width: 2)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.terminal, size: 14, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: color),
+                ),
+              ),
+              if (_hover) IconBtn(icon: Icons.delete_outline, tooltip: '끝내기', size: 13, onPressed: widget.onClose),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

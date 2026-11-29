@@ -1165,7 +1165,7 @@ void main() {
     final conn = _FnConn(key, (method, params) {
       if (method == 'shell.open') {
         opened.add(params);
-        return {'id': 'sh1', 'cwd': '/srv/app', 'shell': 'bash', 'startedAt': '2026-11-29T00:00:00Z'};
+        return {'id': 'sh${opened.length}', 'cwd': '/srv/app', 'shell': 'bash', 'startedAt': '2026-11-29T00:00:00Z'};
       }
       return method.endsWith('.list') ? const [] : {};
     });
@@ -1193,7 +1193,21 @@ void main() {
       {'cwd': '/srv/app'},
     ]);
     expect(find.text('셸 · bash'), findsOneWidget);
-    // The shell exits: the panel goes.
+    expect(find.text('bash 1'), findsNothing, reason: 'no list for one');
+    // A second one, listed beside the first.
+    await tester.tap(find.byTooltip('새 터미널'));
+    await tester.pump();
+    await tester.pump();
+    expect(opened, hasLength(2));
+    expect(find.text('bash 1'), findsOneWidget);
+    expect(find.text('bash 2'), findsOneWidget);
+    await tester.tap(find.text('bash 1'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('sh1')), findsOneWidget);
+    await conn.closeShell(conn.shells.last);
+    await tester.pump();
+    expect(closed, 0, reason: 'one left');
+    // The last one exits: the panel goes.
     await conn.closeShell(conn.shells.single);
     await tester.pump();
     expect(closed, 1);

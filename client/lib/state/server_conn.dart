@@ -78,22 +78,29 @@ class ServerConn extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The shell each session's terminal panel runs (session id → shell id).
-  final Map<String, String> _sessionShells = {};
+  /// The shells each session's terminal panel runs (session id → shell
+  /// ids, oldest first).
+  final Map<String, List<String>> _sessionShells = {};
 
-  /// The shell open for session [sessionId], if it still runs.
-  ShellInfo? sessionShellOf(String sessionId) {
-    final id = _sessionShells[sessionId];
-    return id == null ? null : shells.where((s) => s.id == id).firstOrNull;
+  /// The shells open for session [sessionId] that still run, oldest first.
+  List<ShellInfo> sessionShellsOf(String sessionId) {
+    final ids = _sessionShells[sessionId] ?? const [];
+    return [
+      for (final id in ids)
+        ?shells.where((s) => s.id == id).firstOrNull,
+    ];
   }
 
-  /// The shell for session [sessionId]'s terminal: the one already open,
-  /// or a new one in [cwd].
-  Future<ShellInfo> sessionShell(String sessionId, String cwd) async {
-    if (sessionShellOf(sessionId) case final s?) return s;
+  /// The shell for session [sessionId]'s terminal: the first one still
+  /// open, or a new one in [cwd].
+  Future<ShellInfo> sessionShell(String sessionId, String cwd) async =>
+      sessionShellsOf(sessionId).firstOrNull ?? await newSessionShell(sessionId, cwd);
+
+  /// Opens one more shell for session [sessionId], in [cwd].
+  Future<ShellInfo> newSessionShell(String sessionId, String cwd) async {
     final s = ShellInfo.fromJson(await call('shell.open', {'cwd': cwd}) as Map<String, dynamic>);
     if (!shells.any((x) => x.id == s.id)) shells = [...shells, s];
-    _sessionShells[sessionId] = s.id;
+    (_sessionShells[sessionId] ??= []).add(s.id);
     notifyListeners();
     return s;
   }
