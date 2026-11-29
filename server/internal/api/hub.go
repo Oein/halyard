@@ -273,6 +273,10 @@ func (h *Hub) ProjectsChanged() {
 	h.each(func(c *client) { c.push(proto.PushProjectsChanged, ps) })
 }
 
+func (h *Hub) UsageChanged(usage []proto.AgentUsage) {
+	h.each(func(c *client) { c.push(proto.PushUsageChanged, orEmpty(usage)) })
+}
+
 func (h *Hub) ShellsChanged(shells []proto.ShellInfo) {
 	h.each(func(c *client) { c.push(proto.PushShellsChanged, orEmpty(shells)) })
 }

@@ -900,3 +900,38 @@ class CodingAgent {
     installed: j['installed'] as bool? ?? false,
   );
 }
+
+/// How much of an agent's subscription limits the server's account used.
+class AgentUsage {
+  AgentUsage({required this.agent, this.plan, this.windows = const [], this.updatedAt, this.error});
+  final String agent;
+  final String? plan;
+  final List<UsageWindow> windows;
+  final DateTime? updatedAt;
+  final String? error;
+
+  factory AgentUsage.fromJson(Map<String, dynamic> j) => AgentUsage(
+    agent: j['agent'] as String,
+    plan: j['plan'] as String?,
+    windows: [for (final w in (j['windows'] as List? ?? const [])) UsageWindow.fromJson(w as Map<String, dynamic>)],
+    updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
+    error: j['error'] as String?,
+  );
+}
+
+/// One limit: [usedPercent] of a window of [minutes], until [resetsAt].
+class UsageWindow {
+  UsageWindow({required this.minutes, required this.usedPercent, this.resetsAt});
+  final int minutes;
+  final double usedPercent;
+  final DateTime? resetsAt;
+
+  factory UsageWindow.fromJson(Map<String, dynamic> j) => UsageWindow(
+    minutes: (j['minutes'] as num?)?.toInt() ?? 0,
+    usedPercent: (j['usedPercent'] as num?)?.toDouble() ?? 0,
+    resetsAt: switch (DateTime.tryParse(j['resetsAt'] as String? ?? '')) {
+      final t? when t.year > 1 => t.toLocal(),
+      _ => null,
+    },
+  );
+}

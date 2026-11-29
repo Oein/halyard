@@ -95,6 +95,9 @@ func fakeClaude(args []string) {
 		cwd = wt
 	}
 	var settings struct {
+		StatusLine struct {
+			Command string `json:"command"`
+		} `json:"statusLine"`
 		Hooks map[string][]struct {
 			Hooks []struct {
 				Command string `json:"command"`
@@ -534,6 +537,16 @@ func fakeClaude(args []string) {
 				u := write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": prompt}})
 				prompts = append(prompts, sent{prompt, u, parent})
 				hook("UserPromptSubmit", map[string]any{"prompt": prompt})
+				if prompt == "limits" {
+					// Claude Code 2.1.80+ puts the account's limits in the
+					// statusline payload.
+					cmd := exec.Command("sh", "-c", settings.StatusLine.Command)
+					cmd.Stdin = strings.NewReader(`{"session_id":"` + id + `","rate_limits":{"five_hour":{"used_percentage":42.5,"resets_at":1796284918},"seven_day":{"used_percentage":13,"resets_at":1796800000}}}`)
+					_ = cmd.Run()
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "limits sent"}}}})
+					hook("Stop", map[string]any{})
+					continue
+				}
 				if port, ok := strings.CutPrefix(prompt, "share port "); ok {
 					// Calls rcld's MCP server the way Claude Code does.
 					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "mcp: " + callMCP(mcpPath, "share_port", `{"port":`+port+`,"label":"dev server"}`)}}}})

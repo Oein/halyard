@@ -44,6 +44,8 @@ type Notifier interface {
 	JobsChanged(jobs []proto.BackgroundJob)
 	// ShellsChanged reports the plain shells running.
 	ShellsChanged(shells []proto.ShellInfo)
+	// UsageChanged reports the agents' subscription usage.
+	UsageChanged(usage []proto.AgentUsage)
 	// Alert is for push notifications: the session finished a turn or
 	// needs an answer.
 	Alert(sessionID, title, body string)
@@ -61,6 +63,7 @@ type Manager struct {
 
 	jobs   jobs
 	shells shells
+	usage  usage
 }
 
 type seqCache struct {

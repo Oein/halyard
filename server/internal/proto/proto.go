@@ -56,6 +56,7 @@ const (
 	PushTerminalData       = "terminal.data"       // TerminalData, attached only
 	PushJobsChanged        = "jobs.changed"        // []BackgroundJob
 	PushShellsChanged      = "shells.changed"      // []ShellInfo
+	PushUsageChanged       = "usage.changed"       // []AgentUsage
 	PushServerInfo         = "server.info"         // ServerInfo, when it changes (e.g. URL)
 	PushSessionBtw         = "session.btw"         // SessionBtw, subscribers only
 	PushPortData           = "port.data"           // PortData, the stream's opener only
@@ -457,6 +458,24 @@ type SessionCreateParams struct {
 	Lazy bool `json:"lazy,omitempty"`
 	// Agent is the coding agent to run (agent.list); empty: Claude Code.
 	Agent string `json:"agent,omitempty"`
+}
+
+// AgentUsage is how much of an agent's subscription limits the server's
+// account has used (usage.get).
+type AgentUsage struct {
+	Agent     string        `json:"agent"` // a CodingAgent id
+	Plan      string        `json:"plan,omitempty"`
+	Windows   []UsageWindow `json:"windows,omitempty"`
+	UpdatedAt time.Time     `json:"updatedAt"`
+	Error     string        `json:"error,omitempty"`
+}
+
+// UsageWindow is one limit: used so far in a window of Minutes, until
+// ResetsAt.
+type UsageWindow struct {
+	Minutes     int       `json:"minutes"`
+	UsedPercent float64   `json:"usedPercent"`
+	ResetsAt    time.Time `json:"resetsAt,omitempty"`
 }
 
 // CodingAgent is a coding agent rcld can run (agent.list).

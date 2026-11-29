@@ -1368,3 +1368,25 @@ func callErr(c *client.Client, method string, params any) (json.RawMessage, erro
 	err := c.Call(ctx, method, params, &out)
 	return out, err
 }
+
+// Claude Code's limits, from its statusline payload, are the server's
+// usage, sent to every device as they change.
+func TestClaudeUsage(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "limits"})
+	await(t, c, "the usage", func(p client.Push) bool {
+		var u []proto.AgentUsage
+		_ = json.Unmarshal(p.Data, &u)
+		return p.Event == proto.PushUsageChanged && len(u) > 0 && u[0].Agent == "claude" && len(u[0].Windows) == 2 &&
+			u[0].Windows[0].Minutes == 300 && u[0].Windows[0].UsedPercent == 42.5 && u[0].Windows[1].Minutes == 10080 &&
+			u[0].Windows[0].ResetsAt.Unix() == 1796284918
+	})
+	got := call[[]proto.AgentUsage](t, c, "usage.get", nil)
+	if len(got) == 0 || got[0].Agent != "claude" {
+		t.Fatalf("usage.get %+v", got)
+	}
+}

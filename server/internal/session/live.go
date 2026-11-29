@@ -810,6 +810,7 @@ func (l *live) setStatus(raw json.RawMessage) {
 	}
 	l.status = append(json.RawMessage(nil), raw...)
 	l.mu.Unlock()
+	l.m.claudeStatusUsage(raw)
 	l.broadcastSoon()
 }
 

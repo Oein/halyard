@@ -16,6 +16,7 @@ import 'shells.dart';
 import 'files_screen.dart';
 import 'history_screen.dart';
 import 'theme.dart';
+import 'usage.dart';
 import 'widgets.dart';
 
 class Sidebar extends StatefulWidget {
@@ -415,6 +416,7 @@ class _SidebarState extends State<Sidebar> {
             ),
           ),
           if (_picked.length > 1 || (!isDesktop && _picked.isNotEmpty)) _bulkBar(context),
+          UsageFooter(conn: conn),
           Container(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
             decoration: BoxDecoration(

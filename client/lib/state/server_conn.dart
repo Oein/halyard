@@ -55,6 +55,9 @@ class ServerConn extends ChangeNotifier {
     ];
   }
 
+  /// The agents' subscription usage on the server's accounts.
+  List<AgentUsage> usage = [];
+
   /// The coding agents the server knows, Claude Code first.
   List<CodingAgent> agents = [];
 
@@ -411,7 +414,20 @@ class ServerConn extends ChangeNotifier {
       jobs = []; // an rcld from before background sessions
     }
     try {
-      agents = [for (final a in await call('agent.list') as List) CodingAgent.fromJson(a as Map<String, dynamic>)];
+      final u = await call('usage.get');
+      usage = [
+        if (u is List)
+          for (final x in u) AgentUsage.fromJson(x as Map<String, dynamic>),
+      ];
+    } on RpcException {
+      usage = [];
+    }
+    try {
+      final a = await call('agent.list');
+      agents = [
+        if (a is List)
+          for (final x in a) CodingAgent.fromJson(x as Map<String, dynamic>),
+      ];
     } on RpcException {
       agents = []; // an rcld from before other agents
     }
@@ -441,6 +457,9 @@ class ServerConn extends ChangeNotifier {
         final id = (d as Map)['id'] as String;
         sessions.remove(id);
         _controllers.remove(id)?.markRemoved();
+        notifyListeners();
+      case 'usage.changed':
+        usage = [for (final u in d as List) AgentUsage.fromJson(u as Map<String, dynamic>)];
         notifyListeners();
       case 'shells.changed':
         _setShells([for (final s in d as List) ShellInfo.fromJson(s as Map<String, dynamic>)]);
