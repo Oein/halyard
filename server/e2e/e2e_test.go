@@ -1456,3 +1456,59 @@ func TestRealAgentChat(t *testing.T) {
 		})
 	}
 }
+
+// A session left idle past the owner's limit has its Claude stopped, and
+// its next message starts it again; one with something under way is kept.
+func TestIdleStop(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	info := call[proto.ServerInfo](t, c, "server.setIdleStop", proto.ServerSetIdleStopParams{Minutes: 10})
+	if info.IdleStopMinutes != 10 {
+		t.Fatalf("idle minutes %d", info.IdleStopMinutes)
+	}
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+
+	// Not yet: idle for less than the limit.
+	e.mgr.StopIdle(time.Now().Add(5 * time.Minute))
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}); got.State == proto.StateExited {
+		t.Fatal("stopped before its time")
+	}
+	// A port it shares keeps it up (stopping Claude would stop that server).
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: fmt.Sprintf("share port %d", port)})
+	await(t, c, "shared", func(p client.Push) bool {
+		var i proto.SessionInfo
+		_ = json.Unmarshal(p.Data, &i)
+		return p.Event == proto.PushSessionState && i.ID == s.ID && len(i.Ports) == 1 && i.State == proto.StateIdle
+	})
+	e.mgr.StopIdle(time.Now().Add(time.Hour))
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}); got.State == proto.StateExited {
+		t.Fatal("stopped while it shares a port")
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	await(t, c, "exited", stateIs(s.ID, proto.StateExited))
+
+	// Plain idle: stopped once past the limit.
+	s2 := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s2.ID})
+	await(t, c, "idle 2", stateIs(s2.ID, proto.StateIdle))
+	e.mgr.StopIdle(time.Now().Add(11 * time.Minute))
+	await(t, c, "stopped for idling", func(p client.Push) bool {
+		var i proto.SessionInfo
+		_ = json.Unmarshal(p.Data, &i)
+		return p.Event == proto.PushSessionState && i.ID == s2.ID && i.State == proto.StateExited && i.IdleStopped
+	})
+	// The next message brings it back and goes through.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s2.ID, Text: "back again"})
+	await(t, c, "the answer after the restart", eventKind(s2.ID, proto.KindAssistantText, "echo: back again"))
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s2.ID}); got.IdleStopped {
+		t.Fatal("still marked idle-stopped once running")
+	}
+}

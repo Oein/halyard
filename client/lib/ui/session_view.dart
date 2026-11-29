@@ -944,10 +944,28 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               ),
             ),
           ),
-        if (info != null && !info.running && !info.fresh)
+        if (info != null && !info.running && !info.fresh && !info.idleStopped)
           _stoppedBar(context, info)
-        else
+        else ...[
+          // Stopped for sitting idle: the input stays; a message restarts it.
+          if (info != null && info.idleStopped && !info.running)
+            Padding(
+              padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 6, compact ? 10 : 24, 0),
+              child: Row(
+                children: [
+                  Icon(Icons.bedtime_outlined, size: 14, color: Palette.of(context).muted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '쉬고 있어 Claude를 껐습니다 · 메시지를 보내면 이어서 다시 켭니다',
+                      style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           _composer(context, info, compact),
+        ],
       ],
     );
   }

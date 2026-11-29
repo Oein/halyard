@@ -393,6 +393,13 @@ class ServerConn extends ChangeNotifier {
     return Uri(scheme: 'http', host: profile.local ? 'localhost' : '127.0.0.1', port: local, path: path);
   }
 
+  /// Sets how long a session may sit idle before its Claude is stopped
+  /// (0: never), for every device.
+  Future<void> setIdleStop(int minutes) async {
+    info = ServerInfo.fromJson(await call('server.setIdleStop', {'minutes': minutes}) as Map<String, dynamic>);
+    notifyListeners();
+  }
+
   /// Names the server for every device; an empty name means its hostname.
   Future<void> renameServer(String name) => call('server.rename', {'name': name});
 

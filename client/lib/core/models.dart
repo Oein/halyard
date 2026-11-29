@@ -75,6 +75,7 @@ class SessionInfo {
     this.agent,
     this.effort,
     this.chatView,
+    this.idleStopped = false,
     this.shell,
     this.shellOutput,
     this.interrupts = const {},
@@ -125,6 +126,9 @@ class SessionInfo {
 
   /// What the server says of [chat]; null from servers before other agents.
   final bool? chatView;
+
+  /// Stopped for sitting idle: a message starts it again.
+  final bool idleStopped;
 
   /// Whether its conversation shows as a chat (Claude Code's, Codex's,
   /// agy's); otherwise only its terminal.
@@ -193,6 +197,7 @@ class SessionInfo {
     workflows: [for (final w in (j['workflows'] as List? ?? const [])) WorkflowRun.fromJson(w as Map<String, dynamic>)],
     ports: [for (final p in (j['ports'] as List? ?? const [])) SharedPort.fromJson(p as Map<String, dynamic>)],
     chatView: j['chat'] as bool?,
+    idleStopped: j['idleStopped'] as bool? ?? false,
     effort: switch (j['effort']) {
       final String e when e.isNotEmpty => e,
       _ => null,
@@ -487,7 +492,11 @@ class ServerInfo {
     required this.home,
     required this.projectsDir,
     required this.pushEnabled,
+    this.idleStopMinutes = 0,
   });
+
+  /// Sessions idle this long have their Claude stopped; 0: never.
+  final int idleStopMinutes;
 
   final String version;
   final int protocolVersion;
@@ -500,6 +509,7 @@ class ServerInfo {
   final bool pushEnabled;
 
   factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
+    idleStopMinutes: (j['idleStopMinutes'] as num?)?.toInt() ?? 0,
     version: j['version'] as String? ?? '',
     protocolVersion: j['protocolVersion'] as int? ?? 0,
     hostname: j['hostname'] as String? ?? '',

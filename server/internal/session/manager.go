@@ -73,7 +73,9 @@ type seqCache struct {
 }
 
 func New(cfg *config.Config, st *store.Store, self string, n Notifier) *Manager {
-	return &Manager{cfg: cfg, store: st, self: self, n: n, lives: map[string]*live{}, seqs: map[string]seqCache{}}
+	m := &Manager{cfg: cfg, store: st, self: self, n: n, lives: map[string]*live{}, seqs: map[string]seqCache{}}
+	go m.watchIdle()
+	return m
 }
 
 var (
@@ -304,6 +306,7 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	}
 	if _, err := m.store.UpdateSession(s.ID, func(x *store.Session) {
 		x.Started = true
+		x.IdleStopped = false
 		x.LastActiveAt = time.Now()
 	}); err != nil {
 		log.Printf("session %s: %v", s.ID, err)
@@ -371,7 +374,8 @@ func baseInfo(s store.Session) proto.SessionInfo {
 		PermissionMode: s.PermissionMode, Model: s.Model, CreatedAt: s.CreatedAt,
 		LastActiveAt: s.LastActiveAt, Archived: s.Archived, TranscriptID: s.ClaudeID,
 		Interrupts: s.Interrupts, Agent: s.Agent, Effort: s.Effort,
-		Chat: s.Agent == "" || s.Agent == agents.Claude || agents.HasTranscript(s.Agent),
+		Chat:        s.Agent == "" || s.Agent == agents.Claude || agents.HasTranscript(s.Agent),
+		IdleStopped: s.IdleStopped,
 	}
 }
 
@@ -569,7 +573,8 @@ func (m *Manager) Input(id, text string, attachments []string) error {
 		if err != nil {
 			return ErrNotFound
 		}
-		if s.Started {
+		// Stopped for sitting idle: the message brings it back.
+		if s.Started && !s.IdleStopped {
 			return ErrStopped
 		}
 		if err := m.launch(s, text); err != nil {
@@ -595,7 +600,15 @@ func (m *Manager) Key(id, key string) error {
 	if l == nil {
 		return ErrStopped
 	}
+	l.touch()
 	return l.proc.Key(key)
+}
+
+// Touch marks session id in use (its terminal typed in), for its idle time.
+func (m *Manager) Touch(id string) {
+	if l := m.get(id); l != nil {
+		l.touch()
+	}
 }
 
 func (m *Manager) Interrupt(id string) error { return m.Key(id, "esc") }

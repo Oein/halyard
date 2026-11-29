@@ -118,6 +118,7 @@ func (h *Hub) info(c *client) proto.ServerInfo {
 		Version: h.Version, ProtocolVersion: proto.ProtocolVersion, Hostname: h.Name(),
 		PublicURL: h.PublicURL(), ClaudeVersion: h.ClaudeVersion, DeviceID: c.device.ID,
 		Home: home, ProjectsDir: h.ProjectsDir, PushEnabled: h.Push != nil && h.Push.Enabled(),
+		IdleStopMinutes: h.Store.IdleStopMinutes(),
 	}
 }
 

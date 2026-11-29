@@ -1268,6 +1268,33 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('a session stopped for idling keeps its input, and a message goes out', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final sent = <Object?>[];
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'session.input') sent.add(params);
+      return method.endsWith('.list') ? const [] : {};
+    });
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: SessionView(conn: conn, sessionId: 'idl', embedded: true)),
+      ),
+    );
+    conn.controller('idl').updateInfo(SessionInfo.fromJson({'id': 'idl', 'state': 'exited', 'idleStopped': true}));
+    await tester.pump();
+    expect(find.text('재개'), findsNothing, reason: 'no stopped bar');
+    expect(find.textContaining('쉬고 있어 Claude를 껐습니다'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'pick it up');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pump();
+    expect(sent.single, containsPair('text', 'pick it up'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('a shell command and its output show in one block', (tester) async {
     final use = TimelineEvent(
       seq: 1,

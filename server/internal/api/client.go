@@ -505,6 +505,7 @@ func (c *client) handle(req proto.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		m.Touch(p.ID)
 		return empty{}, proc.Write(p.Data)
 
 	case "job.list":
@@ -615,6 +616,18 @@ func (c *client) handle(req proto.Request) (any, error) {
 		}
 		log.Printf("api: %s made a pairing code for %d device(s)", c.device.Name, max(p.Uses, 1))
 		return pr, nil
+	case "server.setIdleStop":
+		p, err := decode[proto.ServerSetIdleStopParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if p.Minutes < 0 || p.Minutes > 7*24*60 {
+			return nil, bad("idle minutes must be 0 to a week")
+		}
+		if err := h.Store.SetIdleStopMinutes(p.Minutes); err != nil {
+			return nil, err
+		}
+		return h.info(c), nil
 	case "server.rename":
 		p, err := decode[proto.ServerRenameParams](req.Params)
 		if err != nil {

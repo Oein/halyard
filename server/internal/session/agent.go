@@ -69,6 +69,7 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	}
 	if _, err := m.store.UpdateSession(s.ID, func(x *store.Session) {
 		x.Started = true
+		x.IdleStopped = false
 		x.LastActiveAt = time.Now()
 	}); err != nil {
 		log.Printf("session %s: %v", s.ID, err)

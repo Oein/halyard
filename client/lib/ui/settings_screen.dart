@@ -149,6 +149,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
               ),
               _Row('주소', conn.profile.url, selectable: true, monospace: true),
+              if (info != null)
+                ListTile(
+                  title: const Text('쉬는 세션 끄기'),
+                  subtitle: Text(
+                    '이 시간 동안 아무 일도 없는 세션의 Claude를 끄고, 다음 메시지에서 다시 켭니다. '
+                    '서브에이전트·백그라운드 작업·워크플로가 돌거나 공유한 포트가 있으면 끄지 않습니다.',
+                    style: TextStyle(fontSize: 12, color: p.muted),
+                  ),
+                  trailing: DropdownButton<int>(
+                    value: _idleChoices.any((c) => c.$1 == info.idleStopMinutes) ? info.idleStopMinutes : null,
+                    hint: Text('${info.idleStopMinutes}분'),
+                    underline: const SizedBox.shrink(),
+                    onChanged: conn.connected
+                        ? (v) {
+                            if (v != null) guard(context, () => conn.setIdleStop(v));
+                          }
+                        : null,
+                    items: [for (final (m, label) in _idleChoices) DropdownMenuItem(value: m, child: Text(label))],
+                  ),
+                ),
               ListTile(
                 leading: const Icon(Icons.qr_code_2, size: 18),
                 title: const Text('다른 기기 연결'),
@@ -497,3 +517,6 @@ Future<void> editAlias(BuildContext context, ServerProfile p) async {
   if (a == null) return;
   await app.setAlias(p, a);
 }
+
+/// How long a session may sit idle before its Claude is stopped.
+const _idleChoices = [(0, '끄지 않음'), (15, '15분'), (30, '30분'), (60, '1시간'), (120, '2시간'), (360, '6시간'), (1440, '하루')];

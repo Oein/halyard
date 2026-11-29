@@ -68,6 +68,9 @@ type Session struct {
 	// Effort is the model's effort level ("low" … "max"); empty: the
 	// agent's default.
 	Effort string `json:"effort,omitempty"`
+	// IdleStopped: its Claude was stopped for sitting idle; the next
+	// message starts it again.
+	IdleStopped bool `json:"idleStopped,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }
@@ -89,6 +92,9 @@ type state struct {
 	Devices  map[string]*Device  `json:"devices"`
 	// Name is what the owner calls this server; empty means its hostname.
 	Name string `json:"name,omitempty"`
+	// IdleStopMinutes stops a session's Claude once it has been idle this
+	// long; 0 never does.
+	IdleStopMinutes int `json:"idleStopMinutes,omitempty"`
 }
 
 type Store struct {
@@ -235,6 +241,21 @@ func (s *Store) ServerName() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.st.Name
+}
+
+// IdleStopMinutes is how long a session may sit idle before its Claude is
+// stopped; 0: never.
+func (s *Store) IdleStopMinutes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.IdleStopMinutes
+}
+
+func (s *Store) SetIdleStopMinutes(n int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.IdleStopMinutes = n
+	return s.saveLocked()
 }
 
 func (s *Store) SetServerName(name string) error {

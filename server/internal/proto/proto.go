@@ -227,6 +227,8 @@ type SessionInfo struct {
 	// Chat: its conversation can show as a chat (Claude Code's, and the
 	// agents whose transcripts rcld reads); otherwise only its terminal.
 	Chat bool `json:"chat,omitempty"`
+	// IdleStopped: stopped for sitting idle; a message starts it again.
+	IdleStopped bool `json:"idleStopped,omitempty"`
 	// Streaming is the reply Claude is writing, read off its terminal
 	// before the transcript has it; StreamingCut when only its end fits
 	// on the terminal.
@@ -379,6 +381,14 @@ type ServerInfo struct {
 	Home            string `json:"home"`
 	ProjectsDir     string `json:"projectsDir"`
 	PushEnabled     bool   `json:"pushEnabled"`
+	// IdleStopMinutes: sessions idle this long have their Claude stopped
+	// (0: never); server.setIdleStop sets it.
+	IdleStopMinutes int `json:"idleStopMinutes"`
+}
+
+// ServerSetIdleStopParams sets ServerInfo.IdleStopMinutes.
+type ServerSetIdleStopParams struct {
+	Minutes int `json:"minutes"`
 }
 
 // Params for requests that take any.

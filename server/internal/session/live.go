@@ -70,6 +70,7 @@ type live struct {
 	ports       map[int]proto.SharedPort // shared by Claude (share_port); gone with this live
 	agent       agents.Agent             // another agent than Claude Code (its ID set), see agent.go
 	osc         string                   // the agent's last OSC 7501 state
+	activeAt    time.Time                // the last sign of use, for stopping it when idle (idle.go)
 	suggestion  string                   // the prompt Claude Code suggests in its input box
 	leaf        string
 	rewinding   bool
@@ -268,6 +269,7 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 		return
 	}
 	l.events = append(l.events, evs...)
+	l.activeAt = time.Now()
 	for _, e := range evs {
 		if e.UUID != "" && !e.Sidechain {
 			l.leaf = "" // written after a rewind: the conversation goes on from there
@@ -752,6 +754,7 @@ func (l *live) respond(r proto.PermissionRespondParams) error {
 
 // input waits until the TUI is ready, then types text into it.
 func (l *live) input(text string) error {
+	l.touch()
 	select {
 	case <-l.ready:
 	case <-l.proc.Done():
@@ -851,6 +854,7 @@ func (l *live) setState(state string, force bool) {
 		l.mu.Unlock()
 		return
 	}
+	l.activeAt = time.Now()
 	// Starting work, needing an answer and finishing count as activity, so
 	// the session and its project move up in the app. Claude starting up
 	// does not: every session does that when rcld restarts.
