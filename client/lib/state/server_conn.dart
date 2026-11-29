@@ -55,6 +55,24 @@ class ServerConn extends ChangeNotifier {
     ];
   }
 
+  /// The coding agents the server knows, Claude Code first.
+  List<CodingAgent> agents = [];
+
+  List<CodingAgent> get installedAgents => [
+    for (final a in agents)
+      if (a.installed) a,
+  ];
+
+  CodingAgent? agentById(String? id) => agents.where((a) => a.id == (id ?? 'claude')).firstOrNull;
+
+  /// Picks the agent of session [id], before it has started.
+  Future<void> setAgent(String id, String agent) async {
+    final s = SessionInfo.fromJson(await call('session.setAgent', {'id': id, 'agent': agent}) as Map<String, dynamic>);
+    sessions[s.id] = s;
+    _controllers[s.id]?.updateInfo(s);
+    notifyListeners();
+  }
+
   /// Plain shells running on the server, oldest first.
   List<ShellInfo> shells = [];
 
@@ -85,10 +103,7 @@ class ServerConn extends ChangeNotifier {
   /// The shells open for session [sessionId] that still run, oldest first.
   List<ShellInfo> sessionShellsOf(String sessionId) {
     final ids = _sessionShells[sessionId] ?? const [];
-    return [
-      for (final id in ids)
-        ?shells.where((s) => s.id == id).firstOrNull,
-    ];
+    return [for (final id in ids) ?shells.where((s) => s.id == id).firstOrNull];
   }
 
   /// The shell for session [sessionId]'s terminal: the first one still
@@ -396,6 +411,11 @@ class ServerConn extends ChangeNotifier {
       jobs = []; // an rcld from before background sessions
     }
     try {
+      agents = [for (final a in await call('agent.list') as List) CodingAgent.fromJson(a as Map<String, dynamic>)];
+    } on RpcException {
+      agents = []; // an rcld from before other agents
+    }
+    try {
       _setShells([for (final s in await call('shell.list') as List) ShellInfo.fromJson(s as Map<String, dynamic>)]);
     } on RpcException {
       _setShells([]); // an rcld from before shells
@@ -493,8 +513,10 @@ class ServerConn extends ChangeNotifier {
     bool? worktree,
     String? worktreeName,
     bool lazy = false,
+    String? agent,
   }) async {
     final r = await call('session.create', {
+      if (agent != null && agent != 'claude') 'agent': agent,
       if (projectId != null) 'projectId': projectId,
       if (title != null && title.isNotEmpty) 'title': title,
       if (permissionMode != null && permissionMode.isNotEmpty) 'permissionMode': permissionMode,

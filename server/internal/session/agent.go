@@ -184,3 +184,30 @@ func (l *live) agentInput(text string) error {
 	l.setState(proto.StateWorking, false)
 	return nil
 }
+
+// SetAgent picks the agent of a session that has not started yet.
+func (m *Manager) SetAgent(id, agent string) (proto.SessionInfo, error) {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	if s.Started || m.get(id) != nil {
+		return proto.SessionInfo{}, errors.New("the session has already started")
+	}
+	if agent == agents.Claude {
+		agent = ""
+	}
+	if agent != "" {
+		a, ok := agents.Find(agent)
+		if !ok {
+			return proto.SessionInfo{}, fmt.Errorf("unknown agent %q", agent)
+		}
+		if a.Path() == "" {
+			return proto.SessionInfo{}, fmt.Errorf("%s is not installed on the server", a.Name)
+		}
+	}
+	if _, err := m.store.UpdateSession(id, func(x *store.Session) { x.Agent = agent }); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	return m.notifyState(id)
+}

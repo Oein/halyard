@@ -105,7 +105,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   /// Shown as the bare Claude Code terminal instead of the chat. The
   /// app remembers it per session; without one (tests) it is kept here.
   bool _termLocal = false;
-  bool get _termView => AppScope.maybeOf(context)?.terminalView(widget.sessionId) ?? _termLocal;
+  bool get _termView {
+    // Agents other than Claude Code have no chat to show: their terminal.
+    final info = ctl.info;
+    if (info != null && !info.claude && !info.fresh) return true;
+    return AppScope.maybeOf(context)?.terminalView(widget.sessionId) ?? _termLocal;
+  }
 
   void _setTermView(bool on) {
     final app = context.getInheritedWidgetOfExactType<AppScope>()?.notifier;
@@ -1116,7 +1121,17 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 Pill(info!.modelName!, color: p.muted, background: p.panel2, bold: false),
               ],
               const SizedBox(width: 8),
-              _ViewSwitch(terminal: _termView, onChanged: _setTermView),
+              if (info == null || info.claude)
+                _ViewSwitch(terminal: _termView, onChanged: _setTermView)
+              else
+                Tooltip(
+                  message: '${widget.conn.agentById(info.agent)?.name ?? info.agent} 세션은 터미널로 봅니다',
+                  child: Pill(
+                    widget.conn.agentById(info.agent)?.name ?? info.agent!,
+                    color: p.accent,
+                    icon: Icon(Icons.smart_toy_outlined, size: 11, color: p.accent),
+                  ),
+                ),
               const SizedBox(width: 4),
               if (w >= 680)
                 OutlinedButton.icon(
@@ -1340,6 +1355,15 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (info != null && info.ports.isNotEmpty) SharedPortsBar(conn: widget.conn, ports: info.ports),
+                if (info != null && info.fresh && widget.conn.installedAgents.length > 1)
+                  AgentPicker(
+                    agents: widget.conn.installedAgents,
+                    selected: info.agent ?? 'claude',
+                    onPick: (a) async {
+                      AppScope.maybeOf(context)?.setLastAgent(a.id);
+                      await guard(context, () => widget.conn.setAgent(widget.sessionId, a.id));
+                    },
+                  ),
                 _withSlashList(
                   // With the keyboard up on a phone, swiping the input box down
                   // (around the text, where a drag selects or scrolls) puts
@@ -1966,6 +1990,45 @@ class _ShellTabState extends State<_ShellTab> {
               if (_hover) IconBtn(icon: Icons.delete_outline, tooltip: '끝내기', size: 13, onPressed: widget.onClose),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The agents a session not started yet can run, to pick from over its
+/// input.
+class AgentPicker extends StatelessWidget {
+  const AgentPicker({super.key, required this.agents, required this.selected, required this.onPick});
+  final List<CodingAgent> agents;
+  final String selected;
+  final ValueChanged<CodingAgent> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final a in agents)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Tooltip(
+                  message: a.claude ? 'Claude Code로 시작 (채팅으로 봅니다)' : '${a.name}로 시작 (터미널로 봅니다)',
+                  child: ChoiceChip(
+                    label: Text(a.name),
+                    selected: a.id == selected,
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    labelStyle: TextStyle(fontSize: 12, color: a.id == selected ? p.accent : p.text),
+                    onSelected: (_) => onPick(a),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );

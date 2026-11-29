@@ -242,6 +242,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return orEmpty(repos), err
 		}
 		return m.GitHubRepos(c.ctx, p)
+	case "session.setAgent":
+		p, err := decode[proto.SessionSetAgentParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.SetAgent(p.ID, p.Agent)
 	case "session.setWorktree":
 		p, err := decode[proto.SessionSetWorktreeParams](req.Params)
 		if err != nil {

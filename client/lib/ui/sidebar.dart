@@ -543,55 +543,72 @@ class SessionRow extends StatelessWidget {
       ),
       _ => Text(relativeTime(s.lastActiveAt), style: TextStyle(fontSize: 11, color: p.muted)),
     };
-    return Material(
-      color: picked ? p.accentSoft : (selected ? p.select : Colors.transparent),
-      borderRadius: BorderRadius.circular(5),
-      child: InkWell(
+    // On hover, a moment later: the whole title and what the session is
+    // doing, for rows too narrow to show them.
+    return Tooltip(
+      message: [
+        s.title.isEmpty ? '제목 없음' : s.title,
+        [StatusIcon.label(s.state), if (!s.claude) s.agent!, '마지막 활동 ${relativeTime(s.lastActiveAt)}'].join(' · '),
+      ].join('\n'),
+      waitDuration: const Duration(milliseconds: 700),
+      child: Material(
+        color: picked ? p.accentSoft : (selected ? p.select : Colors.transparent),
         borderRadius: BorderRadius.circular(5),
-        hoverColor: p.hover,
-        onTap: onTap,
-        onLongPress: onLongPress,
-        onSecondaryTapUp: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
-        child: SizedBox(
-          height: 26,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              children: [
-                StatusIcon(s.state),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    s.title.isEmpty ? '제목 없음' : s.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: stopped ? p.muted : p.text),
-                  ),
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(width: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 90),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(5),
+          hoverColor: p.hover,
+          onTap: onTap,
+          onLongPress: onLongPress,
+          onSecondaryTapUp: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
+          child: SizedBox(
+            height: 26,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                children: [
+                  StatusIcon(s.state),
+                  const SizedBox(width: 7),
+                  Expanded(
                     child: Text(
-                      subtitle!,
+                      s.title.isEmpty ? '제목 없음' : s.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: p.muted),
+                      style: TextStyle(color: stopped ? p.muted : p.text),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  if (subtitle != null) ...[
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 90),
+                      child: Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: p.muted),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
+                  if (!s.claude) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                      decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(4)),
+                      child: Text(s.agent!, style: TextStyle(fontSize: 10, color: p.accent)),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  if (s.worktree != null) ...[
+                    Tooltip(
+                      message: s.branch ?? '',
+                      child: Icon(Icons.call_split, size: 12, color: p.muted),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  trailing,
+                  if (action != null) ...[const SizedBox(width: 2), action!],
                 ],
-                if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
-                if (s.worktree != null) ...[
-                  Tooltip(
-                    message: s.branch ?? '',
-                    child: Icon(Icons.call_split, size: 12, color: p.muted),
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                trailing,
-                if (action != null) ...[const SizedBox(width: 2), action!],
-              ],
+              ),
             ),
           ),
         ),

@@ -1215,6 +1215,44 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('a new session picks its agent; another agent shows as its terminal', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final calls = <(String, Object?)>[];
+    final conn = _FnConn(key, (method, params) {
+      calls.add((method, params));
+      if (method == 'session.setAgent') return {'id': 'ag', 'state': 'new', 'agent': 'codex'};
+      return method.endsWith('.list') ? const [] : {};
+    });
+    conn.agents = [
+      CodingAgent(id: 'claude', name: 'Claude Code', installed: true),
+      CodingAgent(id: 'codex', name: 'Codex', installed: true),
+      CodingAgent(id: 'goose', name: 'Goose'),
+    ];
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: SessionView(conn: conn, sessionId: 'ag', embedded: true)),
+      ),
+    );
+    final ctl = conn.controller('ag');
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'ag', 'state': 'new'}));
+    await tester.pump();
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(find.text('Goose'), findsNothing, reason: 'not installed');
+    await tester.tap(find.text('Codex'));
+    await tester.pump();
+    expect(calls.where((c) => c.$1 == 'session.setAgent').single.$2, {'id': 'ag', 'agent': 'codex'});
+    // Started: Codex has no chat, only its terminal.
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'ag', 'state': 'idle', 'agent': 'codex'}));
+    await tester.pump();
+    expect(find.byType(TerminalPanel), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget, reason: 'its name in the header');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('a shell command and its output show in one block', (tester) async {
     final use = TimelineEvent(
       seq: 1,

@@ -466,6 +466,12 @@ type CodingAgent struct {
 	Installed bool   `json:"installed"`
 }
 
+// SessionSetAgentParams picks the agent of a session not started yet.
+type SessionSetAgentParams struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+}
+
 type SessionSetWorktreeParams struct {
 	ID string `json:"id"`
 	On bool   `json:"on"`

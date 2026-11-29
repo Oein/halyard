@@ -71,6 +71,7 @@ class SessionInfo {
     this.agents = const [],
     this.tasks = const [],
     this.ports = const [],
+    this.agent,
     this.shell,
     this.shellOutput,
     this.interrupts = const {},
@@ -111,6 +112,11 @@ class SessionInfo {
 
   /// Ports Claude showed the user (rcld's share_port tool), to open here.
   final List<SharedPort> ports;
+
+  /// The coding agent the session runs (a [CodingAgent] id); null for
+  /// Claude Code. Others show as their terminal.
+  final String? agent;
+  bool get claude => agent == null || agent == 'claude';
   int get runningTasks => tasks.where((t) => t.running).length;
 
   /// A "!" command the user ran that has not finished (Claude Code records
@@ -168,6 +174,10 @@ class SessionInfo {
     agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
     tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
     ports: [for (final p in (j['ports'] as List? ?? const [])) SharedPort.fromJson(p as Map<String, dynamic>)],
+    agent: switch (j['agent']) {
+      final String a when a.isNotEmpty => a,
+      _ => null,
+    },
     shell: (j['shell'] as Map?)?['command'] as String?,
     shellOutput: (j['shell'] as Map?)?['output'] as String?,
     interrupts: {for (final n in (j['interrupts'] as List? ?? const [])) n as int},
@@ -874,5 +884,19 @@ class SharedPort {
     port: (j['port'] as num).toInt(),
     label: j['label'] as String? ?? '',
     path: j['path'] as String? ?? '/',
+  );
+}
+
+/// A coding agent the server can run (agent.list).
+class CodingAgent {
+  CodingAgent({required this.id, required this.name, this.installed = false});
+  final String id, name;
+  final bool installed;
+  bool get claude => id == 'claude';
+
+  factory CodingAgent.fromJson(Map<String, dynamic> j) => CodingAgent(
+    id: j['id'] as String,
+    name: j['name'] as String? ?? j['id'] as String,
+    installed: j['installed'] as bool? ?? false,
   );
 }

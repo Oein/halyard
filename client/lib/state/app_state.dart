@@ -75,6 +75,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
     terminalDefault = await storage.get('terminalDefault') == 'true';
     compactHeader = await storage.get('compactHeader') == 'true';
+    lastAgent = await storage.get('lastAgent') ?? 'claude';
     sidebarOpen = await storage.get('sidebarOpen') != 'false';
     inspectorOpen = await storage.get('inspectorOpen') != 'false';
     try {
@@ -322,6 +323,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     unawaited(_storage.set('sidebarOpen', '$sidebarOpen'));
     unawaited(_storage.set('inspectorOpen', '$inspectorOpen'));
+  }
+
+  /// The agent new sessions start with (a [CodingAgent] id): the one
+  /// picked last.
+  String lastAgent = 'claude';
+
+  void setLastAgent(String id) {
+    if (id == lastAgent) return;
+    lastAgent = id;
+    notifyListeners();
+    unawaited(_storage.set('lastAgent', id));
   }
 
   /// Session headers in one line (title only) rather than two.

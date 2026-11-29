@@ -392,7 +392,10 @@ class _HomeScreenState extends State<HomeScreen> {
     // Opens straight into the conversation; Claude Code starts with the
     // first message, in the project's default mode and worktree setting.
     await guard(context, () async {
-      final s = await conn.createSession(projectId: project?.id, lazy: true);
+      // The agent picked last, if the server has it.
+      final last = AppScope.of(context).lastAgent;
+      final agent = conn.installedAgents.any((a) => a.id == last) ? last : null;
+      final s = await conn.createSession(projectId: project?.id, lazy: true, agent: agent);
       if (mounted) _open(s.id);
     });
   }
