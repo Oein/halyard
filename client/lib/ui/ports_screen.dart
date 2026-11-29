@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../core/models.dart';
 import '../state/port_forward.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
@@ -348,6 +349,58 @@ class _PreviewScreenState extends State<PreviewScreen> {
             )
           : WebViewWidget(controller: _web),
       backgroundColor: p.bg,
+    );
+  }
+}
+
+/// The ports Claude shared in a session, over its input: each opens in
+/// the app (long press or right click: in the browser).
+class SharedPortsBar extends StatelessWidget {
+  const SharedPortsBar({super.key, required this.conn, required this.ports});
+  final ServerConn conn;
+  final List<SharedPort> ports;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final sp in ports)
+            Tooltip(
+              message: 'Claude가 공유한 포트 · 누르면 열립니다 (길게 누르면 브라우저로)',
+              child: Material(
+                color: p.accentSoft,
+                borderRadius: BorderRadius.circular(16),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => guard(context, () => previewPort(context, conn, sp.port, path: sp.path)),
+                  onLongPress: () =>
+                      guard(context, () => previewPort(context, conn, sp.port, path: sp.path, external: true)),
+                  onSecondaryTap: () =>
+                      guard(context, () => previewPort(context, conn, sp.port, path: sp.path, external: true)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.public, size: 14, color: p.accent),
+                        const SizedBox(width: 6),
+                        Text(
+                          sp.label.isEmpty ? ':${sp.port}' : '${sp.label} · :${sp.port}',
+                          style: TextStyle(fontSize: 12, color: p.accent, fontWeight: FontWeight.w500),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

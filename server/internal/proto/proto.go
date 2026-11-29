@@ -212,6 +212,10 @@ type SessionInfo struct {
 	// Shell is a "!" command the user ran that has not finished: Claude
 	// Code records it only once it ends.
 	Shell *RunningShell `json:"shell,omitempty"`
+	// Ports are the ports Claude showed the user (share_port): servers
+	// it started, to open in the app. They go when the session's Claude
+	// does.
+	Ports []SharedPort `json:"ports,omitempty"`
 	// Streaming is the reply Claude is writing, read off its terminal
 	// before the transcript has it; StreamingCut when only its end fits
 	// on the terminal.
@@ -501,6 +505,14 @@ const (
 	GitHubOwnerOrg    = "org"
 	GitHubOwnerShared = "shared" // others' repositories shared with the account
 )
+
+// SharedPort is a port on the server Claude showed the user.
+type SharedPort struct {
+	Port     int       `json:"port"`
+	Label    string    `json:"label,omitempty"`
+	Path     string    `json:"path,omitempty"`
+	SharedAt time.Time `json:"sharedAt"`
+}
 
 // ShellInfo is a plain shell rcld runs in a project's folder, for the
 // app's terminal: its terminal is reached as session "shell:<id>".

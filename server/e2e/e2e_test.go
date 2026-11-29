@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/ipc"
+	"remotecl/server/internal/mcp"
 	"remotecl/server/internal/proto"
 	"remotecl/server/internal/secure"
 	"remotecl/server/internal/session"
@@ -35,6 +37,10 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) >= 3 && os.Args[1] == "hook" {
 		hooks.RunHook(os.Args[2], os.Args[3:]...)
+		return
+	}
+	if len(os.Args) == 5 && os.Args[1] == "mcp" {
+		_ = mcp.Run(os.Args[2], os.Args[3], os.Args[4], "test")
 		return
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "statusline" {
@@ -85,6 +91,9 @@ func start(t *testing.T) *env {
 	hub.SetManager(mgr)
 	ctx, cancel := context.WithCancel(context.Background())
 	go ipc.Serve(ctx, cfg.SocketPath(), func(ctx context.Context, req ipc.Request) (any, error) {
+		if req.Op == ipc.OpMCP {
+			return mgr.HandleMCP(req)
+		}
 		return mgr.HandleHook(ctx, req)
 	})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1238,5 +1247,42 @@ func TestStreamingHoldsThroughAFrame(t *testing.T) {
 	// It is cleared only after the transcript has it (after this).
 	if gaps > 0 {
 		t.Fatalf("the reply went away %d times while streaming", gaps)
+	}
+}
+
+// Claude shares a port through rcld's MCP server; the app sees it, and
+// it goes when the session's Claude does.
+func TestSharePort(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+
+	// Nothing listening: refused, so Claude starts the server first.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "share port 1"})
+	await(t, c, "the refusal", eventKind(s.ID, proto.KindAssistantText, "mcp: error: nothing is listening on port 1; start the server first"))
+
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: fmt.Sprintf("share port %d", port)})
+	await(t, c, "the shared port", func(p client.Push) bool {
+		var info proto.SessionInfo
+		_ = json.Unmarshal(p.Data, &info)
+		return p.Event == proto.PushSessionState && info.ID == s.ID && len(info.Ports) == 1 &&
+			info.Ports[0].Port == port && info.Ports[0].Label == "dev server" && info.Ports[0].Path == "/"
+	})
+	await(t, c, "Claude told", func(p client.Push) bool {
+		return eventKind(s.ID, proto.KindAssistantText, fmt.Sprintf("mcp: Shared port %d: the user can open it in the Halyard app now. It is unshared when this session ends.", port))(p)
+	})
+
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	await(t, c, "exited", stateIs(s.ID, proto.StateExited))
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}); len(got.Ports) != 0 {
+		t.Fatalf("still shared after the session ended: %+v", got.Ports)
 	}
 }

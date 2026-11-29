@@ -208,6 +208,10 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	if err != nil {
 		return err
 	}
+	mcpConfig, err := hooks.WriteMCPConfig(dir, m.self, link)
+	if err != nil {
+		return err
+	}
 	env := []string{}
 	if os.Geteuid() == 0 {
 		// Claude Code refuses bypass mode as root unless told it is in a
@@ -215,7 +219,7 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		env = append(env, "IS_SANDBOX=1")
 	}
 	// Bypass stays reachable through Shift+Tab, so the app can switch to it.
-	args := []string{"--settings", settings, "--allow-dangerously-skip-permissions"}
+	args := []string{"--settings", settings, "--mcp-config", mcpConfig, "--allow-dangerously-skip-permissions"}
 	// A session started from the terminal and left before anything was
 	// said has no transcript to resume: it starts again under its id.
 	if s.Started && s.Worktree == "" && !transcriptExists(s.Cwd, s.ClaudeID) {

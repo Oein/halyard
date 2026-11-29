@@ -70,6 +70,7 @@ class SessionInfo {
     this.wantWorktree = false,
     this.agents = const [],
     this.tasks = const [],
+    this.ports = const [],
     this.shell,
     this.shellOutput,
     this.interrupts = const {},
@@ -107,6 +108,9 @@ class SessionInfo {
   /// Background shells and monitors Claude started, oldest first (running
   /// sessions only).
   final List<TaskInfo> tasks;
+
+  /// Ports Claude showed the user (rcld's share_port tool), to open here.
+  final List<SharedPort> ports;
   int get runningTasks => tasks.where((t) => t.running).length;
 
   /// A "!" command the user ran that has not finished (Claude Code records
@@ -163,6 +167,7 @@ class SessionInfo {
     wantWorktree: j['wantWorktree'] as bool? ?? false,
     agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
     tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
+    ports: [for (final p in (j['ports'] as List? ?? const [])) SharedPort.fromJson(p as Map<String, dynamic>)],
     shell: (j['shell'] as Map?)?['command'] as String?,
     shellOutput: (j['shell'] as Map?)?['output'] as String?,
     interrupts: {for (final n in (j['interrupts'] as List? ?? const [])) n as int},
@@ -856,5 +861,18 @@ class ShellInfo {
     cwd: j['cwd'] as String? ?? '',
     shell: j['shell'] as String? ?? '',
     startedAt: DateTime.tryParse(j['startedAt'] as String? ?? '')?.toLocal(),
+  );
+}
+
+/// A port on the server Claude showed the user: a server it started.
+class SharedPort {
+  SharedPort({required this.port, this.label = '', this.path = '/'});
+  final int port;
+  final String label, path;
+
+  factory SharedPort.fromJson(Map<String, dynamic> j) => SharedPort(
+    port: (j['port'] as num).toInt(),
+    label: j['label'] as String? ?? '',
+    path: j['path'] as String? ?? '/',
   );
 }

@@ -1131,6 +1131,34 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('ports Claude shared show over the input, and go with the session', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: SessionView(conn: conn, sessionId: 'ports', embedded: true)),
+      ),
+    );
+    final ctl = conn.controller('ports');
+    ctl.updateInfo(
+      SessionInfo.fromJson({
+        'id': 'ports',
+        'state': 'idle',
+        'ports': [
+          {'port': 5173, 'label': 'Vite dev server', 'path': '/'},
+        ],
+      }),
+    );
+    await tester.pump();
+    expect(find.text('Vite dev server · :5173'), findsOneWidget);
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'ports', 'state': 'exited'}));
+    await tester.pump();
+    expect(find.textContaining(':5173'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('a shell command and its output show in one block', (tester) async {
     final use = TimelineEvent(
       seq: 1,

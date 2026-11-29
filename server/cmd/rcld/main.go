@@ -51,6 +51,9 @@ func main() {
 	case "statusline":
 		runStatusline(args)
 		return
+	case "mcp":
+		runMCP(args)
+		return
 	case "pair":
 		err = pair(args)
 	case "devices":

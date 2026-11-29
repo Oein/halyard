@@ -23,6 +23,7 @@ const (
 	OpDevices = "devices"
 	OpRevoke  = "revoke"
 	OpInfo    = "info"
+	OpMCP     = "mcp" // a tool call to the session's MCP server: Event names the tool
 )
 
 type Request struct {

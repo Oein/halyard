@@ -1322,180 +1322,191 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 860),
-            child: _withSlashList(
-              // With the keyboard up on a phone, swiping the input box down
-              // (around the text, where a drag selects or scrolls) puts
-              // the keyboard away, as dragging the conversation does.
-              _PullDown(
-                enabled: !isDesktop && _keyboard(context) > 0,
-                onPull: () => FocusManager.instance.primaryFocus?.unfocus(),
-                child: Container(
-                  padding: compact ? const EdgeInsets.fromLTRB(10, 4, 4, 4) : const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                  decoration: BoxDecoration(
-                    color: p.panel,
-                    border: Border.all(color: p.border),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_attachments.isNotEmpty || _uploading)
-                        Wrap(
-                          spacing: 6,
-                          children: [
-                            for (final a in _attachments)
-                              FileChip(
-                                name: a.$2,
-                                load: () => ctl.download(a.$1),
-                                onDeleted: () => setState(() => _attachments.remove(a)),
-                              ),
-                            if (_uploading)
-                              Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const SizedBox.square(
-                                      dimension: 14,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
-                                    ),
-                                    if (_sending) ...[
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '올리기가 끝나면 보냅니다',
-                                        style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                      // No Tab on a phone: the suggestion is a chip to tap.
-                      if (!isDesktop && !busy && _suggestion != null)
-                        ValueListenableBuilder(
-                          valueListenable: _input,
-                          builder: (context, v, _) => v.text.isNotEmpty
-                              ? const SizedBox.shrink()
-                              : Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: ActionChip(
-                                    avatar: const Icon(Icons.subdirectory_arrow_right, size: 14),
-                                    label: Text(_suggestion!, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                    onPressed: _takeSuggestion,
-                                  ),
-                                ),
-                        ),
-                      TextField(
-                        controller: _input,
-                        focusNode: _focus,
-                        minLines: compact ? 1 : 2,
-                        // Past this many lines the input scrolls instead of
-                        // growing: on a phone, as many as fit in about a
-                        // fifth of what the keyboard leaves of the screen.
-                        maxLines: _inputLines(context),
-                        textInputAction: TextInputAction.newline,
-                        keyboardType: TextInputType.multiline,
-                        contextMenuBuilder: (context, state) => AdaptiveTextSelectionToolbar.buttonItems(
-                          anchors: state.contextMenuAnchors,
-                          buttonItems: [
-                            for (final b in state.contextMenuButtonItems)
-                              b.type == ContextMenuButtonType.paste
-                                  ? b.copyWith(
-                                      onPressed: () {
-                                        state.hideToolbar();
-                                        _paste();
-                                      },
-                                    )
-                                  : b,
-                          ],
-                        ),
-                        decoration: InputDecoration(
-                          hintText: busy
-                              ? 'Claude가 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다'
-                              : _suggestion != null
-                              ? (isDesktop ? '$_suggestion   ⇥ Tab' : _suggestion)
-                              : 'Claude에게 메시지 — / 로 명령',
-                          hintMaxLines: 2,
-                          filled: false,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                        ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (info != null && info.ports.isNotEmpty) SharedPortsBar(conn: widget.conn, ports: info.ports),
+                _withSlashList(
+                  // With the keyboard up on a phone, swiping the input box down
+                  // (around the text, where a drag selects or scrolls) puts
+                  // the keyboard away, as dragging the conversation does.
+                  _PullDown(
+                    enabled: !isDesktop && _keyboard(context) > 0,
+                    onPull: () => FocusManager.instance.primaryFocus?.unfocus(),
+                    child: Container(
+                      padding: compact
+                          ? const EdgeInsets.fromLTRB(10, 4, 4, 4)
+                          : const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                      decoration: BoxDecoration(
+                        color: p.panel,
+                        border: Border.all(color: p.border),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      LayoutBuilder(
-                        // Narrow windows lose the hints first, then labels, so
-                        // the buttons always stay on screen.
-                        builder: (context, box) {
-                          final w = box.maxWidth;
-                          return Row(
-                            children: [
-                              IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
-                              const SizedBox(width: 2),
-                              if (w >= 460)
-                                OutlinedButton(
-                                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10)),
-                                  onPressed: _slash,
-                                  child: Text('/명령', style: mono(context, color: p.muted)),
-                                )
-                              else
-                                IconBtn(icon: Icons.keyboard_command_key, tooltip: '슬래시 명령', onPressed: _slash),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Align(alignment: Alignment.centerLeft, child: _modeButton(context, info)),
-                              ),
-                              if (!compact && isDesktop && w >= 640) ...[
-                                Text('⇧⏎ 줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),
-                                const SizedBox(width: 8),
-                              ],
-                              if (busy) ...[
-                                if (w >= 520)
-                                  OutlinedButton.icon(
-                                    onPressed: () => guard(context, ctl.interrupt),
-                                    icon: const Icon(Icons.stop, size: 14),
-                                    label: Row(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_attachments.isNotEmpty || _uploading)
+                            Wrap(
+                              spacing: 6,
+                              children: [
+                                for (final a in _attachments)
+                                  FileChip(
+                                    name: a.$2,
+                                    load: () => ctl.download(a.$1),
+                                    onDeleted: () => setState(() => _attachments.remove(a)),
+                                  ),
+                                if (_uploading)
+                                  Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const Text('중단'),
-                                        if (!compact) ...[const SizedBox(width: 6), const Kbd('Esc')],
-                                      ],
-                                    ),
-                                  )
-                                else
-                                  IconBtn(
-                                    icon: Icons.stop,
-                                    tooltip: '중단 (Esc)',
-                                    onPressed: () => guard(context, ctl.interrupt),
-                                  ),
-                                const SizedBox(width: 6),
-                              ],
-                              Tooltip(
-                                message: isDesktop ? '보내기 (⏎)' : '보내기',
-                                child: FilledButton(
-                                  onPressed: _sending ? null : _send,
-                                  style: FilledButton.styleFrom(
-                                    minimumSize: const Size(40, 36),
-                                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  child: _sending
-                                      ? const SizedBox.square(
+                                        const SizedBox.square(
                                           dimension: 14,
                                           child: CircularProgressIndicator(strokeWidth: 2),
+                                        ),
+                                        if (_sending) ...[
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            '올리기가 끝나면 보냅니다',
+                                            style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          // No Tab on a phone: the suggestion is a chip to tap.
+                          if (!isDesktop && !busy && _suggestion != null)
+                            ValueListenableBuilder(
+                              valueListenable: _input,
+                              builder: (context, v, _) => v.text.isNotEmpty
+                                  ? const SizedBox.shrink()
+                                  : Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: ActionChip(
+                                        avatar: const Icon(Icons.subdirectory_arrow_right, size: 14),
+                                        label: Text(_suggestion!, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                        onPressed: _takeSuggestion,
+                                      ),
+                                    ),
+                            ),
+                          TextField(
+                            controller: _input,
+                            focusNode: _focus,
+                            minLines: compact ? 1 : 2,
+                            // Past this many lines the input scrolls instead of
+                            // growing: on a phone, as many as fit in about a
+                            // fifth of what the keyboard leaves of the screen.
+                            maxLines: _inputLines(context),
+                            textInputAction: TextInputAction.newline,
+                            keyboardType: TextInputType.multiline,
+                            contextMenuBuilder: (context, state) => AdaptiveTextSelectionToolbar.buttonItems(
+                              anchors: state.contextMenuAnchors,
+                              buttonItems: [
+                                for (final b in state.contextMenuButtonItems)
+                                  b.type == ContextMenuButtonType.paste
+                                      ? b.copyWith(
+                                          onPressed: () {
+                                            state.hideToolbar();
+                                            _paste();
+                                          },
                                         )
-                                      : const Icon(Icons.send_rounded, size: 18, semanticLabel: '보내기'),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
+                                      : b,
+                              ],
+                            ),
+                            decoration: InputDecoration(
+                              hintText: busy
+                                  ? 'Claude가 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다'
+                                  : _suggestion != null
+                                  ? (isDesktop ? '$_suggestion   ⇥ Tab' : _suggestion)
+                                  : 'Claude에게 메시지 — / 로 명령',
+                              hintMaxLines: 2,
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                            ),
+                          ),
+                          LayoutBuilder(
+                            // Narrow windows lose the hints first, then labels, so
+                            // the buttons always stay on screen.
+                            builder: (context, box) {
+                              final w = box.maxWidth;
+                              return Row(
+                                children: [
+                                  IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
+                                  const SizedBox(width: 2),
+                                  if (w >= 460)
+                                    OutlinedButton(
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                                      ),
+                                      onPressed: _slash,
+                                      child: Text('/명령', style: mono(context, color: p.muted)),
+                                    )
+                                  else
+                                    IconBtn(icon: Icons.keyboard_command_key, tooltip: '슬래시 명령', onPressed: _slash),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Align(alignment: Alignment.centerLeft, child: _modeButton(context, info)),
+                                  ),
+                                  if (!compact && isDesktop && w >= 640) ...[
+                                    Text('⇧⏎ 줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  if (busy) ...[
+                                    if (w >= 520)
+                                      OutlinedButton.icon(
+                                        onPressed: () => guard(context, ctl.interrupt),
+                                        icon: const Icon(Icons.stop, size: 14),
+                                        label: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Text('중단'),
+                                            if (!compact) ...[const SizedBox(width: 6), const Kbd('Esc')],
+                                          ],
+                                        ),
+                                      )
+                                    else
+                                      IconBtn(
+                                        icon: Icons.stop,
+                                        tooltip: '중단 (Esc)',
+                                        onPressed: () => guard(context, ctl.interrupt),
+                                      ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Tooltip(
+                                    message: isDesktop ? '보내기 (⏎)' : '보내기',
+                                    child: FilledButton(
+                                      onPressed: _sending ? null : _send,
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(40, 36),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: _sending
+                                          ? const SizedBox.square(
+                                              dimension: 14,
+                                              child: CircularProgressIndicator(strokeWidth: 2),
+                                            )
+                                          : const Icon(Icons.send_rounded, size: 18, semanticLabel: '보내기'),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         ),

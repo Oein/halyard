@@ -83,14 +83,13 @@ func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration,
 		"hooks":                             hooks,
 		"statusLine":                        map[string]any{"type": "command", "command": q + " statusline" + tail, "padding": 0},
 	}
-	if len(readable) > 0 {
-		var allow []string
-		for _, d := range readable {
-			// "//" marks an absolute path in permission rules.
-			allow = append(allow, "Read(/"+filepath.ToSlash(d)+"/**)")
-		}
-		settings["permissions"] = map[string]any{"allow": allow}
+	// rcld's own MCP tools (rcld mcp) only reach the user's app.
+	allow := []string{"mcp__halyard__share_port", "mcp__halyard__unshare_port", "mcp__halyard__list_shared_ports"}
+	for _, d := range readable {
+		// "//" marks an absolute path in permission rules.
+		allow = append(allow, "Read(/"+filepath.ToSlash(d)+"/**)")
 	}
+	settings["permissions"] = map[string]any{"allow": allow}
 	b, _ := json.MarshalIndent(settings, "", "  ")
 	path := filepath.Join(dir, "settings.json")
 	return path, config.WriteFileAtomic(path, b, 0o600)
@@ -226,4 +225,22 @@ func Decision(behavior, message string, updatedInput json.RawMessage, permission
 		"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": d},
 	})
 	return b
+}
+
+// WriteMCPConfig writes the session's MCP config (for --mcp-config) and
+// returns its path: rcld's own server, "rcld mcp" (see package mcp).
+func WriteMCPConfig(dir, self string, link Link) (string, error) {
+	cfg := map[string]any{"mcpServers": map[string]any{
+		"halyard": map[string]any{
+			"type":    "stdio",
+			"command": self,
+			"args":    []string{"mcp", link.Socket, link.Session, link.Token},
+		},
+	}}
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	path := filepath.Join(dir, "mcp.json")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
 }

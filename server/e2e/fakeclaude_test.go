@@ -52,7 +52,7 @@ func fakeClaude(args []string) {
 			fmt.Printf("got %q\r\n", buf[:n])
 		}
 	}
-	var id, settingsPath, worktree string
+	var id, settingsPath, worktree, mcpPath string
 	mode := "default"
 	resume, allowBypass := false, false
 	for i := 0; i < len(args); i++ {
@@ -67,6 +67,8 @@ func fakeClaude(args []string) {
 			id, resume = next, true
 		case "--settings":
 			settingsPath = next
+		case "--mcp-config":
+			mcpPath = next
 		case "--worktree":
 			worktree = next
 		case "--permission-mode":
@@ -532,6 +534,12 @@ func fakeClaude(args []string) {
 				u := write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": prompt}})
 				prompts = append(prompts, sent{prompt, u, parent})
 				hook("UserPromptSubmit", map[string]any{"prompt": prompt})
+				if port, ok := strings.CutPrefix(prompt, "share port "); ok {
+					// Calls rcld's MCP server the way Claude Code does.
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "mcp: " + callMCP(mcpPath, "share_port", `{"port":`+port+`,"label":"dev server"}`)}}}})
+					hook("Stop", map[string]any{})
+					continue
+				}
 				if strings.Contains(prompt, "hang") {
 					// Thinks until Esc, never replying.
 					hanging = prompt
@@ -654,4 +662,48 @@ func markTrusted(dir string) {
 	b, _ := json.Marshal(cfg)
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)
 	_ = os.WriteFile(path, b, 0o600)
+}
+
+// callMCP starts the MCP server in the config at path, as Claude Code
+// does, calls tool on it and returns the text it answered.
+func callMCP(path, tool, args string) string {
+	var cfg struct {
+		MCPServers map[string]struct {
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &cfg) != nil {
+		return "no mcp config"
+	}
+	srv, ok := cfg.MCPServers["halyard"]
+	if !ok {
+		return "no halyard server"
+	}
+	cmd := exec.Command(srv.Command, srv.Args...)
+	cmd.Stdin = strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}` + "\n" +
+			`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + tool + `","arguments":` + args + `}}` + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		return "mcp failed: " + err.Error()
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	var res struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		} `json:"result"`
+	}
+	if json.Unmarshal([]byte(lines[len(lines)-1]), &res) != nil || len(res.Result.Content) == 0 {
+		return "bad answer: " + string(out)
+	}
+	if res.Result.IsError {
+		return "error: " + res.Result.Content[0].Text
+	}
+	return res.Result.Content[0].Text
 }

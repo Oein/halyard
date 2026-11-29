@@ -64,8 +64,9 @@ type live struct {
 	// leaf is where the conversation was rewound to until the next
 	// message is written ("" for its end); active caches what is shown.
 	dim         claude.DimMarker
-	submits     int    // UserPromptSubmit hooks so far
-	suggestion  string // the prompt Claude Code suggests in its input box
+	submits     int                      // UserPromptSubmit hooks so far
+	ports       map[int]proto.SharedPort // shared by Claude (share_port); gone with this live
+	suggestion  string                   // the prompt Claude Code suggests in its input box
 	leaf        string
 	rewinding   bool
 	active      []proto.Event
@@ -848,6 +849,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 		info.Shell = &sh
 	}
 	info.Streaming, info.StreamingCut = l.streaming.Text, l.streaming.Cut
+	info.Ports = l.portsLocked()
 	if l.state == proto.StateIdle {
 		info.Suggestion = l.suggestion
 	}

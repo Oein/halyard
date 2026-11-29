@@ -19,6 +19,7 @@ import (
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/ipc"
+	"remotecl/server/internal/mcp"
 	"remotecl/server/internal/proto"
 	"remotecl/server/internal/push"
 	"remotecl/server/internal/rendezvous"
@@ -29,7 +30,17 @@ import (
 )
 
 func runHook(event string, link []string) { hooks.RunHook(event, link...) }
-func runStatusline(link []string)         { hooks.RunStatusline(link...) }
+
+// runMCP serves the session's MCP server on stdio for Claude Code.
+func runMCP(link []string) {
+	if len(link) != 3 {
+		fatal("usage: rcld mcp <socket> <session> <token>")
+	}
+	if err := mcp.Run(link[0], link[1], link[2], version); err != nil {
+		fatal(err.Error())
+	}
+}
+func runStatusline(link []string) { hooks.RunStatusline(link...) }
 
 func serve(args []string) error {
 	cfg, err := config.Load()
@@ -159,6 +170,8 @@ func control(ctx context.Context, req ipc.Request, cfg *config.Config, hub *api.
 	switch req.Op {
 	case ipc.OpHook, ipc.OpStatus:
 		return mgr.HandleHook(ctx, req)
+	case ipc.OpMCP:
+		return mgr.HandleMCP(req)
 	case ipc.OpPair:
 		ttl, uses := secure.PairingTTL, 1
 		if req.Arg != "" {
