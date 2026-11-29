@@ -10,6 +10,7 @@ import '../app.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
+import 'agent_icon.dart';
 import 'jobs.dart';
 import 'shells.dart';
 import 'files_screen.dart';
@@ -590,14 +591,7 @@ class SessionRow extends StatelessWidget {
                     const SizedBox(width: 6),
                   ],
                   if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
-                  if (!s.claude) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                      decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(4)),
-                      child: Text(s.agent!, style: TextStyle(fontSize: 10, color: p.accent)),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
+                  if (!s.claude) ...[AgentIcon(s.agent, size: 13), const SizedBox(width: 4)],
                   if (s.worktree != null) ...[
                     Tooltip(
                       message: s.branch ?? '',

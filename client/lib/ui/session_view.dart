@@ -19,6 +19,7 @@ import 'files_screen.dart';
 import 'goal.dart';
 import 'inspector.dart';
 import 'permission_card.dart';
+import 'agent_icon.dart';
 import 'ports_screen.dart';
 import 'shells.dart';
 import 'terminal_screen.dart';
@@ -1129,7 +1130,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                   child: Pill(
                     widget.conn.agentById(info.agent)?.name ?? info.agent!,
                     color: p.accent,
-                    icon: Icon(Icons.smart_toy_outlined, size: 11, color: p.accent),
+                    icon: AgentIcon(info.agent, size: 11),
                   ),
                 ),
               const SizedBox(width: 4),
@@ -2019,6 +2020,7 @@ class AgentPicker extends StatelessWidget {
                 child: Tooltip(
                   message: a.claude ? 'Claude Code로 시작 (채팅으로 봅니다)' : '${a.name}로 시작 (터미널로 봅니다)',
                   child: ChoiceChip(
+                    avatar: AgentIcon(a.id, size: 14),
                     label: Text(a.name),
                     selected: a.id == selected,
                     showCheckmark: false,
