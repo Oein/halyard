@@ -12,15 +12,19 @@ import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
 import 'add_project_dialog.dart';
+import 'agent_icon.dart';
 import 'desktop_chrome.dart';
 import 'inspector.dart';
 import 'pair_screen.dart';
+import 'ports_screen.dart';
 import 'palette.dart';
 import 'session_view.dart';
 import 'settings_screen.dart';
 import 'share_server.dart';
+import 'shells.dart';
 import 'sidebar.dart';
 import 'split_layout.dart';
+import 'terminal_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -318,7 +322,127 @@ class _HomeScreenState extends State<HomeScreen> {
       _layout.close(id);
       _terminals.remove(id);
       _discardIfFresh(id);
+      _pages.remove(id)?.dispose();
     });
+  }
+
+  /// Pages open as tabs ("web:<n>"), kept across server switches.
+  late final Map<String, BrowserPage> _pages =
+      conn.memory.putIfAbsent('pages', () => <String, BrowserPage>{}) as Map<String, BrowserPage>;
+
+  /// Whether tab [id] still has something to show: a session, a page, a
+  /// running shell.
+  bool _tabAlive(String id) {
+    if (id.startsWith('web:')) return _pages.containsKey(id);
+    if (id.startsWith('shell:')) return conn.shells.any((s) => s.terminalId == id);
+    return conn.sessions.containsKey(id);
+  }
+
+  /// Opens tab [id] in the pane beside the focused one, splitting it off
+  /// to the right when there is none: a page opened from a conversation
+  /// stays next to it, as a side panel.
+  void _openBeside(String id) {
+    if (_layout.groupOf(id) case final g?) {
+      setState(() {
+        g.selected = id;
+        _layout.focused = g;
+      });
+      return;
+    }
+    setState(() {
+      final from = _layout.focused;
+      final groups = _layout.groups.toList();
+      final PaneGroup target;
+      if (groups.length > 1) {
+        final i = groups.indexOf(from);
+        target = i + 1 < groups.length ? groups[i + 1] : groups[i - 1];
+      } else {
+        target = _layout.split(from, SplitSide.right) ?? from;
+      }
+      target.tabs.add(id);
+      target.selected = id;
+      _layout.focused = target;
+    });
+  }
+
+  int _nextPage = 0;
+
+  void _openPage(BrowserPage page) {
+    var id = 'web:${_nextPage++}';
+    while (_pages.containsKey(id)) {
+      id = 'web:${_nextPage++}';
+    }
+    _pages[id] = page;
+    _openBeside(id);
+  }
+
+  void _openShellTab(ShellInfo shell, {String? title}) {
+    if (!_isWide) {
+      unawaited(showShellTerminal(context, conn, shell, title: title));
+      return;
+    }
+    setState(() => _layout.open(shell.terminalId));
+  }
+
+  /// What tab [id] shows on its tab: an icon and a title.
+  (Widget, String, bool)? _tabLook(String id) {
+    final p = Palette.of(context);
+    if (id.startsWith('web:')) {
+      final page = _pages[id];
+      if (page == null) return null;
+      return (Icon(page.port == null ? Icons.public : Icons.lan_outlined, size: 12, color: p.muted), page.label, false);
+    }
+    if (id.startsWith('shell:')) {
+      final sh = conn.shells.where((s) => s.terminalId == id).firstOrNull;
+      if (sh == null) return null;
+      final proj = conn.projectById(sh.projectId)?.name ?? sh.cwd.split('/').last;
+      return (Icon(Icons.terminal, size: 12, color: p.muted), '$proj · ${sh.shell}', false);
+    }
+    final s = conn.sessions[id];
+    if (s == null) return null;
+    return (
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          StatusIcon(s.state, size: 11),
+          if (!s.claude) ...[const SizedBox(width: 4), AgentIcon(s.agent, size: 11)],
+        ],
+      ),
+      s.title,
+      s.bypass,
+    );
+  }
+
+  /// What a pane shows for tab [id].
+  Widget _tabBody(String id, bool focused) {
+    final p = Palette.of(context);
+    if (id.startsWith('web:')) {
+      final page = _pages[id]!;
+      return BrowserView(key: ValueKey(id), page: page, onClose: () => _close(id));
+    }
+    if (id.startsWith('shell:')) {
+      final sh = conn.shells.firstWhere((s) => s.terminalId == id);
+      return ColoredBox(
+        color: p.bg,
+        child: TerminalPanel(key: ValueKey(id), ctl: conn.shellTerminal(sh), focusRequest: focused ? _focusRequest : 0),
+      );
+    }
+    return ColoredBox(
+      color: p.bg,
+      child: SessionView(
+        key: ValueKey(id),
+        conn: conn,
+        sessionId: id,
+        embedded: true,
+        inspectorShown: _showInspector && focused,
+        shellOpen: _terminals.contains(id),
+        onOpenShell: () => _openShell(id),
+        onCloseShell: () => setState(() => _terminals.remove(id)),
+        onOpenClaude: () => _openClaude(id),
+        claudeRequest: _claudeRequests[id] ?? 0,
+        focusRequest: focused ? _focusRequest : 0,
+      ),
+    );
   }
 
   /// Bumped when the keyboard moves between tabs, for the focused pane
@@ -465,7 +589,7 @@ class _HomeScreenState extends State<HomeScreen> {
       listenable: conn,
       builder: (context, _) {
         // Forget tabs of deleted sessions.
-        _layout.retain(conn.sessions.containsKey);
+        _layout.retain(_tabAlive);
         _restore();
         final sidebar = Sidebar(
           conn: conn,
@@ -479,52 +603,56 @@ class _HomeScreenState extends State<HomeScreen> {
           return Scaffold(appBar: _phoneBar(context), body: sidebar);
         }
         final menus = _menus();
-        return MacMenuBar(
-          menus: menus,
-          onAbout: _cmd(_about),
-          onSettings: _cmd(_settings),
-          child: Scaffold(
-            body: Column(
-              children: [
-                TitleBar(
-                  menus: menus,
-                  leading: [
-                    // The sidebar's toggle sits by the sidebar, the
-                    // inspector's at the right end, as in Xcode or Finder.
-                    IconBtn(
-                      icon: _sidebar ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-                      mirrored: true,
-                      tooltip: _sidebar ? '사이드바 숨기기 (${modKey}B)' : '사이드바 보기 (${modKey}B)',
-                      onPressed: () => setState(() => _sidebar = !_sidebar),
-                    ),
-                  ],
-                  center: _titleCenter(context),
-                  trailing: _titleTrailing(context),
-                ),
-                Expanded(
-                  child: Row(
-                    key: _bodyKey,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_sidebar || _sidebarDrag) ...[
-                        // Folded while dragged past its fold point: kept in
-                        // the tree (an empty box) so the drag goes on.
-                        if (_sidebarFolded)
-                          const SizedBox.shrink()
-                        else
-                          SizedBox(width: app.sidebarWidth, child: sidebar),
-                        PaneResizer(
-                          onDrag: (_) {},
-                          onDragTo: (global) => _dragSidebar(app, global),
-                          onEnd: () => _endSidebarDrag(app),
-                          onReset: () => app.setPaneWidths(sidebar: AppState.defaultSidebarWidth, save: true),
-                        ),
-                      ],
-                      Expanded(child: _center(context)),
+        return WindowScope(
+          openPage: _openPage,
+          openShell: _openShellTab,
+          child: MacMenuBar(
+            menus: menus,
+            onAbout: _cmd(_about),
+            onSettings: _cmd(_settings),
+            child: Scaffold(
+              body: Column(
+                children: [
+                  TitleBar(
+                    menus: menus,
+                    leading: [
+                      // The sidebar's toggle sits by the sidebar, the
+                      // inspector's at the right end, as in Xcode or Finder.
+                      IconBtn(
+                        icon: _sidebar ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+                        mirrored: true,
+                        tooltip: _sidebar ? '사이드바 숨기기 (${modKey}B)' : '사이드바 보기 (${modKey}B)',
+                        onPressed: () => setState(() => _sidebar = !_sidebar),
+                      ),
                     ],
+                    center: _titleCenter(context),
+                    trailing: _titleTrailing(context),
                   ),
-                ),
-              ],
+                  Expanded(
+                    child: Row(
+                      key: _bodyKey,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_sidebar || _sidebarDrag) ...[
+                          // Folded while dragged past its fold point: kept in
+                          // the tree (an empty box) so the drag goes on.
+                          if (_sidebarFolded)
+                            const SizedBox.shrink()
+                          else
+                            SizedBox(width: app.sidebarWidth, child: sidebar),
+                          PaneResizer(
+                            onDrag: (_) {},
+                            onDragTo: (global) => _dragSidebar(app, global),
+                            onEnd: () => _endSidebarDrag(app),
+                            onReset: () => app.setPaneWidths(sidebar: AppState.defaultSidebarWidth, save: true),
+                          ),
+                        ],
+                        Expanded(child: _center(context)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -778,7 +906,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// One pane: its tabs and the session it shows.
   Widget _pane(BuildContext context, PaneGroup g) {
-    final p = Palette.of(context);
     final focused = g == _layout.focused;
     final sel = g.selected;
     return Listener(
@@ -790,7 +917,7 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Tabs(
-            conn: conn,
+            look: _tabLook,
             group: g,
             focused: focused,
             split: _layout.isSplit,
@@ -821,22 +948,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       body: '왼쪽에서 세션을 열면 이 영역에 열립니다. 다른 영역의 탭을 끌어다 놓아도 됩니다.',
                       action: OutlinedButton(onPressed: () => _closeGroup(g), child: const Text('영역 닫기')),
                     )
-                  : ColoredBox(
-                      color: p.bg,
-                      child: SessionView(
-                        key: ValueKey(sel),
-                        conn: conn,
-                        sessionId: sel,
-                        embedded: true,
-                        inspectorShown: _showInspector && focused,
-                        shellOpen: _terminals.contains(sel),
-                        onOpenShell: () => _openShell(sel),
-                        onCloseShell: () => setState(() => _terminals.remove(sel)),
-                        onOpenClaude: () => _openClaude(sel),
-                        claudeRequest: _claudeRequests[sel] ?? 0,
-                        focusRequest: focused ? _focusRequest : 0,
-                      ),
-                    ),
+                  : _tabBody(sel, focused),
             ),
           ),
         ],
@@ -893,7 +1005,7 @@ class _PaneBodyState extends State<_PaneBody> {
 
 class _Tabs extends StatelessWidget {
   const _Tabs({
-    required this.conn,
+    required this.look,
     required this.group,
     required this.focused,
     required this.split,
@@ -904,7 +1016,10 @@ class _Tabs extends StatelessWidget {
     required this.onCloseGroup,
     required this.onDrop,
   });
-  final ServerConn conn;
+
+  /// A tab's icon, title and whether it bypasses permissions; null for
+  /// one with nothing to show any more.
+  final (Widget, String, bool)? Function(String id) look;
   final PaneGroup group;
 
   /// This pane has the focus.
@@ -947,7 +1062,8 @@ class _Tabs extends StatelessWidget {
     }
   }
 
-  Widget _tab(BuildContext context, String id, SessionInfo s) {
+  Widget _tab(BuildContext context, String id, (Widget, String, bool) s) {
+    final (icon, title, bypass) = s;
     final p = Palette.of(context);
     final selected = id == group.selected;
     // The selected tab is open at the bottom, over the bar's bottom line,
@@ -971,12 +1087,12 @@ class _Tabs extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                StatusIcon(s.state, size: 11),
+                icon,
                 const SizedBox(width: 8),
-                if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
+                if (bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
                 Flexible(
                   child: Text(
-                    s.title,
+                    title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1030,7 +1146,7 @@ class _Tabs extends StatelessWidget {
                     padding: const EdgeInsets.only(left: 8, top: 4),
                     children: [
                       for (final id in group.tabs)
-                        if (conn.sessions[id] case final s?)
+                        if (look(id) case final s?)
                           Padding(
                             padding: const EdgeInsets.only(right: 2),
                             child: Draggable<String>(
@@ -1045,9 +1161,9 @@ class _Tabs extends StatelessWidget {
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      StatusIcon(s.state, size: 11),
+                                      s.$1,
                                       const SizedBox(width: 8),
-                                      Text(s.title, style: TextStyle(color: p.text, fontSize: 13)),
+                                      Text(s.$2, style: TextStyle(color: p.text, fontSize: 13)),
                                     ],
                                   ),
                                 ),

@@ -662,16 +662,18 @@ class MarkdownText extends StatelessWidget {
             guard(context, () => previewPort(context, conn, port, path: path, external: mod));
             return;
           }
-          // ⌘/Ctrl-click opens, as in editors; a plain click copies.
-          if (isDesktop && web && mod) {
-            guard(context, () => openExternal(href));
+          // A page opens in the app, beside the conversation (its toolbar
+          // copies the address); ⌘/Ctrl-click opens it in the browser.
+          if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+            guard(context, () => openPage(context, uri, external: mod));
+            return;
+          }
+          if (web) {
+            guard(context, () => openExternal(href)); // mailto:
             return;
           }
           Clipboard.setData(ClipboardData(text: href));
-          showToast(
-            context,
-            isDesktop && web ? '링크를 복사했습니다 · ${Platform.isMacOS ? '⌘' : 'Ctrl'}+클릭하면 열립니다' : '링크를 복사했습니다',
-          );
+          showToast(context, '링크를 복사했습니다');
         },
       ),
     );

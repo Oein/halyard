@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
 import '../app.dart';
+import 'ports_screen.dart';
 import '../state/session_controller.dart';
 import 'theme.dart';
 import 'themes.dart';
@@ -47,6 +49,21 @@ class _TerminalPanelState extends State<TerminalPanel> {
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     visualDensity: VisualDensity.compact,
   );
+
+  void _openLinkAt(CellOffset cell) {
+    final mod = Platform.isMacOS ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
+    if (!mod && !_touch) return;
+    final url = urlAt(widget.ctl.terminal, cell);
+    final uri = url == null ? null : Uri.tryParse(url);
+    if (uri == null) return;
+    final conn = PortScope.of(context);
+    final local = localLink(uri);
+    if (conn != null && local != null && !conn.profile.local) {
+      guard(context, () => previewPort(context, conn, local.$1, path: local.$2));
+    } else {
+      guard(context, () => openPage(context, uri));
+    }
+  }
 
   static bool get _touch => !kIsWeb && (Platform.isIOS || Platform.isAndroid);
 
@@ -129,6 +146,8 @@ class _TerminalPanelState extends State<TerminalPanel> {
               controller: _controller,
               focusNode: _focus,
               autofocus: true,
+              // ⌘/Ctrl-click on a link opens it, as in other terminals.
+              onTapUp: (_, cell) => _openLinkAt(cell),
               // Input goes through the IME, so Korean and other composed
               // text works (see the patch in packages/xterm).
               backgroundOpacity: 1,
@@ -179,4 +198,34 @@ class _TerminalPanelState extends State<TerminalPanel> {
       ],
     );
   }
+}
+
+final _url = RegExp(r"""https?://[^\s<>"'`]+""");
+
+/// The web address under [cell] in [t], if any: a line wrapped onto the
+/// next ones is read whole.
+String? urlAt(Terminal t, CellOffset cell) {
+  final lines = t.buffer.lines;
+  if (cell.y < 0 || cell.y >= lines.length) return null;
+  var start = cell.y;
+  while (start > 0 && lines[start].isWrapped) {
+    start--;
+  }
+  final text = StringBuffer();
+  var x = cell.x;
+  for (var i = start; i < lines.length; i++) {
+    if (i > start && !lines[i].isWrapped) break;
+    final line = lines[i];
+    if (i < cell.y) x += t.viewWidth;
+    for (var c = 0; c < t.viewWidth; c++) {
+      final cp = c < line.length ? line.getCodePoint(c) : 0;
+      text.write(cp == 0 ? ' ' : String.fromCharCode(cp));
+    }
+  }
+  for (final m in _url.allMatches(text.toString())) {
+    if (x >= m.start && x < m.end) {
+      return m.group(0)!.replaceFirst(RegExp(r'[.,;:!?)\]}>]+$'), '');
+    }
+  }
+  return null;
 }

@@ -2053,6 +2053,8 @@ class _SessionShellState extends State<_SessionShell> {
         onClose: widget.onClose,
         actions: [
           add,
+          if (WindowScope.of(context) case final w?)
+            IconBtn(icon: Icons.tab_outlined, tooltip: '탭으로 열기', size: 14, onPressed: () => w.openShell(sh)),
           IconBtn(
             icon: Icons.delete_outline,
             tooltip: '이 셸 끝내기',

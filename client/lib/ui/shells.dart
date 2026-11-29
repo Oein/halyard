@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
+import 'ports_screen.dart';
 import 'terminal_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -26,7 +27,12 @@ Future<void> openProjectShell(BuildContext context, ServerConn conn, Project pro
     if (context.mounted) showToast(context, '$e');
     return;
   }
-  if (context.mounted) await showShellTerminal(context, conn, shell, title: project.name);
+  if (!context.mounted) return;
+  if (WindowScope.of(context) case final w?) {
+    w.openShell(shell, title: project.name);
+    return;
+  }
+  await showShellTerminal(context, conn, shell, title: project.name);
 }
 
 /// The terminal of [shell]. Closing the panel leaves the shell running; it
@@ -67,7 +73,9 @@ class ShellRow extends StatelessWidget {
     final p = Palette.of(context);
     return InkWell(
       borderRadius: BorderRadius.circular(6),
-      onTap: () => showShellTerminal(context, conn, shell, title: title),
+      onTap: () => WindowScope.of(context) != null
+          ? WindowScope.of(context)!.openShell(shell, title: title)
+          : showShellTerminal(context, conn, shell, title: title),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 3, 2, 3),
         child: Row(
