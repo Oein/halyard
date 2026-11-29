@@ -14,6 +14,9 @@ class SessionController extends ChangeNotifier {
   SessionController(this._server, this.id, this.info);
 
   final ServerConn _server;
+
+  /// The server the session runs on.
+  ServerConn get server => _server;
   final String id;
   SessionInfo? info;
 

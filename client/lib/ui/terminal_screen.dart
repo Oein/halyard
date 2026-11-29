@@ -13,9 +13,21 @@ import 'widgets.dart';
 
 /// The raw Claude Code TUI: a panel under the conversation on desktop.
 class TerminalPanel extends StatefulWidget {
-  const TerminalPanel({super.key, required this.ctl, this.onClose, this.focusRequest = 0});
+  const TerminalPanel({
+    super.key,
+    required this.ctl,
+    this.onClose,
+    this.focusRequest = 0,
+    this.title = '터미널',
+    this.subtitle = 'Claude Code 화면을 그대로 조작합니다',
+    this.actions = const [],
+  });
   final SessionController ctl;
   final VoidCallback? onClose;
+
+  /// The bar over it, with [onClose]: what it is, and more buttons.
+  final String title, subtitle;
+  final List<Widget> actions;
 
   /// Changes when the keyboard moved to this view, so typing lands here.
   final int focusRequest;
@@ -91,12 +103,19 @@ class _TerminalPanelState extends State<TerminalPanel> {
                 Icon(Icons.terminal, size: 14, color: p.muted),
                 const SizedBox(width: 8),
                 Text(
-                  '터미널',
+                  widget.title,
                   style: TextStyle(fontSize: 12, color: p.muted, fontWeight: FontWeight.w500),
                 ),
                 const SizedBox(width: 8),
-                Text('Claude Code 화면을 그대로 조작합니다', style: TextStyle(fontSize: 12, color: p.idle)),
-                const Spacer(),
+                Expanded(
+                  child: Text(
+                    widget.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: p.idle),
+                  ),
+                ),
+                ...widget.actions,
                 IconBtn(icon: Icons.close, tooltip: '터미널 닫기', size: 14, onPressed: widget.onClose),
               ],
             ),

@@ -78,6 +78,26 @@ class ServerConn extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The shell each session's terminal panel runs (session id → shell id).
+  final Map<String, String> _sessionShells = {};
+
+  /// The shell open for session [sessionId], if it still runs.
+  ShellInfo? sessionShellOf(String sessionId) {
+    final id = _sessionShells[sessionId];
+    return id == null ? null : shells.where((s) => s.id == id).firstOrNull;
+  }
+
+  /// The shell for session [sessionId]'s terminal: the one already open,
+  /// or a new one in [cwd].
+  Future<ShellInfo> sessionShell(String sessionId, String cwd) async {
+    if (sessionShellOf(sessionId) case final s?) return s;
+    final s = ShellInfo.fromJson(await call('shell.open', {'cwd': cwd}) as Map<String, dynamic>);
+    if (!shells.any((x) => x.id == s.id)) shells = [...shells, s];
+    _sessionShells[sessionId] = s.id;
+    notifyListeners();
+    return s;
+  }
+
   /// The terminal of [shell].
   SessionController shellTerminal(ShellInfo shell) =>
       _controllers.putIfAbsent(shell.terminalId, () => SessionController(this, shell.terminalId, null));

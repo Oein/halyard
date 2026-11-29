@@ -145,7 +145,7 @@ class _HomeScreenState extends State<HomeScreen> {
         Command(
           '터미널',
           shortcut: mod(LogicalKeyboardKey.backquote),
-          onSelected: running ? _cmd(() => _toggleTerminal(_selected!)) : null,
+          onSelected: _selected == null ? null : _cmd(() => _openShell(_selected!)),
         ),
         Command(
           _selected != null && app.terminalView(_selected!) ? '채팅으로 보기' : '터미널로 보기',
@@ -156,7 +156,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   final id = _selected!;
                   final on = !app.terminalView(id);
                   app.setTerminalView(id, on);
-                  if (on) setState(() => _terminals.remove(id));
                 }),
         ),
         null,
@@ -383,8 +382,9 @@ class _HomeScreenState extends State<HomeScreen> {
     _layout.removeGroup(g);
   });
 
-  void _toggleTerminal(String id) =>
-      setState(() => _terminals.contains(id) ? _terminals.remove(id) : _terminals.add(id));
+  /// Opens session [id]'s shell under it (it stays open: the panel's own
+  /// bar closes it).
+  void _openShell(String id) => setState(() => _terminals.add(id));
 
   Future<void> _newSession(Project? project, {bool scratch = false}) async {
     if (!conn.connected) return;
@@ -756,7 +756,7 @@ class _HomeScreenState extends State<HomeScreen> {
               key: ValueKey('inspector-$sel'),
               ctl: conn.controller(sel!),
               projectPath: conn.projectById(conn.sessions[sel]?.projectId)?.path,
-              onTerminal: running ? () => _toggleTerminal(sel) : null,
+              onTerminal: running ? () => app.setTerminalView(sel, true) : null,
             ),
           ),
         ],
@@ -819,8 +819,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         sessionId: sel,
                         embedded: true,
                         inspectorShown: _showInspector && focused,
-                        terminalOpen: _terminals.contains(sel),
-                        onToggleTerminal: () => _toggleTerminal(sel),
+                        shellOpen: _terminals.contains(sel),
+                        onOpenShell: () => _openShell(sel),
+                        onCloseShell: () => setState(() => _terminals.remove(sel)),
                         focusRequest: focused ? _focusRequest : 0,
                       ),
                     ),

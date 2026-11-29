@@ -1159,6 +1159,48 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets("a session's shell opens under it in its folder, and closes when it ends", (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final opened = <Object?>[];
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'shell.open') {
+        opened.add(params);
+        return {'id': 'sh1', 'cwd': '/srv/app', 'shell': 'bash', 'startedAt': '2026-11-29T00:00:00Z'};
+      }
+      return method.endsWith('.list') ? const [] : {};
+    });
+    var closed = 0;
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(
+            conn: conn,
+            sessionId: 'shs',
+            embedded: true,
+            shellOpen: true,
+            onCloseShell: () => closed++,
+          ),
+        ),
+      ),
+    );
+    conn.controller('shs').updateInfo(SessionInfo.fromJson({'id': 'shs', 'state': 'idle', 'cwd': '/srv/app'}));
+    await tester.pump();
+    await tester.pump();
+    expect(opened, [
+      {'cwd': '/srv/app'},
+    ]);
+    expect(find.text('셸 · bash'), findsOneWidget);
+    // The shell exits: the panel goes.
+    await conn.closeShell(conn.shells.single);
+    await tester.pump();
+    expect(closed, 1);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('a shell command and its output show in one block', (tester) async {
     final use = TimelineEvent(
       seq: 1,

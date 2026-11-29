@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +20,7 @@ import 'goal.dart';
 import 'inspector.dart';
 import 'permission_card.dart';
 import 'ports_screen.dart';
+import 'shells.dart';
 import 'terminal_screen.dart';
 import 'sticky_fold.dart';
 import 'tasks.dart';
@@ -46,8 +48,9 @@ class SessionView extends StatefulWidget {
     required this.sessionId,
     this.embedded = false,
     this.inspectorShown = false,
-    this.terminalOpen = false,
-    this.onToggleTerminal,
+    this.shellOpen = false,
+    this.onOpenShell,
+    this.onCloseShell,
     this.focusRequest = 0,
   });
   final ServerConn conn;
@@ -57,9 +60,10 @@ class SessionView extends StatefulWidget {
   final bool embedded;
   final bool inspectorShown;
 
-  /// Desktop: the terminal opens as a panel under the conversation.
-  final bool terminalOpen;
-  final VoidCallback? onToggleTerminal;
+  /// Desktop: a shell in the session's folder, as a panel under it.
+  final bool shellOpen;
+  final VoidCallback? onOpenShell;
+  final VoidCallback? onCloseShell;
 
   /// Changes when the keyboard moved to this view, so typing lands here.
   final int focusRequest;
@@ -110,17 +114,20 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     } else {
       setState(() => _termLocal = on);
     }
-    // The panel under the chat would be a second copy of the same screen.
-    if (on && widget.terminalOpen) widget.onToggleTerminal?.call();
   }
 
-  void _terminal() {
-    if (!ctl.running || _termView) return;
-    if (widget.onToggleTerminal != null) {
-      widget.onToggleTerminal!();
-    } else {
-      _setTermView(true);
+  /// Opens a shell in the session's folder: under the conversation on a
+  /// desktop, as its own page elsewhere. Not a toggle: it opens (or comes
+  /// back to) the session's shell; the panel closes from its own bar.
+  Future<void> _openShell() async {
+    final info = ctl.info;
+    if (info == null || !widget.conn.connected) return;
+    if (widget.onOpenShell != null) {
+      widget.onOpenShell!();
+      return;
     }
+    final shell = await guard(context, () => widget.conn.sessionShell(widget.sessionId, info.cwd));
+    if (shell != null && mounted) await showShellTerminal(context, widget.conn, shell, title: info.title);
   }
 
   /// The keyboard coming up or going changes the window's metrics only;
@@ -632,9 +639,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   /// Commands that answer in the TUI open the terminal next to the chat.
   void _maybeShowTerminal(String sent) {
-    if (!sent.startsWith('/') || _termView || widget.terminalOpen || widget.onToggleTerminal == null) return;
+    if (!sent.startsWith('/') || _termView) return;
     final name = sent.substring(1).split(RegExp(r'\s')).first;
-    if (_commands.any((c) => c.name == name && c.terminal)) widget.onToggleTerminal!();
+    if (_commands.any((c) => c.name == name && c.terminal)) _setTermView(true);
   }
 
   Future<void> _setMode(String mode) async {
@@ -678,7 +685,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       case 'tasks':
         showTasks(context, ctl);
       case 'terminal':
-        _terminal();
+        await _openShell();
       case 'rename':
         final t = await promptText(context, title: '세션 이름 바꾸기', initial: info?.title);
         if (t != null && t.isNotEmpty && mounted) await guard(context, () => ctl.rename(t));
@@ -780,7 +787,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                if (!term && widget.terminalOpen && info != null && info.running) ...[
+                if (widget.shellOpen && info != null) ...[
                   MouseRegion(
                     cursor: SystemMouseCursors.resizeRow,
                     child: GestureDetector(
@@ -795,11 +802,15 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                     ),
                   ),
                   SizedBox(
-                    height: _terminalHeight,
-                    child: TerminalPanel(
-                      key: ValueKey('term-${widget.sessionId}'),
-                      ctl: ctl,
-                      onClose: widget.onToggleTerminal,
+                    // At most half the view, so the conversation and its input keep
+                    // room in a small window.
+                    height: _terminalHeight.clamp(120.0, max(120.0, MediaQuery.sizeOf(context).height * 0.5)),
+                    child: _SessionShell(
+                      key: ValueKey('shell-${widget.sessionId}'),
+                      conn: widget.conn,
+                      sessionId: widget.sessionId,
+                      cwd: info.cwd,
+                      onClose: widget.onCloseShell,
                     ),
                   ),
                 ],
@@ -900,7 +911,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 860),
-                child: TerminalPromptCard(onOpen: widget.terminalOpen ? null : _terminal),
+                child: TerminalPromptCard(onOpen: _termView ? null : () => _setTermView(true)),
               ),
             ),
           ),
@@ -1107,11 +1118,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               const SizedBox(width: 8),
               _ViewSwitch(terminal: _termView, onChanged: _setTermView),
               const SizedBox(width: 4),
-              if (_termView)
-                const SizedBox.shrink()
-              else if (w >= 680)
+              if (w >= 680)
                 OutlinedButton.icon(
-                  onPressed: ctl.running ? _terminal : null,
+                  onPressed: info != null && widget.conn.connected ? _openShell : null,
                   icon: const Icon(Icons.terminal, size: 15),
                   label: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1119,7 +1128,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                   ),
                 )
               else
-                IconBtn(icon: Icons.terminal, tooltip: '터미널 ($modKey`)', onPressed: ctl.running ? _terminal : null),
+                IconBtn(
+                  icon: Icons.terminal,
+                  tooltip: '셸 ($modKey`)',
+                  onPressed: info != null && widget.conn.connected ? _openShell : null,
+                ),
               if (app != null)
                 IconBtn(
                   icon: compact ? Icons.unfold_more : Icons.unfold_less,
@@ -1765,6 +1778,98 @@ class _PullDownState extends State<_PullDown> {
         }
       },
       child: widget.child,
+    );
+  }
+}
+
+/// The session's shell under the conversation: opened in its folder the
+/// first time, the same one after; it closes when the shell exits.
+class _SessionShell extends StatefulWidget {
+  const _SessionShell({super.key, required this.conn, required this.sessionId, required this.cwd, this.onClose});
+  final ServerConn conn;
+  final String sessionId;
+  final String cwd;
+  final VoidCallback? onClose;
+
+  @override
+  State<_SessionShell> createState() => _SessionShellState();
+}
+
+class _SessionShellState extends State<_SessionShell> {
+  late Future<ShellInfo> _shell = widget.conn.sessionShell(widget.sessionId, widget.cwd);
+  ShellInfo? _open;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.conn.addListener(_check);
+    _shell.then((s) => _open = s, onError: (_) {});
+  }
+
+  @override
+  void dispose() {
+    widget.conn.removeListener(_check);
+    super.dispose();
+  }
+
+  /// The shell exited (exit, Ctrl+D): the panel goes with it.
+  void _check() {
+    final s = _open;
+    if (s != null && !widget.conn.shells.any((x) => x.id == s.id)) {
+      _open = null;
+      widget.onClose?.call();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return FutureBuilder<ShellInfo>(
+      future: _shell,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('셸을 열지 못했습니다: ${snap.error}', style: TextStyle(fontSize: 12, color: p.red)),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => setState(() {
+                        _shell = widget.conn.sessionShell(widget.sessionId, widget.cwd);
+                        _shell.then((s) => _open = s, onError: (_) {});
+                      }),
+                      child: const Text('다시 시도'),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(onPressed: widget.onClose, child: const Text('닫기')),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }
+        final shell = snap.data;
+        if (shell == null) return const Center(child: CircularProgressIndicator());
+        return TerminalPanel(
+          key: ValueKey(shell.id),
+          ctl: widget.conn.shellTerminal(shell),
+          title: '셸 · ${shell.shell}',
+          subtitle: shell.cwd,
+          onClose: widget.onClose,
+          actions: [
+            IconBtn(
+              icon: Icons.power_settings_new,
+              tooltip: '셸 끝내기',
+              size: 14,
+              onPressed: () => guard(context, () => widget.conn.closeShell(shell)),
+            ),
+          ],
+        );
+      },
     );
   }
 }
