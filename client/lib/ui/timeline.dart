@@ -350,7 +350,22 @@ class _ClaudeAvatar extends StatelessWidget {
 /// What the chat's messages offer to do with the session: rewinding to
 /// before a prompt, and sending queued messages now.
 class ChatActions extends InheritedWidget {
-  const ChatActions({super.key, required this.onRewind, this.onSendNow, required super.child});
+  const ChatActions({
+    super.key,
+    required this.onRewind,
+    this.onSendNow,
+    this.agents = const [],
+    this.onOpenAgent,
+    required super.child,
+  });
+
+  /// The session's subagents, for the Agent calls that started them to
+  /// show how each is doing, and open its own conversation.
+  final List<AgentInfo> agents;
+  final void Function(AgentInfo agent)? onOpenAgent;
+
+  AgentInfo? agentFor(String? toolUseId) =>
+      toolUseId == null ? null : agents.where((a) => a.toolUseId == toolUseId).firstOrNull;
 
   /// Null while it cannot rewind (Claude stopped or working).
   final Future<void> Function(TimelineEvent prompt)? onRewind;
@@ -363,7 +378,9 @@ class ChatActions extends InheritedWidget {
 
   @override
   bool updateShouldNotify(ChatActions old) =>
-      (old.onRewind == null) != (onRewind == null) || (old.onSendNow == null) != (onSendNow == null);
+      (old.onRewind == null) != (onRewind == null) ||
+      (old.onSendNow == null) != (onSendNow == null) ||
+      !identical(old.agents, agents);
 }
 
 class _UserRow extends StatefulWidget {
@@ -1109,12 +1126,18 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
     return false;
   }
 
+  /// The subagent an Agent call started, as the session knows it.
+  AgentInfo? _agent(BuildContext context) => const {'Task', 'Agent'}.contains(widget.use?.toolName)
+      ? ChatActions.of(context)?.agentFor(widget.use?.toolUseId)
+      : null;
+
   Row _header(BuildContext context) {
     final p = Palette.of(context);
     final use = widget.use, result = widget.result;
     final failed = result?.isError ?? false;
     final running = use != null && result == null;
     final counts = toolLineCounts(use?.toolName, use?.input);
+    final agent = _agent(context);
     final meta = switch (use?.toolName) {
       'Read' ||
       'Bash' ||
@@ -1133,6 +1156,10 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
         const SizedBox(width: 6),
         Text(use?.toolName ?? '결과', style: mono(context, color: p.muted)),
         const SizedBox(width: 8),
+        if (agent?.type != null && agent!.type!.isNotEmpty) ...[
+          Pill(agent.type!, color: p.accent, bold: false),
+          const SizedBox(width: 6),
+        ],
         Expanded(
           child: Text(
             toolSummary(use?.toolName, use?.input),
@@ -1141,6 +1168,18 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
             style: mono(context),
           ),
         ),
+        if (agent != null) ...[
+          // How the subagent is doing: what it does now, or how much it did.
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              agent.running ? (agent.activity?.isNotEmpty ?? false ? agent.activity! : '실행 중') : '도구 ${agent.tools}번',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: agent.running ? p.accent : p.muted),
+            ),
+          ),
+        ],
         if (counts != null && (counts.$1 > 0 || counts.$2 > 0)) ...[
           const SizedBox(width: 8),
           if (counts.$1 > 0) Text('+${counts.$1}', style: mono(context, color: p.green)),
@@ -1236,6 +1275,18 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
                     )
                   else if (use != null)
                     ToolInputView(name: use.toolName, input: use.input ?? const {}),
+                  if ((_agent(context), ChatActions.of(context)?.onOpenAgent) case (final a?, final open?))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: OutlinedButton.icon(
+                          onPressed: () => open(a),
+                          icon: Icon(a.running ? Icons.visibility_outlined : Icons.history, size: 15),
+                          label: Text(a.running ? '진행 상황 보기' : '에이전트 기록 보기'),
+                        ),
+                      ),
+                    ),
                   if (use?.toolName == 'Bash')
                     const SizedBox.shrink()
                   else if ((_imagePath(), AttachmentScope.of(context)?.read) case (final path?, final read?))

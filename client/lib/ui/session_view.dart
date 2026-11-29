@@ -804,6 +804,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                             onSendNow: info?.state == SessionState.working
                                 ? () async => guard(context, ctl.sendNow)
                                 : null,
+                            agents: info?.agents ?? const [],
+                            onOpenAgent: (a) => showAgent(context, ctl, a),
                             child: _conversation(context, items, info, compact),
                           ),
                         ),

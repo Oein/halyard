@@ -169,4 +169,35 @@ Note: all three are fine.''';
     expect(bg, isNotNull);
     expect(bg!.a, lessThan(0.5));
   });
+
+  testWidgets("an Agent call shows its subagent's progress, and opens it", (tester) async {
+    AgentInfo? opened;
+    final use = TimelineEvent(
+      seq: 1,
+      kind: EventKind.toolUse,
+      toolName: 'Agent',
+      toolUseId: 'toolu_a',
+      input: {'description': 'Find the handler', 'prompt': 'Look for it', 'subagent_type': 'Explore'},
+    );
+    final agent = AgentInfo(id: 'a1', type: 'Explore', toolUseId: 'toolu_a', running: true, activity: 'Read server.go');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: ChatActions(
+            onRewind: null,
+            agents: [agent],
+            onOpenAgent: (a) => opened = a,
+            child: ToolRow(use: use),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Explore'), findsOneWidget);
+    expect(find.text('Read server.go'), findsOneWidget);
+    await tester.tap(find.byType(InkWell).first);
+    await tester.pump();
+    await tester.tap(find.text('진행 상황 보기'));
+    expect(opened, agent);
+  });
 }
