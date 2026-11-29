@@ -558,3 +558,70 @@ class _FileDropZoneState extends State<FileDropZone> {
     );
   }
 }
+
+/// A row that does something when clicked, and looks it on hover: a
+/// clear background, the pointer, a chevron at its end and, after a
+/// moment, [tooltip] saying what a click does.
+class HoverTile extends StatefulWidget {
+  const HoverTile({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.tooltip,
+    this.onLongPress,
+    this.chevron = true,
+  });
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final String? tooltip;
+
+  /// Shows the chevron on hover (off where the row has buttons of its own
+  /// at its end).
+  final bool chevron;
+
+  @override
+  State<HoverTile> createState() => _HoverTileState();
+}
+
+class _HoverTileState extends State<HoverTile> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    Widget tile = MouseRegion(
+      cursor: widget.onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Material(
+        color: _hover && widget.onTap != null ? p.text.withValues(alpha: 0.07) : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          borderRadius: BorderRadius.circular(6),
+          hoverColor: Colors.transparent,
+          child: Row(
+            children: [
+              Expanded(child: widget.child),
+              if (widget.chevron && widget.onTap != null)
+                AnimatedOpacity(
+                  opacity: _hover ? 1 : 0,
+                  duration: const Duration(milliseconds: 120),
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Icon(Icons.chevron_right, size: 16, color: p.muted),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (widget.tooltip != null) {
+      tile = Tooltip(message: widget.tooltip!, waitDuration: const Duration(milliseconds: 500), child: tile);
+    }
+    return tile;
+  }
+}

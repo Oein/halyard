@@ -71,8 +71,9 @@ class ShellRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    return InkWell(
-      borderRadius: BorderRadius.circular(6),
+    return HoverTile(
+      chevron: false,
+      tooltip: '눌러서 터미널 열기 · ${shell.cwd}',
       onTap: () => WindowScope.of(context) != null
           ? WindowScope.of(context)!.openShell(shell, title: title)
           : showShellTerminal(context, conn, shell, title: title),

@@ -106,10 +106,9 @@ class _AgentRow extends StatelessWidget {
       if (a.tools > 0) '도구 ${a.tools}회',
       if (start != null && end != null) elapsed(end.difference(start)),
     ].join(' · ');
-    return InkWell(
+    return HoverTile(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      hoverColor: p.hover,
+      tooltip: a.running ? '눌러서 진행 상황 보기' : '눌러서 이 에이전트의 대화 보기',
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Row(

@@ -49,45 +49,46 @@ class JobRow extends StatelessWidget {
       if (v == 'rm') onRemove?.call();
     }
 
-    final row = InkWell(
-      borderRadius: BorderRadius.circular(6),
-      onTap: onTap,
+    final row = GestureDetector(
       onSecondaryTapUp: onRemove == null ? null : (d) => menu(d.globalPosition),
-      onLongPress: onRemove == null
-          ? null
-          : () {
-              final box = context.findRenderObject() as RenderBox;
-              menu(box.localToGlobal(box.size.centerRight(Offset.zero)));
-            },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        child: Row(
-          children: [
-            StatusIcon(jobStatus(job)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(job.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  if (sub.isNotEmpty)
-                    Text(
-                      sub,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: problem != null
-                            ? Theme.of(context).colorScheme.error
-                            : job.needsYou
-                            ? p.amber
-                            : p.muted,
+      child: HoverTile(
+        onTap: onTap,
+        onLongPress: onRemove == null
+            ? null
+            : () {
+                final box = context.findRenderObject() as RenderBox;
+                menu(box.localToGlobal(box.size.centerRight(Offset.zero)));
+              },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: Row(
+            children: [
+              StatusIcon(jobStatus(job)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(job.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    if (sub.isNotEmpty)
+                      Text(
+                        sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: problem != null
+                              ? Theme.of(context).colorScheme.error
+                              : job.needsYou
+                              ? p.amber
+                              : p.muted,
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

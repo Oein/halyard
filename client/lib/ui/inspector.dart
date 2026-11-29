@@ -265,8 +265,9 @@ class _PortsState extends State<_Ports> {
     ]..sort((a, b) => a.port.compareTo(b.port));
     final count = widget.shared.length + here.length;
     Widget row({required int port, required String path, required String title, String? sub, bool claude = false}) =>
-        InkWell(
-          borderRadius: BorderRadius.circular(6),
+        HoverTile(
+          chevron: false,
+          tooltip: '눌러서 앱에서 열기',
           onTap: () => _open(port, path),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 3),

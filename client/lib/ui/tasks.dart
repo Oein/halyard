@@ -99,10 +99,9 @@ class _TaskRow extends StatelessWidget {
       if (!t.running && t.status != null) _status(t.status!),
       if (start != null && end != null) elapsed(end.difference(start)),
     ].join(' · ');
-    return InkWell(
+    return HoverTile(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      hoverColor: p.hover,
+      tooltip: '눌러서 명령과 출력 보기',
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Row(
