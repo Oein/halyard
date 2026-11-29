@@ -106,3 +106,26 @@ func TestSettledIn(t *testing.T) {
 		t.Fatal("nothing settled yet")
 	}
 }
+
+// A table Claude Code drew (cells wrapped over lines), as wide as the
+// screen: its lines stay apart, not unwrapped into each other.
+func TestParseStreamingTable(t *testing.T) {
+	screen := screenFile(t, "stream-table.screen")
+	var width int
+	for _, l := range strings.Split(screen, "\n") {
+		if strings.Contains(l, "┌") {
+			width = displayWidth(l)
+		}
+	}
+	s, ok := ParseStreaming(screen, width)
+	if !ok {
+		t.Fatal("no reply")
+	}
+	lines := strings.Split(s.Text, "\n")
+	if !strings.HasPrefix(lines[0], "┌") || !strings.HasPrefix(lines[1], "│ Language") || !strings.HasPrefix(lines[2], "│          │              │  management") {
+		t.Fatalf("table:\n%s", s.Text)
+	}
+	if !strings.Contains(s.Text, "└") || !strings.HasSuffix(s.Text, "ecosystem.") {
+		t.Fatalf("table:\n%s", s.Text)
+	}
+}

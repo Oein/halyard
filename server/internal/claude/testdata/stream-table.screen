@@ -1,0 +1,55 @@
+❯ Reply with no tools: only a markdown table comparing Go, Rust and
+  Python with columns Language, Typing, Memory management, Typical use
+  (each cell a short phrase of 3-6 words), then one sentence.
+
+● ┌──────────┬──────────────┬──────────────┬───────────────────────┐
+  │ Language │    Typing    │   Memory     │      Typical use      │
+  │          │              │  management  │                       │
+  ├──────────┼──────────────┼──────────────┼───────────────────────┤
+  │          │ Static,      │ Concurrent   │                       │
+  │ Go       │ structural   │ tracing      │ Cloud services and    │
+  │          │ interfaces   │ garbage      │ CLIs                  │
+  │          │              │ collector    │                       │
+  ├──────────┼──────────────┼──────────────┼───────────────────────┤
+  │          │ Static,      │ Ownership    │ Systems and           │
+  │ Rust     │ strong, with │ and borrow   │ performance-critical  │
+  │          │  inference   │ checking     │ code                  │
+  ├──────────┼──────────────┼──────────────┼───────────────────────┤
+  │          │ Dynamic,     │ Reference    │                       │
+  │ Python   │ strong,      │ counting     │ Scripting, data       │
+  │          │ optional     │ plus GC      │ science, ML           │
+  │          │ hints        │              │                       │
+  └──────────┴──────────────┴──────────────┴───────────────────────┘
+
+  Pick Go for simple concurrent services, Rust for maximum control and
+  safety, and Python for fast development and its huge library
+  ecosystem.
+
+✻ Baked for 3s · done 5:44 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────
+
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
+

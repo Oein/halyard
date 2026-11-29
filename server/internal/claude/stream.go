@@ -101,7 +101,9 @@ func ParseStreaming(screen string, cols int) (s Streaming, ok bool) {
 		} else {
 			text = strings.TrimPrefix(l, "  ")
 		}
-		if i > 0 && len(out) > 0 && text != "" && out[len(out)-1] != "" {
+		// A table's lines are its own, not wrapped ones, even when as wide
+		// as the screen.
+		if i > 0 && len(out) > 0 && text != "" && out[len(out)-1] != "" && !drawn(text) && !drawn(out[len(out)-1]) {
 			next := strings.TrimLeft(text, " ")
 			word := next
 			if j := strings.IndexByte(next, ' '); j >= 0 {
@@ -221,4 +223,12 @@ func letters(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// drawn tells a line of a table Claude Code drew in boxes, or a rule
+// between the records of one it drew as records.
+func drawn(l string) bool {
+	t := strings.TrimLeft(l, " ")
+	return strings.HasPrefix(t, "┌") || strings.HasPrefix(t, "├") || strings.HasPrefix(t, "└") ||
+		strings.HasPrefix(t, "│") || strings.HasPrefix(t, "────")
 }

@@ -96,4 +96,62 @@ void main() {
       reason: 'said by the diff already',
     );
   });
+
+  // Claude Code 2.1.332 at 72 columns: cells wrapped over lines.
+  test('a drawn table with wrapped cells becomes one row per row', () {
+    const screen = '''┌──────────┬──────────────┬──────────────┐
+│ Language │    Typing    │   Memory     │
+│          │              │  management  │
+├──────────┼──────────────┼──────────────┤
+│          │ Static,      │ Concurrent   │
+│ Go       │ structural   │ tracing      │
+│          │ interfaces   │ garbage      │
+│          │              │ collector    │
+├──────────┼──────────────┼──────────────┤
+│          │ Dynamic,     │ Reference    │
+│ Python   │ strong       │ counting     │
+└──────────┴──────────────┴──────────────┘
+Pick one.''';
+    expect(
+      screenToMarkdown(screen),
+      '| Language | Typing | Memory management |\n'
+      '| --- | --- | --- |\n'
+      '| Go | Static, structural interfaces | Concurrent tracing garbage collector |\n'
+      '| Python | Dynamic, strong | Reference counting |\n'
+      '\n'
+      'Pick one.',
+    );
+  });
+
+  // And at 50 columns: the table as records.
+  test('a table drawn as records becomes a table again', () {
+    const screen = '''Language: Go
+Typing: Static, strong, structural interfaces
+Memory management: Concurrent garbage
+  collector
+────────────────────────────────────────
+Language: Rust
+Typing: Static, strong, with inference
+Memory management: Ownership and borrow
+  checking
+────────────────────────────────────────
+Language: Python
+Typing: Dynamic, strong, optional hints
+Memory management: Reference counting plus GC
+Note: all three are fine.''';
+    final md = screenToMarkdown(screen);
+    expect(
+      md,
+      startsWith(
+        '| Language | Typing | Memory management |\n'
+        '| --- | --- | --- |\n'
+        '| Go | Static, strong, structural interfaces | Concurrent garbage collector |\n'
+        '| Rust | Static, strong, with inference | Ownership and borrow checking |\n'
+        '| Python | Dynamic, strong, optional hints | Reference counting plus GC |\n',
+      ),
+    );
+    expect(md, endsWith('Note: all three are fine.'), reason: 'after the table, not in it');
+    // "Name: value" lines with no rule between them stay lines.
+    expect(screenToMarkdown('Status: done\nOwner: Bob'), isNot(contains('| --- |')));
+  });
 }
