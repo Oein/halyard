@@ -425,6 +425,8 @@ class TerminalViewState extends State<TerminalView> {
 
     if (handled) {
       _scrollToBottom();
+      // remote-cl patch: the field must not keep what the terminal changed.
+      _customTextEditKey.currentState?.resetEditing();
     }
 
     return handled ? KeyEventResult.handled : KeyEventResult.ignored;

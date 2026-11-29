@@ -146,6 +146,9 @@ class _TerminalPanelState extends State<TerminalPanel> {
               controller: _controller,
               focusNode: _focus,
               autofocus: true,
+              // A phone's keyboard tells a backspace only by the field
+              // getting shorter: it keeps a placeholder to shorten.
+              deleteDetection: _touch,
               // ⌘/Ctrl-click on a link opens it, as in other terminals.
               onTapUp: (_, cell) => _openLinkAt(cell),
               // Input goes through the IME, so Korean and other composed

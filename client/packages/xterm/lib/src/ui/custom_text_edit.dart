@@ -111,6 +111,29 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     }
   }
 
+  // remote-cl patch: keys the terminal takes itself (Backspace, arrows,
+  // Enter, Ctrl-C) never reach the platform's field, which so kept text
+  // the terminal had already deleted; a later edit diffed against it sent
+  // a deleted character again (type, delete it all, type: the last
+  // character came back). The field starts over whenever the terminal
+  // takes a key. An update still on its way from before that, carrying
+  // the old text, is not taken as typing.
+  String? _resetFrom;
+  DateTime? _resetAt;
+
+  /// Empties the field after the terminal took a key itself; nothing while
+  /// a composition is under way (the IME has that key).
+  void resetEditing() {
+    if (!_currentEditingState.composing.isCollapsed) return;
+    final init = _initEditingState;
+    if (_seen == init.text) return;
+    _resetFrom = _seen;
+    _resetAt = DateTime.now();
+    _seen = init.text;
+    _currentEditingState = init;
+    _connection?.setEditingState(init);
+  }
+
   void setEditingState(TextEditingValue value) {
     _currentEditingState = value;
     _seen = value.text;
@@ -219,6 +242,15 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void updateEditingValue(TextEditingValue value) {
+    if (_resetFrom != null) {
+      final stale = value.text == _resetFrom &&
+          DateTime.now().difference(_resetAt!) < const Duration(milliseconds: 150);
+      _resetFrom = null;
+      if (stale) {
+        _connection?.setEditingState(_initEditingState);
+        return;
+      }
+    }
     _currentEditingState = value;
 
     // Get input after composing is done
