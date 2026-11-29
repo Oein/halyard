@@ -166,7 +166,7 @@ class Inspector extends StatelessWidget {
                 OutlinedButton.icon(
                   onPressed: onTerminal,
                   icon: const Icon(Icons.terminal, size: 16),
-                  label: const Text('터미널로 보기'),
+                  label: const Text('터미널 열기'),
                 ),
               ],
             ],
