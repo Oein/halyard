@@ -546,6 +546,20 @@ func fakeClaude(args []string) {
 					fmt.Print("\x1b[2J\x1b[H❯ " + prompt + "\r\n\r\n✻ Kerfuffling…\r\n")
 					continue
 				}
+				if strings.Contains(prompt, "termanswer") {
+					// Asks through the hook, but the user answers in the
+					// terminal, and the hook is left hanging, not dropped.
+					input := map[string]any{"command": "echo hi"}
+					hook("PreToolUse", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": "toolu_" + mid})
+					go hook("PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": input})
+					time.Sleep(1500 * time.Millisecond)
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "toolu_" + mid, "name": "Bash", "input": input}}}})
+					write(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_" + mid, "content": "hi"}}}})
+					time.Sleep(500 * time.Millisecond)
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid + "b", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "ran it"}}}})
+					hook("Stop", map[string]any{})
+					continue
+				}
 				if strings.Contains(prompt, "perm") {
 					input := map[string]any{"command": "echo hi"}
 					hook("PreToolUse", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": "toolu_" + mid})

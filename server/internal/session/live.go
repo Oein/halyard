@@ -85,6 +85,25 @@ type live struct {
 type pending struct {
 	req proto.PermissionRequest
 	ch  chan proto.PermissionRespondParams
+	// settled closes when the request was answered elsewhere (in the
+	// terminal) while its hook still waits: the tool ran, or the turn is
+	// over. Claude Code does not always drop the hook when that happens.
+	settled chan struct{}
+	done    bool
+}
+
+// settleLocked closes the hook requests answered in the terminal: those
+// whose tool has a result now (toolUseIDs), or all of them (all).
+func (l *live) settleLocked(toolUseIDs map[string]bool, all bool) {
+	for _, p := range l.pending {
+		if p.done || p.req.Kind == "menu" {
+			continue
+		}
+		if all || p.req.ToolUseID != "" && toolUseIDs[p.req.ToolUseID] {
+			p.done = true
+			close(p.settled)
+		}
+	}
 }
 
 func newLive(m *Manager, s store.Session, token string) *live {
@@ -227,6 +246,15 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 		}
 	}
 	tasksChanged := l.updateTasksLocked(evs)
+	results := map[string]bool{}
+	for _, e := range evs {
+		if e.Kind == proto.KindToolResult && e.ToolUseID != "" {
+			results[e.ToolUseID] = true
+		}
+	}
+	if len(results) > 0 {
+		l.settleLocked(results, false)
+	}
 	shellDone := false
 	title, prompt := "", ""
 	interrupted, settled := false, false
@@ -420,7 +448,7 @@ func (l *live) setMode(mode string) error {
 }
 
 func (l *live) addPendingLocked(req proto.PermissionRequest) *pending {
-	p := &pending{req: req, ch: make(chan proto.PermissionRespondParams, 1)}
+	p := &pending{req: req, ch: make(chan proto.PermissionRespondParams, 1), settled: make(chan struct{})}
 	l.pending[req.RequestID] = p
 	l.order = append(l.order, req.RequestID)
 	return p
@@ -482,6 +510,7 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 	case "UserPromptSubmit":
 		l.mu.Lock()
 		l.submits++
+		l.settleLocked(nil, true) // a new turn: nothing from the last waits
 		l.mu.Unlock()
 		_, _ = l.m.store.UpdateSession(l.id, func(s *store.Session) { s.LastActiveAt = time.Now() })
 		l.setState(proto.StateWorking, true)
@@ -509,6 +538,7 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 	case "Stop", "StopFailure":
 		l.mu.Lock()
 		text := l.lastText
+		l.settleLocked(nil, true) // the turn is over: nothing in it waits
 		l.mu.Unlock()
 		l.setState(proto.StateIdle, true)
 		title := l.title()
@@ -583,16 +613,29 @@ func (l *live) permission(ctx context.Context, p hooks.Payload) []byte {
 		// Claude Code dropped the hook: the user answered in the terminal
 		// or interrupted the turn.
 		behavior = "cancelled"
+	case <-pend.settled:
+		behavior = "answered" // in the terminal
 	case <-timer.C:
 		behavior = "timeout"
 	}
 	l.mu.Lock()
 	l.removePendingLocked(req.RequestID)
 	left := len(l.pending)
+	waiting := l.state == proto.StateWaiting
 	l.mu.Unlock()
-	if left == 0 && behavior != "terminal" && behavior != "timeout" {
+	switch {
+	case behavior == "answered":
+		// The turn may be over already (Stop settles it): back to work
+		// only from waiting on this.
+		if left == 0 && waiting {
+			l.setState(proto.StateWorking, true)
+		} else {
+			l.broadcast()
+		}
+		behavior = "terminal"
+	case left == 0 && behavior != "terminal" && behavior != "timeout":
 		l.setState(proto.StateWorking, true)
-	} else {
+	default:
 		l.broadcast()
 	}
 	l.m.n.PermissionResolved(l.id, req.RequestID, behavior)

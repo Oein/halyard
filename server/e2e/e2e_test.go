@@ -1286,3 +1286,28 @@ func TestSharePort(t *testing.T) {
 		t.Fatalf("still shared after the session ended: %+v", got.Ports)
 	}
 }
+
+// A question answered in the terminal goes from the app, even when Claude
+// Code leaves its hook waiting.
+func TestPermissionAnsweredInTerminal(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "termanswer"})
+	p := await(t, c, "the request", func(p client.Push) bool { return p.Event == proto.PushPermission })
+	var req proto.PermissionRequest
+	_ = json.Unmarshal(p.Data, &req)
+	await(t, c, "it going", func(p client.Push) bool {
+		var d struct {
+			RequestID string `json:"requestId"`
+		}
+		_ = json.Unmarshal(p.Data, &d)
+		return p.Event == proto.PushPermissionResolved && d.RequestID == req.RequestID
+	})
+	await(t, c, "idle after the turn", stateIs(s.ID, proto.StateIdle))
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}); len(got.Pending) != 0 || got.State != proto.StateIdle {
+		t.Fatalf("pending %d state %s", len(got.Pending), got.State)
+	}
+}
