@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pasteboard/pasteboard.dart';
@@ -378,9 +377,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   }
 
   Future<void> _attach() async {
-    final files = await FilePicker.pickFiles();
+    final files = await pickUploads(context);
     if (files.isEmpty || !mounted) return;
-    await _upload([for (final f in files) UploadSource(f.name, () async => await f.length() ?? 0, f.readAsByteStream)]);
+    await _upload(files);
   }
 
   Future<void> _upload(List<UploadSource> files) async {

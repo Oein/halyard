@@ -3,11 +3,13 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../core/transfer.dart';
+import '../platform/ios_drop.dart';
 import 'theme.dart';
 
 bool get isMac => !kIsWeb && (Platform.isMacOS || Platform.isIOS);
@@ -497,6 +499,27 @@ class FileDropZone extends StatefulWidget {
 class _FileDropZoneState extends State<FileDropZone> {
   bool _over = false;
 
+  // iOS: drops come through the app's own view (IosDrop).
+  VoidCallback? _unregister;
+  bool _active() => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  @override
+  void initState() {
+    super.initState();
+    if (!kIsWeb && Platform.isIOS) {
+      _unregister = IosDrop.register(
+        (paths) => widget.onFiles([for (final path in paths) UploadSource.file(path)]),
+        _active,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _unregister?.call();
+    super.dispose();
+  }
+
   void _done(DropDoneDetails d) {
     setState(() => _over = false);
     // macOS says which items are folders; elsewhere they come as files.
@@ -516,45 +539,51 @@ class _FileDropZoneState extends State<FileDropZone> {
     if (files.isNotEmpty) widget.onFiles(files);
   }
 
+  Widget _overlay(BuildContext context) {
+    final p = Palette.of(context);
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Container(
+          margin: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            color: p.accentSoft.withValues(alpha: 0.85),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: p.accent, width: 2),
+          ),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.file_download_outlined, color: p.accent),
+              const SizedBox(width: 8),
+              Text(
+                widget.label,
+                style: TextStyle(color: p.accent, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!kIsWeb && Platform.isIOS) {
+      return ValueListenableBuilder<bool>(
+        valueListenable: IosDrop.hovering,
+        builder: (context, over, child) =>
+            Stack(children: [child!, if (over && IosDrop.isTarget(_active)) _overlay(context)]),
+        child: widget.child,
+      );
+    }
     if (!isDesktop) return widget.child;
-    final p = Palette.of(context);
     return DropTarget(
       enable: ModalRoute.of(context)?.isCurrent ?? true,
       onDragEntered: (_) => setState(() => _over = true),
       onDragExited: (_) => setState(() => _over = false),
       onDragDone: _done,
-      child: Stack(
-        children: [
-          widget.child,
-          if (_over)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Container(
-                  margin: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: p.accentSoft.withValues(alpha: 0.85),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: p.accent, width: 2),
-                  ),
-                  alignment: Alignment.center,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.file_download_outlined, color: p.accent),
-                      const SizedBox(width: 8),
-                      Text(
-                        widget.label,
-                        style: TextStyle(color: p.accent, fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+      child: Stack(children: [widget.child, if (_over) _overlay(context)]),
     );
   }
 }
@@ -624,4 +653,40 @@ class _HoverTileState extends State<HoverTile> {
     }
     return tile;
   }
+}
+
+/// Picks files to upload. On an iPhone or iPad, first asks where from: the
+/// photo library or Files (the document picker shows no photos).
+Future<List<UploadSource>> pickUploads(BuildContext context) async {
+  var type = FileType.any;
+  if (!kIsWeb && Platform.isIOS) {
+    final from = await showModalBottomSheet<FileType>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('사진 보관함'),
+              subtitle: const Text('사진과 동영상'),
+              onTap: () => Navigator.pop(context, FileType.media),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: const Text('파일'),
+              subtitle: const Text('파일 앱과 iCloud Drive'),
+              onTap: () => Navigator.pop(context, FileType.any),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (from == null) return const [];
+    type = from;
+  }
+  final files = await FilePicker.pickFiles(type: type);
+  return [for (final f in files) UploadSource(f.name, () async => await f.length() ?? 0, f.readAsByteStream)];
 }

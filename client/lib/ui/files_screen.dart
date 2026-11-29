@@ -108,8 +108,9 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Future<void> _pickAndUpload() async {
-    final files = await FilePicker.pickFiles();
-    await _upload([for (final f in files) UploadSource(f.name, () async => await f.length() ?? 0, f.readAsByteStream)]);
+    final files = await pickUploads(context);
+    if (files.isEmpty || !mounted) return;
+    await _upload(files);
   }
 
   Future<void> _upload(List<UploadSource> files) async {
