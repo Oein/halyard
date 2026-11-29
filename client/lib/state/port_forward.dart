@@ -39,6 +39,21 @@ class PortForwarder extends ChangeNotifier {
   final Map<int, Forward> forwards = {};
   final Map<String, Socket> _streams = {};
 
+  /// The ports the user opened (a number typed in, a link, a port Claude
+  /// shared), in the order opened: the only ones listed.
+  final Set<int> opened = {};
+
+  void markOpened(int port) {
+    if (opened.add(port)) notifyListeners();
+  }
+
+  /// Takes [port] off the list, ending its forward.
+  Future<void> forget(int port) async {
+    opened.remove(port);
+    await stop(port);
+    notifyListeners();
+  }
+
   /// Data for streams whose port.open reply has not been handled yet.
   final Map<String, List<Uint8List>> _early = {};
   final Set<String> _closedEarly = {};

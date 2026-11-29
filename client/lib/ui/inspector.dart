@@ -2,10 +2,7 @@
 // and the session's settings, beside the conversation.
 import 'package:flutter/material.dart';
 
-import 'dart:async';
-
 import '../core/models.dart';
-import '../state/port_forward.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
 import 'agents.dart';
@@ -208,67 +205,33 @@ class Inspector extends StatelessWidget {
   }
 }
 
-/// The session's ports: those Claude shared, then others listening on the
-/// server from the session's folder; each opens in the app.
-class _Ports extends StatefulWidget {
+/// The session's ports: those Claude shared (share_port), then those the
+/// user opened; each opens in the app.
+class _Ports extends StatelessWidget {
   const _Ports({required this.conn, required this.shared, this.cwd});
   final ServerConn conn;
   final List<SharedPort> shared;
   final String? cwd;
 
-  @override
-  State<_Ports> createState() => _PortsState();
-}
-
-class _PortsState extends State<_Ports> {
-  List<ListeningPort> _listening = const [];
-  Timer? _poll;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-    _poll = Timer.periodic(const Duration(seconds: 5), (_) => _load());
-  }
-
-  @override
-  void dispose() {
-    _poll?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    if (!widget.conn.connected) return;
-    try {
-      final ps = await widget.conn.listPorts();
-      if (mounted) setState(() => _listening = ps);
-    } catch (_) {
-      // An rcld without port.list, or a dropped connection: shared ones only.
-    }
-  }
-
-  bool _fromHere(ListeningPort p) {
-    final c = widget.cwd, d = p.cwd;
-    return c != null && d != null && (d == c || d.startsWith('$c/'));
-  }
-
-  void _open(int port, String path, {bool external = false}) =>
-      guard(context, () => previewPort(context, widget.conn, port, path: path, external: external));
+  void _open(BuildContext context, int port, String path, {bool external = false}) =>
+      guard(context, () => previewPort(context, conn, port, path: path, external: external));
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final shared = {for (final s in widget.shared) s.port};
-    final here = [
-      for (final x in _listening)
-        if (!shared.contains(x.port) && _fromHere(x)) x,
-    ]..sort((a, b) => a.port.compareTo(b.port));
-    final count = widget.shared.length + here.length;
-    Widget row({required int port, required String path, required String title, String? sub, bool claude = false}) =>
-        HoverTile(
+    return ListenableBuilder(
+      listenable: conn.ports,
+      builder: (context, _) {
+        final sharedPorts = {for (final s in shared) s.port};
+        final opened = [
+          for (final port in conn.ports.opened)
+            if (!sharedPorts.contains(port)) port,
+        ];
+        final count = shared.length + opened.length;
+        Widget row({required int port, required String path, required String title, bool claude = false}) => HoverTile(
           chevron: false,
           tooltip: '눌러서 앱에서 열기',
-          onTap: () => _open(port, path),
+          onTap: () => _open(context, port, path),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: Row(
@@ -279,7 +242,7 @@ class _PortsState extends State<_Ports> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    sub == null ? title : '$title · $sub',
+                    title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12, color: p.muted),
@@ -289,36 +252,37 @@ class _PortsState extends State<_Ports> {
                   icon: Icons.open_in_new,
                   tooltip: '브라우저로 열기',
                   size: 13,
-                  onPressed: () => _open(port, path, external: true),
+                  onPressed: () => _open(context, port, path, external: true),
                 ),
               ],
             ),
           ),
         );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel(
-          '포트 · $count',
-          trailing: IconBtn(
-            icon: Icons.list_alt,
-            tooltip: '서버의 모든 포트',
-            size: 14,
-            onPressed: () => showPorts(context, widget.conn, cwd: widget.cwd),
-          ),
-        ),
-        const SizedBox(height: 6),
-        if (count == 0) Text('열린 포트 없음', style: TextStyle(fontSize: 12, color: p.muted)),
-        for (final s in widget.shared)
-          row(
-            port: s.port,
-            path: s.path,
-            title: s.label.isEmpty ? 'Claude가 공유' : s.label,
-            sub: s.label.isEmpty ? null : 'Claude가 공유',
-            claude: true,
-          ),
-        for (final x in here) row(port: x.port, path: '/', title: x.process ?? '서버', sub: x.command),
-      ],
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SectionLabel(
+              '포트 · $count',
+              trailing: IconBtn(
+                icon: Icons.add,
+                tooltip: '포트 열기',
+                size: 14,
+                onPressed: () => showPorts(context, conn, cwd: cwd),
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (count == 0) Text('Claude가 공유하거나 직접 연 포트가 여기 나옵니다', style: TextStyle(fontSize: 12, color: p.muted)),
+            for (final s in shared)
+              row(
+                port: s.port,
+                path: s.path,
+                title: s.label.isEmpty ? 'Claude가 공유' : '${s.label} · Claude가 공유',
+                claude: true,
+              ),
+            for (final port in opened) row(port: port, path: '/', title: '직접 연 포트'),
+          ],
+        );
+      },
     );
   }
 }

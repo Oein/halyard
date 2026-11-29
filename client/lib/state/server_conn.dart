@@ -388,6 +388,7 @@ class ServerConn extends ChangeNotifier {
   /// Where [port] on the server opens from this device: directly for this
   /// Mac's own rcld, otherwise through a forwarded port.
   Future<Uri> portUrl(int port, {String path = '/'}) async {
+    ports.markOpened(port);
     final local = profile.local ? port : await ports.forward(port);
     return Uri(scheme: 'http', host: profile.local ? 'localhost' : '127.0.0.1', port: local, path: path);
   }
