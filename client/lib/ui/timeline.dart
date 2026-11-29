@@ -628,7 +628,9 @@ class MarkdownText extends StatelessWidget {
         // a selection can run across paragraphs and messages.
         styleSheet: MarkdownStyleSheet.fromTheme(t).copyWith(
           p: t.textTheme.bodyMedium,
-          code: mono(context, size: 12.5).copyWith(backgroundColor: p.panel2),
+          // See-through: the selection highlight is drawn under the text, and
+          // an opaque background would hide it.
+          code: mono(context, size: 12.5).copyWith(backgroundColor: p.text.withValues(alpha: 0.09)),
           codeblockDecoration: BoxDecoration(
             color: p.code,
             borderRadius: BorderRadius.circular(8),
