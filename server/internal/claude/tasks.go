@@ -110,49 +110,65 @@ func TaskOutputPath(transcript, id string) string {
 		strings.TrimSuffix(file, ".jsonl"), "tasks", id+".output")
 }
 
-var exitedLine = regexp.MustCompile(`\[exited with code (-?\d+)\]\s*$`)
+var (
+	exitedLine = regexp.MustCompile(`\[exited with code (-?\d+)\]\s*$`)
+	// A task stopped (TaskStop, or its claude going away) ends with this.
+	killedLine = regexp.MustCompile(`\[killed\]\s*$`)
+)
 
-// TaskEnded reads how a background shell ended from its output file:
+// TaskEnded reads how a background task ended from its output file:
 // Claude Code ends the file with "[exited with code N]" when the command
-// exits. Its task notification may never reach the transcript (Claude
-// does not take another turn), so the file is the surer sign.
+// exits, and "[killed]" when it was stopped (killed is then true). Its task
+// notification may never reach the transcript (Claude does not take
+// another turn), so the file is the surer sign.
 func TaskEnded(outputFile string) (code int, at time.Time, ok bool) {
+	code, at, _, ok = taskEnded(outputFile)
+	return code, at, ok
+}
+
+func taskEnded(outputFile string) (code int, at time.Time, killed, ok bool) {
 	f, err := os.Open(outputFile)
 	if err != nil {
-		return 0, time.Time{}, false
+		return 0, time.Time{}, false, false
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return 0, time.Time{}, false
+		return 0, time.Time{}, false, false
 	}
 	const tail = 256
 	if fi.Size() > tail {
 		if _, err := f.Seek(-tail, io.SeekEnd); err != nil {
-			return 0, time.Time{}, false
+			return 0, time.Time{}, false, false
 		}
 	}
 	b, _ := io.ReadAll(io.LimitReader(f, tail))
+	if killedLine.Match(b) {
+		return 0, fi.ModTime(), true, true
+	}
 	m := exitedLine.FindSubmatch(b)
 	if m == nil {
-		return 0, time.Time{}, false
+		return 0, time.Time{}, false, false
 	}
 	code, _ = strconv.Atoi(string(m[1]))
-	return code, fi.ModTime(), true
+	return code, fi.ModTime(), false, true
 }
 
-// EndFromOutput marks a running background shell ended when its output
-// file says so, and reports whether it changed t.
+// EndFromOutput marks a running background shell or monitor ended when its
+// output file says so, and reports whether it changed t.
 func EndFromOutput(t *proto.TaskInfo) bool {
-	if !t.Running || t.Kind != "shell" || t.OutputFile == "" {
+	if !t.Running || t.OutputFile == "" || (t.Kind != "shell" && t.Kind != "monitor") {
 		return false
 	}
-	code, at, ok := TaskEnded(t.OutputFile)
+	code, at, killed, ok := taskEnded(t.OutputFile)
 	if !ok {
 		return false
 	}
 	t.Running, t.EndedAt, t.Status = false, at, "completed"
-	if code != 0 {
+	switch {
+	case killed:
+		t.Status = "killed"
+	case code != 0:
 		t.Status = "failed"
 	}
 	return true

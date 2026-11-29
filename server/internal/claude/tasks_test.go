@@ -37,8 +37,33 @@ func TestTaskEnded(t *testing.T) {
 	if EndFromOutput(&task) {
 		t.Fatal("already ended")
 	}
+	// A monitor's command that exited ends the monitor as well (its end
+	// notification may never come).
 	monitor := proto.TaskInfo{ID: "m", Kind: "monitor", Running: true, OutputFile: done}
-	if EndFromOutput(&monitor) {
-		t.Fatal("monitors end their own way")
+	if !EndFromOutput(&monitor) || monitor.Running || monitor.Status != "failed" {
+		t.Fatalf("monitor %+v", monitor)
+	}
+}
+
+// A shell or monitor stopped ([killed] at the end of its output) ends,
+// whether or not its notification reached the transcript.
+func TestEndFromOutputKilled(t *testing.T) {
+	dir := t.TempDir()
+	for _, kind := range []string{"shell", "monitor"} {
+		out := dir + "/" + kind + ".output"
+		if err := os.WriteFile(out, []byte("tick 1\ntick 2\n\n[killed]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		task := proto.TaskInfo{ID: kind, Kind: kind, Running: true, OutputFile: out}
+		if !EndFromOutput(&task) || task.Running || task.Status != "killed" {
+			t.Fatalf("%s: %+v", kind, task)
+		}
+	}
+	// Still going: no end line yet.
+	out := dir + "/live.output"
+	_ = os.WriteFile(out, []byte("tick 1\n"), 0o644)
+	task := proto.TaskInfo{Kind: "monitor", Running: true, OutputFile: out}
+	if EndFromOutput(&task) || !task.Running {
+		t.Fatalf("live: %+v", task)
 	}
 }
