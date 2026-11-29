@@ -33,7 +33,7 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	var args []string
 	switch {
 	case s.Started && s.AgentSession != "" && a.Resume != nil:
-		args = a.Resume(s.AgentSession)
+		args = append(args, a.Resume(s.AgentSession)...)
 	case s.Started && a.ID == "codex":
 		// The last conversation in this folder (resume looks there by
 		// default).
@@ -50,6 +50,9 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	l := newLive(m, s, randHex(16))
 	l.agent = a
 	l.transcript = ""
+	if agents.HasTranscript(a.ID) && s.Started && s.AgentSession != "" {
+		l.transcript = agents.TranscriptPath(a.ID, s.AgentSession)
+	}
 	m.mu.Lock()
 	if m.lives[s.ID] != nil {
 		m.mu.Unlock()
@@ -84,6 +87,14 @@ func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 	cols, rows := proc.Size()
 	l.term = vt10x.New(vt10x.WithSize(cols, rows))
 	proc.Subscribe(l.watchAgentScreen)
+	if agents.HasTranscript(l.agent.ID) {
+		l.mu.Lock()
+		if l.transcript != "" {
+			l.startTailLocked()
+		}
+		l.mu.Unlock()
+		go l.findAgentTranscript()
+	}
 	l.broadcast()
 	go func() {
 		// An agent that never settles (a spinner from the start) still
@@ -278,4 +289,47 @@ func (m *Manager) SetEffort(id, effort string) (proto.SessionInfo, error) {
 		}
 	}
 	return m.notifyState(id)
+}
+
+// findAgentTranscript waits for the file the agent keeps this
+// conversation in, when not known yet, then follows it, and remembers its
+// id to resume it by.
+func (l *live) findAgentTranscript() {
+	s, err := l.m.store.Session(l.id)
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	known := l.transcript != ""
+	l.mu.Unlock()
+	if known {
+		return
+	}
+	since := l.startedAt.Add(-2 * time.Second)
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-l.proc.Done():
+			return
+		case <-tick.C:
+		}
+		id, path := agents.FindNew(l.agent.ID, s.Cwd, since)
+		if path == "" {
+			continue
+		}
+		log.Printf("session %s: %s conversation %s (%s)", l.id, l.agent.Name, id, path)
+		if _, err := l.m.store.UpdateSession(l.id, func(x *store.Session) {
+			x.AgentSession, x.AgentTranscript = id, path
+		}); err != nil {
+			log.Printf("session %s: %v", l.id, err)
+		}
+		l.mu.Lock()
+		l.transcript = path
+		l.events = nil
+		l.startTailLocked()
+		l.mu.Unlock()
+		l.broadcast()
+		return
+	}
 }

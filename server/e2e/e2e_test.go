@@ -145,7 +145,12 @@ func call[T any](t *testing.T, c *client.Client, method string, params any) T {
 // await reads pushes until match returns true.
 func await(t *testing.T, c *client.Client, what string, match func(client.Push) bool) client.Push {
 	t.Helper()
-	timeout := time.After(20 * time.Second)
+	return awaitFor(t, c, what, 20*time.Second, match)
+}
+
+func awaitFor(t *testing.T, c *client.Client, what string, d time.Duration, match func(client.Push) bool) client.Push {
+	t.Helper()
+	timeout := time.After(d)
 	for {
 		select {
 		case p, ok := <-c.Pushes:
@@ -1412,5 +1417,42 @@ func TestEffort(t *testing.T) {
 	await(t, c, "started with it", eventKind(s.ID, proto.KindAssistantText, "effort: high"))
 	if _, err := callErr(c, "session.setEffort", proto.SessionSetEffortParams{ID: s.ID, Effort: "turbo"}); err == nil {
 		t.Fatal("an unknown effort was taken")
+	}
+}
+
+// With the real CLIs (REAL_AGENTS=1): a Codex or agy session's
+// conversation comes into the chat from its transcript.
+func TestRealAgentChat(t *testing.T) {
+	if os.Getenv("REAL_AGENTS") == "" {
+		t.Skip("set REAL_AGENTS=1 to run Codex and agy for real")
+	}
+	for _, agent := range strings.Split(os.Getenv("REAL_AGENTS"), ",") {
+		if agent == "1" {
+			agent = "codex"
+		}
+		t.Run(agent, func(t *testing.T) {
+			e := start(t)
+			c, _ := e.pair("desk")
+			dir := t.TempDir()
+			p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+			s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Agent: agent, Prompt: "Reply with just the word pong."})
+			if !s.Chat {
+				t.Fatal("no chat")
+			}
+			call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+			await(t, c, "the prompt in the chat", eventKind(s.ID, proto.KindUser, "Reply with just the word pong."))
+			awaitFor(t, c, "the answer", 90*time.Second, func(p client.Push) bool {
+				var ev proto.SessionEvent
+				_ = json.Unmarshal(p.Data, &ev)
+				for _, e := range ev.Events {
+					if e.Kind == proto.KindAssistantText && strings.Contains(strings.ToLower(e.Text), "pong") {
+						return true
+					}
+				}
+				return false
+			})
+			info := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID})
+			t.Logf("state %s", info.State)
+		})
 	}
 }

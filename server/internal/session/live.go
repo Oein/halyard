@@ -229,9 +229,13 @@ func (l *live) startTailLocked() {
 	done := make(chan struct{})
 	l.tailCancel, l.tailDone = cancel, done
 	path := l.transcript
+	var parser claude.LineParser = &claude.Parser{}
+	if l.agent.ID != "" {
+		parser = agents.NewParser(l.agent.ID)
+	}
 	go func() {
 		defer close(done)
-		if err := claude.Tail(ctx, path, func(evs []proto.Event) { l.onEvents(ctx, evs) }); err != nil {
+		if err := claude.TailWith(ctx, path, parser, func(evs []proto.Event) { l.onEvents(ctx, evs) }); err != nil {
 			log.Printf("session %s: tail %s: %v", l.id, path, err)
 		}
 	}()

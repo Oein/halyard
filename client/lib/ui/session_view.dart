@@ -116,7 +116,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   bool get _termView {
     // Agents other than Claude Code have no chat to show: their terminal.
     final info = ctl.info;
-    if (info != null && !info.claude && !info.fresh) return true;
+    if (info != null && !info.chat && !info.fresh) return true;
     return AppScope.maybeOf(context)?.terminalView(widget.sessionId) ?? _termLocal;
   }
 
@@ -1141,7 +1141,14 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 Pill(info!.modelName!, color: p.muted, background: p.panel2, bold: false),
               ],
               const SizedBox(width: 8),
-              if (info == null || info.claude)
+              if (info != null && !info.claude) ...[
+                Tooltip(
+                  message: widget.conn.agentById(info.agent)?.name ?? info.agent!,
+                  child: AgentIcon(info.agent, size: 16),
+                ),
+                const SizedBox(width: 6),
+              ],
+              if (info == null || info.chat)
                 _ViewSwitch(terminal: _termView, onChanged: _setTermView)
               else
                 Tooltip(
@@ -2173,7 +2180,7 @@ class AgentPicker extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: Tooltip(
-                  message: a.claude ? 'Claude Code로 시작 (채팅으로 봅니다)' : '${a.name}로 시작 (터미널로 봅니다)',
+                  message: a.chat ? '${a.name}로 시작 (채팅으로 봅니다)' : '${a.name}로 시작 (터미널로 봅니다)',
                   child: ChoiceChip(
                     avatar: AgentIcon(a.id, size: 14),
                     label: Text(a.name),

@@ -371,13 +371,14 @@ func baseInfo(s store.Session) proto.SessionInfo {
 		PermissionMode: s.PermissionMode, Model: s.Model, CreatedAt: s.CreatedAt,
 		LastActiveAt: s.LastActiveAt, Archived: s.Archived, TranscriptID: s.ClaudeID,
 		Interrupts: s.Interrupts, Agent: s.Agent, Effort: s.Effort,
+		Chat: s.Agent == "" || s.Agent == agents.Claude || agents.HasTranscript(s.Agent),
 	}
 }
 
 // lastSeq counts a stopped session's events, re-reading the transcript
 // only when it changed since the last count.
 func (m *Manager) lastSeq(s store.Session) int64 {
-	path := claude.FindTranscript(s.Cwd, s.ClaudeID)
+	path, parser := transcriptOf(s)
 	fi, err := os.Stat(path)
 	if err != nil {
 		return 0
@@ -388,7 +389,7 @@ func (m *Manager) lastSeq(s store.Session) int64 {
 	if ok && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
 		return c.lastSeq
 	}
-	evs, err := claude.ReadAll(path)
+	evs, err := claude.ReadAllWith(path, parser())
 	if err != nil {
 		return c.lastSeq
 	}
@@ -507,13 +508,38 @@ func (m *Manager) timeline(id string) ([]proto.Event, error) {
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	evs, err := claude.ReadAll(claude.FindTranscript(s.Cwd, s.ClaudeID))
+	path, parser := transcriptOf(s)
+	evs, err := claude.ReadAllWith(path, parser())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	evs, _ = claude.Active(evs, "")
 	return evs, err
 }
+
+// transcriptOf is where a session's conversation is kept, and a maker of
+// readers of it.
+func transcriptOf(s store.Session) (string, func() claude.LineParser) {
+	if s.Agent != "" && s.Agent != agents.Claude {
+		path := s.AgentTranscript
+		if path == "" {
+			path = agents.TranscriptPath(s.Agent, s.AgentSession)
+		}
+		id := s.Agent
+		return path, func() claude.LineParser {
+			if p := agents.NewParser(id); p != nil {
+				return p
+			}
+			return noLines{}
+		}
+	}
+	return claude.FindTranscript(s.Cwd, s.ClaudeID), func() claude.LineParser { return &claude.Parser{} }
+}
+
+// noLines reads nothing: the agents whose transcripts rcld cannot read.
+type noLines struct{}
+
+func (noLines) Parse([]byte) []proto.Event { return nil }
 
 // Input sends a prompt (or slash command) to a running session.
 func (m *Manager) Input(id, text string, attachments []string) error {
@@ -1202,7 +1228,7 @@ func (m *Manager) Agents() []proto.CodingAgent {
 			_, err := m.cfg.Claude()
 			installed = err == nil
 		}
-		out = append(out, proto.CodingAgent{ID: a.ID, Name: a.Name, Installed: installed})
+		out = append(out, proto.CodingAgent{ID: a.ID, Name: a.Name, Installed: installed, Chat: a.ID == agents.Claude || agents.HasTranscript(a.ID)})
 	}
 	return out
 }

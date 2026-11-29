@@ -1259,6 +1259,11 @@ void main() {
     await tester.pump();
     expect(find.byType(TerminalPanel), findsOneWidget);
     expect(find.text('Codex'), findsOneWidget, reason: 'its name in the header');
+    // A server that reads Codex's transcript shows its chat.
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'ag', 'state': 'idle', 'agent': 'codex', 'chat': true}));
+    await tester.pump();
+    expect(find.byType(TerminalPanel), findsNothing);
+    expect(find.byTooltip('터미널로 보기'), findsWidgets, reason: 'and the switch to its terminal');
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });

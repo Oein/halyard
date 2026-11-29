@@ -73,6 +73,7 @@ class SessionInfo {
     this.ports = const [],
     this.agent,
     this.effort,
+    this.chatView,
     this.shell,
     this.shellOutput,
     this.interrupts = const {},
@@ -120,6 +121,13 @@ class SessionInfo {
 
   /// The effort level asked for (low … max); null: the default.
   final String? effort;
+
+  /// What the server says of [chat]; null from servers before other agents.
+  final bool? chatView;
+
+  /// Whether its conversation shows as a chat (Claude Code's, Codex's,
+  /// agy's); otherwise only its terminal.
+  bool get chat => chatView ?? claude;
   bool get claude => agent == null || agent == 'claude';
   int get runningTasks => tasks.where((t) => t.running).length;
 
@@ -178,6 +186,7 @@ class SessionInfo {
     agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
     tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
     ports: [for (final p in (j['ports'] as List? ?? const [])) SharedPort.fromJson(p as Map<String, dynamic>)],
+    chatView: j['chat'] as bool?,
     effort: switch (j['effort']) {
       final String e when e.isNotEmpty => e,
       _ => null,
@@ -897,15 +906,20 @@ class SharedPort {
 
 /// A coding agent the server can run (agent.list).
 class CodingAgent {
-  CodingAgent({required this.id, required this.name, this.installed = false});
+  CodingAgent({required this.id, required this.name, this.installed = false, bool? chat})
+    : chat = chat ?? id == 'claude';
   final String id, name;
   final bool installed;
+
+  /// Its sessions show as a chat, not only their terminal.
+  final bool chat;
   bool get claude => id == 'claude';
 
   factory CodingAgent.fromJson(Map<String, dynamic> j) => CodingAgent(
     id: j['id'] as String,
     name: j['name'] as String? ?? j['id'] as String,
     installed: j['installed'] as bool? ?? false,
+    chat: j['chat'] as bool?,
   );
 }
 

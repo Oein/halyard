@@ -1,0 +1,374 @@
+package agents
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"remotecl/server/internal/proto"
+)
+
+// Codex and Antigravity keep their conversations as JSONL files, which
+// rcld reads into the same events as Claude Code's transcripts, for the
+// app's chat. The formats follow Orca's readers of them.
+
+// HasTranscript tells the agents whose conversations rcld can read.
+func HasTranscript(id string) bool { return id == "codex" || id == "antigravity" }
+
+// NewParser returns a reader of agent id's transcript lines, or nil.
+func NewParser(id string) interface{ Parse([]byte) []proto.Event } {
+	switch id {
+	case "codex":
+		return &CodexParser{}
+	case "antigravity":
+		return &AntigravityParser{}
+	}
+	return nil
+}
+
+// TranscriptPath is where agent id keeps conversation session, or "".
+func TranscriptPath(id, session string) string {
+	if session == "" {
+		return ""
+	}
+	switch id {
+	case "codex":
+		m, _ := filepath.Glob(filepath.Join(homeDir("CODEX_HOME", ".codex"), "sessions", "*", "*", "*", "rollout-*-"+session+".jsonl"))
+		if len(m) > 0 {
+			return m[len(m)-1]
+		}
+	case "antigravity":
+		p := filepath.Join(homeDir("GEMINI_HOME", ".gemini"), "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript_full.jsonl")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+// FindNew looks for the conversation agent id began in cwd since then
+// (the session id it gives itself is not known before): its id and
+// transcript, or "" while there is none yet.
+func FindNew(id, cwd string, since time.Time) (session, path string) {
+	switch id {
+	case "codex":
+		root := filepath.Join(homeDir("CODEX_HOME", ".codex"), "sessions")
+		var cands []string
+		for _, day := range []time.Time{since, time.Now()} {
+			m, _ := filepath.Glob(filepath.Join(root, day.Format("2006"), day.Format("01"), day.Format("02"), "rollout-*.jsonl"))
+			cands = append(cands, m...)
+		}
+		sort.Strings(cands)
+		for i := len(cands) - 1; i >= 0; i-- {
+			p := cands[i]
+			fi, err := os.Stat(p)
+			if err != nil || fi.ModTime().Before(since) {
+				continue
+			}
+			if sid, scwd := codexMeta(p); sid != "" && filepath.Clean(scwd) == filepath.Clean(cwd) {
+				return sid, p
+			}
+		}
+	case "antigravity":
+		dirs, _ := filepath.Glob(filepath.Join(homeDir("GEMINI_HOME", ".gemini"), "antigravity-cli", "brain", "*"))
+		best, bestTime := "", time.Time{}
+		for _, d := range dirs {
+			p := filepath.Join(d, ".system_generated", "logs", "transcript_full.jsonl")
+			fi, err := os.Stat(p)
+			if err != nil || fi.ModTime().Before(since) {
+				continue
+			}
+			// Only a conversation the user began (not a subagent's).
+			if !agyUserStarted(p) {
+				continue
+			}
+			if fi.ModTime().After(bestTime) {
+				best, bestTime = d, fi.ModTime()
+			}
+		}
+		if best != "" {
+			return filepath.Base(best), filepath.Join(best, ".system_generated", "logs", "transcript_full.jsonl")
+		}
+	}
+	return "", ""
+}
+
+func firstLine(path string) []byte {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 1<<20)
+	ln, _ := r.ReadBytes('\n')
+	return ln
+}
+
+func codexMeta(path string) (id, cwd string) {
+	var l struct {
+		Type    string `json:"type"`
+		Payload struct {
+			ID        string `json:"id"`
+			SessionID string `json:"session_id"`
+			Cwd       string `json:"cwd"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(firstLine(path), &l) != nil || l.Type != "session_meta" {
+		return "", ""
+	}
+	id = l.Payload.ID
+	if id == "" {
+		id = l.Payload.SessionID
+	}
+	return id, l.Payload.Cwd
+}
+
+func agyUserStarted(path string) bool {
+	var l struct {
+		Source string `json:"source"`
+		Type   string `json:"type"`
+	}
+	return json.Unmarshal(firstLine(path), &l) == nil && strings.HasPrefix(l.Source, "USER") && (l.Type == "USER_INPUT" || l.Type == "REQUEST")
+}
+
+// emitter numbers events and chains them, as claude.Parser does.
+type emitter struct {
+	seq  int64
+	last string
+}
+
+func (e *emitter) emit(out *[]proto.Event, ev proto.Event, uuid string, t time.Time) {
+	e.seq++
+	ev.Seq = e.seq
+	ev.Time = t
+	if uuid == "" {
+		uuid = "e" + strconv.FormatInt(e.seq, 10)
+	}
+	ev.UUID, ev.Parent = uuid, e.last
+	e.last = uuid
+	*out = append(*out, ev)
+}
+
+// CodexParser reads Codex's rollout files.
+type CodexParser struct{ e emitter }
+
+type codexContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+func joinText(cs []codexContent) string {
+	var b []string
+	for _, c := range cs {
+		if c.Text != "" {
+			b = append(b, c.Text)
+		}
+	}
+	return strings.Join(b, "\n")
+}
+
+// codexContext tells the context Codex sends as user messages (the
+// environment, AGENTS.md) from what the user typed.
+func codexContext(text string) bool {
+	t := strings.TrimSpace(text)
+	for _, p := range []string{"<environment_context>", "<user_instructions>", "<skills_instructions>", "<permissions instructions>", "# AGENTS.md instructions", "<turn_aborted>", "<user_shell_command>"} {
+		if strings.HasPrefix(t, p) {
+			return true
+		}
+	}
+	return false
+}
+
+var execCmd = regexp.MustCompile(`exec_command\(\{\s*cmd\s*:\s*("(?:[^"\\]|\\.)*")`)
+
+// codexTool maps a Codex tool call to the app's tool names: a shell
+// command shows as Bash does.
+func codexTool(name string, input string) (string, json.RawMessage) {
+	command := func(c string) (string, json.RawMessage) {
+		b, _ := json.Marshal(map[string]string{"command": c})
+		return "Bash", b
+	}
+	if m := execCmd.FindStringSubmatch(input); m != nil {
+		if c, err := strconv.Unquote(m[1]); err == nil {
+			return command(c)
+		}
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(input), &args) == nil {
+		switch name {
+		case "shell", "exec_command", "shell_command", "local_shell":
+			switch c := args["command"].(type) {
+			case string:
+				return command(c)
+			case []any:
+				parts := make([]string, 0, len(c))
+				for _, x := range c {
+					parts = append(parts, toString(x))
+				}
+				// ["bash", "-lc", "ls"]: the script is what was run.
+				if len(parts) == 3 && (parts[1] == "-lc" || parts[1] == "-c") {
+					return command(parts[2])
+				}
+				return command(strings.Join(parts, " "))
+			}
+			if c, ok := args["cmd"].(string); ok {
+				return command(c)
+			}
+		}
+		return name, json.RawMessage(input)
+	}
+	if name == "apply_patch" {
+		b, _ := json.Marshal(map[string]string{"patch": input})
+		return "apply_patch", b
+	}
+	b, _ := json.Marshal(map[string]string{"input": input})
+	return name, b
+}
+
+func toString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// codexOutput reads a tool's output: a string, or parts of text, the
+// last of which may be exec's JSON ({"exit_code", "output"}).
+func codexOutput(raw json.RawMessage) (string, bool) {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		var parts []codexContent
+		if json.Unmarshal(raw, &parts) != nil {
+			return string(raw), false
+		}
+		s = joinText(parts)
+		for i := len(parts) - 1; i >= 0; i-- {
+			var r struct {
+				ExitCode *int   `json:"exit_code"`
+				Output   string `json:"output"`
+			}
+			if json.Unmarshal([]byte(parts[i].Text), &r) == nil && r.ExitCode != nil {
+				return r.Output, *r.ExitCode != 0
+			}
+		}
+	}
+	var r struct {
+		Output   string `json:"output"`
+		Metadata struct {
+			ExitCode *int `json:"exit_code"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal([]byte(s), &r) == nil && r.Metadata.ExitCode != nil {
+		return r.Output, *r.Metadata.ExitCode != 0
+	}
+	return s, false
+}
+
+func (p *CodexParser) Parse(raw []byte) []proto.Event {
+	var l struct {
+		Type      string    `json:"type"`
+		Timestamp time.Time `json:"timestamp"`
+		Payload   struct {
+			Type      string          `json:"type"`
+			ID        string          `json:"id"`
+			Role      string          `json:"role"`
+			Content   []codexContent  `json:"content"`
+			Summary   []codexContent  `json:"summary"`
+			Name      string          `json:"name"`
+			Arguments string          `json:"arguments"`
+			Input     string          `json:"input"`
+			CallID    string          `json:"call_id"`
+			Output    json.RawMessage `json:"output"`
+			Action    struct {
+				Command []string `json:"command"`
+			} `json:"action"`
+			Reason string `json:"reason"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(raw, &l) != nil {
+		return nil
+	}
+	var out []proto.Event
+	pl := l.Payload
+	emit := func(ev proto.Event) { p.e.emit(&out, ev, pl.ID, l.Timestamp) }
+	switch l.Type {
+	case "response_item":
+		switch pl.Type {
+		case "message":
+			text := joinText(pl.Content)
+			switch {
+			case text == "":
+			case pl.Role == "user" && !codexContext(text):
+				emit(proto.Event{Kind: proto.KindUser, Text: text})
+			case pl.Role == "assistant":
+				emit(proto.Event{Kind: proto.KindAssistantText, Text: text, MsgID: pl.ID})
+			}
+		case "reasoning":
+			if t := joinText(pl.Summary); t != "" {
+				emit(proto.Event{Kind: proto.KindThinking, Text: t, MsgID: pl.ID})
+			}
+		case "function_call", "custom_tool_call", "local_shell_call":
+			input := pl.Arguments
+			if pl.Type == "custom_tool_call" {
+				input = pl.Input
+			}
+			name := pl.Name
+			if pl.Type == "local_shell_call" {
+				b, _ := json.Marshal(map[string]any{"command": pl.Action.Command})
+				name, input = "local_shell", string(b)
+			}
+			tool, in := codexTool(name, input)
+			emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: pl.CallID, ToolName: tool, Input: in})
+		case "function_call_output", "custom_tool_call_output":
+			text, isErr := codexOutput(pl.Output)
+			emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: pl.CallID, Text: text, IsError: isErr})
+		}
+	case "event_msg":
+		if pl.Type == "turn_aborted" {
+			emit(proto.Event{Kind: proto.KindInterrupted, Text: "Interrupted"})
+		}
+	}
+	return out
+}
+
+// AntigravityParser reads agy's transcript_full.jsonl: the user's
+// requests and the model's replies (tool steps are left out, as Orca
+// does).
+type AntigravityParser struct{ e emitter }
+
+var userRequest = regexp.MustCompile(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
+
+func (p *AntigravityParser) Parse(raw []byte) []proto.Event {
+	var l struct {
+		Step      int       `json:"step_index"`
+		Source    string    `json:"source"`
+		Type      string    `json:"type"`
+		Content   string    `json:"content"`
+		CreatedAt time.Time `json:"created_at"`
+	}
+	if json.Unmarshal(raw, &l) != nil {
+		return nil
+	}
+	var out []proto.Event
+	id := "s" + strconv.Itoa(l.Step)
+	switch {
+	case strings.HasPrefix(l.Source, "USER") && (l.Type == "USER_INPUT" || l.Type == "REQUEST"):
+		text := l.Content
+		if m := userRequest.FindStringSubmatch(text); m != nil {
+			text = m[1]
+		}
+		if strings.TrimSpace(text) != "" {
+			p.e.emit(&out, proto.Event{Kind: proto.KindUser, Text: text}, id, l.CreatedAt)
+		}
+	case l.Source == "MODEL" && l.Type == "PLANNER_RESPONSE" && strings.TrimSpace(l.Content) != "":
+		p.e.emit(&out, proto.Event{Kind: proto.KindAssistantText, Text: l.Content, MsgID: id}, id, l.CreatedAt)
+	}
+	return out
+}

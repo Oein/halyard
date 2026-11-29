@@ -222,6 +222,9 @@ type SessionInfo struct {
 	Agent string `json:"agent,omitempty"`
 	// Effort is the effort level the session asked for; empty: default.
 	Effort string `json:"effort,omitempty"`
+	// Chat: its conversation can show as a chat (Claude Code's, and the
+	// agents whose transcripts rcld reads); otherwise only its terminal.
+	Chat bool `json:"chat,omitempty"`
 	// Streaming is the reply Claude is writing, read off its terminal
 	// before the transcript has it; StreamingCut when only its end fits
 	// on the terminal.
@@ -485,6 +488,8 @@ type CodingAgent struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Installed bool   `json:"installed"`
+	// Chat: its sessions show as a chat, not only their terminal.
+	Chat bool `json:"chat"`
 }
 
 // SessionSetEffortParams sets a session's effort level ("low", "medium",

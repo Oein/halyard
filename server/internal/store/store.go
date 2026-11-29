@@ -62,6 +62,9 @@ type Session struct {
 	// conversation, to resume it, once known.
 	Agent        string `json:"agent,omitempty"`
 	AgentSession string `json:"agentSession,omitempty"`
+	// AgentTranscript is that agent's file of the conversation, where it
+	// keeps one rcld can read (agents.HasTranscript).
+	AgentTranscript string `json:"agentTranscript,omitempty"`
 	// Effort is the model's effort level ("low" … "max"); empty: the
 	// agent's default.
 	Effort string `json:"effort,omitempty"`

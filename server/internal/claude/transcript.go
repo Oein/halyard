@@ -508,14 +508,23 @@ func cut(s string, n int) string {
 	return s[:n]
 }
 
+// LineParser turns transcript lines into events, numbering them from 1;
+// a fresh one for each read of a file.
+type LineParser interface {
+	Parse(raw []byte) []proto.Event
+}
+
 // ReadAll parses a whole transcript file.
-func ReadAll(path string) ([]proto.Event, error) {
+func ReadAll(path string) ([]proto.Event, error) { return ReadAllWith(path, &Parser{}) }
+
+// ReadAllWith parses a whole transcript file with p (another agent's
+// format).
+func ReadAllWith(path string, p LineParser) ([]proto.Event, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	var p Parser
 	var out []proto.Event
 	r := bufio.NewReaderSize(f, 1<<20)
 	for {
@@ -536,6 +545,11 @@ func ReadAll(path string) ([]proto.Event, error) {
 // line, until ctx ends. It waits for the file to appear, and starts from
 // the beginning so event numbering matches ReadAll.
 func Tail(ctx context.Context, path string, fn func([]proto.Event)) error {
+	return TailWith(ctx, path, &Parser{}, fn)
+}
+
+// TailWith follows a transcript as Tail does, parsing it with p.
+func TailWith(ctx context.Context, path string, p LineParser, fn func([]proto.Event)) error {
 	var f *os.File
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
@@ -555,7 +569,6 @@ func Tail(ctx context.Context, path string, fn func([]proto.Event)) error {
 		}
 	}
 	defer f.Close()
-	var p Parser
 	var partial []byte
 	buf := make([]byte, 256<<10)
 	for {
