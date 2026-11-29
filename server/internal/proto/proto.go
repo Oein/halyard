@@ -210,6 +210,8 @@ type SessionInfo struct {
 	// Tasks are the background shells and monitors Claude started in this
 	// transcript, oldest first; running sessions only.
 	Tasks []TaskInfo `json:"tasks,omitempty"`
+	// Workflows are the workflow runs Claude started in this session.
+	Workflows []WorkflowRun `json:"workflows,omitempty"`
 	// Shell is a "!" command the user ran that has not finished: Claude
 	// Code records it only once it ends.
 	Shell *RunningShell `json:"shell,omitempty"`
@@ -289,6 +291,32 @@ type AgentInfo struct {
 	// Activity is what it did last: a tool call, or the start of its text.
 	Activity string `json:"activity,omitempty"`
 	Tools    int    `json:"tools,omitempty"` // tool calls so far
+	// Phase and Tokens, for an agent of a workflow run: the phase it runs
+	// in, and its context size (as Claude Code counts a run's tokens).
+	Phase  string `json:"phase,omitempty"`
+	Tokens int64  `json:"tokens,omitempty"`
+}
+
+// WorkflowRun is one of Claude Code's workflow runs (its Workflow tool:
+// a script running many agents), as its terminal shows it under the
+// prompt: Done of Total agents, the time since it started, and Tokens.
+type WorkflowRun struct {
+	ID          string      `json:"id"` // wf_…
+	TaskID      string      `json:"taskId,omitempty"`
+	ToolUseID   string      `json:"toolUseId,omitempty"` // the Workflow call in the timeline
+	Name        string      `json:"name"`
+	Description string      `json:"description,omitempty"`
+	Phases      []string    `json:"phases,omitempty"`
+	Phase       string      `json:"phase,omitempty"` // the newest agent's
+	Done        int         `json:"done"`            // agents that returned
+	Total       int         `json:"total"`           // agents started
+	Running     bool        `json:"running"`
+	Status      string      `json:"status,omitempty"` // completed, failed, killed, stopped
+	StartedAt   time.Time   `json:"startedAt,omitempty"`
+	EndedAt     time.Time   `json:"endedAt,omitempty"`
+	UpdatedAt   time.Time   `json:"updatedAt,omitempty"`
+	Tokens      int64       `json:"tokens"`
+	Agents      []AgentInfo `json:"agents,omitempty"`
 }
 
 // PermissionRequest asks the user to approve a tool call. AskUserQuestion

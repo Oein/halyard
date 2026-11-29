@@ -84,6 +84,10 @@ func Agent(transcript, id string) (proto.AgentInfo, []proto.Event, error) {
 	var m agentMeta
 	b, err := os.ReadFile(filepath.Join(dir, "agent-"+id+".meta.json"))
 	if err != nil {
+		// An agent of a workflow run: in that run's folder.
+		if wdir := workflowAgentDir(transcript, id); wdir != "" {
+			return workflowAgent(wdir, id)
+		}
 		return proto.AgentInfo{}, nil, err
 	}
 	_ = json.Unmarshal(b, &m)
@@ -145,4 +149,29 @@ func firstLine(s string, n int) string {
 		return cut(s, n) + "…"
 	}
 	return s
+}
+
+// workflowAgent reads an agent of a workflow run, running until the run's
+// journal has its result.
+func workflowAgent(dir, id string) (proto.AgentInfo, []proto.Event, error) {
+	var m struct {
+		Description   string `json:"description"`
+		WorkflowPhase string `json:"workflowPhase"`
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "agent-"+id+".meta.json")); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	info, evs, err := readAgent(dir, id)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return proto.AgentInfo{}, nil, err
+	}
+	info.ID, info.Type, info.Description, info.Phase = id, "workflow", m.Description, m.WorkflowPhase
+	info.Running = true
+	for _, j := range readJournal(filepath.Join(dir, "journal.jsonl")) {
+		if j.agentID == id && j.done {
+			info.Running = false
+		}
+	}
+	info.Tokens = latestContext(filepath.Join(dir, "agent-"+id+".jsonl"))
+	return info, evs, nil
 }

@@ -60,6 +60,7 @@ type live struct {
 	btw       *btwWait
 	agents    []proto.AgentInfo
 	tasks     []proto.TaskInfo
+	workflows []proto.WorkflowRun
 	shell     *proto.RunningShell
 	// The reply being written, off the screen (see stream.go).
 	// leaf is where the conversation was rewound to until the next
@@ -157,6 +158,7 @@ func (l *live) start(proc *claude.Process, firstPrompt string) {
 // whose output file says they ended.
 func (l *live) watchAgents() {
 	var cache claude.AgentCache
+	var wcache claude.WorkflowCache
 	tick := time.NewTicker(1500 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -175,10 +177,27 @@ func (l *live) watchAgents() {
 				agents[i].Running = false
 			}
 		}
+		// Workflow runs, tied to the calls that launched them.
+		l.mu.Lock()
+		links := claude.WorkflowLinks(l.events)
+		l.mu.Unlock()
+		runs := wcache.List(path, links)
+		for i := range runs {
+			// Claude was stopped while it ran: the run went with it.
+			if runs[i].Running && runs[i].UpdatedAt.Before(l.startedAt) {
+				runs[i].Running, runs[i].Status, runs[i].EndedAt = false, "stopped", runs[i].UpdatedAt
+				for j := range runs[i].Agents {
+					runs[i].Agents[j].Running = false
+				}
+			}
+		}
 		l.mu.Lock()
 		changed := !reflect.DeepEqual(agents, l.agents)
 		if changed {
 			l.agents = agents
+		}
+		if !reflect.DeepEqual(runs, l.workflows) {
+			l.workflows, changed = runs, true
 		}
 		// A background shell that ended without its notification reaching
 		// the transcript.
@@ -900,6 +919,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	}
 	info.Agents = l.agents
 	info.Tasks = l.tasks
+	info.Workflows = l.workflows
 	if l.shell != nil {
 		sh := *l.shell // watchShell updates it
 		info.Shell = &sh
