@@ -15,6 +15,7 @@ import 'sticky_fold.dart';
 import 'stream_text.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import 'workflows.dart';
 
 sealed class TimelineItem {
   int get seq;
@@ -356,8 +357,17 @@ class ChatActions extends InheritedWidget {
     this.onSendNow,
     this.agents = const [],
     this.onOpenAgent,
+    this.workflows = const [],
+    this.onOpenWorkflow,
     required super.child,
   });
+
+  /// The session's workflow runs, for the Workflow calls that launched them.
+  final List<WorkflowRun> workflows;
+  final void Function(WorkflowRun run)? onOpenWorkflow;
+
+  WorkflowRun? workflowFor(String? toolUseId) =>
+      toolUseId == null ? null : workflows.where((w) => w.toolUseId == toolUseId).firstOrNull;
 
   /// The session's subagents, for the Agent calls that started them to
   /// show how each is doing, and open its own conversation.
@@ -380,7 +390,8 @@ class ChatActions extends InheritedWidget {
   bool updateShouldNotify(ChatActions old) =>
       (old.onRewind == null) != (onRewind == null) ||
       (old.onSendNow == null) != (onSendNow == null) ||
-      !identical(old.agents, agents);
+      !identical(old.agents, agents) ||
+      !identical(old.workflows, workflows);
 }
 
 class _UserRow extends StatefulWidget {
@@ -1047,6 +1058,7 @@ String toolSummary(String? name, Map<String, dynamic>? input) {
     'WebFetch' => s('url'),
     'WebSearch' => s('query'),
     'Task' || 'Agent' => s('description'),
+    'Workflow' => workflowName(i),
     'TodoWrite' => '${(i['todos'] as List?)?.length ?? 0}개 항목',
     'AskUserQuestion' => ((i['questions'] as List?)?.firstOrNull as Map?)?['question']?.toString() ?? '',
     _ => i.values.whereType<String>().firstOrNull ?? '',
@@ -1138,6 +1150,7 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
     final running = use != null && result == null;
     final counts = toolLineCounts(use?.toolName, use?.input);
     final agent = _agent(context);
+    final run = widget.use?.toolName == 'Workflow' ? ChatActions.of(context)?.workflowFor(widget.use?.toolUseId) : null;
     final meta = switch (use?.toolName) {
       'Read' ||
       'Bash' ||
@@ -1149,7 +1162,9 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
       children: [
         SizedBox(
           width: 14,
-          child: running
+          child: run != null
+              ? RunMark(run, size: 11)
+              : running
               ? SizedBox.square(dimension: 11, child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent))
               : Text(failed ? '✗' : '✓', style: mono(context, color: failed ? p.red : p.green)),
         ),
@@ -1168,6 +1183,25 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
             style: mono(context),
           ),
         ),
+        if (run != null) ...[
+          // The run as the terminal shows it: agents, time, tokens, phase.
+          const SizedBox(width: 8),
+          Flexible(
+            child: Ticking(
+              on: run.running,
+              builder: (_) => Text(
+                [
+                  runLine(run),
+                  if (run.running && run.phase != null) run.phase!,
+                  if (!run.running) runStatus(run),
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: run.running ? p.accent : p.muted),
+              ),
+            ),
+          ),
+        ],
         if (agent != null) ...[
           // How the subagent is doing: what it does now, or how much it did.
           const SizedBox(width: 8),
@@ -1295,6 +1329,24 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
                       padding: const EdgeInsets.only(top: 8),
                       child: FileThumb(name: path.split('/').last, load: () => read(path)),
                     )
+                  else if ((
+                        ChatActions.of(context)?.workflowFor(use?.toolUseId),
+                        ChatActions.of(context)?.onOpenWorkflow,
+                      )
+                      case (final r?, final open?)) ...[
+                    const SizedBox(height: 8),
+                    RunBar(r),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: () => open(r),
+                        icon: const Icon(Icons.account_tree_outlined, size: 15),
+                        label: Text('단계와 에이전트 ${r.total}개 보기'),
+                      ),
+                    ),
+                  ]
+                  // The launch text (ids and paths) says nothing the run does not.
                   else if (result != null && use?.toolName != 'TodoWrite' && !_routine(use, result)) ...[
                     if (use != null) const SizedBox(height: 8),
                     _ResultText(result),
@@ -1392,6 +1444,31 @@ class ToolInputView extends StatelessWidget {
         );
       case 'Task' || 'Agent':
         return Text(s('prompt'), style: TextStyle(fontSize: 12, color: p.muted));
+      case 'Workflow':
+        final script = s('script');
+        final (_, description, phases) = workflowMeta(script);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (description.isNotEmpty) Text(description, style: TextStyle(fontSize: 12.5, color: p.text)),
+            if (phases.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final (i, ph) in phases.indexed)
+                    Pill('${i + 1}. $ph', color: p.muted, background: p.panel2, bold: false),
+                ],
+              ),
+            ],
+            if (script.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _Code(script, maxLines: 6),
+            ] else if (s('scriptPath').isNotEmpty || s('name').isNotEmpty)
+              Text(s('scriptPath').isNotEmpty ? s('scriptPath') : s('name'), style: mono(context, color: p.muted)),
+          ],
+        );
     }
     // Anything else (MCP tools and the like): its fields, one by one.
     return _Fields([
@@ -1816,4 +1893,43 @@ class _TimelineListState extends State<TimelineList> {
       ),
     );
   }
+}
+
+// A string in any of JS's quotes, the others allowed inside it.
+const _str = r"""(?:'([^']*)'|"([^"]*)"|`([^`]*)`)""";
+final _metaName = RegExp(r'\bname\s*:\s*' + _str);
+final _metaDesc = RegExp(r'\bdescription\s*:\s*' + _str);
+final _metaTitle = RegExp(r'\btitle\s*:\s*' + _str);
+String _q(RegExpMatch? m) => m == null ? '' : (m.group(1) ?? m.group(2) ?? m.group(3) ?? '');
+
+/// Name, description and phase titles from a workflow script's meta (read,
+/// never run).
+(String, String, List<String>) workflowMeta(String script) {
+  final i = script.indexOf('export const meta');
+  if (i < 0) return ('', '', const []);
+  var meta = script.substring(i);
+  var depth = 0;
+  for (var j = 0; j < meta.length; j++) {
+    if (meta[j] == '{') depth++;
+    if (meta[j] == '}' && --depth == 0) {
+      meta = meta.substring(0, j + 1);
+      break;
+    }
+  }
+  final p = meta.indexOf('phases');
+  return (
+    _q(_metaName.firstMatch(meta)),
+    _q(_metaDesc.firstMatch(meta)),
+    p < 0 ? const <String>[] : [for (final m in _metaTitle.allMatches(meta.substring(p))) _q(m)],
+  );
+}
+
+/// A Workflow call's name: its script's meta name, else its file or saved
+/// workflow's name.
+String workflowName(Map<String, dynamic> input) {
+  final (name, _, _) = workflowMeta('${input['script'] ?? ''}');
+  if (name.isNotEmpty) return name;
+  final path = '${input['scriptPath'] ?? ''}';
+  if (path.isNotEmpty) return path.split('/').last;
+  return '${input['name'] ?? 'workflow'}';
 }

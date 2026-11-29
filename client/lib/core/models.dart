@@ -70,6 +70,7 @@ class SessionInfo {
     this.wantWorktree = false,
     this.agents = const [],
     this.tasks = const [],
+    this.workflows = const [],
     this.ports = const [],
     this.agent,
     this.effort,
@@ -131,6 +132,10 @@ class SessionInfo {
   bool get claude => agent == null || agent == 'claude';
   int get runningTasks => tasks.where((t) => t.running).length;
 
+  /// Claude Code's workflow runs in this session.
+  final List<WorkflowRun> workflows;
+  int get runningWorkflows => workflows.where((w) => w.running).length;
+
   /// A "!" command the user ran that has not finished (Claude Code records
   /// it only once it ends).
   final String? shell;
@@ -185,6 +190,7 @@ class SessionInfo {
     wantWorktree: j['wantWorktree'] as bool? ?? false,
     agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
     tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
+    workflows: [for (final w in (j['workflows'] as List? ?? const [])) WorkflowRun.fromJson(w as Map<String, dynamic>)],
     ports: [for (final p in (j['ports'] as List? ?? const [])) SharedPort.fromJson(p as Map<String, dynamic>)],
     chatView: j['chat'] as bool?,
     effort: switch (j['effort']) {
@@ -617,7 +623,17 @@ class AgentInfo {
     this.updatedAt,
     this.activity,
     this.tools = 0,
+    this.phase,
+    this.tokens = 0,
+    this.unfinished = false,
   });
+
+  /// For an agent of a workflow run: its phase, and its context size.
+  final String? phase;
+  final int tokens;
+
+  /// A workflow agent whose run ended before it returned.
+  final bool unfinished;
 
   final String id;
   final String? type;
@@ -643,6 +659,57 @@ class AgentInfo {
     updatedAt: _time(j['updatedAt']),
     activity: j['activity'] as String?,
     tools: j['tools'] as int? ?? 0,
+    phase: j['phase'] as String?,
+    tokens: (j['tokens'] as num?)?.toInt() ?? 0,
+    unfinished: j['unfinished'] as bool? ?? false,
+  );
+}
+
+/// One of Claude Code's workflow runs: a script running many agents, as
+/// its terminal shows it (done of total agents, the time since it started,
+/// tokens).
+class WorkflowRun {
+  WorkflowRun({
+    required this.id,
+    required this.name,
+    this.description,
+    this.toolUseId,
+    this.phases = const [],
+    this.phase,
+    this.done = 0,
+    this.total = 0,
+    this.running = false,
+    this.status,
+    this.startedAt,
+    this.endedAt,
+    this.tokens = 0,
+    this.agents = const [],
+  });
+  final String id, name;
+  final String? description, toolUseId, phase, status;
+  final List<String> phases;
+  final int done, total, tokens;
+  final bool running;
+  final DateTime? startedAt, endedAt;
+  final List<AgentInfo> agents;
+
+  bool get failed => status == 'failed' || status == 'killed';
+
+  factory WorkflowRun.fromJson(Map<String, dynamic> j) => WorkflowRun(
+    id: j['id'] as String,
+    name: j['name'] as String? ?? j['id'] as String,
+    description: j['description'] as String?,
+    toolUseId: j['toolUseId'] as String?,
+    phases: [for (final p in (j['phases'] as List? ?? const [])) p as String],
+    phase: j['phase'] as String?,
+    done: (j['done'] as num?)?.toInt() ?? 0,
+    total: (j['total'] as num?)?.toInt() ?? 0,
+    running: j['running'] as bool? ?? false,
+    status: j['status'] as String?,
+    startedAt: _time(j['startedAt']),
+    endedAt: _time(j['endedAt']),
+    tokens: (j['tokens'] as num?)?.toInt() ?? 0,
+    agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
   );
 }
 

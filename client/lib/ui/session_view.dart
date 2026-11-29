@@ -28,6 +28,7 @@ import 'tasks.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
+import 'workflows.dart';
 
 /// Full-screen session, for phones.
 class SessionScreen extends StatelessWidget {
@@ -806,6 +807,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                 : null,
                             agents: info?.agents ?? const [],
                             onOpenAgent: (a) => showAgent(context, ctl, a),
+                            workflows: info?.workflows ?? const [],
+                            onOpenWorkflow: (r) => showWorkflow(context, ctl, r.id),
                             child: _conversation(context, items, info, compact),
                           ),
                         ),
@@ -1119,6 +1122,23 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                         height: 10,
                         child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent),
                       ),
+                    ),
+                  ),
+                ),
+              ],
+              if ((info?.runningWorkflows ?? 0) > 0 && !widget.inspectorShown) ...[
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: '실행 중인 워크플로 보기',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => info.runningWorkflows == 1
+                        ? showWorkflow(context, ctl, info.workflows.firstWhere((w) => w.running).id)
+                        : showWorkflows(context, ctl),
+                    child: Pill(
+                      '워크플로 ${info!.runningWorkflows}',
+                      color: p.accent,
+                      icon: Icon(Icons.account_tree_outlined, size: 11, color: p.accent),
                     ),
                   ),
                 ),

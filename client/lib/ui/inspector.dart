@@ -12,6 +12,7 @@ import 'tasks.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
+import 'workflows.dart';
 
 class FileChange {
   FileChange(this.path);
@@ -105,6 +106,16 @@ class Inspector extends StatelessWidget {
                 const SectionLabel('계획'),
                 const SizedBox(height: 6),
                 for (final t in todos) TodoLine(t),
+              ],
+              if (info != null && info.workflows.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                SectionLabel(
+                  info.runningWorkflows > 0
+                      ? '워크플로 · ${info.runningWorkflows}개 실행 중'
+                      : '워크플로 · ${info.workflows.length}',
+                ),
+                const SizedBox(height: 4),
+                WorkflowList(ctl: ctl, runs: info.workflows),
               ],
               if (info != null && info.agents.isNotEmpty) ...[
                 const SizedBox(height: 22),
