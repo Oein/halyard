@@ -493,6 +493,18 @@ func (m *Manager) Agent(id, agentID string) (proto.SessionAgentResult, error) {
 	}
 	if l := m.get(id); l == nil || info.UpdatedAt.Before(l.startedAt) {
 		info.Running = false
+	} else if info.Type == "workflow" {
+		// Its run's end ends it too (a run killed or failed before it
+		// returned).
+		l.mu.Lock()
+		for _, r := range l.workflows {
+			for _, a := range r.Agents {
+				if a.ID == info.ID {
+					info.Running, info.Unfinished = a.Running, a.Unfinished
+				}
+			}
+		}
+		l.mu.Unlock()
 	}
 	if evs == nil {
 		evs = []proto.Event{}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,8 +93,38 @@ func TestWorkflowRuns(t *testing.T) {
 	// Its notification ends a run.
 	note1, _ := json.Marshal(proto.TaskNote{TaskID: "wtask1", Status: "failed"})
 	runs = c.List(tr, WorkflowLinks(append(events, proto.Event{Kind: proto.KindTask, Input: note1})))
-	if runs[1].Running || runs[1].Status != "failed" || runs[1].Agents[1].Running {
+	if runs[1].Running || runs[1].Status != "failed" || runs[1].Agents[1].Running || !runs[1].Agents[1].Unfinished || runs[1].Agents[0].Unfinished {
 		t.Fatalf("after its notification %+v", runs[1])
+	}
+
+	// Resumed under the same id: a new launch after its end record is live
+	// again, and the call run again counts once.
+	write(t, filepath.Join(sess, "workflows", "wf_aaa-111.json"), `{"runId":"wf_aaa-111","workflowName":"cost-research","status":"failed","timestamp":"2026-11-29T18:50:00Z","workflowProgress":[]}`)
+	write(t, filepath.Join(run, "journal.jsonl"),
+		`{"type":"started","key":"k1","agentId":"a1","label":"research:aws","phase":"Research"}`+"\n"+
+			`{"type":"result","key":"k1","agentId":"a1"}`+"\n"+
+			`{"type":"started","key":"k2","agentId":"a2","label":"verify:aws","phase":"Verify"}`+"\n"+
+			`{"type":"launched"}`+"\n"+
+			`{"type":"started","key":"k2","agentId":"a9","label":"verify:aws","phase":"Verify"}`+"\n")
+	resumed := append(events,
+		proto.Event{Kind: proto.KindTask, Input: note1, Time: time.Date(2026, 11, 29, 18, 50, 0, 0, time.UTC)},
+		proto.Event{Kind: proto.KindToolUse, ToolName: "Workflow", ToolUseID: "toolu_3", Input: in},
+		proto.Event{Kind: proto.KindToolResult, ToolUseID: "toolu_3", Text: "Task ID: wtask3\nRun ID: wf_aaa-111", Time: time.Date(2026, 11, 29, 19, 0, 0, 0, time.UTC)},
+	)
+	runs = c.List(tr, WorkflowLinks(resumed))
+	r := runs[len(runs)-1]
+	if r.ID != "wf_aaa-111" || !r.Running || r.Status != "" || r.ToolUseID != "toolu_3" || r.Total != 2 || r.Done != 1 || r.Agents[1].ID != "a9" {
+		t.Fatalf("resumed %+v", r)
+	}
+}
+
+// A last line longer than the read window still gives the tokens.
+func TestLatestContextLongLine(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "agent-x.jsonl")
+	big := `{"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"` + string(make([]byte, 0)) + strings.Repeat("x", 900<<10) + `"}],"usage":{"input_tokens":1,"cache_creation_input_tokens":2,"cache_read_input_tokens":3}}}` + "\n"
+	write(t, p, big)
+	if got := latestContext(p); got != 6 {
+		t.Fatalf("tokens %d", got)
 	}
 }
 

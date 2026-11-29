@@ -295,6 +295,8 @@ type AgentInfo struct {
 	// in, and its context size (as Claude Code counts a run's tokens).
 	Phase  string `json:"phase,omitempty"`
 	Tokens int64  `json:"tokens,omitempty"`
+	// Unfinished: a workflow agent whose run ended before it returned.
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // WorkflowRun is one of Claude Code's workflow runs (its Workflow tool:
