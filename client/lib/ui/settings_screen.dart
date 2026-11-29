@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../core/models.dart';
 import '../data/storage.dart';
+import '../state/app_state.dart';
 import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
@@ -30,6 +31,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   int _category = 0;
+
+  /// On a phone, the category open (null: the list of them).
+  int? _phoneCategory;
 
   @override
   Widget build(BuildContext context) {
@@ -297,17 +301,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     ];
+    // A phone: the categories as a list, each opening on its own, as in
+    // the phone's own settings; back returns to the list.
+    if (MediaQuery.sizeOf(context).width < 600) {
+      final open = _phoneCategory;
+      return PopScope(
+        canPop: open == null,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) setState(() => _phoneCategory = null);
+        },
+        child: Scaffold(
+          appBar: AppBar(title: Text(open == null ? '설정' : categories[open].$2)),
+          body: open == null
+              ? ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                  children: [
+                    _Card(
+                      children: [
+                        for (final (i, (icon, label, _)) in categories.indexed) ...[
+                          if (i > 0) Divider(height: 1, indent: 56, color: p.border),
+                          ListTile(
+                            leading: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(8)),
+                              child: Icon(icon, size: 17, color: p.accent),
+                            ),
+                            title: Text(label),
+                            subtitle: switch (_summary(i, app, conn)) {
+                              final s? => Text(s, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              null => null,
+                            },
+                            trailing: Icon(Icons.chevron_right, color: p.muted),
+                            onTap: () => setState(() => _phoneCategory = i),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                )
+              : ListView(
+                  key: ValueKey(open),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                  children: categories[open].$3(),
+                ),
+        ),
+      );
+    }
     return Scaffold(
       appBar: const PanelHeader(title: '설정'),
       body: LayoutBuilder(
         builder: (context, box) {
-          // Narrow screens: every category, one after another.
-          if (box.maxWidth < 600) {
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-              children: [for (final c in categories) ...c.$3()],
-            );
-          }
           final (_, title, content) = categories[_category];
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -366,6 +410,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 }
+
+/// A line under a category in the phone's list: what is set there now.
+String? _summary(int category, AppState app, ServerConn conn) => switch (category) {
+  0 => switch (app.themeMode) {
+    ThemeMode.dark => '다크 · ${app.darkTheme.name}',
+    ThemeMode.light => '라이트 · ${app.lightTheme.name}',
+    ThemeMode.system => '시스템 따라가기',
+  },
+  1 => '${app.terminalPrefs.fontFamily} · ${app.terminalPrefs.fontSize.round()}pt',
+  2 => conn.profile.label,
+  3 => app.deviceName,
+  4 => '${app.servers.length}개',
+  _ => null,
+};
 
 class _Section extends StatelessWidget {
   const _Section(this.text);

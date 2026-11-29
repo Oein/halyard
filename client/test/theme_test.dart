@@ -188,6 +188,30 @@ void main() {
     expect(app.terminalPrefs.cursor, TerminalCursorType.underline);
   });
 
+  testWidgets('on a phone, settings are a list of categories, each opening on its own', (tester) async {
+    final (app, w) = await settings(tester);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(w);
+    await tester.pumpAndSettle();
+    for (final c in ['화면', '터미널', '이 서버', '이 기기', '서버 목록']) {
+      expect(find.text(c), findsOneWidget, reason: c);
+    }
+    expect(find.byType(ThemeCard), findsNothing, reason: 'only the list');
+    await tester.tap(find.text('화면'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ThemeCard), findsWidgets);
+    expect(find.text('서버 목록'), findsNothing);
+    // Back: to the list, not out of settings.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.text('서버 목록'), findsOneWidget);
+    expect(find.byType(ThemeCard), findsNothing);
+  });
+
   testWidgets('a new theme starts from the current one and is saved with the colors picked', (tester) async {
     final (app, w) = await settings(tester);
     await tester.pumpWidget(w);
