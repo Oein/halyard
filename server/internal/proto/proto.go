@@ -212,6 +212,9 @@ type SessionInfo struct {
 	Tasks []TaskInfo `json:"tasks,omitempty"`
 	// Workflows are the workflow runs Claude started in this session.
 	Workflows []WorkflowRun `json:"workflows,omitempty"`
+	// Artifacts are the pages Claude published in this session (its
+	// Artifact tool), newest first.
+	Artifacts []ArtifactInfo `json:"artifacts,omitempty"`
 	// Shell is a "!" command the user ran that has not finished: Claude
 	// Code records it only once it ends.
 	Shell *RunningShell `json:"shell,omitempty"`
@@ -299,6 +302,15 @@ type AgentInfo struct {
 	Tokens int64  `json:"tokens,omitempty"`
 	// Unfinished: a workflow agent whose run ended before it returned.
 	Unfinished bool `json:"unfinished,omitempty"`
+}
+
+// ArtifactInfo is a page Claude published on claude.ai.
+type ArtifactInfo struct {
+	URL       string    `json:"url"`
+	Title     string    `json:"title,omitempty"`
+	Path      string    `json:"path,omitempty"` // the local file published
+	Version   int       `json:"version,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
 // WorkflowRun is one of Claude Code's workflow runs (its Workflow tool:

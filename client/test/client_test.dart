@@ -1132,6 +1132,30 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('pages Claude published show in the inspector', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.binding.setSurfaceSize(const Size(400, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final ctl = conn.controller('arts');
+    ctl.updateInfo(
+      SessionInfo.fromJson({
+        'id': 'arts',
+        'state': 'idle',
+        'artifacts': [
+          {'url': 'https://claude.ai/artifact/abc', 'title': 'UI 설계 근거', 'version': 9},
+        ],
+      }),
+    );
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark), home: Scaffold(body: Inspector(ctl: ctl))));
+    await tester.pump();
+    expect(find.text('아티팩트 · 1'), findsOneWidget);
+    expect(find.text('UI 설계 근거'), findsOneWidget);
+    expect(find.text('버전 9'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('ports Claude shared show in the inspector, whose sections fold', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});

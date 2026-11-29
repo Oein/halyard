@@ -71,6 +71,7 @@ class SessionInfo {
     this.agents = const [],
     this.tasks = const [],
     this.workflows = const [],
+    this.artifacts = const [],
     this.ports = const [],
     this.agent,
     this.effort,
@@ -138,6 +139,9 @@ class SessionInfo {
 
   /// Claude Code's workflow runs in this session.
   final List<WorkflowRun> workflows;
+
+  /// Pages Claude published on claude.ai in this session, newest first.
+  final List<ArtifactInfo> artifacts;
   int get runningWorkflows => workflows.where((w) => w.running).length;
 
   /// A "!" command the user ran that has not finished (Claude Code records
@@ -195,6 +199,9 @@ class SessionInfo {
     agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
     tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
     workflows: [for (final w in (j['workflows'] as List? ?? const [])) WorkflowRun.fromJson(w as Map<String, dynamic>)],
+    artifacts: [
+      for (final a in (j['artifacts'] as List? ?? const [])) ArtifactInfo.fromJson(a as Map<String, dynamic>),
+    ],
     ports: [for (final p in (j['ports'] as List? ?? const [])) SharedPort.fromJson(p as Map<String, dynamic>)],
     chatView: j['chat'] as bool?,
     idleStopped: j['idleStopped'] as bool? ?? false,
@@ -1032,5 +1039,21 @@ class UsageWindow {
       final t? when t.year > 1 => t.toLocal(),
       _ => null,
     },
+  );
+}
+
+/// A page Claude published on claude.ai (its Artifact tool).
+class ArtifactInfo {
+  ArtifactInfo({required this.url, this.title, this.version = 0, this.updatedAt});
+  final String url;
+  final String? title;
+  final int version;
+  final DateTime? updatedAt;
+
+  factory ArtifactInfo.fromJson(Map<String, dynamic> j) => ArtifactInfo(
+    url: j['url'] as String,
+    title: j['title'] as String?,
+    version: (j['version'] as num?)?.toInt() ?? 0,
+    updatedAt: _time(j['updatedAt']),
   );
 }

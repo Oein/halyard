@@ -61,6 +61,7 @@ type live struct {
 	agents    []proto.AgentInfo
 	tasks     []proto.TaskInfo
 	workflows []proto.WorkflowRun
+	artifacts []proto.ArtifactInfo
 	shell     *proto.RunningShell
 	// The reply being written, off the screen (see stream.go).
 	// leaf is where the conversation was rewound to until the next
@@ -358,6 +359,9 @@ func (l *live) updateTasksLocked(evs []proto.Event) bool {
 	if !relevant {
 		return false
 	}
+	artifacts := claude.Artifacts(l.events)
+	artifactsChanged := !reflect.DeepEqual(artifacts, l.artifacts)
+	l.artifacts = artifacts
 	tasks := claude.Tasks(l.events)
 	for i := range tasks {
 		t := &tasks[i]
@@ -371,7 +375,7 @@ func (l *live) updateTasksLocked(evs []proto.Event) bool {
 		claude.EndFromOutput(t)
 	}
 	if reflect.DeepEqual(tasks, l.tasks) {
-		return false
+		return artifactsChanged
 	}
 	l.tasks = tasks
 	return true
@@ -924,6 +928,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	info.Agents = l.agents
 	info.Tasks = l.tasks
 	info.Workflows = l.workflows
+	info.Artifacts = l.artifacts
 	if l.shell != nil {
 		sh := *l.shell // watchShell updates it
 		info.Shell = &sh

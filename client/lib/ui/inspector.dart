@@ -1,6 +1,7 @@
 // The session inspector: context use, Claude's plan, files it changed,
 // and the session's settings, beside the conversation.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../state/server_conn.dart';
@@ -131,6 +132,14 @@ class Inspector extends StatelessWidget {
                   id: 'tasks',
                   title: info.runningTasks > 0 ? '백그라운드 · ${info.runningTasks}개 실행 중' : '백그라운드 · ${info.tasks.length}',
                   children: [TaskList(ctl: ctl, tasks: info.tasks, limit: 8)],
+                ),
+              ],
+              if (info != null && info.artifacts.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                FoldSection(
+                  id: 'artifacts',
+                  title: '아티팩트 · ${info.artifacts.length}',
+                  children: [for (final a in info.artifacts) _ArtifactRow(a)],
                 ),
               ],
               const SizedBox(height: 22),
@@ -356,6 +365,59 @@ class _FoldSectionState extends State<FoldSection> {
         ),
         if (!folded) ...[const SizedBox(height: 4), ...widget.children],
       ],
+    );
+  }
+}
+
+/// A page Claude published: opens in the browser, where claude.ai knows
+/// the user (an artifact is private to them).
+class _ArtifactRow extends StatelessWidget {
+  const _ArtifactRow(this.a);
+  final ArtifactInfo a;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final meta = [
+      if (a.version > 0) '버전 ${a.version}',
+      if (a.updatedAt != null) relativeTime(a.updatedAt!),
+    ].join(' · ');
+    return HoverTile(
+      chevron: false,
+      tooltip: '눌러서 브라우저로 열기 · ${a.url}',
+      onTap: () => guard(context, () => openExternal(a.url)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Icon(Icons.article_outlined, size: 15, color: p.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    a.title?.isNotEmpty ?? false ? a.title! : a.url,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  if (meta.isNotEmpty) Text(meta, style: TextStyle(fontSize: 11, color: p.muted)),
+                ],
+              ),
+            ),
+            IconBtn(
+              icon: Icons.copy,
+              tooltip: '링크 복사',
+              size: 13,
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: a.url));
+                showToast(context, '링크를 복사했습니다');
+              },
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
