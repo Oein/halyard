@@ -275,6 +275,9 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	if s.Model != "" {
 		args = append(args, "--model", s.Model)
 	}
+	if s.Effort != "" && s.Effort != "auto" {
+		args = append(args, "--effort", s.Effort)
+	}
 
 	l := newLive(m, s, token)
 	m.mu.Lock()
@@ -367,7 +370,7 @@ func baseInfo(s store.Session) proto.SessionInfo {
 		ID: s.ID, ProjectID: s.ProjectID, Scratch: s.Scratch(), Cwd: s.Cwd, Title: s.Title,
 		PermissionMode: s.PermissionMode, Model: s.Model, CreatedAt: s.CreatedAt,
 		LastActiveAt: s.LastActiveAt, Archived: s.Archived, TranscriptID: s.ClaudeID,
-		Interrupts: s.Interrupts, Agent: s.Agent,
+		Interrupts: s.Interrupts, Agent: s.Agent, Effort: s.Effort,
 	}
 }
 

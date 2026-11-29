@@ -220,6 +220,8 @@ type SessionInfo struct {
 	// Agent is the coding agent the session runs; empty for Claude Code.
 	// Other agents show as their terminal.
 	Agent string `json:"agent,omitempty"`
+	// Effort is the effort level the session asked for; empty: default.
+	Effort string `json:"effort,omitempty"`
 	// Streaming is the reply Claude is writing, read off its terminal
 	// before the transcript has it; StreamingCut when only its end fits
 	// on the terminal.
@@ -483,6 +485,14 @@ type CodingAgent struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Installed bool   `json:"installed"`
+}
+
+// SessionSetEffortParams sets a session's effort level ("low", "medium",
+// "high", "xhigh", "max", "auto"), or turns ultracode on or off
+// ("ultracode on", "ultracode off": Claude Code only, running).
+type SessionSetEffortParams struct {
+	ID     string `json:"id"`
+	Effort string `json:"effort"`
 }
 
 // SessionSetAgentParams picks the agent of a session not started yet.

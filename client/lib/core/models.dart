@@ -72,6 +72,7 @@ class SessionInfo {
     this.tasks = const [],
     this.ports = const [],
     this.agent,
+    this.effort,
     this.shell,
     this.shellOutput,
     this.interrupts = const {},
@@ -116,6 +117,9 @@ class SessionInfo {
   /// The coding agent the session runs (a [CodingAgent] id); null for
   /// Claude Code. Others show as their terminal.
   final String? agent;
+
+  /// The effort level asked for (low … max); null: the default.
+  final String? effort;
   bool get claude => agent == null || agent == 'claude';
   int get runningTasks => tasks.where((t) => t.running).length;
 
@@ -174,6 +178,10 @@ class SessionInfo {
     agents: [for (final a in (j['agents'] as List? ?? const [])) AgentInfo.fromJson(a as Map<String, dynamic>)],
     tasks: [for (final t in (j['tasks'] as List? ?? const [])) TaskInfo.fromJson(t as Map<String, dynamic>)],
     ports: [for (final p in (j['ports'] as List? ?? const [])) SharedPort.fromJson(p as Map<String, dynamic>)],
+    effort: switch (j['effort']) {
+      final String e when e.isNotEmpty => e,
+      _ => null,
+    },
     agent: switch (j['agent']) {
       final String a when a.isNotEmpty => a,
       _ => null,

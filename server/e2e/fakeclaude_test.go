@@ -52,7 +52,7 @@ func fakeClaude(args []string) {
 			fmt.Printf("got %q\r\n", buf[:n])
 		}
 	}
-	var id, settingsPath, worktree, mcpPath string
+	var id, settingsPath, worktree, mcpPath, effort string
 	mode := "default"
 	resume, allowBypass := false, false
 	for i := 0; i < len(args); i++ {
@@ -69,6 +69,8 @@ func fakeClaude(args []string) {
 			settingsPath = next
 		case "--mcp-config":
 			mcpPath = next
+		case "--effort":
+			effort = next
 		case "--worktree":
 			worktree = next
 		case "--permission-mode":
@@ -537,6 +539,11 @@ func fakeClaude(args []string) {
 				u := write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": prompt}})
 				prompts = append(prompts, sent{prompt, u, parent})
 				hook("UserPromptSubmit", map[string]any{"prompt": prompt})
+				if prompt == "whateffort" {
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "effort: " + effort}}}})
+					hook("Stop", map[string]any{})
+					continue
+				}
 				if prompt == "limits" {
 					// Claude Code 2.1.80+ puts the account's limits in the
 					// statusline payload.

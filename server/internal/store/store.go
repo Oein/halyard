@@ -62,6 +62,9 @@ type Session struct {
 	// conversation, to resume it, once known.
 	Agent        string `json:"agent,omitempty"`
 	AgentSession string `json:"agentSession,omitempty"`
+	// Effort is the model's effort level ("low" … "max"); empty: the
+	// agent's default.
+	Effort string `json:"effort,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }

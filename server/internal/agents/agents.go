@@ -5,6 +5,7 @@
 package agents
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -76,8 +77,40 @@ func Find(id string) (Agent, bool) {
 	return Agent{}, false
 }
 
+// userBins are where CLIs installed for the user land, which a service's
+// PATH (rcld under systemd, say) leaves out.
+func userBins() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, d := range []string{".local/bin", "bin", ".npm-global/bin", ".bun/bin", ".cargo/bin", ".opencode/bin", ".volta/bin", "go/bin"} {
+		out = append(out, filepath.Join(home, d))
+	}
+	return append(out, "/opt/homebrew/bin", "/usr/local/bin")
+}
+
 // Path is where the agent's CLI is, or "" when it is not installed.
 func (a Agent) Path() string {
+	if p := a.lookPath(); p != "" {
+		return p
+	}
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	for _, dir := range userBins() {
+		for _, c := range a.Cmds {
+			p := filepath.Join(dir, c)
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+func (a Agent) lookPath() string {
 	for _, c := range a.Cmds {
 		if runtime.GOOS == "windows" && !strings.HasSuffix(c, ".exe") {
 			for _, ext := range []string{".exe", ".cmd"} {

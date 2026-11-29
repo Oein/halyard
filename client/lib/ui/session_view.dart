@@ -1268,6 +1268,72 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     );
   }
 
+  /// The effort levels, and what each is for.
+  static const _efforts = [
+    ('auto', '자동', '모델이 알아서 정합니다'),
+    ('low', '낮음', '빠르게, 간단한 일에'),
+    ('medium', '보통', ''),
+    ('high', '높음', '더 깊이 생각합니다'),
+    ('xhigh', '매우 높음', ''),
+    ('max', '최대', '가장 깊이, 가장 느리게'),
+  ];
+
+  Widget _effortButton(BuildContext context, SessionInfo? info) {
+    final p = Palette.of(context);
+    final current = info?.effort ?? 'auto';
+    final label = _efforts.where((e) => e.$1 == current).firstOrNull?.$2 ?? current;
+    final claude = info?.claude ?? true;
+    return PopupMenuButton<String>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      tooltip: 'Effort: 모델이 얼마나 깊이 생각할지',
+      enabled: info != null && (ctl.running || ctl.fresh),
+      onSelected: (e) =>
+          guard(context, () => widget.conn.call('session.setEffort', {'id': widget.sessionId, 'effort': e})),
+      offset: const Offset(0, -8),
+      position: PopupMenuPosition.over,
+      itemBuilder: (context) => [
+        for (final (id, name, hint) in _efforts)
+          PopupMenuItem(
+            value: id,
+            height: 36,
+            child: Row(
+              children: [
+                SizedBox(width: 18, child: id == current ? Icon(Icons.check, size: 14, color: p.accent) : null),
+                Text(name),
+                if (hint.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text(hint, style: TextStyle(fontSize: 11, color: p.muted)),
+                ],
+              ],
+            ),
+          ),
+        if (claude && ctl.running) ...[
+          const PopupMenuDivider(),
+          const PopupMenuItem(value: 'ultracode on', height: 36, child: Text('ultracode 켜기')),
+          const PopupMenuItem(value: 'ultracode off', height: 36, child: Text('ultracode 끄기')),
+        ],
+      ],
+      child: Container(
+        height: controlHeight,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          border: Border.all(color: p.border),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.speed, size: 13, color: p.muted),
+            const SizedBox(width: 5),
+            Text(label, style: const TextStyle(fontSize: 12)),
+            const SizedBox(width: 4),
+            Icon(Icons.expand_more, size: 14, color: p.muted),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _modeButton(BuildContext context, SessionInfo? info) {
     final p = Palette.of(context);
     final mode = info?.permissionMode;
@@ -1491,7 +1557,17 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                     IconBtn(icon: Icons.keyboard_command_key, tooltip: '슬래시 명령', onPressed: _slash),
                                   const SizedBox(width: 6),
                                   Expanded(
-                                    child: Align(alignment: Alignment.centerLeft, child: _modeButton(context, info)),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(child: _modeButton(context, info)),
+                                          const SizedBox(width: 6),
+                                          _effortButton(context, info),
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                   if (!compact && isDesktop && w >= 640) ...[
                                     Text('⇧⏎ 줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),

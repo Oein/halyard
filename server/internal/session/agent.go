@@ -39,6 +39,14 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 		// default).
 		args = []string{"resume", "--last"}
 	}
+	if s.Effort != "" && a.ID == "codex" {
+		args = append(args, "-c", "model_reasoning_effort="+s.Effort)
+	}
+	if m.cfg.AutoTrust {
+		if err := agents.Trust(a.ID, s.Cwd); err != nil {
+			log.Printf("session %s: trusting %s for %s: %v", s.ID, s.Cwd, a.Name, err)
+		}
+	}
 	l := newLive(m, s, randHex(16))
 	l.agent = a
 	l.transcript = ""
@@ -90,12 +98,34 @@ func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 	}()
 	if firstPrompt != "" {
 		go func() {
+			// A trust dialog first would take the paste as its answer:
+			// the prompt waits for it to be answered in the terminal.
+			for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+				select {
+				case <-l.ready:
+				case <-proc.Done():
+					return
+				}
+				l.mu.Lock()
+				asking := agentAsking(l.term.String())
+				l.mu.Unlock()
+				if !asking {
+					break
+				}
+			}
 			if err := l.input(firstPrompt); err != nil {
 				log.Printf("session %s: first prompt: %v", l.id, err)
 			}
 		}()
 	}
 	go l.wait()
+}
+
+// agentAsking tells a dialog on the agent's screen that a paste would
+// answer: its folder trust question.
+func agentAsking(screen string) bool {
+	s := strings.ToLower(screen)
+	return strings.Contains(s, "do you trust") || strings.Contains(s, "trust this folder") || strings.Contains(s, "trust the contents")
 }
 
 // watchAgentScreen follows an agent's output: the screen, its OSC 7501
@@ -131,6 +161,8 @@ func (l *live) checkAgentScreen() {
 	case osc == "idle" || osc == "done" || osc == "error":
 	case agentBusy(screen):
 		state = proto.StateWorking
+	case agentAsking(screen):
+		state = proto.StateWaiting
 	}
 	l.setState(state, false)
 }
@@ -208,6 +240,42 @@ func (m *Manager) SetAgent(id, agent string) (proto.SessionInfo, error) {
 	}
 	if _, err := m.store.UpdateSession(id, func(x *store.Session) { x.Agent = agent }); err != nil {
 		return proto.SessionInfo{}, err
+	}
+	return m.notifyState(id)
+}
+
+var efforts = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true, "auto": true}
+
+// SetEffort sets a session's effort level, for its next start and, in a
+// running Claude Code, at once (its /effort command). "ultracode on" and
+// "ultracode off" go to a running Claude Code only.
+func (m *Manager) SetEffort(id, effort string) (proto.SessionInfo, error) {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	ultracode := effort == "ultracode on" || effort == "ultracode off"
+	if !efforts[effort] && !ultracode {
+		return proto.SessionInfo{}, fmt.Errorf("unknown effort %q", effort)
+	}
+	l := m.get(id)
+	claudeCode := s.Agent == "" || s.Agent == agents.Claude
+	if ultracode && (l == nil || !claudeCode) {
+		return proto.SessionInfo{}, errors.New("ultracode is for a running Claude Code session")
+	}
+	if l != nil && claudeCode {
+		if err := l.input("/effort " + effort); err != nil {
+			return proto.SessionInfo{}, err
+		}
+	}
+	if !ultracode {
+		stored := effort
+		if stored == "auto" {
+			stored = ""
+		}
+		if _, err := m.store.UpdateSession(id, func(x *store.Session) { x.Effort = stored }); err != nil {
+			return proto.SessionInfo{}, err
+		}
 	}
 	return m.notifyState(id)
 }

@@ -1390,3 +1390,27 @@ func TestClaudeUsage(t *testing.T) {
 		t.Fatalf("usage.get %+v", got)
 	}
 }
+
+// The effort level goes to a running Claude Code as /effort, and to its
+// next start as --effort.
+func TestEffort(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	got := call[proto.SessionInfo](t, c, "session.setEffort", proto.SessionSetEffortParams{ID: s.ID, Effort: "high"})
+	if got.Effort != "high" {
+		t.Fatalf("effort %q", got.Effort)
+	}
+	await(t, c, "/effort typed", eventKind(s.ID, proto.KindUser, "/effort high"))
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	await(t, c, "exited", stateIs(s.ID, proto.StateExited))
+	call[proto.SessionInfo](t, c, "session.resume", proto.IDParams{ID: s.ID})
+	await(t, c, "idle again", stateIs(s.ID, proto.StateIdle))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "whateffort"})
+	await(t, c, "started with it", eventKind(s.ID, proto.KindAssistantText, "effort: high"))
+	if _, err := callErr(c, "session.setEffort", proto.SessionSetEffortParams{ID: s.ID, Effort: "turbo"}); err == nil {
+		t.Fatal("an unknown effort was taken")
+	}
+}
