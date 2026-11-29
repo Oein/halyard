@@ -1333,6 +1333,18 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     );
   }
 
+  /// A button of the input's bottom row: controlHeight tall, as the mode
+  /// and effort menus beside it are.
+  ButtonStyle _rowButton(ButtonStyle base) => base.merge(
+    ButtonStyle(
+      fixedSize: WidgetStatePropertyAll(Size.fromHeight(controlHeight)),
+      minimumSize: WidgetStatePropertyAll(Size(0, controlHeight)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10)),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+    ),
+  );
+
   /// The effort levels, and what each is for.
   static const _efforts = [
     ('auto', '자동', '모델이 알아서 정합니다'),
@@ -1608,13 +1620,15 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               final w = box.maxWidth;
                               return Row(
                                 children: [
-                                  IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
+                                  // Every control in this row is controlHeight tall.
+                                  SizedBox.square(
+                                    dimension: controlHeight,
+                                    child: IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
+                                  ),
                                   const SizedBox(width: 2),
                                   if (w >= 460)
                                     OutlinedButton(
-                                      style: OutlinedButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                                      ),
+                                      style: _rowButton(OutlinedButton.styleFrom()),
                                       onPressed: _slash,
                                       child: Text('/명령', style: mono(context, color: p.muted)),
                                     )
@@ -1641,6 +1655,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                   if (busy) ...[
                                     if (w >= 520)
                                       OutlinedButton.icon(
+                                        style: _rowButton(OutlinedButton.styleFrom()),
                                         onPressed: () => guard(context, ctl.interrupt),
                                         icon: const Icon(Icons.stop, size: 14),
                                         label: Row(
@@ -1663,10 +1678,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                     message: isDesktop ? '보내기 (⏎)' : '보내기',
                                     child: FilledButton(
                                       onPressed: _sending ? null : _send,
-                                      style: FilledButton.styleFrom(
-                                        minimumSize: const Size(40, 36),
-                                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      style: _rowButton(
+                                        FilledButton.styleFrom(minimumSize: Size(controlHeight + 12, 0)),
                                       ),
                                       child: _sending
                                           ? const SizedBox.square(

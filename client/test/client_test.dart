@@ -1295,6 +1295,31 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets("the input's bottom row: every button as tall as the others", (tester) async {
+    debugIsDesktop = true;
+    addTearDown(() => debugIsDesktop = null);
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: SessionView(conn: conn, sessionId: 'row', embedded: true)),
+      ),
+    );
+    conn.controller('row').updateInfo(SessionInfo.fromJson({'id': 'row', 'state': 'working'}));
+    await tester.pump();
+    final send = tester.getSize(find.ancestor(of: find.byIcon(Icons.send_rounded), matching: find.byType(FilledButton)));
+    final stop = tester.getSize(find.ancestor(of: find.text('중단'), matching: find.byType(OutlinedButton)));
+    final slash = tester.getSize(find.ancestor(of: find.text('/명령'), matching: find.byType(OutlinedButton)));
+    expect(send.height, 28);
+    expect(stop.height, 28);
+    expect(slash.height, 28);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('a shell command and its output show in one block', (tester) async {
     final use = TimelineEvent(
       seq: 1,
