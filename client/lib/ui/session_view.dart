@@ -1498,7 +1498,6 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (info != null && info.ports.isNotEmpty) SharedPortsBar(conn: widget.conn, ports: info.ports),
                 if (info != null && info.fresh && widget.conn.installedAgents.length > 1)
                   AgentPicker(
                     agents: widget.conn.installedAgents,

@@ -109,57 +109,61 @@ class Inspector extends StatelessWidget {
               ],
               if (info != null && info.workflows.isNotEmpty) ...[
                 const SizedBox(height: 22),
-                SectionLabel(
-                  info.runningWorkflows > 0
+                FoldSection(
+                  id: 'workflows',
+                  title: info.runningWorkflows > 0
                       ? '워크플로 · ${info.runningWorkflows}개 실행 중'
                       : '워크플로 · ${info.workflows.length}',
+                  children: [WorkflowList(ctl: ctl, runs: info.workflows)],
                 ),
-                const SizedBox(height: 4),
-                WorkflowList(ctl: ctl, runs: info.workflows),
               ],
               if (info != null && info.agents.isNotEmpty) ...[
                 const SizedBox(height: 22),
-                SectionLabel(
-                  info.runningAgents > 0 ? '에이전트 · ${info.runningAgents}개 실행 중' : '에이전트 · ${info.agents.length}',
+                FoldSection(
+                  id: 'agents',
+                  title: info.runningAgents > 0 ? '에이전트 · ${info.runningAgents}개 실행 중' : '에이전트 · ${info.agents.length}',
+                  children: [AgentList(ctl: ctl, agents: info.agents, limit: 8)],
                 ),
-                const SizedBox(height: 4),
-                AgentList(ctl: ctl, agents: info.agents, limit: 8),
               ],
               if (info != null && info.tasks.isNotEmpty) ...[
                 const SizedBox(height: 22),
-                SectionLabel(
-                  info.runningTasks > 0 ? '백그라운드 · ${info.runningTasks}개 실행 중' : '백그라운드 · ${info.tasks.length}',
+                FoldSection(
+                  id: 'tasks',
+                  title: info.runningTasks > 0 ? '백그라운드 · ${info.runningTasks}개 실행 중' : '백그라운드 · ${info.tasks.length}',
+                  children: [TaskList(ctl: ctl, tasks: info.tasks, limit: 8)],
                 ),
-                const SizedBox(height: 4),
-                TaskList(ctl: ctl, tasks: info.tasks, limit: 8),
               ],
               const SizedBox(height: 22),
               _Ports(conn: ctl.server, shared: info?.ports ?? const [], cwd: info?.cwd ?? projectPath),
               const SizedBox(height: 22),
-              SectionLabel('바뀐 파일 · ${files.length}'),
-              const SizedBox(height: 6),
-              if (files.isEmpty) Text('아직 없음', style: TextStyle(fontSize: 12, color: p.muted)),
-              for (final f in files.reversed.take(30))
-                Tooltip(
-                  message: f.path,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _relative(f.path, info?.cwd ?? projectPath),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: mono(context),
-                          ),
+              FoldSection(
+                id: 'files',
+                title: '바뀐 파일 · ${files.length}',
+                children: [
+                  if (files.isEmpty) Text('아직 없음', style: TextStyle(fontSize: 12, color: p.muted)),
+                  for (final f in files.reversed.take(30))
+                    Tooltip(
+                      message: f.path,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _relative(f.path, info?.cwd ?? projectPath),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: mono(context),
+                              ),
+                            ),
+                            if (f.added > 0) Text(' +${f.added}', style: mono(context, color: p.green)),
+                            if (f.removed > 0) Text(' −${f.removed}', style: mono(context, color: p.red)),
+                          ],
                         ),
-                        if (f.added > 0) Text(' +${f.added}', style: mono(context, color: p.green)),
-                        if (f.removed > 0) Text(' −${f.removed}', style: mono(context, color: p.red)),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
+                ],
+              ),
               const SizedBox(height: 22),
               const SectionLabel('세션'),
               const SizedBox(height: 8),
@@ -269,19 +273,16 @@ class _Ports extends StatelessWidget {
             ),
           ),
         );
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        return FoldSection(
+          id: 'ports',
+          title: '포트 · $count',
+          trailing: IconBtn(
+            icon: Icons.add,
+            tooltip: '포트 열기',
+            size: 14,
+            onPressed: () => showPorts(context, conn, cwd: cwd),
+          ),
           children: [
-            SectionLabel(
-              '포트 · $count',
-              trailing: IconBtn(
-                icon: Icons.add,
-                tooltip: '포트 열기',
-                size: 14,
-                onPressed: () => showPorts(context, conn, cwd: cwd),
-              ),
-            ),
-            const SizedBox(height: 6),
             if (count == 0) Text('Claude가 공유하거나 직접 연 포트가 여기 나옵니다', style: TextStyle(fontSize: 12, color: p.muted)),
             for (final s in shared)
               row(
@@ -294,6 +295,67 @@ class _Ports extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// Which inspector sections are folded, by id: the same in every session.
+final _folded = <String, bool>{};
+
+/// An inspector section that folds to its title: a click on the title (or
+/// its chevron) folds or unfolds it.
+class FoldSection extends StatefulWidget {
+  const FoldSection({super.key, required this.id, required this.title, required this.children, this.trailing});
+  final String id;
+  final String title;
+  final List<Widget> children;
+  final Widget? trailing;
+
+  @override
+  State<FoldSection> createState() => _FoldSectionState();
+}
+
+class _FoldSectionState extends State<FoldSection> {
+  bool get _folded_ => _folded[widget.id] ?? false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final folded = _folded_;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Tooltip(
+                message: folded ? '펼치기' : '접기',
+                waitDuration: const Duration(milliseconds: 600),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(4),
+                  onTap: () => setState(() => _folded[widget.id] = !folded),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        AnimatedRotation(
+                          turns: folded ? -0.25 : 0,
+                          duration: const Duration(milliseconds: 120),
+                          child: Icon(Icons.expand_more, size: 14, color: p.muted),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(child: SectionLabel(widget.title)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ?widget.trailing,
+          ],
+        ),
+        if (!folded) ...[const SizedBox(height: 4), ...widget.children],
+      ],
     );
   }
 }

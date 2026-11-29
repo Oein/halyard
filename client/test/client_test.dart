@@ -22,6 +22,7 @@ import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/jobs.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/split_layout.dart';
+import 'package:remote_cl/ui/inspector.dart';
 import 'package:remote_cl/ui/session_view.dart';
 import 'package:remote_cl/ui/share_server.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
@@ -1131,15 +1132,11 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('ports Claude shared show over the input, and go with the session', (tester) async {
+  testWidgets('ports Claude shared show in the inspector, whose sections fold', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildTheme(Brightness.dark),
-        home: Scaffold(body: SessionView(conn: conn, sessionId: 'ports', embedded: true)),
-      ),
-    );
+    await tester.binding.setSurfaceSize(const Size(400, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final ctl = conn.controller('ports');
     ctl.updateInfo(
       SessionInfo.fromJson({
@@ -1150,11 +1147,22 @@ void main() {
         ],
       }),
     );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: Inspector(ctl: ctl)),
+      ),
+    );
     await tester.pump();
-    expect(find.text('Vite dev server · :5173'), findsOneWidget);
-    ctl.updateInfo(SessionInfo.fromJson({'id': 'ports', 'state': 'exited'}));
+    expect(find.text(':5173'), findsOneWidget);
+    expect(find.text('Vite dev server · Claude가 공유'), findsOneWidget);
+    // Folded to its title, and back.
+    await tester.tap(find.text('포트 · 1'));
     await tester.pump();
-    expect(find.textContaining(':5173'), findsNothing);
+    expect(find.text(':5173'), findsNothing);
+    await tester.tap(find.text('포트 · 1'));
+    await tester.pump();
+    expect(find.text(':5173'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });
