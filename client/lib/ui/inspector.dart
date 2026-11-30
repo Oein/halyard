@@ -123,7 +123,7 @@ class Inspector extends StatelessWidget {
                 FoldSection(
                   id: 'agents',
                   title: info.runningAgents > 0 ? '에이전트 · ${info.runningAgents}개 실행 중' : '에이전트 · ${info.agents.length}',
-                  children: [AgentList(ctl: ctl, agents: info.agents, limit: 5)],
+                  children: [AgentList(ctl: ctl, agents: info.agents, limit: 4)],
                 ),
               ],
               if (info != null && info.tasks.isNotEmpty) ...[
@@ -131,7 +131,7 @@ class Inspector extends StatelessWidget {
                 FoldSection(
                   id: 'tasks',
                   title: info.runningTasks > 0 ? '백그라운드 · ${info.runningTasks}개 실행 중' : '백그라운드 · ${info.tasks.length}',
-                  children: [TaskList(ctl: ctl, tasks: info.tasks, limit: 5)],
+                  children: [TaskList(ctl: ctl, tasks: info.tasks, limit: 4)],
                 ),
               ],
               if (info != null && info.artifacts.isNotEmpty) ...[
@@ -154,7 +154,7 @@ class Inspector extends StatelessWidget {
                   if (files.isEmpty) Text('아직 없음', style: TextStyle(fontSize: 12, color: p.muted)),
                   ClampedColumn(
                     id: 'files',
-                    visible: 8,
+                    visible: 7,
                     children: [
                       for (final f in files.reversed)
                         Tooltip(

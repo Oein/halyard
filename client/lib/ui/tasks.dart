@@ -1,6 +1,7 @@
 // Background shells and monitors Claude started: a list of them, and one
 // task's output as it grows.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -43,7 +44,8 @@ class TaskList extends StatefulWidget {
   final SessionController ctl;
   final List<TaskInfo> tasks;
 
-  /// Shows this many rows, and the rest under "더 보기".
+  /// Shows the running rows, this many at most, the next fading into
+  /// "더 보기".
   final int? limit;
 
   @override
@@ -75,7 +77,7 @@ class _TaskListState extends State<TaskList> {
       for (final t in [...running, ...done]) _TaskRow(t: t, onTap: () => showTask(context, widget.ctl, t)),
     ];
     if (widget.limit == null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
-    return ClampedColumn(id: 'tasks', visible: widget.limit!, children: rows);
+    return ClampedColumn(id: 'tasks', visible: math.min(running.length, widget.limit!), children: rows);
   }
 }
 

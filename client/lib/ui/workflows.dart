@@ -1,6 +1,7 @@
 // Claude Code's workflow runs: a script running many agents, shown as its
 // terminal shows them, with each run's phases and agents.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -189,7 +190,8 @@ class WorkflowList extends StatelessWidget {
   final SessionController ctl;
   final List<WorkflowRun> runs;
 
-  /// Shows this many rows, and the rest under "더 보기".
+  /// Shows the running rows, this many at most, the next fading into
+  /// "더 보기".
   final int? limit;
 
   @override
@@ -197,7 +199,8 @@ class WorkflowList extends StatelessWidget {
     final sorted = [...runs.where((r) => r.running), ...runs.where((r) => !r.running).toList().reversed];
     final rows = [for (final r in sorted) WorkflowRow(r: r, onTap: () => showWorkflow(context, ctl, r.id))];
     if (limit == null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
-    return ClampedColumn(id: 'workflows', visible: limit!, children: rows);
+    final running = runs.where((r) => r.running).length;
+    return ClampedColumn(id: 'workflows', visible: math.min(running, limit!), children: rows);
   }
 }
 

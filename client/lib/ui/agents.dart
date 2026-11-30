@@ -1,6 +1,7 @@
 // Subagents Claude started with the Agent tool: a list of them, and one
 // agent's own conversation.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -53,7 +54,8 @@ class AgentList extends StatefulWidget {
   final SessionController ctl;
   final List<AgentInfo> agents;
 
-  /// Shows this many rows, and the rest under "더 보기".
+  /// Shows the running rows, this many at most, the next fading into
+  /// "더 보기".
   final int? limit;
 
   @override
@@ -85,7 +87,7 @@ class _AgentListState extends State<AgentList> {
       for (final a in [...running, ...done]) _AgentRow(a: a, onTap: () => showAgent(context, widget.ctl, a)),
     ];
     if (widget.limit == null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
-    return ClampedColumn(id: 'agents', visible: widget.limit!, children: rows);
+    return ClampedColumn(id: 'agents', visible: math.min(running.length, widget.limit!), children: rows);
   }
 }
 

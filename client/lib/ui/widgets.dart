@@ -694,11 +694,11 @@ Future<List<UploadSource>> pickUploads(BuildContext context) async {
 /// Which [ClampedColumn]s are opened in full, by id: the same everywhere.
 final _clampOpen = <String, bool>{};
 
-/// A list that shows its first [visible] rows, the last of them fading
-/// out, and a "더 보기" under them; opened, it shows all with "접기" at its
-/// foot. A list that is short enough shows as it is.
+/// A list that shows its first [visible] rows, the next one fading out,
+/// and a "더 보기" under them; opened, it shows all with "접기" at its foot.
+/// A list that is short enough shows as it is.
 class ClampedColumn extends StatefulWidget {
-  const ClampedColumn({super.key, required this.id, required this.children, this.visible = 5});
+  const ClampedColumn({super.key, required this.id, required this.children, this.visible = 4});
   final String id;
   final List<Widget> children;
   final int visible;
@@ -711,7 +711,7 @@ class _ClampedColumnState extends State<ClampedColumn> {
   @override
   Widget build(BuildContext context) {
     final rows = widget.children;
-    // One more row is cheaper to show than a button.
+    // The faded row and the button cost more than one row would.
     if (rows.length <= widget.visible + 1) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
     }
@@ -727,7 +727,7 @@ class _ClampedColumnState extends State<ClampedColumn> {
         children: open
             ? [...rows, _MoreButton(label: '접기', up: true, onTap: toggle)]
             : [
-                ...rows.take(widget.visible - 1),
+                ...rows.take(widget.visible),
                 IgnorePointer(
                   child: ShaderMask(
                     blendMode: BlendMode.dstIn,
@@ -737,7 +737,7 @@ class _ClampedColumnState extends State<ClampedColumn> {
                       colors: [Colors.white, Color(0x00FFFFFF)],
                       stops: [0.05, 1],
                     ).createShader(r),
-                    child: rows[widget.visible - 1],
+                    child: rows[widget.visible],
                   ),
                 ),
                 _MoreButton(label: '$hidden개 더 보기', up: false, onTap: toggle),
