@@ -470,8 +470,6 @@ class _HomeScreenState extends State<HomeScreen> {
         shellOpen: _terminals.contains(id),
         onOpenShell: () => _openShell(id),
         onCloseShell: () => setState(() => _terminals.remove(id)),
-        onOpenClaude: () => _openClaude(id),
-        claudeRequest: _claudeRequests[id] ?? 0,
         focusRequest: focused ? _focusRequest : 0,
       ),
     );
@@ -541,13 +539,6 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Opens session [id]'s shell under it (it stays open: the panel's own
   /// bar closes it).
   void _openShell(String id) => setState(() => _terminals.add(id));
-
-  /// Opens session [id]'s panel on Claude Code's own screen.
-  void _openClaude(String id) => setState(() {
-    _terminals.add(id);
-    _claudeRequests[id] = (_claudeRequests[id] ?? 0) + 1;
-  });
-  final Map<String, int> _claudeRequests = {};
 
   Future<void> _newSession(Project? project, {bool scratch = false}) async {
     if (!conn.connected) return;
@@ -927,7 +918,7 @@ class _HomeScreenState extends State<HomeScreen> {
               key: ValueKey('inspector-$sel'),
               ctl: conn.controller(sel!),
               projectPath: conn.projectById(conn.sessions[sel]?.projectId)?.path,
-              onTerminal: running ? () => _openClaude(sel) : null,
+              onTerminal: running ? () => app.setTerminalView(sel, true) : null,
             ),
           ),
         ],

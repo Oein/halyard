@@ -1232,9 +1232,9 @@ void main() {
       {'cwd': '/srv/app'},
     ]);
     expect(find.text('셸 · bash'), findsOneWidget);
-    // Claude Code's own screen is listed first, as the panel used to show it.
-    expect(find.text('Claude Code'), findsOneWidget);
-    expect(find.text('bash 1'), findsOneWidget);
+    // Claude Code's screen is not one of them: the view's toggle shows it.
+    expect(find.text('Claude Code'), findsNothing);
+    expect(find.text('bash 1'), findsNothing, reason: 'one shell shows alone');
     // A second one, listed beside the first.
     await tester.tap(find.byTooltip('새 터미널'));
     await tester.pump();
@@ -1248,16 +1248,8 @@ void main() {
     await conn.closeShell(conn.shells.last);
     await tester.pump();
     expect(closed, 0, reason: 'one left');
-    // The last one exits: Claude's screen stays.
+    // The last one exits: the panel goes (Claude's screen is the view's toggle).
     await conn.closeShell(conn.shells.single);
-    await tester.pump();
-    expect(closed, 0);
-    expect(find.byKey(const ValueKey('claude')), findsOneWidget);
-    expect(find.text('Claude Code 화면을 그대로 조작합니다'), findsOneWidget);
-    // Claude stopped, nothing left to show: the panel goes.
-    conn.controller('shs').updateInfo(SessionInfo.fromJson({'id': 'shs', 'state': 'exited', 'cwd': '/srv/app'}));
-    await tester.pump();
-    conn.notifyListeners();
     await tester.pump();
     expect(closed, 1);
     await tester.pumpWidget(const SizedBox());

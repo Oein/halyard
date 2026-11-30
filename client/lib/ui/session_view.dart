@@ -52,8 +52,6 @@ class SessionView extends StatefulWidget {
     this.shellOpen = false,
     this.onOpenShell,
     this.onCloseShell,
-    this.onOpenClaude,
-    this.claudeRequest = 0,
     this.focusRequest = 0,
   });
   final ServerConn conn;
@@ -67,11 +65,6 @@ class SessionView extends StatefulWidget {
   final bool shellOpen;
   final VoidCallback? onOpenShell;
   final VoidCallback? onCloseShell;
-
-  /// Desktop: opens the panel on Claude Code's own screen; each change of
-  /// [claudeRequest] turns the open panel to it.
-  final VoidCallback? onOpenClaude;
-  final int claudeRequest;
 
   /// Changes when the keyboard moved to this view, so typing lands here.
   final int focusRequest;
@@ -129,15 +122,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     }
   }
 
-  /// Claude Code's own screen, for what it answers only there: under the
-  /// conversation on a desktop, as before; the terminal view elsewhere.
-  void _showClaudeScreen() {
-    if (widget.onOpenClaude != null) {
-      widget.onOpenClaude!();
-    } else {
-      _setTermView(true);
-    }
-  }
+  /// Claude Code's own screen, for what it answers only there: the
+  /// session turned to its terminal view (the same as the toggle).
+  void _showClaudeScreen() => _setTermView(true);
 
   /// Opens a shell in the session's folder: under the conversation on a
   /// desktop, as its own page elsewhere. Not a toggle: it opens (or comes
@@ -837,8 +824,6 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                       conn: widget.conn,
                       sessionId: widget.sessionId,
                       cwd: info.cwd,
-                      claude: info.claude ? ctl : null,
-                      claudeRequest: widget.claudeRequest,
                       onClose: widget.onCloseShell,
                     ),
                   ),
@@ -1965,39 +1950,21 @@ class _PullDownState extends State<_PullDown> {
 /// first opens in the session's folder the first time; the panel closes
 /// when the last one exits.
 class _SessionShell extends StatefulWidget {
-  const _SessionShell({
-    super.key,
-    required this.conn,
-    required this.sessionId,
-    required this.cwd,
-    this.claude,
-    this.claudeRequest = 0,
-    this.onClose,
-  });
+  const _SessionShell({super.key, required this.conn, required this.sessionId, required this.cwd, this.onClose});
   final ServerConn conn;
   final String sessionId;
   final String cwd;
-
-  /// Turns the panel to Claude Code's screen as it changes (0: never).
-  final int claudeRequest;
-
-  /// Claude Code's own screen, listed first while it runs, as the panel
-  /// under the conversation used to show it.
-  final SessionController? claude;
   final VoidCallback? onClose;
 
   @override
   State<_SessionShell> createState() => _SessionShellState();
 }
 
-const _claudeTab = 'claude';
-
 class _SessionShellState extends State<_SessionShell> {
   Object? _error;
   bool _opening = false;
 
-  /// The tab shown: a shell's id, or [_claudeTab]; the newest shell when
-  /// null or gone.
+  /// The shell shown, by id; the newest when null or gone.
   String? _selected;
 
   /// Whether any shell ran here yet: the panel closes when the last one
@@ -2008,21 +1975,11 @@ class _SessionShellState extends State<_SessionShell> {
   void initState() {
     super.initState();
     widget.conn.addListener(_check);
-    if (widget.claudeRequest != 0 && _claudeShown) {
-      // Opened for Claude's screen: no shell until one is asked for.
-      _selected = _claudeTab;
-      _had = widget.conn.sessionShellsOf(widget.sessionId).isNotEmpty;
-    } else if (widget.conn.sessionShellsOf(widget.sessionId).isEmpty) {
+    if (widget.conn.sessionShellsOf(widget.sessionId).isEmpty) {
       _add();
     } else {
       _had = true;
     }
-  }
-
-  @override
-  void didUpdateWidget(covariant _SessionShell old) {
-    super.didUpdateWidget(old);
-    if (widget.claudeRequest != old.claudeRequest && widget.claudeRequest != 0) _selected = _claudeTab;
   }
 
   @override
@@ -2031,17 +1988,11 @@ class _SessionShellState extends State<_SessionShell> {
     super.dispose();
   }
 
-  bool get _claudeShown => widget.claude?.running ?? false;
-
   void _check() {
     if (!mounted) return;
     final none = widget.conn.sessionShellsOf(widget.sessionId).isEmpty;
     if (_had && !_opening && none) {
-      if (_claudeShown) {
-        setState(() => _selected = _claudeTab); // Claude's screen stays
-      } else {
-        widget.onClose?.call();
-      }
+      widget.onClose?.call();
     } else {
       setState(() {});
     }
@@ -2067,9 +2018,7 @@ class _SessionShellState extends State<_SessionShell> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final shells = widget.conn.sessionShellsOf(widget.sessionId);
-    final claude = _claudeShown ? widget.claude : null;
-    final showClaude = claude != null && (_selected == _claudeTab || shells.isEmpty);
-    if (shells.isEmpty && claude == null) {
+    if (shells.isEmpty) {
       if (_error == null) return const Center(child: CircularProgressIndicator());
       return Center(
         child: Column(
@@ -2090,33 +2039,26 @@ class _SessionShellState extends State<_SessionShell> {
       );
     }
     final add = IconBtn(icon: Icons.add, tooltip: '새 터미널', size: 14, onPressed: _opening ? null : _add);
-    final Widget panel;
-    ShellInfo? shell;
-    if (showClaude) {
-      panel = TerminalPanel(key: const ValueKey(_claudeTab), ctl: claude, onClose: widget.onClose, actions: [add]);
-    } else {
-      final sh = shell = shells.where((s) => s.id == _selected).firstOrNull ?? shells.last;
-      panel = TerminalPanel(
-        key: ValueKey(sh.id),
-        ctl: widget.conn.shellTerminal(sh),
-        title: '셸 · ${sh.shell}',
-        subtitle: sh.cwd,
-        onClose: widget.onClose,
-        actions: [
-          add,
-          if (WindowScope.of(context) case final w?)
-            IconBtn(icon: Icons.tab_outlined, tooltip: '탭으로 열기', size: 14, onPressed: () => w.openShell(sh)),
-          IconBtn(
-            icon: Icons.delete_outline,
-            tooltip: '이 셸 끝내기',
-            size: 14,
-            onPressed: () => guard(context, () => widget.conn.closeShell(sh)),
-          ),
-        ],
-      );
-    }
-    final tabs = (claude != null ? 1 : 0) + shells.length;
-    if (tabs < 2) return panel;
+    final sh = shells.where((s) => s.id == _selected).firstOrNull ?? shells.last;
+    final Widget panel = TerminalPanel(
+      key: ValueKey(sh.id),
+      ctl: widget.conn.shellTerminal(sh),
+      title: '셸 · ${sh.shell}',
+      subtitle: sh.cwd,
+      onClose: widget.onClose,
+      actions: [
+        add,
+        if (WindowScope.of(context) case final w?)
+          IconBtn(icon: Icons.tab_outlined, tooltip: '탭으로 열기', size: 14, onPressed: () => w.openShell(sh)),
+        IconBtn(
+          icon: Icons.delete_outline,
+          tooltip: '이 셸 끝내기',
+          size: 14,
+          onPressed: () => guard(context, () => widget.conn.closeShell(sh)),
+        ),
+      ],
+    );
+    if (shells.length < 2) return panel;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2130,17 +2072,10 @@ class _SessionShellState extends State<_SessionShell> {
           child: ListView(
             padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
-              if (claude != null)
-                _ShellTab(
-                  label: 'Claude Code',
-                  icon: Icons.auto_awesome,
-                  selected: showClaude,
-                  onTap: () => setState(() => _selected = _claudeTab),
-                ),
               for (final (i, s) in shells.indexed)
                 _ShellTab(
                   label: '${s.shell} ${i + 1}',
-                  selected: !showClaude && s.id == shell?.id,
+                  selected: s.id == sh.id,
                   onTap: () => setState(() => _selected = s.id),
                   onClose: () => guard(context, () => widget.conn.closeShell(s)),
                 ),
@@ -2154,18 +2089,11 @@ class _SessionShellState extends State<_SessionShell> {
 
 /// One shell in the list beside the panel; ending it on hover.
 class _ShellTab extends StatefulWidget {
-  const _ShellTab({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.onClose,
-    this.icon = Icons.terminal,
-  });
+  const _ShellTab({required this.label, required this.selected, required this.onTap, this.onClose});
   final String label;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback? onClose;
-  final IconData icon;
 
   @override
   State<_ShellTab> createState() => _ShellTabState();
@@ -2192,7 +2120,7 @@ class _ShellTabState extends State<_ShellTab> {
           ),
           child: Row(
             children: [
-              Icon(widget.icon, size: 14, color: color),
+              Icon(Icons.terminal, size: 14, color: color),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
