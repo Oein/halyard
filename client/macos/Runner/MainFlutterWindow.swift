@@ -15,6 +15,26 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
+    // The app's choice of full screen (app_state.dart, nativeFullScreen).
+    let channel = FlutterMethodChannel(
+      name: "remote_cl/window", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return result(nil) }
+      switch call.method {
+      case "setNativeFullScreen":
+        let native = (call.arguments as? Bool) ?? false
+        if native != self.nativeFullScreen {
+          // Leave the one in use before the other takes over.
+          if self.simpleFullScreen { self.toggleSimpleFullScreen() }
+          if self.styleMask.contains(.fullScreen) { self.toggleNativeFullScreen() }
+          self.nativeFullScreen = native
+        }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
     super.awakeFromNib()
 
     // AppKit puts the traffic lights back at their default spot after
@@ -33,6 +53,51 @@ class MainFlutterWindow: NSWindow {
       }
     }
     DispatchQueue.main.async { [weak self] in self?.placeTrafficLights() }
+  }
+
+  /// macOS's own full screen (a Space of its own) rather than the window
+  /// filling the screen. On a ProMotion display macOS hands an app in its
+  /// own full screen far fewer refreshes than it can draw (frames cost a
+  /// few ms, the rate drops to 30-40), so by default the window fills the
+  /// screen instead, as iTerm2 does with native full screen off.
+  var nativeFullScreen = false
+
+  /// Filling the screen, and the frame to go back to.
+  private(set) var simpleFullScreen = false
+  private var frameBeforeFullScreen: NSRect?
+
+  override func toggleFullScreen(_ sender: Any?) {
+    if nativeFullScreen || styleMask.contains(.fullScreen) {
+      super.toggleFullScreen(sender)
+    } else {
+      toggleSimpleFullScreen()
+    }
+  }
+
+  private func toggleNativeFullScreen() { super.toggleFullScreen(nil) }
+
+  func toggleSimpleFullScreen() {
+    if simpleFullScreen {
+      simpleFullScreen = false
+      NSApp.presentationOptions = []
+      if let frame = frameBeforeFullScreen { setFrame(frame, display: true, animate: false) }
+      frameBeforeFullScreen = nil
+    } else {
+      guard let screen = self.screen ?? NSScreen.main else { return }
+      frameBeforeFullScreen = frame
+      simpleFullScreen = true
+      // The menu bar and Dock come back when the pointer goes to them.
+      NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
+      setFrame(screen.frame, display: true, animate: false)
+    }
+    placeTrafficLights()
+  }
+
+  /// Filling the screen means covering the menu bar's strip too, which
+  /// AppKit would otherwise keep a window out of.
+  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+    if simpleFullScreen { return frameRect }
+    return super.constrainFrameRect(frameRect, to: screen)
   }
 
   override func layoutIfNeeded() {

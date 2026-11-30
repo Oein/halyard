@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/widgets.dart';
 
@@ -75,6 +76,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
     terminalDefault = await storage.get('terminalDefault') == 'true';
     compactHeader = await storage.get('compactHeader') == 'true';
+    nativeFullScreen = await storage.get('nativeFullScreen') == 'true';
+    unawaited(_tellNativeFullScreen());
     lastAgent = await storage.get('lastAgent') ?? 'claude';
     try {
       final kb = await storage.get('keybindings');
@@ -357,6 +360,27 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     lastAgent = id;
     notifyListeners();
     unawaited(_storage.set('lastAgent', id));
+  }
+
+  /// macOS: its own full screen (a Space of its own) rather than the
+  /// window filling the screen. Off by default: on a ProMotion display
+  /// macOS gives an app in its own full screen far fewer frames.
+  bool nativeFullScreen = false;
+
+  void setNativeFullScreen(bool on) {
+    nativeFullScreen = on;
+    notifyListeners();
+    unawaited(_storage.set('nativeFullScreen', '$on'));
+    unawaited(_tellNativeFullScreen());
+  }
+
+  Future<void> _tellNativeFullScreen() async {
+    if (kIsWeb || !Platform.isMacOS) return;
+    try {
+      await const MethodChannel('remote_cl/window').invokeMethod('setNativeFullScreen', nativeFullScreen);
+    } catch (_) {
+      // a build without it
+    }
   }
 
   /// Session headers in one line (title only) rather than two.
