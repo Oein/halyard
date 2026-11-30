@@ -1924,17 +1924,22 @@ class _PullDownState extends State<_PullDown> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enabled) return widget.child;
+    // Always the same tree, only the handlers come and go: wrapping the
+    // child when the keyboard comes up would build the input anew, and it
+    // would lose the focus that brought the keyboard up.
+    final on = widget.enabled;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onVerticalDragStart: (_) => _pulled = 0,
-      onVerticalDragUpdate: (d) {
-        _pulled += d.delta.dy;
-        if (_pulled > 16) {
-          _pulled = double.negativeInfinity; // once per swipe
-          widget.onPull();
-        }
-      },
+      onVerticalDragStart: on ? (_) => _pulled = 0 : null,
+      onVerticalDragUpdate: on
+          ? (d) {
+              _pulled += d.delta.dy;
+              if (_pulled > 16) {
+                _pulled = double.negativeInfinity; // once per swipe
+                widget.onPull();
+              }
+            }
+          : null,
       child: widget.child,
     );
   }

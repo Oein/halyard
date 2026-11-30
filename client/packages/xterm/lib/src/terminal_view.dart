@@ -384,6 +384,18 @@ class TerminalViewState extends State<TerminalView> {
   }
 
   void _onInsert(String text) {
+    // The soft keyboard's return comes as an inserted "\n" (a line feed,
+    // Ctrl+J, which programs such as Claude Code take as a new line): it
+    // is the Enter key, as a hardware keyboard sends it.
+    if (text.contains('\n')) {
+      final parts = text.replaceAll('\r\n', '\n').split('\n');
+      for (final (i, part) in parts.indexed) {
+        if (i > 0) widget.terminal.keyInput(TerminalKey.enter);
+        if (part.isNotEmpty) _onInsert(part);
+      }
+      _scrollToBottom();
+      return;
+    }
     final key = charToTerminalKey(text.trim());
 
     // On mobile platforms there is no guarantee that virtual keyboard will

@@ -1121,9 +1121,16 @@ void main() {
     expect(tester.widget<TextField>(field).maxLines, 8);
 
     await tester.tap(field);
+    await tester.pump();
+    final editing = tester.state(find.byType(EditableText).last);
     tester.view.viewInsets = const FakeViewPadding(bottom: 336);
     await tester.pump();
+    await tester.pump();
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    // The keyboard coming up keeps the field as it was, so it keeps the
+    // focus (built anew, it lost it and the keyboard went away).
+    expect(tester.state(find.byType(EditableText).last), same(editing));
+    expect(tester.testTextInput.isVisible, isTrue);
     expect(tester.widget<TextField>(field).maxLines, 5, reason: 'fewer lines above the keyboard');
     // Nothing shows for it; a swipe down on the box's edge, beside the text.
     expect(find.bySemanticsLabel('키보드 내리기'), findsNothing);

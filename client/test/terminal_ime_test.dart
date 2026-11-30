@@ -60,4 +60,32 @@ void main() {
     edit.updateEditingValue(const TextEditingValue(text: 'ab', selection: TextSelection.collapsed(offset: 2)));
     expect(out, isEmpty);
   });
+
+  testWidgets("the soft keyboard's return is Enter, not a new line", (tester) async {
+    final out = <String>[];
+    final t = Terminal(onOutput: out.add);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SizedBox(width: 400, height: 200, child: TerminalView(t, autofocus: true))),
+      ),
+    );
+    await tester.pump();
+    final edit = tester.state<CustomTextEditState>(find.byType(CustomTextEdit));
+    void field(String text) => edit.updateEditingValue(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      ),
+    );
+    field('hi');
+    field('hi\n');
+    expect(out, ['hi', '\r']);
+    out.clear();
+    // Text and its return in one update.
+    field('hi\nyo\n');
+    expect(out, ['yo', '\r']);
+    out.clear();
+    edit.updateEditingValue(const TextEditingValue(text: 'a\nb', selection: TextSelection.collapsed(offset: 3)));
+    expect(out.join(), isNot(contains('\n')));
+  });
 }
