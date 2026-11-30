@@ -101,7 +101,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 SwitchListTile(
                   title: const Text('macOS 기본 전체 화면 사용'),
                   subtitle: const Text(
-                    '끄면 전체 화면이 창을 화면 가득 채우는 방식이 됩니다(iTerm2와 같은 방식). ProMotion 화면의 macOS 전체 화면에서는 시스템이 화면을 덜 갱신해 스크롤이 끊깁니다.',
+                    '켜 두면 전체 화면이 별도 공간(Space)으로 넘어갑니다. 끄면 지금 공간에서 창이 화면을 가득 채웁니다(iTerm2와 같은 방식). ProMotion 화면에서 전체 화면 스크롤이 끊기면 꺼 보세요.',
                   ),
                   value: app.nativeFullScreen,
                   onChanged: app.setNativeFullScreen,

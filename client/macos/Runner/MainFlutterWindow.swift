@@ -55,23 +55,31 @@ class MainFlutterWindow: NSWindow {
     DispatchQueue.main.async { [weak self] in self?.placeTrafficLights() }
   }
 
-  /// macOS's own full screen (a Space of its own) rather than the window
-  /// filling the screen. On a ProMotion display macOS hands an app in its
-  /// own full screen far fewer refreshes than it can draw (frames cost a
-  /// few ms, the rate drops to 30-40), so by default the window fills the
-  /// screen instead, as iTerm2 does with native full screen off.
-  var nativeFullScreen = false
+  /// macOS's own full screen (a Space of its own), the default. Off, the
+  /// window fills the screen in its Space instead, as iTerm2 can: on a
+  /// ProMotion display macOS hands an app in its own full screen far fewer
+  /// refreshes than it can draw (frames cost a few ms, the rate drops to
+  /// 30-40), which filling the screen avoids.
+  var nativeFullScreen = true
 
   /// Filling the screen, and the frame to go back to.
   private(set) var simpleFullScreen = false
   private var frameBeforeFullScreen: NSRect?
 
+  /// One press can reach toggleFullScreen twice (the menu's key equivalent
+  /// and the window's own handling); the second within this is dropped,
+  /// or it would leave full screen as soon as it entered.
+  private var lastToggle = Date.distantPast
+
   override func toggleFullScreen(_ sender: Any?) {
     if nativeFullScreen || styleMask.contains(.fullScreen) {
       super.toggleFullScreen(sender)
-    } else {
-      toggleSimpleFullScreen()
+      return
     }
+    let now = Date()
+    if now.timeIntervalSince(lastToggle) < 0.4 { return }
+    lastToggle = now
+    toggleSimpleFullScreen()
   }
 
   private func toggleNativeFullScreen() { super.toggleFullScreen(nil) }
@@ -80,8 +88,19 @@ class MainFlutterWindow: NSWindow {
     if simpleFullScreen {
       simpleFullScreen = false
       NSApp.presentationOptions = []
-      if let frame = frameBeforeFullScreen { setFrame(frame, display: true, animate: false) }
+      let back = frameBeforeFullScreen
       frameBeforeFullScreen = nil
+      // Once the menu bar and Dock are back, so the frame is not kept out
+      // of their strips half-way.
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        if let back {
+          self.setFrame(back, display: true, animate: true)
+        } else if let screen = self.screen ?? NSScreen.main {
+          self.setFrame(screen.visibleFrame.insetBy(dx: 60, dy: 40), display: true, animate: true)
+        }
+        self.placeTrafficLights()
+      }
     } else {
       guard let screen = self.screen ?? NSScreen.main else { return }
       frameBeforeFullScreen = frame
@@ -89,8 +108,8 @@ class MainFlutterWindow: NSWindow {
       // The menu bar and Dock come back when the pointer goes to them.
       NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
       setFrame(screen.frame, display: true, animate: false)
+      placeTrafficLights()
     }
-    placeTrafficLights()
   }
 
   /// Filling the screen means covering the menu bar's strip too, which

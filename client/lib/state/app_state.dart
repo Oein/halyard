@@ -76,7 +76,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
     terminalDefault = await storage.get('terminalDefault') == 'true';
     compactHeader = await storage.get('compactHeader') == 'true';
-    nativeFullScreen = await storage.get('nativeFullScreen') == 'true';
+    nativeFullScreen = await storage.get('nativeFullScreen') != 'false';
     unawaited(_tellNativeFullScreen());
     lastAgent = await storage.get('lastAgent') ?? 'claude';
     try {
@@ -362,10 +362,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_storage.set('lastAgent', id));
   }
 
-  /// macOS: its own full screen (a Space of its own) rather than the
-  /// window filling the screen. Off by default: on a ProMotion display
-  /// macOS gives an app in its own full screen far fewer frames.
-  bool nativeFullScreen = false;
+  /// macOS: its own full screen (a Space of its own), the default; off,
+  /// the window fills the screen in its Space instead, which keeps the
+  /// frame rate on a ProMotion display (macOS gives an app in its own full
+  /// screen far fewer frames there).
+  bool nativeFullScreen = true;
 
   void setNativeFullScreen(bool on) {
     nativeFullScreen = on;
