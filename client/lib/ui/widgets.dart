@@ -777,6 +777,74 @@ class ClampedColumn extends StatefulWidget {
 }
 
 class _ClampedColumnState extends State<ClampedColumn> {
+  ScrollableState? _scrollable;
+  ScrollPosition? _position;
+
+  /// Opened and running past the bottom of what scrolls it: where, in the
+  /// list, its fold button floats (at that bottom), or null.
+  double? _floatAt;
+
+  static const _buttonHeight = 26.0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scrollable = Scrollable.maybeOf(context);
+    final position = _scrollable?.position;
+    if (position != _position) {
+      _position?.removeListener(_place);
+      _position = position?..addListener(_place);
+    }
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_place);
+    super.dispose();
+  }
+
+  /// Floats the fold button at the bottom of the view while the opened
+  /// list goes on below it and its top is in view.
+  void _place() {
+    if (!mounted) return;
+    double? at;
+    final box = context.findRenderObject() as RenderBox?;
+    final view = _scrollable?.context.findRenderObject() as RenderBox?;
+    if ((_clampOpen[widget.id] ?? false) &&
+        box != null &&
+        view != null &&
+        box.attached &&
+        view.attached &&
+        box.hasSize) {
+      final top = box.localToGlobal(Offset.zero, ancestor: view).dy;
+      final bottom = top + box.size.height;
+      final viewBottom = view.size.height;
+      // The list's own button is out of sight below, and enough of the
+      // list is in sight for a button over it to make sense.
+      if (bottom > viewBottom && top < viewBottom - _buttonHeight * 2) {
+        at = viewBottom - top - _buttonHeight - 6;
+      }
+    }
+    if (at != _floatAt) setState(() => _floatAt = at);
+  }
+
+  void _close() {
+    setState(() {
+      _clampOpen[widget.id] = false;
+      _floatAt = null;
+    });
+    // Folded, the list's top may be above the view: bring it back.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = context.findRenderObject() as RenderBox?;
+      final view = _scrollable?.context.findRenderObject() as RenderBox?;
+      if (box == null || view == null || !box.attached || !view.attached) return;
+      if (box.localToGlobal(Offset.zero, ancestor: view).dy < 0) {
+        Scrollable.ensureVisible(context, duration: const Duration(milliseconds: 160));
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final rows = widget.children;
@@ -785,9 +853,13 @@ class _ClampedColumnState extends State<ClampedColumn> {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
     }
     final open = _clampOpen[widget.id] ?? false;
-    void toggle() => setState(() => _clampOpen[widget.id] = !open);
+    void toggle() {
+      if (open) return _close();
+      setState(() => _clampOpen[widget.id] = true);
+    }
+
     final hidden = rows.length - widget.visible;
-    return AnimatedSize(
+    final list = AnimatedSize(
       duration: const Duration(milliseconds: 160),
       curve: Curves.easeOut,
       alignment: Alignment.topCenter,
@@ -813,14 +885,45 @@ class _ClampedColumnState extends State<ClampedColumn> {
               ],
       ),
     );
+    if (!open) return list;
+    // Its height changes as it opens and as its rows do: the button is
+    // placed again each time (a change of place only rebuilds).
+    final sized = NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _place());
+        return true;
+      },
+      child: SizeChangedLayoutNotifier(child: list),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _place());
+    final at = _floatAt;
+    // The same tree with the button or without, so the rows stay as they are.
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        sized,
+        if (at != null)
+          Positioned(
+            top: at,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: _MoreButton(label: '접기', up: true, onTap: _close, floating: true),
+            ),
+          ),
+      ],
+    );
   }
 }
 
 class _MoreButton extends StatefulWidget {
-  const _MoreButton({required this.label, required this.up, required this.onTap});
+  const _MoreButton({required this.label, required this.up, required this.onTap, this.floating = false});
   final String label;
   final bool up;
   final VoidCallback onTap;
+
+  /// Over the list at the bottom of the view: a pill that reads over rows.
+  final bool floating;
 
   @override
   State<_MoreButton> createState() => _MoreButtonState();
@@ -841,13 +944,23 @@ class _MoreButtonState extends State<_MoreButton> {
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         child: Container(
-          margin: const EdgeInsets.only(top: 2),
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          decoration: BoxDecoration(
-            color: _hover ? p.text.withValues(alpha: 0.06) : null,
-            borderRadius: BorderRadius.circular(6),
-          ),
+          margin: widget.floating ? null : const EdgeInsets.only(top: 2),
+          padding: widget.floating
+              ? const EdgeInsets.symmetric(vertical: 4, horizontal: 12)
+              : const EdgeInsets.symmetric(vertical: 4),
+          decoration: widget.floating
+              ? BoxDecoration(
+                  color: _hover ? p.panel2 : p.panel,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: p.border),
+                  boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 2))],
+                )
+              : BoxDecoration(
+                  color: _hover ? p.text.withValues(alpha: 0.06) : null,
+                  borderRadius: BorderRadius.circular(6),
+                ),
           child: Row(
+            mainAxisSize: widget.floating ? MainAxisSize.min : MainAxisSize.max,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(widget.up ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, size: 15, color: color),
