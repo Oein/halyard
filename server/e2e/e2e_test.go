@@ -1512,3 +1512,21 @@ func TestIdleStop(t *testing.T) {
 		t.Fatal("still marked idle-stopped once running")
 	}
 }
+
+// Back in the default mode, whose footer names no mode, the app follows.
+func TestModeFromScreen(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{PermissionMode: "acceptEdits"})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	mode := func(want string) func(client.Push) bool {
+		return func(p client.Push) bool {
+			var i proto.SessionInfo
+			_ = json.Unmarshal(p.Data, &i)
+			return p.Event == proto.PushSessionState && i.ID == s.ID && i.PermissionMode == want
+		}
+	}
+	await(t, c, "accept edits", mode("acceptEdits"))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "realfooter"})
+	await(t, c, "default, from the screen", mode("default"))
+}

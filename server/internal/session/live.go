@@ -395,6 +395,7 @@ func (l *live) watchScreen(b []byte) {
 		l.menuCheck = time.AfterFunc(250*time.Millisecond, func() {
 			l.checkMenu()
 			l.checkSuggestion()
+			l.checkScreenMode()
 		})
 	} else {
 		l.menuCheck.Reset(250 * time.Millisecond)
@@ -972,4 +973,20 @@ func sameTranscript(have, hook string) bool {
 	}
 	_, err := os.Stat(have)
 	return err == nil
+}
+
+// checkScreenMode reads the permission mode off the drawn screen, under
+// the prompt box: the output's markers miss the default mode (it names
+// none) and parts redrawn without the footer.
+func (l *live) checkScreenMode() {
+	l.mu.Lock()
+	m, ok := claude.ScreenMode(l.term.String())
+	changed := ok && m != l.mode
+	if changed {
+		l.mode = m
+	}
+	l.mu.Unlock()
+	if changed {
+		go l.modeChanged(m)
+	}
 }

@@ -539,6 +539,15 @@ func fakeClaude(args []string) {
 				u := write(map[string]any{"type": "user", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": prompt}})
 				prompts = append(prompts, sent{prompt, u, parent})
 				hook("UserPromptSubmit", map[string]any{"prompt": prompt})
+				if prompt == "realfooter" {
+					// Claude Code 2.1's screen in the default mode: the box, and
+					// under it no mode at all.
+					rule := strings.Repeat("─", 40)
+					fmt.Print("\x1b[2J\x1b[H● hi\r\n\r\n" + rule + "\r\n❯ \r\n" + rule + "\r\n  ? for shortcuts\r\n")
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "footer drawn"}}}})
+					hook("Stop", map[string]any{})
+					continue
+				}
 				if prompt == "whateffort" {
 					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "effort: " + effort}}}})
 					hook("Stop", map[string]any{})
