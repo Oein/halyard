@@ -53,7 +53,7 @@ class AgentList extends StatefulWidget {
   final SessionController ctl;
   final List<AgentInfo> agents;
 
-  /// Finished agents past this many are left out.
+  /// Shows this many rows, and the rest under "더 보기".
   final int? limit;
 
   @override
@@ -80,14 +80,12 @@ class _AgentListState extends State<AgentList> {
   @override
   Widget build(BuildContext context) {
     final running = widget.agents.where((a) => a.running).toList().reversed;
-    var done = widget.agents.where((a) => !a.running).toList().reversed;
-    if (widget.limit != null) done = done.take(widget.limit!);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final a in [...running, ...done]) _AgentRow(a: a, onTap: () => showAgent(context, widget.ctl, a)),
-      ],
-    );
+    final done = widget.agents.where((x) => !x.running).toList().reversed;
+    final rows = [
+      for (final a in [...running, ...done]) _AgentRow(a: a, onTap: () => showAgent(context, widget.ctl, a)),
+    ];
+    if (widget.limit == null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+    return ClampedColumn(id: 'agents', visible: widget.limit!, children: rows);
   }
 }
 
@@ -108,7 +106,7 @@ class _AgentRow extends StatelessWidget {
     ].join(' · ');
     return HoverTile(
       onTap: onTap,
-      tooltip: a.running ? '눌러서 진행 상황 보기' : '눌러서 이 에이전트의 대화 보기',
+      tooltip: '${a.description ?? a.id}\n${a.running ? '눌러서 진행 상황 보기' : '눌러서 이 에이전트의 대화 보기'}',
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Row(

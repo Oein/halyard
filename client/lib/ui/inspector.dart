@@ -115,7 +115,7 @@ class Inspector extends StatelessWidget {
                   title: info.runningWorkflows > 0
                       ? '워크플로 · ${info.runningWorkflows}개 실행 중'
                       : '워크플로 · ${info.workflows.length}',
-                  children: [WorkflowList(ctl: ctl, runs: info.workflows)],
+                  children: [WorkflowList(ctl: ctl, runs: info.workflows, limit: 4)],
                 ),
               ],
               if (info != null && info.agents.isNotEmpty) ...[
@@ -123,7 +123,7 @@ class Inspector extends StatelessWidget {
                 FoldSection(
                   id: 'agents',
                   title: info.runningAgents > 0 ? '에이전트 · ${info.runningAgents}개 실행 중' : '에이전트 · ${info.agents.length}',
-                  children: [AgentList(ctl: ctl, agents: info.agents, limit: 8)],
+                  children: [AgentList(ctl: ctl, agents: info.agents, limit: 5)],
                 ),
               ],
               if (info != null && info.tasks.isNotEmpty) ...[
@@ -131,7 +131,7 @@ class Inspector extends StatelessWidget {
                 FoldSection(
                   id: 'tasks',
                   title: info.runningTasks > 0 ? '백그라운드 · ${info.runningTasks}개 실행 중' : '백그라운드 · ${info.tasks.length}',
-                  children: [TaskList(ctl: ctl, tasks: info.tasks, limit: 8)],
+                  children: [TaskList(ctl: ctl, tasks: info.tasks, limit: 5)],
                 ),
               ],
               if (info != null && info.artifacts.isNotEmpty) ...[
@@ -139,7 +139,9 @@ class Inspector extends StatelessWidget {
                 FoldSection(
                   id: 'artifacts',
                   title: '아티팩트 · ${info.artifacts.length}',
-                  children: [for (final a in info.artifacts) _ArtifactRow(a)],
+                  children: [
+                    ClampedColumn(id: 'artifacts', children: [for (final a in info.artifacts) _ArtifactRow(a)]),
+                  ],
                 ),
               ],
               const SizedBox(height: 22),
@@ -150,27 +152,33 @@ class Inspector extends StatelessWidget {
                 title: '바뀐 파일 · ${files.length}',
                 children: [
                   if (files.isEmpty) Text('아직 없음', style: TextStyle(fontSize: 12, color: p.muted)),
-                  for (final f in files.reversed.take(30))
-                    Tooltip(
-                      message: f.path,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                _relative(f.path, info?.cwd ?? projectPath),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: mono(context),
-                              ),
+                  ClampedColumn(
+                    id: 'files',
+                    visible: 8,
+                    children: [
+                      for (final f in files.reversed)
+                        Tooltip(
+                          message: f.path,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _relative(f.path, info?.cwd ?? projectPath),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: mono(context),
+                                  ),
+                                ),
+                                if (f.added > 0) Text(' +${f.added}', style: mono(context, color: p.green)),
+                                if (f.removed > 0) Text(' −${f.removed}', style: mono(context, color: p.red)),
+                              ],
                             ),
-                            if (f.added > 0) Text(' +${f.added}', style: mono(context, color: p.green)),
-                            if (f.removed > 0) Text(' −${f.removed}', style: mono(context, color: p.red)),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
+                    ],
+                  ),
                 ],
               ),
               const SizedBox(height: 22),
@@ -326,6 +334,7 @@ class FoldSection extends StatefulWidget {
 
 class _FoldSectionState extends State<FoldSection> {
   bool get _folded_ => _folded[widget.id] ?? false;
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
@@ -340,21 +349,31 @@ class _FoldSectionState extends State<FoldSection> {
               child: Tooltip(
                 message: folded ? '펼치기' : '접기',
                 waitDuration: const Duration(milliseconds: 600),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(4),
-                  onTap: () => setState(() => _folded[widget.id] = !folded),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
-                      children: [
-                        AnimatedRotation(
-                          turns: folded ? -0.25 : 0,
-                          duration: const Duration(milliseconds: 120),
-                          child: Icon(Icons.expand_more, size: 14, color: p.muted),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(child: SectionLabel(widget.title)),
-                      ],
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  onEnter: (_) => setState(() => _hover = true),
+                  onExit: (_) => setState(() => _hover = false),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _folded[widget.id] = !folded),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 100),
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: _hover ? p.text.withValues(alpha: 0.06) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Row(
+                        children: [
+                          AnimatedRotation(
+                            turns: folded ? -0.25 : 0,
+                            duration: const Duration(milliseconds: 120),
+                            child: Icon(Icons.expand_more, size: 14, color: _hover ? p.text : p.muted),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(child: SectionLabel(widget.title, color: _hover ? p.text : null)),
+                        ],
+                      ),
                     ),
                   ),
                 ),

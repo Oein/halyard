@@ -139,7 +139,7 @@ class WorkflowRow extends StatelessWidget {
     final p = Palette.of(context);
     return HoverTile(
       onTap: onTap,
-      tooltip: r.description ?? '눌러서 단계와 에이전트 보기',
+      tooltip: [r.name, if ((r.description ?? '').isNotEmpty) r.description!, '눌러서 단계와 에이전트 보기'].join('\n'),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Row(
@@ -185,17 +185,19 @@ class WorkflowRow extends StatelessWidget {
 
 /// The session's runs, running first, then the newest.
 class WorkflowList extends StatelessWidget {
-  const WorkflowList({super.key, required this.ctl, required this.runs});
+  const WorkflowList({super.key, required this.ctl, required this.runs, this.limit});
   final SessionController ctl;
   final List<WorkflowRun> runs;
+
+  /// Shows this many rows, and the rest under "더 보기".
+  final int? limit;
 
   @override
   Widget build(BuildContext context) {
     final sorted = [...runs.where((r) => r.running), ...runs.where((r) => !r.running).toList().reversed];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [for (final r in sorted) WorkflowRow(r: r, onTap: () => showWorkflow(context, ctl, r.id))],
-    );
+    final rows = [for (final r in sorted) WorkflowRow(r: r, onTap: () => showWorkflow(context, ctl, r.id))];
+    if (limit == null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+    return ClampedColumn(id: 'workflows', visible: limit!, children: rows);
   }
 }
 

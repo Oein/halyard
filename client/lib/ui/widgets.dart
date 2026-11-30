@@ -690,3 +690,104 @@ Future<List<UploadSource>> pickUploads(BuildContext context) async {
   final files = await FilePicker.pickFiles(type: type);
   return [for (final f in files) UploadSource(f.name, () async => await f.length() ?? 0, f.readAsByteStream)];
 }
+
+/// Which [ClampedColumn]s are opened in full, by id: the same everywhere.
+final _clampOpen = <String, bool>{};
+
+/// A list that shows its first [visible] rows, the last of them fading
+/// out, and a "더 보기" under them; opened, it shows all with "접기" at its
+/// foot. A list that is short enough shows as it is.
+class ClampedColumn extends StatefulWidget {
+  const ClampedColumn({super.key, required this.id, required this.children, this.visible = 5});
+  final String id;
+  final List<Widget> children;
+  final int visible;
+
+  @override
+  State<ClampedColumn> createState() => _ClampedColumnState();
+}
+
+class _ClampedColumnState extends State<ClampedColumn> {
+  @override
+  Widget build(BuildContext context) {
+    final rows = widget.children;
+    // One more row is cheaper to show than a button.
+    if (rows.length <= widget.visible + 1) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+    }
+    final open = _clampOpen[widget.id] ?? false;
+    void toggle() => setState(() => _clampOpen[widget.id] = !open);
+    final hidden = rows.length - widget.visible;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      alignment: Alignment.topCenter,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: open
+            ? [...rows, _MoreButton(label: '접기', up: true, onTap: toggle)]
+            : [
+                ...rows.take(widget.visible - 1),
+                IgnorePointer(
+                  child: ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (r) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.white, Color(0x00FFFFFF)],
+                      stops: [0.05, 1],
+                    ).createShader(r),
+                    child: rows[widget.visible - 1],
+                  ),
+                ),
+                _MoreButton(label: '$hidden개 더 보기', up: false, onTap: toggle),
+              ],
+      ),
+    );
+  }
+}
+
+class _MoreButton extends StatefulWidget {
+  const _MoreButton({required this.label, required this.up, required this.onTap});
+  final String label;
+  final bool up;
+  final VoidCallback onTap;
+
+  @override
+  State<_MoreButton> createState() => _MoreButtonState();
+}
+
+class _MoreButtonState extends State<_MoreButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final color = _hover ? p.text : p.muted;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          margin: const EdgeInsets.only(top: 2),
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          decoration: BoxDecoration(
+            color: _hover ? p.text.withValues(alpha: 0.06) : null,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(widget.up ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, size: 15, color: color),
+              const SizedBox(width: 3),
+              Text(widget.label, style: TextStyle(fontSize: 11.5, color: color)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -43,7 +43,7 @@ class TaskList extends StatefulWidget {
   final SessionController ctl;
   final List<TaskInfo> tasks;
 
-  /// Finished tasks past this many are left out.
+  /// Shows this many rows, and the rest under "더 보기".
   final int? limit;
 
   @override
@@ -70,14 +70,12 @@ class _TaskListState extends State<TaskList> {
   @override
   Widget build(BuildContext context) {
     final running = widget.tasks.where((t) => t.running).toList().reversed;
-    var done = widget.tasks.where((t) => !t.running).toList().reversed;
-    if (widget.limit != null) done = done.take(widget.limit!);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final t in [...running, ...done]) _TaskRow(t: t, onTap: () => showTask(context, widget.ctl, t)),
-      ],
-    );
+    final done = widget.tasks.where((x) => !x.running).toList().reversed;
+    final rows = [
+      for (final t in [...running, ...done]) _TaskRow(t: t, onTap: () => showTask(context, widget.ctl, t)),
+    ];
+    if (widget.limit == null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+    return ClampedColumn(id: 'tasks', visible: widget.limit!, children: rows);
   }
 }
 
@@ -101,7 +99,7 @@ class _TaskRow extends StatelessWidget {
     ].join(' · ');
     return HoverTile(
       onTap: onTap,
-      tooltip: '눌러서 명령과 출력 보기',
+      tooltip: '${_taskTitle(t)}\n눌러서 명령과 출력 보기',
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Row(
