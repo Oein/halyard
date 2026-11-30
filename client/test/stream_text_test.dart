@@ -159,7 +159,10 @@ Note: all three are fine.''';
   // on inline code would hide it there.
   testWidgets('inline code lets a selection show through', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(theme: buildTheme(Brightness.dark), home: const Scaffold(body: MarkdownText('a `code` b'))),
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: const Scaffold(body: MarkdownText('a `code` b')),
+      ),
     );
     Color? bg;
     tester.widget<RichText>(find.byType(RichText).first).text.visitChildren((span) {

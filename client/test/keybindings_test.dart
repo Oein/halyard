@@ -33,7 +33,9 @@ void main() {
       CommandMenu('파일', [
         Command('새 세션', id: 'session.new', shortcut: const SingleActivator(LogicalKeyboardKey.keyN, meta: true)),
         null,
-        CommandMenu('더', [Command('닫기', id: 'tab.close', shortcut: const SingleActivator(LogicalKeyboardKey.keyW, meta: true))]),
+        CommandMenu('더', [
+          Command('닫기', id: 'tab.close', shortcut: const SingleActivator(LogicalKeyboardKey.keyW, meta: true)),
+        ]),
       ]),
     ];
     final bound = bindKeys(menus, {
@@ -62,7 +64,9 @@ void main() {
         state: app,
         child: MaterialApp(
           theme: buildTheme(Brightness.dark),
-          home: Scaffold(body: SingleChildScrollView(child: KeybindingsSettings(commands: commands))),
+          home: Scaffold(
+            body: SingleChildScrollView(child: KeybindingsSettings(commands: commands)),
+          ),
         ),
       ),
     );

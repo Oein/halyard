@@ -38,7 +38,10 @@ void main() {
       AgentUsage.fromJson({'agent': 'codex', 'error': 'not signed in'}),
     ];
     await tester.pumpWidget(
-      MaterialApp(theme: buildTheme(Brightness.dark), home: Scaffold(body: UsageFooter(conn: conn))),
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: UsageFooter(conn: conn)),
+      ),
     );
     expect(find.text('5시간 42%'), findsOneWidget);
     expect(find.text('주간 93%'), findsOneWidget);

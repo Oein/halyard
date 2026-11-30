@@ -50,7 +50,10 @@ void main() {
       kind: EventKind.toolUse,
       toolName: 'Workflow',
       toolUseId: 'toolu_1',
-      input: {'script': "export const meta = { name: 'cost-research', description: 'Price it out', phases: [{title: 'Research'}] }"},
+      input: {
+        'script':
+            "export const meta = { name: 'cost-research', description: 'Price it out', phases: [{title: 'Research'}] }",
+      },
     );
     final launch = TimelineEvent(
       seq: 2,

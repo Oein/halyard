@@ -11,12 +11,18 @@ void main() {
     final out = <String>[];
     final t = Terminal(onOutput: out.add);
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: SizedBox(width: 400, height: 200, child: TerminalView(t, autofocus: true)))),
+      MaterialApp(
+        home: Scaffold(body: SizedBox(width: 400, height: 200, child: TerminalView(t, autofocus: true))),
+      ),
     );
     await tester.pump();
     final edit = tester.state<CustomTextEditState>(find.byType(CustomTextEdit));
     void field(String text, {TextRange composing = TextRange.empty}) => edit.updateEditingValue(
-      TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length), composing: composing),
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+        composing: composing,
+      ),
     );
     field('가');
     field('가나');
@@ -41,7 +47,9 @@ void main() {
     final out = <String>[];
     final t = Terminal(onOutput: out.add);
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: SizedBox(width: 400, height: 200, child: TerminalView(t, autofocus: true)))),
+      MaterialApp(
+        home: Scaffold(body: SizedBox(width: 400, height: 200, child: TerminalView(t, autofocus: true))),
+      ),
     );
     await tester.pump();
     final edit = tester.state<CustomTextEditState>(find.byType(CustomTextEdit));

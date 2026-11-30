@@ -39,7 +39,10 @@ void main() {
     });
     conn.ports.markOpened(8080);
     await tester.pumpWidget(
-      MaterialApp(theme: buildTheme(Brightness.dark), home: PortsScreen(conn: conn)),
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: PortsScreen(conn: conn),
+      ),
     );
     await tester.pump();
     expect(find.text('5173'), findsOneWidget);
