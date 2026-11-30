@@ -53,6 +53,49 @@ class MainFlutterWindow: NSWindow {
       }
     }
     DispatchQueue.main.async { [weak self] in self?.placeTrafficLights() }
+
+    // Flutter builds the menu bar anew as the app's menus change: each
+    // time, its full screen item gets fn F (the Globe key), macOS's own
+    // shortcut for it, in place of ⌃⌘F.
+    center.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: .main) { [weak self] _ in
+      self?.scheduleMenuFix()
+    }
+    scheduleMenuFix()
+  }
+
+  private var menuFixPending = false
+
+  private func scheduleMenuFix() {
+    if menuFixPending { return }
+    menuFixPending = true
+    DispatchQueue.main.async { [weak self] in
+      self?.menuFixPending = false
+      if let menu = NSApp.mainMenu { Self.useGlobeF(in: menu) }
+    }
+  }
+
+  /// Gives the full screen item in [menu] (and its submenus) fn F.
+  private static func useGlobeF(in menu: NSMenu) {
+    for item in menu.items {
+      if item.action == #selector(NSWindow.toggleFullScreen(_:)),
+        item.keyEquivalent != "f" || item.keyEquivalentModifierMask != [.function]
+      {
+        item.keyEquivalent = "f"
+        item.keyEquivalentModifierMask = [.function]
+      }
+      if let sub = item.submenu { useGlobeF(in: sub) }
+    }
+  }
+
+  /// fn F (Globe F) toggles full screen here too, whether or not the menu
+  /// item took it first.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let mods = event.modifierFlags.intersection([.command, .control, .option, .shift, .function])
+    if event.type == .keyDown, mods == [.function], event.charactersIgnoringModifiers?.lowercased() == "f" {
+      toggleFullScreen(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
   }
 
   /// macOS's own full screen (a Space of its own), the default. Off, the
