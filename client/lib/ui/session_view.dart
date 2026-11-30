@@ -2222,7 +2222,6 @@ class AgentPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: SingleChildScrollView(
@@ -2240,7 +2239,6 @@ class AgentPicker extends StatelessWidget {
                     selected: a.id == selected,
                     showCheckmark: false,
                     visualDensity: VisualDensity.compact,
-                    labelStyle: TextStyle(fontSize: 12, color: a.id == selected ? p.accent : p.text),
                     onSelected: (_) => onPick(a),
                   ),
                 ),

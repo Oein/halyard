@@ -593,7 +593,8 @@ class SessionRow extends StatelessWidget {
                     const SizedBox(width: 6),
                   ],
                   if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
-                  if (!s.claude) ...[AgentIcon(s.agent, size: 13), const SizedBox(width: 4)],
+                  AgentIcon(s.agent ?? 'claude', size: 13),
+                  const SizedBox(width: 4),
                   if (s.worktree != null) ...[
                     Tooltip(
                       message: s.branch ?? '',

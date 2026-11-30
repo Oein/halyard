@@ -561,9 +561,6 @@ class _QuestionFormState extends State<_QuestionForm> {
                     label: Text(o.label),
                     selected: _picked[q.question]?.contains(o.label) ?? false,
                     showCheckmark: q.multiSelect,
-                    selectedColor: p.accentSoft,
-                    backgroundColor: p.panel,
-                    side: BorderSide(color: p.border),
                     onSelected: (on) => setState(() {
                       final set = _picked.putIfAbsent(q.question, () => {});
                       if (!q.multiSelect) set.clear();

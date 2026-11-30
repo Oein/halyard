@@ -363,6 +363,21 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
       checkColor: WidgetStatePropertyAll(p.onAccent),
       side: BorderSide(color: p.muted),
     ),
+    // A picked chip: a soft accent fill with an accent edge and label, so
+    // the label reads on it (the default filled it with the accent itself).
+    chipTheme: ChipThemeData(
+      color: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.accentSoft : p.panel),
+      side: WidgetStateBorderSide.resolveWith(
+        (s) => BorderSide(color: s.contains(WidgetState.selected) ? p.accent : p.border),
+      ),
+      labelStyle: TextStyle(
+        fontFamily: uiFont,
+        fontSize: 12.5,
+        color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? p.accent : p.text),
+      ),
+      checkmarkColor: p.accent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: SegmentedButton.styleFrom(
         // Its height is a fixed 40 less 4 per density step: -3 gives 28.

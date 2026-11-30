@@ -438,10 +438,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return (
       Row(
         mainAxisSize: MainAxisSize.min,
-        children: [
-          StatusIcon(s.state, size: 11),
-          if (!s.claude) ...[const SizedBox(width: 4), AgentIcon(s.agent, size: 11)],
-        ],
+        children: [StatusIcon(s.state, size: 11), const SizedBox(width: 4), AgentIcon(s.agent ?? 'claude', size: 11)],
       ),
       s.title,
       s.bypass,
