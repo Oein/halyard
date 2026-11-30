@@ -528,11 +528,13 @@ type AgentUsage struct {
 }
 
 // UsageWindow is one limit: used so far in a window of Minutes, until
-// ResetsAt.
+// ResetsAt. Label names what it limits where an agent has several of the
+// same length (Antigravity's Gemini and Claude/GPT weekly limits).
 type UsageWindow struct {
 	Minutes     int       `json:"minutes"`
 	UsedPercent float64   `json:"usedPercent"`
 	ResetsAt    time.Time `json:"resetsAt,omitempty"`
+	Label       string    `json:"label,omitempty"`
 }
 
 // CodingAgent is a coding agent rcld can run (agent.list).

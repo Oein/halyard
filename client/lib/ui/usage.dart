@@ -20,6 +20,9 @@ String windowLabel(int minutes) => switch (minutes) {
   _ => '$minutes분',
 };
 
+/// A limit's name: its window, after what it limits if it says ("Gemini 주간").
+String limitLabel(UsageWindow w) => w.label.isEmpty ? windowLabel(w.minutes) : '${w.label} ${windowLabel(w.minutes)}';
+
 /// Time until [t]: "3시간 54분", "6일 7시간", "곧".
 String untilLabel(DateTime t, {DateTime? now}) {
   final d = t.difference(now ?? DateTime.now());
@@ -370,7 +373,7 @@ class _AgentRow extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(windowLabel(w.minutes), style: TextStyle(fontSize: 11, color: p.muted)),
+                        Text(limitLabel(w), style: TextStyle(fontSize: 11, color: p.muted)),
                         const SizedBox(width: 5),
                         _Bar(w.usedPercent, width: 36),
                         const SizedBox(width: 5),
@@ -423,7 +426,7 @@ class _Detail extends StatelessWidget {
           for (final w in u.windows) ...[
             Row(
               children: [
-                Text(windowLabel(w.minutes), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                Text(limitLabel(w), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                 if (w.resetsAt != null)
                   Expanded(
                     child: Text(

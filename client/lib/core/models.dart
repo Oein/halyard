@@ -1027,10 +1027,13 @@ class AgentUsage {
 
 /// One limit: [usedPercent] of a window of [minutes], until [resetsAt].
 class UsageWindow {
-  UsageWindow({required this.minutes, required this.usedPercent, this.resetsAt});
+  UsageWindow({required this.minutes, required this.usedPercent, this.resetsAt, this.label = ''});
   final int minutes;
   final double usedPercent;
   final DateTime? resetsAt;
+
+  /// What it limits, where an agent has several of one length: "Gemini".
+  final String label;
 
   factory UsageWindow.fromJson(Map<String, dynamic> j) => UsageWindow(
     minutes: (j['minutes'] as num?)?.toInt() ?? 0,
@@ -1039,6 +1042,7 @@ class UsageWindow {
       final t? when t.year > 1 => t.toLocal(),
       _ => null,
     },
+    label: j['label'] as String? ?? '',
   );
 }
 

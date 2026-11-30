@@ -2,6 +2,7 @@ package session
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,28 +21,57 @@ import (
 )
 
 // Subscription usage, as Orca reads it: Claude Code reports its limits in
-// the statusline payload (rate_limits, since 2.1.80), and Codex answers
-// account/rateLimits/read on its app-server.
+// the statusline payload (rate_limits, since 2.1.80), Codex answers
+// account/rateLimits/read on its app-server, and Antigravity prints its
+// quota for "agy -p /usage --output-format json" (no model turn).
 
 type usage struct {
-	mu        sync.Mutex
-	byAgent   map[string]proto.AgentUsage
-	codexBusy bool
+	mu      sync.Mutex
+	byAgent map[string]proto.AgentUsage
+	busy    map[string]bool // an agent being asked
 }
 
-// codexUsageEvery is how often Codex is asked, at most.
-const codexUsageEvery = 10 * time.Minute
+// usageEvery is how often Codex and Antigravity are asked, at most.
+const usageEvery = 10 * time.Minute
 
-// Usage is the agents' usage known, Claude Code first. It asks Codex
-// again when its answer is old.
+// polled are the agents asked for their usage, and how.
+var polled = map[string]func(*Manager){
+	"codex":       (*Manager).refreshCodexUsage,
+	"antigravity": (*Manager).refreshAgyUsage,
+}
+
+// Usage is the agents' usage known, Claude Code first. It asks the
+// polled agents again when their answers are old.
 func (m *Manager) Usage() []proto.AgentUsage {
-	m.usage.mu.Lock()
-	codex, ok := m.usage.byAgent["codex"]
-	m.usage.mu.Unlock()
-	if !ok || time.Since(codex.UpdatedAt) > codexUsageEvery {
-		go m.refreshCodexUsage()
+	for id, refresh := range polled {
+		m.usage.mu.Lock()
+		u, ok := m.usage.byAgent[id]
+		m.usage.mu.Unlock()
+		if !ok || time.Since(u.UpdatedAt) > usageEvery {
+			go refresh(m)
+		}
 	}
 	return m.usageList()
+}
+
+// asking marks agent id as being asked; false when it already is.
+func (m *Manager) asking(id string) bool {
+	m.usage.mu.Lock()
+	defer m.usage.mu.Unlock()
+	if m.usage.busy[id] {
+		return false
+	}
+	if m.usage.busy == nil {
+		m.usage.busy = map[string]bool{}
+	}
+	m.usage.busy[id] = true
+	return true
+}
+
+func (m *Manager) asked(id string) {
+	m.usage.mu.Lock()
+	delete(m.usage.busy, id)
+	m.usage.mu.Unlock()
 }
 
 func (m *Manager) usageList() []proto.AgentUsage {
@@ -111,18 +143,10 @@ func (m *Manager) refreshCodexUsage() {
 		m.setUsage(proto.AgentUsage{Agent: "codex", UpdatedAt: time.Now(), Error: "not signed in"})
 		return
 	}
-	m.usage.mu.Lock()
-	if m.usage.codexBusy {
-		m.usage.mu.Unlock()
+	if !m.asking("codex") {
 		return
 	}
-	m.usage.codexBusy = true
-	m.usage.mu.Unlock()
-	defer func() {
-		m.usage.mu.Lock()
-		m.usage.codexBusy = false
-		m.usage.mu.Unlock()
-	}()
+	defer m.asked("codex")
 	u, err := codexRateLimits(path)
 	if err != nil {
 		u = proto.AgentUsage{Agent: "codex", Error: err.Error()}
@@ -248,6 +272,141 @@ func epoch(v float64) time.Time {
 	}
 }
 
-// RefreshUsage asks again now, however recent the last answer (the app's
-// refresh button); the answers come as usage.changed.
-func (m *Manager) RefreshUsage() { m.refreshCodexUsage() }
+// RefreshUsage asks again now, however recent the last answers (the
+// app's refresh button); the answers come as usage.changed.
+func (m *Manager) RefreshUsage() {
+	for _, refresh := range polled {
+		go refresh(m)
+	}
+}
+
+// refreshAgyUsage asks Antigravity's CLI for the account's quota.
+func (m *Manager) refreshAgyUsage() {
+	a, _ := agents.Find("antigravity")
+	path := a.Path()
+	if path == "" {
+		return
+	}
+	// Signed out, agy prints a sign-in link and waits: not asked then.
+	home, _ := os.UserHomeDir()
+	if _, err := os.Stat(filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")); err != nil {
+		m.setUsage(proto.AgentUsage{Agent: "antigravity", UpdatedAt: time.Now(), Error: "not signed in"})
+		return
+	}
+	if !m.asking("antigravity") {
+		return
+	}
+	defer m.asked("antigravity")
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-p", "/usage", "--output-format", "json")
+	cmd.Dir = os.TempDir()
+	// With an API key it has no account quota to show.
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "GEMINI_API_KEY=") && !strings.HasPrefix(e, "GOOGLE_API_KEY=") {
+			cmd.Env = append(cmd.Env, e)
+		}
+	}
+	out, err := cmd.Output()
+	u, perr := parseAgyUsage(out)
+	switch {
+	case perr == nil:
+	case ctx.Err() != nil:
+		u = proto.AgentUsage{Agent: "antigravity", Error: "agy did not answer"}
+	case err != nil:
+		u = proto.AgentUsage{Agent: "antigravity", Error: err.Error()}
+	default:
+		u = proto.AgentUsage{Agent: "antigravity", Error: perr.Error()}
+	}
+	u.UpdatedAt = time.Now()
+	m.setUsage(u)
+}
+
+// parseAgyUsage reads "agy -p /usage --output-format json": groups of
+// models, each with its buckets (a window, the fraction left, the reset).
+func parseAgyUsage(raw []byte) (proto.AgentUsage, error) {
+	var res struct {
+		Status  string `json:"status"`
+		Error   string `json:"error"`
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						Window string `json:"window"`
+						// Left out when nothing is left (protobuf JSON drops zeros).
+						RemainingFraction *float64 `json:"remaining_fraction"`
+						ResetTime         string   `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return proto.AgentUsage{}, errors.New("agy: no usage in its answer")
+	}
+	if res.Status != "SUCCESS" {
+		if res.Error == "" {
+			res.Error = "agy: " + strings.ToLower(res.Status)
+		}
+		return proto.AgentUsage{}, errors.New(res.Error)
+	}
+	u := proto.AgentUsage{Agent: "antigravity"}
+	for _, g := range res.Command.Data.Groups {
+		for _, b := range g.Buckets {
+			minutes := agyWindow(b.Window)
+			if minutes == 0 {
+				continue
+			}
+			left := 0.0
+			if b.RemainingFraction != nil {
+				left = *b.RemainingFraction
+			}
+			w := proto.UsageWindow{Minutes: minutes, UsedPercent: clampPercent((1 - left) * 100), Label: agyGroup(g.Name)}
+			// 1970: the window has not started (nothing used yet).
+			if t, err := time.Parse(time.RFC3339, b.ResetTime); err == nil && t.Year() > 1970 {
+				w.ResetsAt = t
+			}
+			u.Windows = append(u.Windows, w)
+		}
+	}
+	return u, nil
+}
+
+// agyWindow is a bucket's window in minutes: "5h", "weekly", "daily".
+func agyWindow(s string) int {
+	switch s {
+	case "weekly":
+		return 10080
+	case "daily":
+		return 1440
+	case "monthly":
+		return 43200
+	}
+	if len(s) < 2 {
+		return 0
+	}
+	n, err := strconv.Atoi(s[:len(s)-1])
+	if err != nil || n <= 0 {
+		return 0
+	}
+	switch s[len(s)-1] {
+	case 'm':
+		return n
+	case 'h':
+		return n * 60
+	case 'd':
+		return n * 1440
+	}
+	return 0
+}
+
+// agyGroup shortens a group's name: "Gemini Models" is "Gemini", "Claude
+// and GPT models" is "Claude·GPT".
+func agyGroup(s string) string {
+	s = strings.TrimSpace(s)
+	for _, suffix := range []string{" Models", " models"} {
+		s = strings.TrimSuffix(s, suffix)
+	}
+	return strings.ReplaceAll(s, " and ", "·")
+}

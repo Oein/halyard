@@ -74,4 +74,17 @@ void main() {
     expect(find.text('93%'), findsNWidgets(2), reason: 'in its row and in the detail');
     await g.removePointer();
   });
+
+  test('a limit says what it limits when the agent has several of a length', () {
+    final w = AgentUsage.fromJson({
+      'agent': 'antigravity',
+      'windows': [
+        {'minutes': 10080, 'usedPercent': 1.3, 'label': 'Gemini'},
+        {'minutes': 300, 'usedPercent': 0, 'label': 'Claude·GPT'},
+      ],
+    }).windows;
+    expect(limitLabel(w[0]), 'Gemini 주간');
+    expect(limitLabel(w[1]), 'Claude·GPT 5시간');
+    expect(limitLabel(UsageWindow(minutes: 300, usedPercent: 1)), '5시간');
+  });
 }
