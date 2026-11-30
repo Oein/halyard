@@ -1,10 +1,13 @@
 // The agents' subscription usage, at the foot of the sidebar.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'agent_icon.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// "5h", "wk", or the window's length.
 String windowLabel(int minutes) => switch (minutes) {
@@ -26,85 +29,428 @@ String untilLabel(DateTime t, {DateTime? now}) {
   return '${d.inMinutes}분';
 }
 
-/// The usage of each agent the server has: a line each, a bar per limit.
-class UsageFooter extends StatelessWidget {
+/// Time until [t] in the shortest way: "2h 53m", "5d 6h", "47m".
+String untilShort(DateTime t, {DateTime? now}) {
+  final d = t.difference(now ?? DateTime.now());
+  if (d.inMinutes <= 0) return 'now';
+  if (d.inDays > 0) return '${d.inDays}d ${d.inHours % 24}h';
+  if (d.inHours > 0) return '${d.inHours}h ${d.inMinutes % 60}m';
+  return '${d.inMinutes}m';
+}
+
+/// "5h", "wk": a window in the fewest letters.
+String windowShort(int minutes) => switch (minutes) {
+  300 => '5h',
+  10080 => 'wk',
+  60 => '1h',
+  43200 => 'mo',
+  _ when minutes % 1440 == 0 => '${minutes ~/ 1440}d',
+  _ when minutes % 60 == 0 => '${minutes ~/ 60}h',
+  _ => '${minutes}m',
+};
+
+Color _barColor(Palette p, double used) => used >= 90
+    ? p.red
+    : used >= 70
+    ? p.amber
+    : p.accent;
+
+class _Bar extends StatelessWidget {
+  const _Bar(this.used, {this.width, this.height = 4});
+  final double used;
+  final double? width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final bar = ClipRRect(
+      borderRadius: BorderRadius.circular(height),
+      child: LinearProgressIndicator(
+        value: used / 100,
+        minHeight: height,
+        backgroundColor: p.border,
+        color: _barColor(p, used),
+      ),
+    );
+    return width == null ? bar : SizedBox(width: width, child: bar);
+  }
+}
+
+/// The agents' usage at the foot of the sidebar, in a line, as Orca shows
+/// it: each agent's icon, a bar of its fullest limit, and its limits'
+/// percents. On hover (a tap on a phone) the whole of it shows.
+class UsageFooter extends StatefulWidget {
   const UsageFooter({super.key, required this.conn});
   final ServerConn conn;
+
+  @override
+  State<UsageFooter> createState() => _UsageFooterState();
+}
+
+class _UsageFooterState extends State<UsageFooter> {
+  final _portal = OverlayPortalController();
+  final _link = LayerLink();
+  Timer? _hide;
+  bool _pinned = false; // opened with a tap
+
+  void _show() {
+    _hide?.cancel();
+    if (!_portal.isShowing) setState(_portal.show);
+  }
+
+  void _leave() {
+    if (_pinned) return;
+    _hide?.cancel();
+    _hide = Timer(const Duration(milliseconds: 250), () {
+      if (mounted && _portal.isShowing) setState(_portal.hide);
+    });
+  }
+
+  @override
+  void dispose() {
+    _hide?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final rows = [
-      for (final u in conn.usage)
+      for (final u in widget.conn.usage)
         if (u.windows.isNotEmpty) u,
     ];
     if (rows.isEmpty) return const SizedBox.shrink();
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: p.border)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [for (final u in rows) _UsageRow(u, name: conn.agentById(u.agent)?.name ?? u.agent)],
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _portal,
+        overlayChildBuilder: (context) => Stack(
+          children: [
+            if (_pinned)
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() {
+                    _pinned = false;
+                    _portal.hide();
+                  }),
+                ),
+              ),
+            CompositedTransformFollower(
+              link: _link,
+              targetAnchor: Alignment.topLeft,
+              followerAnchor: Alignment.bottomLeft,
+              offset: const Offset(6, -4),
+              child: MouseRegion(
+                onEnter: (_) => _show(),
+                onExit: (_) => _leave(),
+                child: UsagePanel(conn: widget.conn),
+              ),
+            ),
+          ],
+        ),
+        child: MouseRegion(
+          onEnter: (_) => _show(),
+          onExit: (_) => _leave(),
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() {
+              _pinned = !_portal.isShowing || !_pinned;
+              _pinned ? _portal.show() : _portal.hide();
+            }),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: p.border)),
+              ),
+              child: Row(
+                children: [
+                  for (final (i, u) in rows.indexed) ...[
+                    if (i > 0) const SizedBox(width: 10),
+                    Flexible(child: _CompactAgent(u)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-class _UsageRow extends StatelessWidget {
-  const _UsageRow(this.u, {required this.name});
+/// One agent in the footer's line: icon, its fullest limit's bar, percents.
+class _CompactAgent extends StatelessWidget {
+  const _CompactAgent(this.u);
+  final AgentUsage u;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final top = u.windows.map((w) => w.usedPercent).reduce((a, b) => a > b ? a : b);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AgentIcon(u.agent, size: 12),
+        const SizedBox(width: 5),
+        _Bar(top, width: 22, height: 3),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            u.windows.map((w) => '${w.usedPercent.round()}%').join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The whole usage, over the footer: a row per agent (plan, the soonest
+/// reset, a bar per limit); hovering one shows its limits in full beside.
+class UsagePanel extends StatefulWidget {
+  const UsagePanel({super.key, required this.conn});
+  final ServerConn conn;
+
+  @override
+  State<UsagePanel> createState() => _UsagePanelState();
+}
+
+class _UsagePanelState extends State<UsagePanel> {
+  String? _detail;
+  bool _refreshing = false;
+
+  Future<void> _refresh() async {
+    setState(() => _refreshing = true);
+    try {
+      await widget.conn.refreshUsage();
+    } catch (_) {
+      // an rcld without it; the list stays
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return ListenableBuilder(
+      listenable: widget.conn,
+      builder: (context, _) {
+        final rows = [
+          for (final u in widget.conn.usage)
+            if (u.windows.isNotEmpty) u,
+        ];
+        final detail = rows.where((u) => u.agent == _detail).firstOrNull;
+        Widget card(Widget child, {double width = 320}) => Material(
+          color: p.panel,
+          elevation: 10,
+          shadowColor: Colors.black54,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: p.border),
+          ),
+          child: SizedBox(width: width, child: child),
+        );
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            card(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 8, 6),
+                    child: Row(
+                      children: [
+                        const Text('사용량', style: TextStyle(fontWeight: FontWeight.w600)),
+                        Text(' · 모든 에이전트', style: TextStyle(fontSize: 12, color: p.muted)),
+                        const Spacer(),
+                        _refreshing
+                            ? const Padding(
+                                padding: EdgeInsets.all(8),
+                                child: SizedBox.square(
+                                  dimension: 12,
+                                  child: CircularProgressIndicator(strokeWidth: 1.5),
+                                ),
+                              )
+                            : IconBtn(icon: Icons.refresh, tooltip: '새로 고침', size: 15, onPressed: _refresh),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: p.border),
+                  for (final u in rows)
+                    MouseRegion(
+                      onEnter: (_) => setState(() => _detail = u.agent),
+                      child: InkWell(
+                        onTap: () => setState(() => _detail = _detail == u.agent ? null : u.agent),
+                        child: Container(
+                          color: _detail == u.agent ? p.text.withValues(alpha: 0.06) : null,
+                          padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
+                          child: _AgentRow(u, name: widget.conn.agentById(u.agent)?.name ?? u.agent),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 4),
+                ],
+              ),
+            ),
+            if (detail != null) ...[
+              const SizedBox(width: 6),
+              card(_Detail(detail, name: widget.conn.agentById(detail.agent)?.name ?? detail.agent), width: 300),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+String _plan(String? plan) => plan == null || plan.isEmpty ? '' : plan[0].toUpperCase() + plan.substring(1);
+
+/// When the soonest limit resets.
+DateTime? _soonest(AgentUsage u) {
+  final times = [for (final w in u.windows) ?w.resetsAt]..sort();
+  return times.firstOrNull;
+}
+
+class _AgentRow extends StatelessWidget {
+  const _AgentRow(this.u, {required this.name});
   final AgentUsage u;
   final String name;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final tip = [
-      '$name${u.plan == null || u.plan!.isEmpty ? '' : ' · ${u.plan}'}',
-      for (final w in u.windows)
-        '${windowLabel(w.minutes)} ${w.usedPercent.round()}% 사용'
-            '${w.resetsAt == null ? '' : ' · ${untilLabel(w.resetsAt!)} 뒤 초기화'}',
-    ].join('\n');
-    return Tooltip(
-      message: tip,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          children: [
-            AgentIcon(u.agent, size: 13),
-            const SizedBox(width: 8),
-            for (final w in u.windows) ...[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    final reset = _soonest(u);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(padding: const EdgeInsets.only(top: 1), child: AgentIcon(u.agent, size: 18)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text.rich(
+                TextSpan(
                   children: [
-                    Text(
-                      '${windowLabel(w.minutes)} ${w.usedPercent.round()}%',
-                      style: TextStyle(fontSize: 11, color: p.muted),
+                    TextSpan(
+                      text: name,
+                      style: const TextStyle(fontWeight: FontWeight.w500),
                     ),
-                    const SizedBox(height: 2),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(2),
-                      child: LinearProgressIndicator(
-                        value: w.usedPercent / 100,
-                        minHeight: 3,
-                        backgroundColor: p.border,
-                        color: w.usedPercent >= 90
-                            ? p.red
-                            : w.usedPercent >= 70
-                            ? p.amber
-                            : p.accent,
+                    if (_plan(u.plan).isNotEmpty)
+                      TextSpan(
+                        text: ' · ${_plan(u.plan)}',
+                        style: TextStyle(color: p.muted),
                       ),
-                    ),
+                    if (reset != null)
+                      TextSpan(
+                        text: '   ${untilLabel(reset)} 후 초기화',
+                        style: TextStyle(fontSize: 11, color: p.muted),
+                      ),
                   ],
                 ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                children: [
+                  for (final w in u.windows)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(windowLabel(w.minutes), style: TextStyle(fontSize: 11, color: p.muted)),
+                        const SizedBox(width: 5),
+                        _Bar(w.usedPercent, width: 36),
+                        const SizedBox(width: 5),
+                        Text('${w.usedPercent.round()}%', style: const TextStyle(fontSize: 11.5)),
+                      ],
+                    ),
+                ],
+              ),
             ],
-          ],
+          ),
         ),
+        Icon(Icons.chevron_right, size: 16, color: p.muted),
+      ],
+    );
+  }
+}
+
+/// One agent's limits in full: each with its bar, percent and reset.
+class _Detail extends StatelessWidget {
+  const _Detail(this.u, {required this.name});
+  final AgentUsage u;
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              AgentIcon(u.agent, size: 16),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+              if (u.updatedAt != null)
+                Text(
+                  DateTime.now().difference(u.updatedAt!).inMinutes < 1
+                      ? '방금 업데이트됨'
+                      : '${relativeTimeShort(u.updatedAt!)} 전',
+                  style: TextStyle(fontSize: 11, color: p.muted),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (final w in u.windows) ...[
+            Row(
+              children: [
+                Text(windowLabel(w.minutes), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                if (w.resetsAt != null)
+                  Expanded(
+                    child: Text(
+                      ' · ${untilLabel(w.resetsAt!)} 후 초기화',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.muted),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                Text('${w.usedPercent.round()}%', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            _Bar(w.usedPercent, height: 6),
+            const SizedBox(height: 12),
+          ],
+        ],
       ),
     );
   }
+}
+
+/// "3분", "2시간": how long ago, for an update.
+String relativeTimeShort(DateTime t) {
+  final d = DateTime.now().difference(t);
+  if (d.inHours > 0) return '${d.inHours}시간';
+  return '${d.inMinutes}분';
 }

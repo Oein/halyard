@@ -517,6 +517,13 @@ func (c *client) handle(req proto.Request) (any, error) {
 		}
 		return m.OpenShell(p)
 	case "usage.get":
+		var p struct {
+			Refresh bool `json:"refresh"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Refresh {
+			go m.RefreshUsage()
+		}
 		return orEmpty(m.Usage()), nil
 	case "agent.list":
 		return m.Agents(), nil

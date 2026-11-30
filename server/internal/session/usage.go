@@ -247,3 +247,7 @@ func epoch(v float64) time.Time {
 		return time.Unix(int64(v), 0)
 	}
 }
+
+// RefreshUsage asks again now, however recent the last answer (the app's
+// refresh button); the answers come as usage.changed.
+func (m *Manager) RefreshUsage() { m.refreshCodexUsage() }

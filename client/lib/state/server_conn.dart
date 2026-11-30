@@ -58,6 +58,15 @@ class ServerConn extends ChangeNotifier {
   /// The agents' subscription usage on the server's accounts.
   List<AgentUsage> usage = [];
 
+  /// Asks for the usage again now (the answers come as usage.changed too).
+  Future<void> refreshUsage() async {
+    final u = await call('usage.get', {'refresh': true});
+    if (u is List) {
+      usage = [for (final x in u) AgentUsage.fromJson(x as Map<String, dynamic>)];
+      notifyListeners();
+    }
+  }
+
   /// The coding agents the server knows, Claude Code first.
   List<CodingAgent> agents = [];
 

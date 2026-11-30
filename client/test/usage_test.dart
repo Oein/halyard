@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/models.dart';
@@ -19,7 +20,7 @@ void main() {
     expect(untilLabel(now.subtract(const Duration(minutes: 1)), now: now), '곧');
   });
 
-  testWidgets("the sidebar's usage shows each agent's limits", (tester) async {
+  testWidgets("the sidebar's usage: a line, the whole of it on hover, an agent in full on its row", (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = ServerConn(
       profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
@@ -30,21 +31,47 @@ void main() {
     conn.usage = [
       AgentUsage.fromJson({
         'agent': 'claude',
+        'plan': 'max',
         'windows': [
-          {'minutes': 300, 'usedPercent': 42.4, 'resetsAt': '2026-11-29T15:00:00Z'},
+          {
+            'minutes': 300,
+            'usedPercent': 42.4,
+            'resetsAt': DateTime.now()
+                .add(const Duration(hours: 2, minutes: 53, seconds: 30))
+                .toUtc()
+                .toIso8601String(),
+          },
           {'minutes': 10080, 'usedPercent': 93},
         ],
       }),
       AgentUsage.fromJson({'agent': 'codex', 'error': 'not signed in'}),
     ];
+    await tester.binding.setSurfaceSize(const Size(900, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
-        home: Scaffold(body: UsageFooter(conn: conn)),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomLeft,
+            child: SizedBox(width: 260, child: UsageFooter(conn: conn)),
+          ),
+        ),
       ),
     );
-    expect(find.text('5시간 42%'), findsOneWidget);
-    expect(find.text('주간 93%'), findsOneWidget);
-    expect(find.byType(LinearProgressIndicator), findsNWidgets(2), reason: 'none for Codex, not signed in');
+    // The line: percents only.
+    expect(find.text('42% · 93%'), findsOneWidget);
+    expect(find.text('사용량'), findsNothing);
+    final g = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await g.addPointer(location: tester.getCenter(find.text('42% · 93%')));
+    await tester.pump();
+    expect(find.text('사용량'), findsOneWidget);
+    expect(find.textContaining('2시간 53분 후 초기화'), findsOneWidget);
+    // Its row, hovered: the agent in full beside.
+    await g.moveTo(tester.getCenter(find.text('5시간')));
+    await tester.pump();
+    expect(find.text('방금 업데이트됨'), findsNothing, reason: 'no update time given');
+    expect(find.text('93%'), findsNWidgets(2), reason: 'in its row and in the detail');
+    await g.removePointer();
   });
 }
