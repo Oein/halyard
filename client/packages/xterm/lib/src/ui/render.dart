@@ -223,9 +223,14 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
   /// The distance from the top of the terminal to the top of the viewport.
   // double get _scrollOffset => _offset.pixels;
+  // remote-cl patch: drawn a whole line at a time, as terminals scroll (no
+  // half rows at the top), though the scroll position itself moves smoothly;
+  // at the bottom it stays exact, so the last line sits on the edge.
   double get _scrollOffset {
-    // return _offset.pixels ~/ _painter.cellSize.height * _painter.cellSize.height;
-    return _offset.pixels;
+    final px = _offset.pixels;
+    final h = _painter.cellSize.height;
+    if (h <= 0 || px >= _maxScrollExtent) return px;
+    return ((px / h).round() * h).clamp(0.0, _maxScrollExtent).toDouble();
   }
 
   /// The height of a terminal line in pixels. This includes the line spacing.

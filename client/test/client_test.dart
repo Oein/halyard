@@ -1352,6 +1352,31 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('the terminal: a right click offers copy, paste and clear; clear empties it', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    final ctl = conn.controller('term');
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'term', 'state': 'idle'}));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: SizedBox(width: 600, height: 300, child: TerminalPanel(ctl: ctl))),
+      ),
+    );
+    await tester.pump();
+    ctl.terminal.write('hello world\r\nsecond line\r\n');
+    await tester.pump();
+    await tester.tapAt(const Offset(100, 50), buttons: kSecondaryButton, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('붙여넣기'), findsOneWidget);
+    expect(find.textContaining('화면 지우기'), findsOneWidget);
+    await tester.tap(find.textContaining('화면 지우기'));
+    await tester.pumpAndSettle();
+    expect(ctl.terminal.buffer.getText().trim(), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('a shell command and its output show in one block', (tester) async {
     final use = TimelineEvent(
       seq: 1,

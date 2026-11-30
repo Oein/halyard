@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
 import '../app.dart';
+import '../state/app_state.dart';
 import 'ports_screen.dart';
 import '../state/session_controller.dart';
 import 'theme.dart';
@@ -62,6 +64,85 @@ class _TerminalPanelState extends State<TerminalPanel> {
       guard(context, () => previewPort(context, conn, local.$1, path: local.$2));
     } else {
       guard(context, () => openPage(context, uri));
+    }
+  }
+
+  static bool get _mac => !kIsWeb && Platform.isMacOS;
+
+  /// The selection, copied; a word in a toast unless [quiet].
+  void _copySelection({bool quiet = false}) {
+    final sel = _controller.selection;
+    if (sel == null) return;
+    final text = widget.ctl.terminal.buffer.getText(sel);
+    if (text.trim().isEmpty) return;
+    Clipboard.setData(ClipboardData(text: text));
+    if (!quiet) showToast(context, '복사했습니다');
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    if (text == null || text.isEmpty) return;
+    widget.ctl.terminal.paste(text);
+    _focus.requestFocus();
+  }
+
+  /// Clears the screen and what scrolled off it, here (iTerm's ⌘K); the
+  /// program draws again on its next output.
+  void _clear() {
+    _controller.clearSelection();
+    widget.ctl.terminal.buffer.clear();
+    widget.ctl.terminal.buffer.setCursor(0, 0);
+    widget.ctl.terminal.notifyListeners();
+  }
+
+  void _zoom(AppState? app, TerminalPrefs prefs, double by) {
+    if (app == null) return;
+    final size = by == 0 ? const TerminalPrefs().fontSize : (prefs.fontSize + by);
+    app.setTerminalPrefs(prefs.copyWith(fontSize: size.clamp(TerminalPrefs.minSize, TerminalPrefs.maxSize)));
+  }
+
+  /// iTerm's keys: font size up, down and back, and clearing. ⌘ on a Mac,
+  /// Ctrl+Shift elsewhere (Ctrl alone belongs to the program).
+  Map<ShortcutActivator, VoidCallback> _keys(AppState? app, TerminalPrefs prefs) {
+    SingleActivator k(LogicalKeyboardKey key) =>
+        _mac ? SingleActivator(key, meta: true) : SingleActivator(key, control: true, shift: true);
+    return {
+      k(LogicalKeyboardKey.equal): () => _zoom(app, prefs, 1),
+      k(LogicalKeyboardKey.add): () => _zoom(app, prefs, 1),
+      k(LogicalKeyboardKey.minus): () => _zoom(app, prefs, -1),
+      k(LogicalKeyboardKey.digit0): () => _zoom(app, prefs, 0),
+      k(LogicalKeyboardKey.keyK): _clear,
+    };
+  }
+
+  Future<void> _menu(Offset at) async {
+    final hasSelection = _controller.selection != null;
+    final mod = _mac ? '⌘' : 'Ctrl+';
+    final v = await showMenu<String>(
+      context: context,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: [
+        PopupMenuItem(value: 'copy', enabled: hasSelection, height: 32, child: Text('복사  ${mod}C')),
+        PopupMenuItem(value: 'paste', height: 32, child: Text('붙여넣기  ${mod}V')),
+        PopupMenuItem(value: 'all', height: 32, child: Text('모두 선택  ${mod}A')),
+        const PopupMenuDivider(),
+        PopupMenuItem(value: 'clear', height: 32, child: Text('화면 지우기  ${_mac ? '⌘K' : 'Ctrl+Shift+K'}')),
+      ],
+    );
+    switch (v) {
+      case 'copy':
+        _copySelection();
+      case 'paste':
+        await _paste();
+      case 'all':
+        _controller.setSelection(
+          widget.ctl.terminal.buffer.createAnchor(0, 0),
+          widget.ctl.terminal.buffer.createAnchor(widget.ctl.terminal.viewWidth, widget.ctl.terminal.buffer.height - 1),
+        );
+      case 'clear':
+        _clear();
     }
   }
 
@@ -141,24 +222,35 @@ class _TerminalPanelState extends State<TerminalPanel> {
         Expanded(
           child: Container(
             color: theme.background,
-            child: TerminalView(
-              widget.ctl.terminal,
-              controller: _controller,
-              focusNode: _focus,
-              autofocus: true,
-              // A phone's keyboard tells a backspace only by the field
-              // getting shorter: it keeps a placeholder to shorten.
-              deleteDetection: _touch,
-              // ⌘/Ctrl-click on a link opens it, as in other terminals.
-              onTapUp: (_, cell) => _openLinkAt(cell),
-              // Input goes through the IME, so Korean and other composed
-              // text works (see the patch in packages/xterm).
-              backgroundOpacity: 1,
-              // Claude Code's own colours assume a dark terminal by default.
-              theme: theme,
-              textStyle: prefs.style,
-              cursorType: prefs.cursor,
-              padding: const EdgeInsets.all(6),
+            child: CallbackShortcuts(
+              bindings: _keys(app, prefs),
+              child: Listener(
+                // A mouse selection is copied when the button comes up.
+                onPointerUp: (e) {
+                  if (prefs.copyOnSelect && e.kind == PointerDeviceKind.mouse) _copySelection(quiet: true);
+                },
+                child: TerminalView(
+                  widget.ctl.terminal,
+                  controller: _controller,
+                  focusNode: _focus,
+                  autofocus: true,
+                  // A phone's keyboard tells a backspace only by the field
+                  // getting shorter: it keeps a placeholder to shorten.
+                  deleteDetection: _touch,
+                  // ⌘/Ctrl-click on a link opens it, as in other terminals.
+                  onTapUp: (_, cell) => _openLinkAt(cell),
+                  // A right click the program does not take: copy, paste, clear.
+                  onSecondaryTapDown: (d, _) => _menu(d.globalPosition),
+                  // Input goes through the IME, so Korean and other composed
+                  // text works (see the patch in packages/xterm).
+                  backgroundOpacity: 1,
+                  // Claude Code's own colours assume a dark terminal by default.
+                  theme: theme,
+                  textStyle: prefs.style,
+                  cursorType: prefs.cursor,
+                  padding: const EdgeInsets.all(6),
+                ),
+              ),
             ),
           ),
         ),

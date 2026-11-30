@@ -573,6 +573,23 @@ class TerminalSettings extends StatelessWidget {
             ),
           ),
         ),
+        row(
+          '선택',
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Switch(
+                  value: prefs.copyOnSelect,
+                  onChanged: (on) => app.setTerminalPrefs(prefs.copyWith(copyOnSelect: on)),
+                ),
+                const SizedBox(width: 8),
+                Text('마우스로 선택하면 바로 복사 (iTerm처럼)', style: TextStyle(fontSize: 12, color: p.muted)),
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 12),
         SizedBox(
           height: 190,

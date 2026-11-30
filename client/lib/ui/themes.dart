@@ -523,7 +523,11 @@ class TerminalPrefs {
     this.fontSize = 13,
     this.lineHeight = 1.2,
     this.cursor = TerminalCursorType.block,
+    this.copyOnSelect = true,
   });
+
+  /// A selection made with the mouse is copied at once, as iTerm does.
+  final bool copyOnSelect;
 
   final String fontFamily;
   final double fontSize;
@@ -540,19 +544,26 @@ class TerminalPrefs {
     fontFamilyFallback: [if (fontFamily != monoFont) monoFont, ...monoFallback],
   );
 
-  TerminalPrefs copyWith({String? fontFamily, double? fontSize, double? lineHeight, TerminalCursorType? cursor}) =>
-      TerminalPrefs(
-        fontFamily: fontFamily ?? this.fontFamily,
-        fontSize: fontSize ?? this.fontSize,
-        lineHeight: lineHeight ?? this.lineHeight,
-        cursor: cursor ?? this.cursor,
-      );
+  TerminalPrefs copyWith({
+    String? fontFamily,
+    double? fontSize,
+    double? lineHeight,
+    TerminalCursorType? cursor,
+    bool? copyOnSelect,
+  }) => TerminalPrefs(
+    fontFamily: fontFamily ?? this.fontFamily,
+    fontSize: fontSize ?? this.fontSize,
+    lineHeight: lineHeight ?? this.lineHeight,
+    cursor: cursor ?? this.cursor,
+    copyOnSelect: copyOnSelect ?? this.copyOnSelect,
+  );
 
   Map<String, dynamic> toJson() => {
     'fontFamily': fontFamily,
     'fontSize': fontSize,
     'lineHeight': lineHeight,
     'cursor': cursor.name,
+    'copyOnSelect': copyOnSelect,
   };
 
   factory TerminalPrefs.fromJson(Map<String, dynamic> j) {
@@ -563,6 +574,7 @@ class TerminalPrefs {
       fontSize: ((j['fontSize'] as num?)?.toDouble() ?? d.fontSize).clamp(minSize, maxSize),
       lineHeight: ((j['lineHeight'] as num?)?.toDouble() ?? d.lineHeight).clamp(minHeight, maxHeight),
       cursor: TerminalCursorType.values.where((c) => c.name == j['cursor']).firstOrNull ?? d.cursor,
+      copyOnSelect: j['copyOnSelect'] as bool? ?? d.copyOnSelect,
     );
   }
 }
