@@ -544,6 +544,10 @@ class SessionRow extends StatelessWidget {
         StatusIcon.label(s.state),
         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: p.accent),
       ),
+      SessionState.idle when s.agentsOnly => Text(
+        '에이전트 ${s.runningAgents + s.runningWorkflows}',
+        style: TextStyle(fontSize: 11, color: p.accent),
+      ),
       _ => Text(relativeTime(s.lastActiveAt), style: TextStyle(fontSize: 11, color: p.muted)),
     };
     // On hover, a moment later: the whole title and what the session is
@@ -551,7 +555,11 @@ class SessionRow extends StatelessWidget {
     return Tooltip(
       message: [
         s.title.isEmpty ? '제목 없음' : s.title,
-        [StatusIcon.label(s.state), if (!s.claude) s.agent!, '마지막 활동 ${relativeTime(s.lastActiveAt)}'].join(' · '),
+        [
+          StatusIcon.label(s.state, agents: s.agentsOnly),
+          if (!s.claude) s.agent!,
+          '마지막 활동 ${relativeTime(s.lastActiveAt)}',
+        ].join(' · '),
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 700),
       child: Material(
@@ -569,7 +577,7 @@ class SessionRow extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Row(
                 children: [
-                  StatusIcon(s.state),
+                  StatusIcon(s.state, agents: s.agentsOnly),
                   const SizedBox(width: 7),
                   Expanded(
                     child: Text(

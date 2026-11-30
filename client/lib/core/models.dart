@@ -111,6 +111,9 @@ class SessionInfo {
   final List<AgentInfo> agents;
   int get runningAgents => agents.where((a) => a.running).length;
 
+  /// Claude between turns while its agents or workflows still run.
+  bool get agentsOnly => state == SessionState.idle && (runningAgents > 0 || runningWorkflows > 0);
+
   /// Background shells and monitors Claude started, oldest first (running
   /// sessions only).
   final List<TaskInfo> tasks;

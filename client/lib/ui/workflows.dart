@@ -94,10 +94,7 @@ class RunMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     if (r.running) {
-      return SizedBox.square(
-        dimension: size,
-        child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent),
-      );
+      return AgentsPulse(size: size);
     }
     return Icon(
       r.failed

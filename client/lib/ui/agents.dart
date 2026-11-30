@@ -117,7 +117,7 @@ class _AgentRow extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: a.running
-                  ? SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent))
+                  ? const AgentsPulse(size: 13)
                   : Icon(Icons.check_circle_outline, size: 14, color: p.green),
             ),
             const SizedBox(width: 9),

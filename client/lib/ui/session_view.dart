@@ -966,9 +966,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           Text(info?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
           Row(
             children: [
-              StatusIcon(state, size: 10),
+              StatusIcon(state, size: 10, agents: info?.agentsOnly ?? false),
               const SizedBox(width: 6),
-              Text(StatusIcon.label(state), style: TextStyle(fontSize: 12, color: p.stateColor(state))),
+              Text(
+                StatusIcon.label(state, agents: info?.agentsOnly ?? false),
+                style: TextStyle(fontSize: 12, color: p.stateColor(state)),
+              ),
               if (info?.bypass ?? false) ...[const SizedBox(width: 8), const BypassMark(size: 11)],
               if (info?.branch != null) ...[
                 const SizedBox(width: 8),
@@ -1116,15 +1119,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                   child: InkWell(
                     borderRadius: BorderRadius.circular(20),
                     onTap: () => showAgents(context, ctl),
-                    child: Pill(
-                      '에이전트 ${info!.runningAgents}',
-                      color: p.accent,
-                      icon: SizedBox(
-                        width: 10,
-                        height: 10,
-                        child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent),
-                      ),
-                    ),
+                    child: Pill('에이전트 ${info!.runningAgents}', color: p.accent, icon: const AgentsPulse(size: 11)),
                   ),
                 ),
               ],

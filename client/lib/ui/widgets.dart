@@ -36,11 +36,16 @@ String get modKey => isMac ? '⌘' : 'Ctrl+';
 /// a spinner (working), "!" (needs you), a check (idle), a dashed ring
 /// (stopped).
 class StatusIcon extends StatelessWidget {
-  const StatusIcon(this.state, {super.key, this.size = 12});
+  const StatusIcon(this.state, {super.key, this.size = 12, this.agents = false});
   final String state;
   final double size;
 
-  static String label(String state) => switch (state) {
+  /// Idle with agents still running ([SessionInfo.agentsOnly]): a pulse,
+  /// apart from the spinner of Claude's own turn.
+  final bool agents;
+
+  static String label(String state, {bool agents = false}) => switch (state) {
+    SessionState.idle when agents => '에이전트 실행 중',
     SessionState.working => '작업 중',
     SessionState.waiting => '응답 필요',
     SessionState.idle => '대기',
@@ -55,12 +60,71 @@ class StatusIcon extends StatelessWidget {
     Widget icon = CustomPaint(size: Size.square(size), painter: _StatusPainter(state, p));
     if (state == SessionState.working || state == SessionState.starting) {
       icon = _Spin(child: icon);
+    } else if (state == SessionState.idle && agents) {
+      icon = AgentsPulse(size: size);
     }
     return Semantics(
-      label: label(state),
+      label: label(state, agents: agents),
       child: SizedBox.square(dimension: size, child: icon),
     );
   }
+}
+
+/// Agents at work while Claude itself is not: a dot with a ring that
+/// breathes out from it, where Claude's own turn spins.
+class AgentsPulse extends StatefulWidget {
+  const AgentsPulse({super.key, this.size = 12, this.color});
+  final double size;
+  final Color? color;
+
+  @override
+  State<AgentsPulse> createState() => _AgentsPulseState();
+}
+
+class _AgentsPulseState extends State<AgentsPulse> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = widget.color ?? Palette.of(context).accent;
+    return SizedBox.square(
+      dimension: widget.size,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (_, _) => CustomPaint(painter: _PulsePainter(_c.value, color)),
+      ),
+    );
+  }
+}
+
+class _PulsePainter extends CustomPainter {
+  _PulsePainter(this.t, this.color);
+  final double t;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+    final c = Offset(s / 2, s / 2);
+    canvas.drawCircle(c, s * 0.2, Paint()..color = color);
+    canvas.drawCircle(
+      c,
+      s * (0.22 + 0.26 * t),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = s * 0.1
+        ..color = color.withValues(alpha: (1 - t) * 0.9),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PulsePainter old) => old.t != t || old.color != color;
 }
 
 class _Spin extends StatefulWidget {

@@ -47,8 +47,8 @@ Future<void> showPalette(
           ..sort((a, b) => (b.lastActiveAt ?? DateTime(0)).compareTo(a.lastActiveAt ?? DateTime(0))))
       PaletteEntry(
         title: s.title,
-        subtitle: '${conn.projectById(s.projectId)?.name ?? '임시'} · ${StatusIcon.label(s.state)}',
-        leading: StatusIcon(s.state),
+        subtitle: '${conn.projectById(s.projectId)?.name ?? '임시'} · ${StatusIcon.label(s.state, agents: s.agentsOnly)}',
+        leading: StatusIcon(s.state, agents: s.agentsOnly),
         run: () => openSession(s.id),
       ),
     for (final pr in conn.projects)
