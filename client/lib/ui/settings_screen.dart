@@ -171,7 +171,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: Text(
                     '이 시간 동안 아무 일도 없는 세션의 Claude를 끄고, 다음 메시지에서 다시 켭니다. '
                     '서브에이전트·백그라운드 작업·워크플로가 돌거나 공유한 포트가 있으면 끄지 않습니다.',
-                    style: TextStyle(fontSize: 12, color: p.muted),
                   ),
                   trailing: DropdownButton<int>(
                     value: _idleChoices.any((c) => c.$1 == info.idleStopMinutes) ? info.idleStopMinutes : null,
@@ -186,9 +185,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               ListTile(
-                leading: const Icon(Icons.qr_code_2, size: 18),
                 title: const Text('다른 기기 연결'),
                 subtitle: Text(conn.profile.local ? '다른 기기에서 이 Mac의 Claude Code를 씁니다' : 'QR 코드나 링크로 다른 기기를 페어링합니다'),
+                trailing: const Icon(Icons.qr_code_2, size: 16),
                 enabled: conn.connected,
                 onTap: () async {
                   await showShareServer(context, conn);
@@ -208,7 +207,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _Card(
             children: [
               if (_devices == null)
-                const Padding(padding: EdgeInsets.all(12), child: Text('연결되면 볼 수 있습니다'))
+                const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12), child: Text('연결되면 볼 수 있습니다'))
               else
                 FutureBuilder(
                   future: _devices,
@@ -273,7 +272,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
-      if (isDesktop) (Icons.keyboard_outlined, '단축키', () => [KeybindingsSettings(commands: widget.commands)]),
+      if (isDesktop)
+        (Icons.keyboard_outlined, '단축키', () => [const _Section('단축키'), KeybindingsSettings(commands: widget.commands)]),
       (
         Icons.swap_horiz,
         '서버 목록',
@@ -369,7 +369,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               final s? => Text(s, maxLines: 1, overflow: TextOverflow.ellipsis),
                               null => null,
                             },
-                            trailing: Icon(Icons.chevron_right, color: p.muted),
+                            trailing: Icon(Icons.chevron_right, size: 16, color: p.muted),
                             onTap: () => setState(() => _phoneCategory = i),
                           ),
                         ],
@@ -405,28 +405,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     for (final (i, (icon, label, _)) in categories.indexed)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 2),
-                        child: Material(
-                          color: i == _category ? p.select : Colors.transparent,
-                          borderRadius: BorderRadius.circular(8),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () => setState(() => _category = i),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                              child: Row(
-                                children: [
-                                  Icon(icon, size: 16, color: i == _category ? p.text : p.muted),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    label,
-                                    style: TextStyle(
-                                      color: i == _category ? p.text : p.muted,
-                                      fontWeight: i == _category ? FontWeight.w500 : null,
-                                    ),
+                        child: HoverTile(
+                          chevron: false,
+                          selected: i == _category,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                          onTap: () => setState(() => _category = i),
+                          child: Row(
+                            children: [
+                              Icon(icon, size: 16, color: i == _category ? p.text : p.muted),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: i == _category ? p.text : p.muted,
+                                    fontWeight: i == _category ? FontWeight.w500 : null,
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         ),
                       ),
@@ -503,7 +502,7 @@ class _Row extends StatelessWidget {
     final p = Palette.of(context);
     final style = monospace ? mono(context) : null;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

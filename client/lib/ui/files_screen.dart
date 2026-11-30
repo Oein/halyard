@@ -186,7 +186,7 @@ class _FilesScreenState extends State<FilesScreen> {
                 children: [
                   IconBtn(
                     icon: Icons.arrow_upward,
-                    tooltip: '위 폴더',
+                    tooltip: '상위 폴더',
                     onPressed: _atRoot || listing?.parent == null ? null : () => _load(listing!.parent),
                   ),
                   const SizedBox(width: 4),
@@ -256,7 +256,7 @@ class _Crumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => InkWell(
-    borderRadius: BorderRadius.circular(4),
+    borderRadius: rowRadius,
     onTap: onTap,
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
@@ -290,9 +290,10 @@ class _EntryRow extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Expanded(child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              const SizedBox(width: 6),
               if (!e.dir) ...[
                 Text(formatSize(e.size), style: TextStyle(fontSize: 11, color: p.muted)),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 IconBtn(icon: Icons.download_outlined, tooltip: '내려받기', size: 15, onPressed: onDownload),
               ] else
                 Icon(Icons.chevron_right, size: 16, color: p.muted),

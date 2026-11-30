@@ -46,7 +46,7 @@ Future<void> showPalette(
         in conn.sessions.values.where((s) => !s.archived).toList()
           ..sort((a, b) => (b.lastActiveAt ?? DateTime(0)).compareTo(a.lastActiveAt ?? DateTime(0))))
       PaletteEntry(
-        title: s.title,
+        title: s.title.isEmpty ? '제목 없음' : s.title,
         subtitle: '${conn.projectById(s.projectId)?.name ?? '임시'} · ${StatusIcon.label(s.state, agents: s.agentsOnly)}',
         leading: StatusIcon(s.state, agents: s.agentsOnly),
         run: () => openSession(s.id),
@@ -79,6 +79,31 @@ class _PaletteDialogState extends State<_PaletteDialog> {
   final _q = TextEditingController();
   int _index = 0;
 
+  /// The rows as built, by index: arrow keys scroll the current one into
+  /// view.
+  final _rowKeys = <int, GlobalKey>{};
+
+  void _move(int by, int count) {
+    if (count == 0) return;
+    setState(() => _index = (_index + by).clamp(0, count - 1));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _rowKeys[_index]?.currentContext;
+      if (ctx == null || !ctx.mounted) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignmentPolicy: by > 0
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+            : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
   List<PaletteEntry> get _matches {
     final q = _q.text.trim().toLowerCase();
     if (q.isEmpty) return widget.entries.take(30).toList();
@@ -109,10 +134,8 @@ class _PaletteDialogState extends State<_PaletteDialog> {
             children: [
               CallbackShortcuts(
                 bindings: {
-                  const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
-                      setState(() => _index = (_index + 1).clamp(0, matches.isEmpty ? 0 : matches.length - 1)),
-                  const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-                      setState(() => _index = (_index - 1).clamp(0, 1 << 20)),
+                  const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1, matches.length),
+                  const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1, matches.length),
                 },
                 child: TextField(
                   controller: _q,
@@ -146,11 +169,18 @@ class _PaletteDialogState extends State<_PaletteDialog> {
                         itemCount: matches.length,
                         itemBuilder: (context, i) {
                           final e = matches[i];
+                          // The pointer moves the current row, so the
+                          // select fill is the hover.
                           return Material(
+                            key: _rowKeys.putIfAbsent(i, GlobalKey.new),
                             color: i == _index ? p.select : Colors.transparent,
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: rowRadius,
                             child: InkWell(
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: rowRadius,
+                              hoverColor: Colors.transparent,
+                              onHover: (h) {
+                                if (h && _index != i) setState(() => _index = i);
+                              },
                               onTap: () => Navigator.pop(context, e),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),

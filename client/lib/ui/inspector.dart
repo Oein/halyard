@@ -71,42 +71,46 @@ class Inspector extends StatelessWidget {
         final files = fileChanges(ctl.events, ctl.results);
         final pct = info?.contextPercent;
         final size = info?.contextSize;
-        return Container(
+        return Material(
           color: p.panel,
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
               if (goal != null && goal.status != 'cleared') ...[
-                const SectionLabel('목표'),
+                const _Inset(SectionLabel('목표')),
                 const SizedBox(height: 8),
-                GoalCard(goal),
+                _Inset(GoalCard(goal)),
                 const SizedBox(height: 22),
               ],
-              const SectionLabel('컨텍스트'),
+              const _Inset(SectionLabel('컨텍스트')),
               const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: LinearProgressIndicator(value: (pct ?? 0) / 100, minHeight: 6),
+              _Inset(
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(value: (pct ?? 0) / 100, minHeight: 4),
+                ),
               ),
               const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      size == null
-                          ? '아직 정보 없음'
-                          : '${_tokens((pct ?? 0) / 100 * size)} / ${_tokens(size.toDouble())} 토큰',
-                      style: TextStyle(fontSize: 12, color: p.muted),
+              _Inset(
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        size == null
+                            ? '아직 정보 없음'
+                            : '${_tokens((pct ?? 0) / 100 * size)} / ${_tokens(size.toDouble())} 토큰',
+                        style: TextStyle(fontSize: 12, color: p.muted),
+                      ),
                     ),
-                  ),
-                  Text(pct == null ? '' : '${pct.round()}%', style: TextStyle(fontSize: 12, color: p.muted)),
-                ],
+                    Text(pct == null ? '' : '${pct.round()}%', style: TextStyle(fontSize: 12, color: p.muted)),
+                  ],
+                ),
               ),
               if (todos.isNotEmpty) ...[
                 const SizedBox(height: 22),
-                const SectionLabel('계획'),
+                const _Inset(SectionLabel('계획')),
                 const SizedBox(height: 6),
-                for (final t in todos) TodoLine(t),
+                for (final t in todos) _Inset(TodoLine(t)),
               ],
               if (info != null && info.workflows.isNotEmpty) ...[
                 const SizedBox(height: 22),
@@ -151,7 +155,7 @@ class Inspector extends StatelessWidget {
                 id: 'files',
                 title: '바뀐 파일 · ${files.length}',
                 children: [
-                  if (files.isEmpty) Text('아직 없음', style: TextStyle(fontSize: 12, color: p.muted)),
+                  if (files.isEmpty) _Inset(Text('아직 없음', style: TextStyle(fontSize: 12, color: p.muted))),
                   ClampedColumn(
                     id: 'files',
                     visible: 7,
@@ -159,8 +163,9 @@ class Inspector extends StatelessWidget {
                       for (final f in files.reversed)
                         Tooltip(
                           message: f.path,
+                          waitDuration: rowTooltipWait,
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            padding: const EdgeInsets.symmetric(horizontal: rowInset, vertical: 2),
                             child: Row(
                               children: [
                                 Expanded(
@@ -182,20 +187,38 @@ class Inspector extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 22),
-              const SectionLabel('세션'),
+              const _Inset(SectionLabel('세션')),
               const SizedBox(height: 8),
               _kv(context, '권한', PermissionMode.label(info?.permissionMode), danger: info?.bypass ?? false),
               _kv(context, '모델', info?.modelName ?? info?.model ?? '기본값'),
               if (info?.branch != null) _kv(context, '브랜치', info!.branch!, monospace: true),
               if (info != null && (info.linesAdded > 0 || info.linesRemoved > 0))
-                _kv(context, '변경', '+${info.linesAdded} −${info.linesRemoved}'),
-              _kv(context, '상태', StatusIcon.label(info?.state ?? SessionState.exited)),
+                _kv(
+                  context,
+                  '변경',
+                  '+${info.linesAdded} −${info.linesRemoved}',
+                  value: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('+${info.linesAdded}', style: mono(context, color: p.green)),
+                      Text(' −${info.linesRemoved}', style: mono(context, color: p.red)),
+                    ],
+                  ),
+                ),
+              _kv(
+                context,
+                '상태',
+                StatusIcon.label(info?.state ?? SessionState.exited, agents: info?.agentsOnly ?? false),
+                leading: StatusIcon(info?.state ?? SessionState.exited, agents: info?.agentsOnly ?? false),
+              ),
               if (onTerminal != null) ...[
                 const SizedBox(height: 16),
-                OutlinedButton.icon(
-                  onPressed: onTerminal,
-                  icon: const Icon(Icons.terminal, size: 16),
-                  label: const Text('터미널 열기'),
+                _Inset(
+                  OutlinedButton.icon(
+                    onPressed: onTerminal,
+                    icon: const Icon(Icons.terminal, size: 16),
+                    label: const Text('터미널 열기'),
+                  ),
                 ),
               ],
             ],
@@ -216,10 +239,22 @@ class Inspector extends StatelessWidget {
     return shortPath(path);
   }
 
-  Widget _kv(BuildContext context, String k, String v, {bool danger = false, bool monospace = false}) {
+  /// A "key  value" line of the session section. [leading] is a mark
+  /// before the value (the bypass shield, the state's icon); [value]
+  /// draws the value in place of the plain text [v].
+  Widget _kv(
+    BuildContext context,
+    String k,
+    String v, {
+    bool danger = false,
+    bool monospace = false,
+    Widget? leading,
+    Widget? value,
+  }) {
     final p = Palette.of(context);
+    final mark = leading ?? (danger ? const BypassMark() : null);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: rowInset, vertical: 2),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -227,14 +262,29 @@ class Inspector extends StatelessWidget {
             width: 64,
             child: Text(k, style: TextStyle(fontSize: 12, color: p.muted)),
           ),
-          if (danger) const Padding(padding: EdgeInsets.only(top: 2, right: 4), child: BypassMark()),
+          if (mark != null) Padding(padding: const EdgeInsets.only(top: 2, right: 4), child: mark),
           Expanded(
-            child: Text(v, style: monospace ? mono(context) : TextStyle(fontSize: 12, color: danger ? p.red : p.text)),
+            child:
+                value ??
+                Text(v, style: monospace ? mono(context) : TextStyle(fontSize: 12, color: danger ? p.red : p.text)),
           ),
         ],
       ),
     );
   }
+}
+
+/// Lines a plain (non-row) part of the inspector up with the rows and the
+/// fold headers, which sit [rowInset] in.
+class _Inset extends StatelessWidget {
+  const _Inset(this.child);
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: rowInset),
+    child: child,
+  );
 }
 
 /// The session's ports: those Claude shared (share_port), then those the
@@ -265,7 +315,7 @@ class _Ports extends StatelessWidget {
           tooltip: '눌러서 앱에서 열기',
           onTap: () => _open(context, port, path),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: rowInset, vertical: 4),
             child: Row(
               children: [
                 Icon(claude ? Icons.public : Icons.lan_outlined, size: 14, color: claude ? p.accent : p.muted),
@@ -280,10 +330,11 @@ class _Ports extends StatelessWidget {
                     style: TextStyle(fontSize: 12, color: p.muted),
                   ),
                 ),
+                const SizedBox(width: 6),
                 IconBtn(
                   icon: Icons.open_in_new,
                   tooltip: '브라우저로 열기',
-                  size: 13,
+                  size: 14,
                   onPressed: () => _open(context, port, path, external: true),
                 ),
               ],
@@ -300,7 +351,8 @@ class _Ports extends StatelessWidget {
             onPressed: () => showPorts(context, conn, cwd: cwd),
           ),
           children: [
-            if (count == 0) Text('Claude가 공유하거나 직접 연 포트가 여기 나옵니다', style: TextStyle(fontSize: 12, color: p.muted)),
+            if (count == 0)
+              _Inset(Text('Claude가 공유하거나 직접 연 포트가 여기 나옵니다', style: TextStyle(fontSize: 12, color: p.muted))),
             for (final s in shared)
               row(
                 port: s.port,
@@ -312,78 +364,6 @@ class _Ports extends StatelessWidget {
           ],
         );
       },
-    );
-  }
-}
-
-/// Which inspector sections are folded, by id: the same in every session.
-final _folded = <String, bool>{};
-
-/// An inspector section that folds to its title: a click on the title (or
-/// its chevron) folds or unfolds it.
-class FoldSection extends StatefulWidget {
-  const FoldSection({super.key, required this.id, required this.title, required this.children, this.trailing});
-  final String id;
-  final String title;
-  final List<Widget> children;
-  final Widget? trailing;
-
-  @override
-  State<FoldSection> createState() => _FoldSectionState();
-}
-
-class _FoldSectionState extends State<FoldSection> {
-  bool get _folded_ => _folded[widget.id] ?? false;
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
-    final folded = _folded_;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Tooltip(
-                message: folded ? '펼치기' : '접기',
-                waitDuration: const Duration(milliseconds: 600),
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  onEnter: (_) => setState(() => _hover = true),
-                  onExit: (_) => setState(() => _hover = false),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => _folded[widget.id] = !folded),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 100),
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: _hover ? p.text.withValues(alpha: 0.06) : Colors.transparent,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Row(
-                        children: [
-                          AnimatedRotation(
-                            turns: folded ? -0.25 : 0,
-                            duration: const Duration(milliseconds: 120),
-                            child: Icon(Icons.expand_more, size: 14, color: _hover ? p.text : p.muted),
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(child: SectionLabel(widget.title, color: _hover ? p.text : null)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            ?widget.trailing,
-          ],
-        ),
-        if (!folded) ...[const SizedBox(height: 4), ...widget.children],
-      ],
     );
   }
 }
@@ -406,11 +386,15 @@ class _ArtifactRow extends StatelessWidget {
       tooltip: '눌러서 브라우저로 열기 · ${a.url}',
       onTap: () => guard(context, () => openExternal(a.url)),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: rowInset, vertical: 4),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.article_outlined, size: 15, color: p.accent),
-            const SizedBox(width: 8),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(Icons.article_outlined, size: 14, color: p.accent),
+            ),
+            const SizedBox(width: 9),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -419,16 +403,23 @@ class _ArtifactRow extends StatelessWidget {
                     a.title?.isNotEmpty ?? false ? a.title! : a.url,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                   ),
-                  if (meta.isNotEmpty) Text(meta, style: TextStyle(fontSize: 11, color: p.muted)),
+                  if (meta.isNotEmpty)
+                    Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: p.muted),
+                    ),
                 ],
               ),
             ),
+            const SizedBox(width: 6),
             IconBtn(
               icon: Icons.copy,
               tooltip: '링크 복사',
-              size: 13,
+              size: 14,
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: a.url));
                 showToast(context, '링크를 복사했습니다');

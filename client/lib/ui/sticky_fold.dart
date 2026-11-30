@@ -4,15 +4,23 @@
 import 'package:flutter/material.dart';
 
 import 'theme.dart';
+import 'timeline.dart' show timelineGutter;
 
 /// An opened block, registered with the nearest [StickyFold].
 class FoldEntry {
-  FoldEntry({required this.header, required this.fold});
+  FoldEntry({required this.header, required this.fold, this.inset = 0, this.card = false});
 
   /// Wraps the whole block, header and body, to measure it.
   final key = GlobalKey();
   final WidgetBuilder header;
   final VoidCallback fold;
+
+  /// How far the block's header sits in from the conversation's column:
+  /// a card's border and padding (11), nothing for an inline block.
+  final double inset;
+
+  /// A card's header bar, 32 tall; the pinned bar matches it.
+  final bool card;
 }
 
 class _FoldScope extends InheritedWidget {
@@ -35,6 +43,12 @@ mixin Foldable<T extends StatefulWidget> on State<T> {
   /// Closes the block.
   void fold();
 
+  /// The block is a bordered card, its header a 32-tall bar.
+  bool get foldCard => false;
+
+  /// How far the header sits in from the block's left edge.
+  double get foldInset => foldCard ? 11 : 0;
+
   /// Call from build with whether the block is open; returns the key to
   /// put on the whole block (null when nothing tracks it).
   Key? trackFold(bool open) {
@@ -47,7 +61,7 @@ mixin Foldable<T extends StatefulWidget> on State<T> {
     if (scope == null) return null;
     if (open) {
       if (_entry == null) {
-        _entry = FoldEntry(header: foldHeader, fold: fold);
+        _entry = FoldEntry(header: foldHeader, fold: fold, inset: foldInset, card: foldCard);
         scope._add(_entry!);
       }
     } else if (_entry != null) {
@@ -66,11 +80,15 @@ mixin Foldable<T extends StatefulWidget> on State<T> {
 }
 
 class StickyFold extends StatefulWidget {
-  const StickyFold({super.key, required this.child, this.padding = 24});
+  const StickyFold({super.key, required this.child, this.padding = 24, this.gutter});
   final Widget child;
 
   /// The timeline's side padding, so the pinned header lines up.
   final double padding;
+
+  /// The timeline's avatar column, which blocks sit to the right of;
+  /// [timelineGutter] when not given.
+  final double? gutter;
 
   @override
   State<StickyFold> createState() => _StickyFoldState();
@@ -174,18 +192,25 @@ class _StickyFoldState extends State<StickyFold> {
                         decoration: BoxDecoration(
                           border: Border(bottom: BorderSide(color: p.border)),
                         ),
-                        padding: EdgeInsets.symmetric(horizontal: widget.padding, vertical: 4),
+                        height: pinned.card ? 32 : null,
+                        padding: EdgeInsets.symmetric(horizontal: widget.padding, vertical: pinned.card ? 0 : 4),
                         alignment: Alignment.center,
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 860),
-                          child: Row(
-                            children: [
-                              Expanded(child: IgnorePointer(child: pinned.header(context))),
-                              const SizedBox(width: 8),
-                              Icon(Icons.unfold_less, size: 16, color: p.accent),
-                              const SizedBox(width: 4),
-                              Text('접기', style: TextStyle(fontSize: 12, color: p.accent)),
-                            ],
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              left: (widget.gutter ?? timelineGutter(context)) + pinned.inset,
+                              right: pinned.inset,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(child: IgnorePointer(child: pinned.header(context))),
+                                const SizedBox(width: 8),
+                                Icon(Icons.keyboard_arrow_up, size: 15, color: p.muted),
+                                const SizedBox(width: 3),
+                                Text('접기', style: TextStyle(fontSize: 11.5, color: p.muted)),
+                              ],
+                            ),
                           ),
                         ),
                       ),

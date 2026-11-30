@@ -109,27 +109,16 @@ class ThemeCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Tooltip(
-            message: '${theme.name} 쓰기',
-            child: InkWell(
-              borderRadius: BorderRadius.circular(9),
-              onTap: () => app.useTheme(theme),
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: active ? p.accent : p.border, width: active ? 2 : 1),
-                ),
-                padding: EdgeInsets.all(active ? 1 : 2),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: AspectRatio(
-                    aspectRatio: 16 / 10,
-                    child: ThemePreview(theme: theme),
-                  ),
-                ),
-              ),
+          _PickCard(
+            on: active,
+            tooltip: '${theme.name} 쓰기',
+            onTap: () => app.useTheme(theme),
+            child: AspectRatio(
+              aspectRatio: 16 / 10,
+              child: ThemePreview(theme: theme),
             ),
           ),
+          const SizedBox(height: 4),
           Row(
             children: [
               if (active) ...[Icon(Icons.check, size: 14, color: p.accent), const SizedBox(width: 4)],
@@ -141,38 +130,42 @@ class ThemeCard extends StatelessWidget {
                   style: TextStyle(fontSize: 12.5, fontWeight: active ? FontWeight.w600 : null),
                 ),
               ),
-              PopupMenuButton<String>(
-                tooltip: '테마 메뉴',
-                icon: Icon(Icons.more_horiz, size: 16, color: p.muted),
-                padding: EdgeInsets.zero,
-                itemBuilder: (_) => [
-                  if (!theme.builtIn) const PopupMenuItem(value: 'edit', height: 32, child: Text('편집')),
-                  PopupMenuItem(value: 'copy', height: 32, child: Text(theme.builtIn ? '복제해서 편집' : '복제')),
-                  const PopupMenuItem(value: 'export', height: 32, child: Text('JSON 복사')),
-                  if (!theme.builtIn) const PopupMenuItem(value: 'delete', height: 32, child: Text('삭제')),
-                ],
-                onSelected: (v) async {
-                  switch (v) {
-                    case 'edit':
-                      await editTheme(context, theme);
-                    case 'copy':
-                      await editTheme(context, _copyOf(theme));
-                    case 'export':
-                      await Clipboard.setData(
-                        ClipboardData(text: const JsonEncoder.withIndent('  ').convert(theme.toJson())),
-                      );
-                      if (context.mounted) showToast(context, '테마 JSON을 복사했습니다');
-                    case 'delete':
-                      final ok = await confirmAction(
-                        context,
-                        title: '"${theme.name}" 테마를 지울까요?',
-                        body: '쓰고 있었다면 기본 테마로 돌아갑니다.',
-                        confirm: '삭제',
-                        destructive: true,
-                      );
-                      if (ok) await app.deleteTheme(theme);
-                  }
-                },
+              const SizedBox(width: 6),
+              Builder(
+                builder: (bc) => IconBtn(
+                  icon: Icons.more_horiz,
+                  size: 14,
+                  tooltip: '테마 메뉴',
+                  onPressed: () async {
+                    final v = await showAppMenu<String>(bc, [
+                      if (!theme.builtIn) menuItem('edit', '편집'),
+                      menuItem('copy', theme.builtIn ? '복제해서 편집' : '복제'),
+                      menuItem('export', 'JSON 복사'),
+                      if (!theme.builtIn) menuItem('delete', '삭제'),
+                    ]);
+                    if (v == null || !context.mounted) return;
+                    switch (v) {
+                      case 'edit':
+                        await editTheme(context, theme);
+                      case 'copy':
+                        await editTheme(context, _copyOf(theme));
+                      case 'export':
+                        await Clipboard.setData(
+                          ClipboardData(text: const JsonEncoder.withIndent('  ').convert(theme.toJson())),
+                        );
+                        if (context.mounted) showToast(context, '테마 JSON을 복사했습니다');
+                      case 'delete':
+                        final ok = await confirmAction(
+                          context,
+                          title: '"${theme.name}" 테마를 지울까요?',
+                          body: '쓰고 있었다면 기본 테마로 돌아갑니다.',
+                          confirm: '삭제',
+                          destructive: true,
+                        );
+                        if (ok) await app.deleteTheme(theme);
+                    }
+                  },
+                ),
               ),
             ],
           ),
@@ -366,22 +359,7 @@ class TerminalThemePicker extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Tooltip(
-            message: '터미널 색: $name',
-            child: InkWell(
-              key: ValueKey('term-$id'),
-              borderRadius: BorderRadius.circular(9),
-              onTap: tap,
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: on ? p.accent : p.border, width: on ? 2 : 1),
-                ),
-                padding: EdgeInsets.all(on ? 1 : 2),
-                child: ClipRRect(borderRadius: BorderRadius.circular(6), child: _TerminalSwatch(t)),
-              ),
-            ),
-          ),
+          _PickCard(key: ValueKey('term-$id'), on: on, tooltip: '터미널 색: $name', onTap: tap, child: _TerminalSwatch(t)),
           const SizedBox(height: 4),
           Row(
             children: [
@@ -413,6 +391,46 @@ class TerminalThemePicker extends StatelessWidget {
             tap: () => app.setTerminalTheme(th.id),
           ),
       ],
+    );
+  }
+}
+
+/// A pickable card in a grid of themes: an accent edge when [on], a
+/// stronger edge on hover.
+class _PickCard extends StatefulWidget {
+  const _PickCard({super.key, required this.on, required this.onTap, required this.tooltip, required this.child});
+  final bool on;
+  final VoidCallback onTap;
+  final String tooltip;
+  final Widget child;
+
+  @override
+  State<_PickCard> createState() => _PickCardState();
+}
+
+class _PickCardState extends State<_PickCard> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final on = widget.on;
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: rowTooltipWait,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(9),
+        onHover: (h) => setState(() => _hover = h),
+        onTap: widget.onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: on ? p.accent : (_hover ? p.muted : p.border), width: on ? 2 : 1),
+          ),
+          padding: EdgeInsets.all(on ? 1 : 2),
+          child: ClipRRect(borderRadius: BorderRadius.circular(6), child: widget.child),
+        ),
+      ),
     );
   }
 }
@@ -499,6 +517,7 @@ class TerminalSettings extends StatelessWidget {
                 child: DropdownButton<String>(
                   value: known ? prefs.fontFamily : '',
                   isExpanded: true,
+                  underline: const SizedBox.shrink(),
                   items: [
                     for (final (family, label) in terminalFonts) DropdownMenuItem(value: family, child: Text(label)),
                     DropdownMenuItem(value: '', child: Text(known ? '직접 입력…' : '${prefs.fontFamily} (직접 입력)')),
@@ -741,7 +760,7 @@ class _ThemeEditorState extends State<ThemeEditor> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('미리보기', style: TextStyle(fontSize: 12, color: p.muted)),
+          const SectionLabel('미리보기'),
           const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(8),

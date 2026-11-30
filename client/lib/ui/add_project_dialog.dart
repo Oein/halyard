@@ -53,9 +53,7 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
                 padding: const EdgeInsets.fromLTRB(20, 14, 10, 0),
                 child: Row(
                   children: [
-                    const Expanded(
-                      child: Text('프로젝트 추가', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                    ),
+                    Expanded(child: Text('프로젝트 추가', style: Theme.of(context).dialogTheme.titleTextStyle)),
                     IconBtn(icon: Icons.close, tooltip: '닫기', onPressed: () => Navigator.pop(context)),
                   ],
                 ),
@@ -309,14 +307,14 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
                   ],
                 ),
               ),
-              TextButton(onPressed: _load, child: const Text('새로고침')),
+              TextButton(onPressed: _load, child: const Text('새로 고침')),
             ],
           ),
           const SizedBox(height: 10),
           Row(
             children: [
               Container(
-                height: 40,
+                height: controlHeight,
                 padding: const EdgeInsets.only(left: 12, right: 6),
                 constraints: const BoxConstraints(maxWidth: 220),
                 decoration: BoxDecoration(
@@ -383,9 +381,11 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
                         final r = repos[i];
                         final added = r.projectId != null;
                         final picked = _picked?.fullName == r.fullName;
-                        return Material(
-                          color: picked ? p.select : Colors.transparent,
-                          child: InkWell(
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          child: HoverTile(
+                            chevron: false,
+                            selected: picked,
                             onTap: added
                                 ? null
                                 : () => setState(() {
@@ -393,7 +393,7 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
                                     _name.text = r.name;
                                   }),
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                               child: Row(
                                 children: [
                                   Icon(Icons.book_outlined, size: 15, color: p.muted),
@@ -440,7 +440,8 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
                                       ],
                                     ),
                                   ),
-                                  if (added) Text('이미 추가됨', style: TextStyle(fontSize: 12, color: p.green)),
+                                  const SizedBox(width: 6),
+                                  if (added) Pill('이미 추가됨', color: p.green, bold: false),
                                   if (picked) Icon(Icons.check_circle, size: 18, color: p.accent),
                                 ],
                               ),

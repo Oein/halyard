@@ -117,22 +117,12 @@ class _SidebarState extends State<Sidebar> {
   ];
 
   Future<void> _bulkMenu(Offset at) async {
-    final v = await showMenu<String>(
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      context: context,
-      position: menuAt(context, at),
-      items: [
-        if (_pickedSessions.any((s) => s.running))
-          const PopupMenuItem(value: 'stop', height: 32, child: Text('Claude 멈추기')),
-        const PopupMenuItem(value: 'archive', height: 32, child: Text('보관')),
-        const PopupMenuDivider(),
-        PopupMenuItem(
-          value: 'delete',
-          height: 32,
-          child: Text('삭제…', style: TextStyle(color: Palette.of(context).red)),
-        ),
-      ],
-    );
+    final v = await showAppMenu<String>(context, at: at, [
+      if (_pickedSessions.any((s) => s.running)) menuItem('stop', 'Claude 멈추기'),
+      menuItem('archive', '보관'),
+      const PopupMenuDivider(),
+      menuItem('delete', '삭제…', color: Palette.of(context).red),
+    ]);
     if (v != null) await _bulk(v);
   }
 
@@ -168,26 +158,14 @@ class _SidebarState extends State<Sidebar> {
 
   Future<void> _sessionMenu(SessionInfo s, Offset at) async {
     final ctl = widget.conn.controller(s.id);
-    final v = await showMenu<String>(
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      context: context,
-      position: menuAt(context, at),
-      items: [
-        const PopupMenuItem(value: 'open', height: 32, child: Text('열기')),
-        const PopupMenuItem(value: 'rename', height: 32, child: Text('이름 바꾸기…')),
-        if (s.running)
-          const PopupMenuItem(value: 'stop', height: 32, child: Text('Claude 멈추기'))
-        else if (!s.fresh)
-          const PopupMenuItem(value: 'resume', height: 32, child: Text('재개')),
-        PopupMenuItem(value: 'archive', height: 32, child: Text(s.archived ? '보관 해제' : '보관')),
-        const PopupMenuDivider(),
-        PopupMenuItem(
-          value: 'delete',
-          height: 32,
-          child: Text('삭제…', style: TextStyle(color: Palette.of(context).red)),
-        ),
-      ],
-    );
+    final v = await showAppMenu<String>(context, at: at, [
+      menuItem('open', '열기'),
+      menuItem('rename', '이름 바꾸기…'),
+      if (s.running) menuItem('stop', 'Claude 멈추기') else if (!s.fresh) menuItem('resume', '재개'),
+      menuItem('archive', s.archived ? '보관 해제' : '보관'),
+      const PopupMenuDivider(),
+      menuItem('delete', '삭제…', color: Palette.of(context).red),
+    ]);
     if (!mounted || v == null) return;
     switch (v) {
       case 'open':
@@ -219,7 +197,7 @@ class _SidebarState extends State<Sidebar> {
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => setState(_picked.clear)},
       child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
         decoration: BoxDecoration(
           color: p.panel2,
           border: Border(top: BorderSide(color: p.border)),
@@ -259,7 +237,9 @@ class _SidebarState extends State<Sidebar> {
       ...scratch.map((s) => s.id),
     ];
     _picked.removeWhere((id) => !_order.contains(id));
-    return Container(
+    // A Material, not a coloured Container: the rows' hover ink paints on
+    // it, where a Container's colour would cover it.
+    return Material(
       color: p.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -319,7 +299,7 @@ class _SidebarState extends State<Sidebar> {
                         trailing: IconBtn(
                           icon: Icons.add,
                           tooltip: '프로젝트 추가',
-                          size: 15,
+                          size: 14,
                           onPressed: conn.connected ? widget.onAddProject : null,
                         ),
                       ),
@@ -368,7 +348,7 @@ class _SidebarState extends State<Sidebar> {
                         trailing: IconBtn(
                           icon: Icons.add,
                           tooltip: '새 임시 세션',
-                          size: 15,
+                          size: 14,
                           onPressed: conn.connected ? widget.onNewScratch : null,
                         ),
                       ),
@@ -381,18 +361,10 @@ class _SidebarState extends State<Sidebar> {
                     for (final s in scratch) _row(s),
                     if (archived.isNotEmpty) ...[
                       const SizedBox(height: 10),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(5),
-                        onTap: () => setState(() => _showArchived = !_showArchived),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                          child: Row(
-                            children: [
-                              Expanded(child: SectionLabel('보관함 · ${archived.length}')),
-                              Icon(_showArchived ? Icons.expand_less : Icons.expand_more, size: 15, color: p.muted),
-                            ],
-                          ),
-                        ),
+                      FoldHeader(
+                        title: '보관함 · ${archived.length}',
+                        open: _showArchived,
+                        onToggle: () => setState(() => _showArchived = !_showArchived),
                       ),
                       if (_showArchived)
                         for (final s in archived)
@@ -467,11 +439,11 @@ class _NeedsYou extends StatelessWidget {
       child: Material(
         color: Color.alphaBlend(p.amberSoft, p.panel),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: rowRadius,
           side: BorderSide(color: p.amberLine),
         ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: rowRadius,
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
@@ -484,7 +456,7 @@ class _NeedsYou extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        s.title,
+                        s.displayTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w500),
@@ -555,71 +527,61 @@ class SessionRow extends StatelessWidget {
     };
     // On hover, a moment later: the whole title and what the session is
     // doing, for rows too narrow to show them.
-    return Tooltip(
-      message: [
-        s.title.isEmpty ? '제목 없음' : s.title,
+    return HoverTile(
+      chevron: false,
+      selected: selected,
+      fill: picked ? p.accentSoft : null,
+      height: rowHeight,
+      padding: const EdgeInsets.symmetric(horizontal: rowInset),
+      onTap: onTap,
+      onLongPress: onLongPress,
+      onSecondaryTapUp: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
+      tooltip: [
+        s.displayTitle,
         [
           StatusIcon.label(s.state, agents: s.agentsOnly),
           if (!s.claude) s.agent!,
           '마지막 활동 ${relativeTime(s.lastActiveAt)}',
         ].join(' · '),
       ].join('\n'),
-      waitDuration: const Duration(milliseconds: 700),
-      child: Material(
-        color: picked ? p.accentSoft : (selected ? p.select : Colors.transparent),
-        borderRadius: BorderRadius.circular(5),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(5),
-          hoverColor: p.hover,
-          onTap: onTap,
-          onLongPress: onLongPress,
-          onSecondaryTapUp: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
-          child: SizedBox(
-            height: 26,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                children: [
-                  StatusIcon(s.state, agents: s.agentsOnly),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      s.title.isEmpty ? '제목 없음' : s.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: stopped ? p.muted : p.text),
-                    ),
-                  ),
-                  if (subtitle != null) ...[
-                    const SizedBox(width: 6),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 90),
-                      child: Text(
-                        subtitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: p.muted),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
-                  AgentIcon(s.agent ?? 'claude', size: 13),
-                  const SizedBox(width: 4),
-                  if (s.worktree != null) ...[
-                    Tooltip(
-                      message: s.branch ?? '',
-                      child: Icon(Icons.call_split, size: 12, color: p.muted),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  trailing,
-                  if (action != null) ...[const SizedBox(width: 2), action!],
-                ],
-              ),
+      child: Row(
+        children: [
+          StatusIcon(s.state, agents: s.agentsOnly),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              s.displayTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: stopped ? p.muted : p.text),
             ),
           ),
-        ),
+          const SizedBox(width: 6),
+          if (subtitle != null) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 90),
+              child: Text(
+                subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: p.muted),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+          if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
+          AgentIcon(s.agent ?? 'claude', size: 13),
+          const SizedBox(width: 4),
+          if (s.worktree != null) ...[
+            Tooltip(
+              message: s.branch ?? '',
+              child: Icon(Icons.call_split, size: 12, color: p.muted),
+            ),
+            const SizedBox(width: 4),
+          ],
+          trailing,
+          if (action != null) ...[const SizedBox(width: 2), action!],
+        ],
       ),
     );
   }
@@ -681,121 +643,92 @@ class _ProjectRow extends StatelessWidget {
     }
   }
 
+  /// The project's menu, the same from a right-click (at [at]) and from
+  /// its "⋯" button (below it).
+  Future<void> _showMenu(BuildContext context, Offset? at) async {
+    final v = await showAppMenu<String>(context, at: at, [
+      menuItem('new', '새 세션…', checked: false),
+      menuItem('files', '파일 보기…', checked: false),
+      menuItem('shell', '터미널 열기', checked: false),
+      menuItem('history', '지난 Claude Code 세션…', checked: false),
+      if (project.git) menuItem('worktree', '새 세션은 항상 workspace로', checked: project.alwaysWorktree),
+      menuItem('rename', '이름 바꾸기…', checked: false),
+      const PopupMenuDivider(),
+      menuItem('remove', '목록에서 빼기', checked: false),
+    ]);
+    if (v == 'new') {
+      onNew();
+    } else if (v != null && context.mounted) {
+      await _menu(context, v);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final sessions = conn.sessionsOf(project.id);
     final waiting = sessions.where((s) => s.state == SessionState.waiting).length;
     final working = sessions.where((s) => s.state == SessionState.working || s.state == SessionState.starting).length;
-    return InkWell(
-      borderRadius: BorderRadius.circular(5),
-      hoverColor: p.hover,
+    return HoverTile(
+      chevron: false,
+      height: controlHeight,
+      padding: const EdgeInsets.only(left: rowInset),
       onTap: () => onToggle(!open),
-      onSecondaryTapUp: (d) async {
-        final at = d.globalPosition;
-        final v = await showMenu<String>(
-          popUpAnimationStyle: AnimationStyle.noAnimation,
-          context: context,
-          position: menuAt(context, at),
-          items: [
-            const PopupMenuItem(value: 'new', height: 32, child: Text('새 세션…')),
-            const PopupMenuItem(value: 'files', height: 32, child: Text('파일 보기…')),
-            const PopupMenuItem(value: 'shell', height: 32, child: Text('터미널 열기')),
-            const PopupMenuItem(value: 'history', height: 32, child: Text('지난 Claude Code 세션…')),
-            if (project.git)
-              CheckedPopupMenuItem(
-                value: 'worktree',
-                checked: project.alwaysWorktree,
-                child: const Text('새 세션은 항상 workspace로'),
+      onSecondaryTapUp: (d) => _showMenu(context, d.globalPosition),
+      child: Row(
+        children: [
+          FoldChevron(open: open),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Tooltip(
+              message: project.path,
+              waitDuration: rowTooltipWait,
+              child: Text(
+                project.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w500),
               ),
-            const PopupMenuItem(value: 'rename', height: 32, child: Text('이름 바꾸기…')),
-            const PopupMenuDivider(),
-            const PopupMenuItem(value: 'remove', height: 32, child: Text('목록에서 빼기')),
-          ],
-        );
-        if (v == 'new') {
-          onNew();
-        } else if (v != null && context.mounted) {
-          await _menu(context, v);
-        }
-      },
-      child: SizedBox(
-        height: 28,
-        child: Padding(
-          padding: const EdgeInsets.only(left: 4),
-          child: Row(
-            children: [
-              AnimatedRotation(
-                turns: open ? 0.25 : 0,
-                duration: const Duration(milliseconds: 120),
-                child: Icon(Icons.chevron_right, size: 15, color: p.muted),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Tooltip(
-                  message: project.path,
-                  waitDuration: const Duration(milliseconds: 800),
-                  child: Text(
-                    project.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w500),
-                  ),
-                ),
-              ),
-              if (waiting > 0) ...[
-                Pill(
-                  '$waiting',
-                  color: p.amber,
-                  icon: Text(
-                    '!',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: p.amber),
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-              if (working > 0) ...[
-                Pill('$working', color: p.accent, icon: const StatusIcon(SessionState.working, size: 9)),
-                const SizedBox(width: 4),
-              ],
-              if (waiting + working == 0 && sessions.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: Text('${sessions.length}', style: TextStyle(fontSize: 11, color: p.muted)),
-                ),
-              IconBtn(
-                icon: Icons.add_comment_outlined,
-                tooltip: '이 프로젝트에 새 세션',
-                size: 14,
-                onPressed: conn.connected ? onNew : null,
-              ),
-              SizedBox(
-                width: 26,
-                child: PopupMenuButton<String>(
-                  popUpAnimationStyle: AnimationStyle.noAnimation,
-                  tooltip: '프로젝트 메뉴',
-                  padding: EdgeInsets.zero,
-                  icon: Icon(Icons.more_horiz, size: 15, color: p.muted),
-                  onSelected: (v) => _menu(context, v),
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(value: 'shell', child: Text('터미널 열기')),
-                    const PopupMenuItem(value: 'history', child: Text('지난 Claude Code 세션…')),
-                    if (project.git)
-                      CheckedPopupMenuItem(
-                        value: 'worktree',
-                        checked: project.alwaysWorktree,
-                        child: const Text('새 세션은 항상 workspace로'),
-                      ),
-                    const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
-                    const PopupMenuDivider(),
-                    const PopupMenuItem(value: 'remove', child: Text('목록에서 빼기')),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          const SizedBox(width: 6),
+          // The total stays; what is waiting or working comes beside it.
+          if (sessions.isNotEmpty) ...[
+            Pill('${sessions.length}', color: p.muted, bold: false),
+            const SizedBox(width: 4),
+          ],
+          if (waiting > 0) ...[
+            Pill(
+              '$waiting',
+              color: p.amber,
+              icon: Text(
+                '!',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: p.amber),
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
+          if (working > 0) ...[
+            Pill('$working', color: p.accent, icon: const StatusIcon(SessionState.working, size: 9)),
+            const SizedBox(width: 4),
+          ],
+          IconBtn(
+            icon: Icons.add_comment_outlined,
+            tooltip: '이 프로젝트에 새 세션',
+            size: 14,
+            onPressed: conn.connected ? onNew : null,
+          ),
+          Builder(
+            builder: (bc) =>
+                IconBtn(icon: Icons.more_horiz, size: 14, tooltip: '프로젝트 메뉴', onPressed: () => _showMenu(bc, null)),
+          ),
+        ],
       ),
     );
   }
+}
+
+extension on SessionInfo {
+  /// The title, or 제목 없음 for a session that has none yet.
+  String get displayTitle => title.isEmpty ? '제목 없음' : title;
 }

@@ -249,6 +249,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
+                style: TextButton.styleFrom(padding: const EdgeInsets.only(right: 8)),
                 onPressed: _busy ? null : _make,
                 icon: const Icon(Icons.refresh, size: 16),
                 label: const Text('새 링크'),

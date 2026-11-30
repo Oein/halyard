@@ -802,18 +802,14 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                     ),
                   ),
                 if (widget.shellOpen && info != null) ...[
-                  MouseRegion(
-                    cursor: SystemMouseCursors.resizeRow,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onVerticalDragUpdate: (d) => setState(
-                        () => _terminalHeight = (_terminalHeight - d.delta.dy).clamp(
-                          140,
-                          MediaQuery.sizeOf(context).height - 260,
-                        ),
-                      ),
-                      child: Container(height: 5, color: p.border),
+                  PaneResizer(
+                    axis: Axis.vertical,
+                    onDrag: (dy) => setState(
+                      () =>
+                          _terminalHeight = (_terminalHeight - dy).clamp(140, MediaQuery.sizeOf(context).height - 260),
                     ),
+                    onEnd: () {},
+                    onReset: () => setState(() => _terminalHeight = 320),
                   ),
                   SizedBox(
                     // At most half the view, so the conversation and its input keep
@@ -932,23 +928,31 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             ),
           ),
         if (info != null && !info.running && !info.fresh && !info.idleStopped)
-          _stoppedBar(context, info)
+          _stoppedBar(context, info, compact)
         else ...[
           // Stopped for sitting idle: the input stays; a message restarts it.
           if (info != null && info.idleStopped && !info.running)
             Padding(
               padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 6, compact ? 10 : 24, 0),
-              child: Row(
-                children: [
-                  Icon(Icons.bedtime_outlined, size: 14, color: Palette.of(context).muted),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '쉬고 있어 Claude를 껐습니다 · 메시지를 보내면 이어서 다시 켭니다',
-                      style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 860),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 12),
+                    child: Row(
+                      children: [
+                        Icon(Icons.bedtime_outlined, size: 14, color: Palette.of(context).muted),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '쉬고 있어 Claude를 껐습니다 · 메시지를 보내면 이어서 다시 켭니다',
+                            style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           RepaintBoundary(child: _composer(context, info, compact)),
@@ -1014,27 +1018,27 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   }
 
   Widget _moreMenu(SessionInfo? info) {
-    return PopupMenuButton<String>(
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      tooltip: '더보기',
-      icon: const Icon(Icons.more_horiz, size: 18),
-      onSelected: _menu,
-      itemBuilder: (_) => [
-        const PopupMenuItem(value: 'files', child: Text('파일 보기')),
-        const PopupMenuItem(value: 'ports', child: Text('포트 미리보기')),
-        if (Goal.latest(ctl.events) != null) const PopupMenuItem(value: 'goal', child: Text('목표')),
-        if (info?.agents.isNotEmpty ?? false) const PopupMenuItem(value: 'agents', child: Text('에이전트')),
-        if (info?.tasks.isNotEmpty ?? false) const PopupMenuItem(value: 'tasks', child: Text('백그라운드 작업')),
-        const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
-        if (ctl.running)
-          const PopupMenuItem(value: 'stop', child: Text('Claude 멈추기'))
-        else if (!ctl.fresh)
-          const PopupMenuItem(value: 'resume', child: Text('재개')),
-        if (info?.scratch ?? false) const PopupMenuItem(value: 'promote', child: Text('프로젝트로 남기기…')),
-        PopupMenuItem(value: 'archive', child: Text(info?.archived ?? false ? '보관 해제' : '보관')),
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: 'delete', child: Text('삭제')),
-      ],
+    return Builder(
+      builder: (bc) => IconBtn(
+        icon: Icons.more_horiz,
+        tooltip: '더보기',
+        onPressed: () async {
+          final picked = await showAppMenu<String>(bc, [
+            menuItem('files', '파일 보기'),
+            menuItem('ports', '포트 미리보기'),
+            if (Goal.latest(ctl.events) != null) menuItem('goal', '목표'),
+            if (info?.agents.isNotEmpty ?? false) menuItem('agents', '에이전트'),
+            if (info?.tasks.isNotEmpty ?? false) menuItem('tasks', '백그라운드 작업'),
+            menuItem('rename', '이름 바꾸기'),
+            if (ctl.running) menuItem('stop', 'Claude 멈추기') else if (!ctl.fresh) menuItem('resume', '재개'),
+            if (info?.scratch ?? false) menuItem('promote', '프로젝트로 남기기…'),
+            menuItem('archive', info?.archived ?? false ? '보관 해제' : '보관'),
+            const PopupMenuDivider(),
+            menuItem('delete', '삭제'),
+          ]);
+          if (picked != null) await _menu(picked);
+        },
+      ),
     );
   }
 
@@ -1086,7 +1090,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 ),
               ),
               const SizedBox(width: 12),
-              Pill(StatusIcon.label(state), color: p.stateColor(state), icon: StatusIcon(state, size: 11)),
+              Pill(
+                StatusIcon.label(state, agents: info?.agentsOnly ?? false),
+                color: p.stateColor(state),
+                icon: StatusIcon(state, size: 11, agents: info?.agentsOnly ?? false),
+              ),
               if (info?.bypass ?? false) ...[
                 const SizedBox(width: 6),
                 if (w >= 560)
@@ -1101,60 +1109,44 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               ],
               if (goal != null && goal.active && !widget.inspectorShown) ...[
                 const SizedBox(width: 6),
-                Tooltip(
-                  message: goal.condition,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => showGoal(context, ctl),
-                    child: Pill(
-                      '목표',
-                      color: p.accent,
-                      icon: Icon(Icons.flag_outlined, size: 11, color: p.accent),
-                    ),
-                  ),
+                Pill(
+                  '목표',
+                  color: p.accent,
+                  icon: Icon(Icons.flag_outlined, size: 11, color: p.accent),
+                  tooltip: goal.condition,
+                  onTap: () => showGoal(context, ctl),
                 ),
               ],
               if ((info?.runningAgents ?? 0) > 0 && !widget.inspectorShown) ...[
                 const SizedBox(width: 6),
-                Tooltip(
-                  message: '실행 중인 에이전트 보기',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => showAgents(context, ctl),
-                    child: Pill('에이전트 ${info!.runningAgents}', color: p.accent, icon: const AgentsPulse(size: 11)),
-                  ),
+                Pill(
+                  '에이전트 ${info!.runningAgents}',
+                  color: p.accent,
+                  icon: const AgentsPulse(size: 11),
+                  tooltip: '실행 중인 에이전트 보기',
+                  onTap: () => showAgents(context, ctl),
                 ),
               ],
               if ((info?.runningWorkflows ?? 0) > 0 && !widget.inspectorShown) ...[
                 const SizedBox(width: 6),
-                Tooltip(
-                  message: '실행 중인 워크플로 보기',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => info.runningWorkflows == 1
-                        ? showWorkflow(context, ctl, info.workflows.firstWhere((w) => w.running).id)
-                        : showWorkflows(context, ctl),
-                    child: Pill(
-                      '워크플로 ${info!.runningWorkflows}',
-                      color: p.accent,
-                      icon: Icon(Icons.account_tree_outlined, size: 11, color: p.accent),
-                    ),
-                  ),
+                Pill(
+                  '워크플로 ${info!.runningWorkflows}',
+                  color: p.accent,
+                  icon: Icon(Icons.account_tree_outlined, size: 11, color: p.accent),
+                  tooltip: '실행 중인 워크플로 보기',
+                  onTap: () => info.runningWorkflows == 1
+                      ? showWorkflow(context, ctl, info.workflows.firstWhere((w) => w.running).id)
+                      : showWorkflows(context, ctl),
                 ),
               ],
               if ((info?.runningTasks ?? 0) > 0 && !widget.inspectorShown) ...[
                 const SizedBox(width: 6),
-                Tooltip(
-                  message: '실행 중인 백그라운드 작업 보기',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => showTasks(context, ctl),
-                    child: Pill(
-                      '백그라운드 ${info!.runningTasks}',
-                      color: p.accent,
-                      icon: Icon(Icons.terminal, size: 11, color: p.accent),
-                    ),
-                  ),
+                Pill(
+                  '백그라운드 ${info!.runningTasks}',
+                  color: p.accent,
+                  icon: Icon(Icons.terminal, size: 11, color: p.accent),
+                  tooltip: '실행 중인 백그라운드 작업 보기',
+                  onTap: () => showTasks(context, ctl),
                 ),
               ],
               if (info?.modelName != null && w >= 760) ...[
@@ -1162,7 +1154,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 Pill(info!.modelName!, color: p.muted, background: p.panel2, bold: false),
               ],
               const SizedBox(width: 8),
-              if (info != null && !info.claude) ...[
+              if (info != null && !info.claude && info.chat) ...[
                 Tooltip(
                   message: widget.conn.agentById(info.agent)?.name ?? info.agent!,
                   child: AgentIcon(info.agent, size: 16),
@@ -1182,18 +1174,21 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 ),
               const SizedBox(width: 4),
               if (w >= 680)
-                OutlinedButton.icon(
-                  onPressed: info != null && widget.conn.connected ? _openShell : null,
-                  icon: const Icon(Icons.terminal, size: 15),
-                  label: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [const Text('터미널'), const SizedBox(width: 6), Kbd('$modKey`')],
+                Tooltip(
+                  message: '터미널 ($modKey`)',
+                  child: OutlinedButton.icon(
+                    onPressed: info != null && widget.conn.connected ? _openShell : null,
+                    icon: const Icon(Icons.terminal, size: 15),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [const Text('터미널'), const SizedBox(width: 6), Kbd('$modKey`')],
+                    ),
                   ),
                 )
               else
                 IconBtn(
                   icon: Icons.terminal,
-                  tooltip: '셸 ($modKey`)',
+                  tooltip: '터미널 ($modKey`)',
                   onPressed: info != null && widget.conn.connected ? _openShell : null,
                 ),
               if (app != null)
@@ -1280,12 +1275,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     );
   }
 
-  Widget _stoppedBar(BuildContext context, SessionInfo info) {
+  Widget _stoppedBar(BuildContext context, SessionInfo info, bool compact) {
     final p = Palette.of(context);
     return SafeArea(
       top: false,
       child: Container(
-        margin: const EdgeInsets.fromLTRB(24, 10, 24, 16),
+        margin: EdgeInsets.fromLTRB(compact ? 6 : 24, compact ? 4 : 10, compact ? 6 : 24, compact ? 6 : 16),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         constraints: const BoxConstraints(maxWidth: 860),
         decoration: BoxDecoration(
@@ -1337,57 +1332,81 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     ('max', '최대', '가장 깊이, 가장 느리게'),
   ];
 
+  /// A popup button's ink clipped to its 8px box, so its hover and press
+  /// show (a PopupMenuButton with a custom child has no Material of its own).
+  /// A [fill] goes on the Material, under the ink, not on the child above it.
+  Widget _menuInk(Widget child, {Color? fill}) => Material(
+    type: fill == null ? MaterialType.transparency : MaterialType.canvas,
+    color: fill,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
+
   Widget _effortButton(BuildContext context, SessionInfo? info) {
     final p = Palette.of(context);
     final current = info?.effort ?? 'auto';
     final label = _efforts.where((e) => e.$1 == current).firstOrNull?.$2 ?? current;
     final claude = info?.claude ?? true;
-    return PopupMenuButton<String>(
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      tooltip: 'Effort: 모델이 얼마나 깊이 생각할지',
-      enabled: info != null && (ctl.running || ctl.fresh),
-      onSelected: (e) =>
-          guard(context, () => widget.conn.call('session.setEffort', {'id': widget.sessionId, 'effort': e})),
-      offset: const Offset(0, -8),
-      position: PopupMenuPosition.over,
-      itemBuilder: (context) => [
-        for (final (id, name, hint) in _efforts)
-          PopupMenuItem(
-            value: id,
-            height: 36,
-            child: Row(
-              children: [
-                SizedBox(width: 18, child: id == current ? Icon(Icons.check, size: 14, color: p.accent) : null),
-                Text(name),
-                if (hint.isNotEmpty) ...[
+    final enabled = info != null && (ctl.running || ctl.fresh);
+    final iconColor = enabled ? p.muted : p.idle;
+    return _menuInk(
+      PopupMenuButton<String>(
+        popUpAnimationStyle: AnimationStyle.noAnimation,
+        tooltip: 'Effort: 모델이 얼마나 깊이 생각할지',
+        enabled: enabled,
+        onSelected: (e) =>
+            guard(context, () => widget.conn.call('session.setEffort', {'id': widget.sessionId, 'effort': e})),
+        offset: const Offset(0, -8),
+        position: PopupMenuPosition.over,
+        itemBuilder: (context) => [
+          for (final (id, name, hint) in _efforts)
+            PopupMenuItem(
+              value: id,
+              height: menuItemHeight,
+              // Laid out as menuItem() lays out a checkable item.
+              child: Row(
+                children: [
+                  id == current ? Icon(Icons.check, size: 15, color: p.accent) : const SizedBox(width: 15),
                   const SizedBox(width: 8),
-                  Text(hint, style: TextStyle(fontSize: 11, color: p.muted)),
+                  Text(name),
+                  if (hint.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        hint,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: p.muted),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-        if (claude && ctl.running) ...[
-          const PopupMenuDivider(),
-          const PopupMenuItem(value: 'ultracode on', height: 36, child: Text('ultracode 켜기')),
-          const PopupMenuItem(value: 'ultracode off', height: 36, child: Text('ultracode 끄기')),
-        ],
-      ],
-      child: Container(
-        height: controlHeight,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          border: Border.all(color: p.border),
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.speed, size: 13, color: p.muted),
-            const SizedBox(width: 5),
-            Text(label, style: const TextStyle(fontSize: 12)),
-            const SizedBox(width: 4),
-            Icon(Icons.expand_more, size: 14, color: p.muted),
+          if (claude && ctl.running) ...[
+            const PopupMenuDivider(),
+            menuItem('ultracode on', 'ultracode 켜기', checked: false),
+            menuItem('ultracode off', 'ultracode 끄기', checked: false),
           ],
+        ],
+        child: Container(
+          height: controlHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            border: Border.all(color: enabled ? p.border : p.border.withValues(alpha: 0.5)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.speed, size: 13, color: iconColor),
+              const SizedBox(width: 5),
+              Text(label, style: TextStyle(fontSize: 12, color: enabled ? null : p.idle)),
+              const SizedBox(width: 4),
+              Icon(Icons.expand_more, size: 14, color: iconColor),
+            ],
+          ),
         ),
       ),
     );
@@ -1397,58 +1416,72 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     final p = Palette.of(context);
     final mode = info?.permissionMode;
     final bypass = mode == PermissionMode.bypass;
-    return PopupMenuButton<String>(
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      tooltip: '권한 모드 (⇧Tab)',
-      enabled: (ctl.running || ctl.fresh) && !_switchingMode,
-      onSelected: _setMode,
-      offset: const Offset(0, -8),
-      position: PopupMenuPosition.over,
-      constraints: const BoxConstraints(minWidth: 300, maxWidth: 340),
-      itemBuilder: (context) => [
-        for (final m in PermissionMode.regular)
+    final enabled = (ctl.running || ctl.fresh) && !_switchingMode;
+    final outline = bypass
+        ? p.red
+        : enabled
+        ? p.border
+        : p.border.withValues(alpha: 0.5);
+    return _menuInk(
+      PopupMenuButton<String>(
+        popUpAnimationStyle: AnimationStyle.noAnimation,
+        tooltip: '권한 모드 (⇧Tab)',
+        enabled: enabled,
+        onSelected: _setMode,
+        offset: const Offset(0, -8),
+        position: PopupMenuPosition.over,
+        constraints: const BoxConstraints(minWidth: 300, maxWidth: 340),
+        itemBuilder: (context) => [
+          for (final m in PermissionMode.regular)
+            PopupMenuItem(
+              value: m,
+              height: menuItemHeight,
+              child: _ModeItem(mode: m, current: mode == m),
+            ),
+          const PopupMenuDivider(),
           PopupMenuItem(
-            value: m,
-            child: _ModeItem(mode: m, current: mode == m),
+            value: PermissionMode.bypass,
+            height: menuItemHeight,
+            child: _ModeItem(mode: PermissionMode.bypass, current: bypass, danger: true),
           ),
-        const PopupMenuDivider(),
-        PopupMenuItem(
-          value: PermissionMode.bypass,
-          child: _ModeItem(mode: PermissionMode.bypass, current: bypass, danger: true),
-        ),
-      ],
-      child: Container(
-        height: controlHeight,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: bypass ? p.redSoft : null,
-          border: Border.all(color: bypass ? p.red : p.border),
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (bypass) ...[Icon(Icons.shield, size: 12, color: p.red), const SizedBox(width: 5)],
-            if (_switchingMode)
-              const SizedBox.square(dimension: 10, child: CircularProgressIndicator(strokeWidth: 1.5))
-            else
-              Flexible(
-                child: Text(
-                  PermissionMode.label(mode),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: bypass ? p.red : p.text,
-                    fontWeight: bypass ? FontWeight.w600 : null,
+        ],
+        child: Container(
+          height: controlHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            border: Border.all(color: outline),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (bypass) ...[Icon(Icons.shield, size: 12, color: p.red), const SizedBox(width: 5)],
+              if (_switchingMode)
+                const Spinner(size: 10)
+              else
+                Flexible(
+                  child: Text(
+                    PermissionMode.label(mode),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: bypass
+                          ? p.red
+                          : enabled
+                          ? p.text
+                          : p.idle,
+                      fontWeight: bypass ? FontWeight.w600 : null,
+                    ),
                   ),
                 ),
-              ),
-            const SizedBox(width: 4),
-            Icon(Icons.expand_more, size: 14, color: p.muted),
-          ],
+              const SizedBox(width: 4),
+              Icon(Icons.expand_more, size: 14, color: enabled ? p.muted : p.idle),
+            ],
+          ),
         ),
       ),
+      fill: bypass ? p.redSoft : null,
     );
   }
 
@@ -1512,6 +1545,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                           if (_attachments.isNotEmpty || _uploading)
                             Wrap(
                               spacing: 6,
+                              runSpacing: 6,
                               children: [
                                 for (final a in _attachments)
                                   FileChip(
@@ -1525,10 +1559,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const SizedBox.square(
-                                          dimension: 14,
-                                          child: CircularProgressIndicator(strokeWidth: 2),
-                                        ),
+                                        const Spinner(size: 14),
                                         if (_sending) ...[
                                           const SizedBox(width: 8),
                                           Text(
@@ -1630,7 +1661,14 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                     ),
                                   ),
                                   if (!compact && isDesktop && w >= 640) ...[
-                                    Text('⇧⏎ 줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Kbd('⇧⏎'),
+                                        const SizedBox(width: 4),
+                                        Text('줄바꿈', style: TextStyle(fontSize: 12, color: p.muted)),
+                                      ],
+                                    ),
                                     const SizedBox(width: 8),
                                   ],
                                   if (busy) ...[
@@ -1663,10 +1701,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                         FilledButton.styleFrom(minimumSize: Size(controlHeight + 12, 0)),
                                       ),
                                       child: _sending
-                                          ? const SizedBox.square(
-                                              dimension: 14,
-                                              child: CircularProgressIndicator(strokeWidth: 2),
-                                            )
+                                          ? const Spinner(size: 14)
                                           : const Icon(Icons.send_rounded, size: 18, semanticLabel: '보내기'),
                                     ),
                                   ),
@@ -1769,6 +1804,7 @@ class _SlashList extends StatelessWidget {
       _ => null,
     };
     return MouseRegion(
+      cursor: SystemMouseCursors.click,
       onEnter: (_) => onHover(i),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -1776,7 +1812,7 @@ class _SlashList extends StatelessWidget {
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 4),
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: BorderRadius.circular(6)),
+          decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: rowRadius),
           child: Row(
             children: [
               if (files) ...[
@@ -1795,10 +1831,24 @@ class _SlashList extends StatelessWidget {
                   ),
                 ),
               ] else
-                Text('/${c.name}', style: mono(context, size: 13, color: on ? p.accent : p.text)),
+                Flexible(
+                  child: Text(
+                    '/${c.name}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context, size: 13, color: on ? p.accent : p.text),
+                  ),
+                ),
               if (c.hint.isNotEmpty) ...[
                 const SizedBox(width: 6),
-                Text(c.hint, style: mono(context, size: 12, color: p.idle)),
+                Flexible(
+                  child: Text(
+                    c.hint,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context, size: 12, color: p.idle),
+                  ),
+                ),
               ],
               if (!files) ...[
                 const SizedBox(width: 12),
@@ -1811,11 +1861,13 @@ class _SlashList extends StatelessWidget {
                   ),
                 ),
               ],
-              if (c.terminal)
+              if (c.terminal) ...[
+                const SizedBox(width: 8),
                 Tooltip(
                   message: '결과가 터미널에 표시됩니다',
                   child: Icon(Icons.terminal, size: 13, color: p.idle),
                 ),
+              ],
               if (source != null) ...[
                 const SizedBox(width: 8),
                 Pill(source, color: p.muted, background: p.panel, bold: false),
@@ -2053,8 +2105,8 @@ class _SessionShellState extends State<_SessionShell> {
         if (WindowScope.of(context) case final w?)
           IconBtn(icon: Icons.tab_outlined, tooltip: '탭으로 열기', size: 14, onPressed: () => w.openShell(sh)),
         IconBtn(
-          icon: Icons.delete_outline,
-          tooltip: '이 셸 끝내기',
+          icon: Icons.power_settings_new,
+          tooltip: '셸 끝내기',
           size: 14,
           onPressed: () => guard(context, () => widget.conn.closeShell(sh)),
         ),
@@ -2068,20 +2120,24 @@ class _SessionShellState extends State<_SessionShell> {
         Container(
           width: 150,
           decoration: BoxDecoration(
-            color: p.panel,
             border: Border(left: BorderSide(color: p.border)),
           ),
-          child: ListView(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            children: [
-              for (final (i, s) in shells.indexed)
-                _ShellTab(
-                  label: '${s.shell} ${i + 1}',
-                  selected: s.id == sh.id,
-                  onTap: () => setState(() => _selected = s.id),
-                  onClose: () => guard(context, () => widget.conn.closeShell(s)),
-                ),
-            ],
+          // The rows' ink paints on this Material: a coloured Container
+          // here would hide their hover.
+          child: Material(
+            color: p.panel,
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              children: [
+                for (final (i, s) in shells.indexed)
+                  _ShellTab(
+                    label: '${s.shell} ${i + 1}',
+                    selected: s.id == sh.id,
+                    onTap: () => setState(() => _selected = s.id),
+                    onClose: () => guard(context, () => widget.conn.closeShell(s)),
+                  ),
+              ],
+            ),
           ),
         ),
       ],
@@ -2089,7 +2145,8 @@ class _SessionShellState extends State<_SessionShell> {
   }
 }
 
-/// One shell in the list beside the panel; ending it on hover.
+/// One shell in the list beside the panel. Its end button shows on hover
+/// on desktop, and always on the selected row and on phones.
 class _ShellTab extends StatefulWidget {
   const _ShellTab({required this.label, required this.selected, required this.onTap, this.onClose});
   final String label;
@@ -2107,23 +2164,24 @@ class _ShellTabState extends State<_ShellTab> {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final color = widget.selected ? p.accent : p.muted;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: InkWell(
-        onTap: widget.onTap,
-        child: Container(
-          height: 28,
-          padding: const EdgeInsets.only(left: 10, right: 2),
-          decoration: BoxDecoration(
-            color: widget.selected ? p.select : null,
-            border: Border(left: BorderSide(color: widget.selected ? p.accent : Colors.transparent, width: 2)),
-          ),
+    final color = widget.selected ? p.text : p.muted;
+    final end = widget.onClose != null && (_hover || !isDesktop || widget.selected);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: HoverTile(
+          chevron: false,
+          selected: widget.selected,
+          height: rowHeight,
+          padding: const EdgeInsets.symmetric(horizontal: rowInset),
+          onTap: widget.onTap,
           child: Row(
             children: [
               Icon(Icons.terminal, size: 14, color: color),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   widget.label,
@@ -2132,8 +2190,10 @@ class _ShellTabState extends State<_ShellTab> {
                   style: TextStyle(fontSize: 12, color: color),
                 ),
               ),
-              if (_hover && widget.onClose != null)
-                IconBtn(icon: Icons.delete_outline, tooltip: '끝내기', size: 13, onPressed: widget.onClose),
+              if (end) ...[
+                const SizedBox(width: 6),
+                IconBtn(icon: Icons.power_settings_new, tooltip: '셸 끝내기', size: 14, onPressed: widget.onClose),
+              ],
             ],
           ),
         ),

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
+import 'package:remote_cl/ui/widgets.dart';
 import 'package:remote_cl/ui/workflows.dart';
 
 final _run = WorkflowRun.fromJson({
@@ -83,5 +84,42 @@ void main() {
     await tester.tap(find.text('단계와 에이전트 4개 보기'));
     expect(opened, _run);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("a short run line leaves the bar's chevron at its right edge", (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final use = TimelineEvent(
+      seq: 1,
+      kind: EventKind.toolUse,
+      toolName: 'Workflow',
+      toolUseId: 'toolu_1',
+      input: {'script': "export const meta = { name: 'ui-pass', description: 'x' }"},
+    );
+    final launch = TimelineEvent(
+      seq: 2,
+      kind: EventKind.toolResult,
+      toolUseId: 'toolu_1',
+      text: 'Workflow launched in background. Task ID: w1\nRun ID: wf_aaa-111',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: ChatActions(
+            onRewind: null,
+            workflows: [_run],
+            onOpenWorkflow: (_) {},
+            child: ToolRow(use: use, result: launch),
+          ),
+        ),
+      ),
+    );
+    final bar = tester.getRect(find.byType(ToolRow));
+    final chevron = tester.getRect(find.byType(FoldChevron).first);
+    expect(bar.right - chevron.right, lessThan(30), reason: 'no empty half before the chevron');
+    // The run line sits just before it.
+    final line = tester.getRect(find.textContaining('3/4 ·'));
+    expect(chevron.left - line.right, lessThan(20));
   });
 }

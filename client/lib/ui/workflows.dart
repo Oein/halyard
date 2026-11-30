@@ -119,7 +119,6 @@ class RunBar extends StatelessWidget {
       child: LinearProgressIndicator(
         value: r.total == 0 ? 0 : r.done / r.total,
         minHeight: 4,
-        backgroundColor: p.border,
         color: r.failed ? p.red : (r.running ? p.accent : p.green),
       ),
     );
@@ -283,7 +282,7 @@ class _RunDetail extends StatelessWidget {
                     : (i < reached ? p.green : p.muted),
               ),
               const SizedBox(width: 6),
-              SectionLabel(ph),
+              Expanded(child: SectionLabel(ph)),
             ],
           ),
           const SizedBox(height: 4),
@@ -296,7 +295,8 @@ class _RunDetail extends StatelessWidget {
         ],
         if (r.agents.any((a) => a.phase == null)) ...[
           const SizedBox(height: 18),
-          const SectionLabel('그 밖의 에이전트'),
+          const Padding(padding: EdgeInsets.only(left: 20), child: SectionLabel('그 밖의 에이전트')),
+          const SizedBox(height: 4),
           for (final a in r.agents.where((a) => a.phase == null)) _RunAgent(ctl: ctl, a: a),
         ],
       ],
@@ -314,36 +314,51 @@ class _RunAgent extends StatelessWidget {
     final p = Palette.of(context);
     return HoverTile(
       onTap: () => showAgent(context, ctl, a),
-      tooltip: a.running ? '눌러서 진행 상황 보기' : '눌러서 이 에이전트의 대화 보기',
+      tooltip: '${a.description ?? a.id}\n${a.running ? '눌러서 진행 상황 보기' : '눌러서 이 에이전트의 대화 보기'}',
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 5, 6, 5),
+        padding: const EdgeInsets.fromLTRB(20, 6, 6, 6),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            a.running
-                ? SizedBox.square(dimension: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.accent))
-                : a.unfinished
-                ? Tooltip(
-                    message: '실행이 끝나기 전에 돌려주지 못했습니다',
-                    child: Icon(Icons.close, size: 13, color: p.muted),
-                  )
-                : Icon(Icons.check, size: 13, color: p.green),
-            const SizedBox(width: 8),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: a.running
+                  ? const AgentsPulse(size: 13)
+                  : a.unfinished
+                  ? Tooltip(
+                      message: '실행이 끝나기 전에 돌려주지 못했습니다',
+                      child: Icon(Icons.cancel_outlined, size: 14, color: p.muted),
+                    )
+                  : Icon(Icons.check_circle_outline, size: 14, color: p.green),
+            ),
+            const SizedBox(width: 9),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(a.description ?? a.id, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context)),
+                  Text(
+                    a.description ?? a.id,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                  ),
                   if (a.running && (a.activity ?? '').isNotEmpty)
                     Text(
                       a.activity!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: p.muted),
+                      style: mono(context, color: p.muted).copyWith(fontSize: 11),
                     ),
                 ],
               ),
             ),
-            if (a.tokens > 0) Text('${tokenCount(a.tokens)} 토큰', style: TextStyle(fontSize: 11, color: p.muted)),
+            if (a.tokens > 0) ...[
+              const SizedBox(width: 6),
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text('${tokenCount(a.tokens)} 토큰', style: TextStyle(fontSize: 11, color: p.muted)),
+              ),
+            ],
           ],
         ),
       ),

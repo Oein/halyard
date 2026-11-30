@@ -131,7 +131,12 @@ class _AgentRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                   ),
-                  Text(meta, style: TextStyle(fontSize: 11, color: p.muted)),
+                  Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.muted),
+                  ),
                   if (a.running && (a.activity ?? '').isNotEmpty)
                     Text(
                       a.activity!,
@@ -219,13 +224,7 @@ class _AgentScreenState extends State<AgentScreen> {
               child: Pill(
                 _agent.running ? '실행 중' : '완료',
                 color: _agent.running ? p.accent : p.green,
-                icon: _agent.running
-                    ? SizedBox(
-                        width: 10,
-                        height: 10,
-                        child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent),
-                      )
-                    : Icon(Icons.check, size: 11, color: p.green),
+                icon: _agent.running ? const Spinner(size: 10) : Icon(Icons.check, size: 11, color: p.green),
               ),
             ),
           ),

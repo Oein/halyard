@@ -84,7 +84,15 @@ RelativeRect menuAt(BuildContext context, Offset global) {
 
 /// One menu command.
 class Command {
-  const Command(this.label, {this.id, this.shortcut, this.onSelected, this.danger = false, this.keyOnly = false});
+  const Command(
+    this.label, {
+    this.id,
+    this.shortcut,
+    this.onSelected,
+    this.danger = false,
+    this.keyOnly = false,
+    this.checked,
+  });
   final String label;
 
   /// Names the command for the keybindings the user sets ([bindKeys]).
@@ -96,8 +104,12 @@ class Command {
   /// The app handles the shortcut itself: the macOS menu bar only shows it.
   final bool keyOnly;
 
+  /// Whether the command's choice is the current one; null when the
+  /// command is not checkable.
+  final bool? checked;
+
   Command _withShortcut(SingleActivator? s) =>
-      Command(label, id: id, shortcut: s, onSelected: onSelected, danger: danger, keyOnly: keyOnly);
+      Command(label, id: id, shortcut: s, onSelected: onSelected, danger: danger, keyOnly: keyOnly, checked: checked);
 }
 
 /// [menus] with the user's keybindings in place of the commands' own:
@@ -248,9 +260,10 @@ class MacMenuBar extends StatelessWidget {
         case null:
           groups.add([]);
         case Command c:
+          final label = c.checked == true ? '✓ ${c.label}' : c.label;
           groups.last.add(
             PlatformMenuItem(
-              label: c.keyOnly && c.shortcut != null ? '${c.label}  ${shortcutLabel(c.shortcut!)}' : c.label,
+              label: c.keyOnly && c.shortcut != null ? '$label  ${shortcutLabel(c.shortcut!)}' : label,
               shortcut: c.keyOnly ? null : c.shortcut,
               onSelected: c.onSelected,
             ),
@@ -331,6 +344,11 @@ class InBarMenu extends StatelessWidget {
           Command c => MenuItemButton(
             onPressed: c.onSelected,
             shortcut: c.shortcut,
+            leadingIcon: c.checked == null
+                ? null
+                : c.checked!
+                ? const Icon(Icons.check, size: 14)
+                : const SizedBox(width: 14),
             child: Text(c.label, style: TextStyle(color: c.danger ? p.red : null)),
           ),
           CommandMenu m => SubmenuButton(menuChildren: _children(context, m.items), child: Text(m.label)),
@@ -447,36 +465,40 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
           const SizedBox(width: 10),
       ],
     );
-    return Container(
-      height: titleBarHeight,
-      decoration: BoxDecoration(
-        color: p.panel,
-        border: Border(bottom: BorderSide(color: p.border)),
+    // A Material, not a coloured box, so the ink of the buttons on the
+    // bar shows over its fill.
+    return Material(
+      color: p.panel,
+      child: Container(
+        height: titleBarHeight,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: p.border)),
+        ),
+        // Only a real desktop window can be dragged; a tablet just shows the
+        // bar. The drag and double-click area lies under the bar's controls,
+        // not around them: wrapped around them (DragToMoveArea), its
+        // double-click recognizer made every button wait to see whether a
+        // second click came.
+        child: desktop
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onPanStart: (_) => windowManager.startDragging(),
+                    onDoubleTap: () async {
+                      if (await windowManager.isMaximized()) {
+                        await windowManager.unmaximize();
+                      } else {
+                        await windowManager.maximize();
+                      }
+                    },
+                  ),
+                  row,
+                ],
+              )
+            : row,
       ),
-      // Only a real desktop window can be dragged; a tablet just shows the
-      // bar. The drag and double-click area lies under the bar's controls,
-      // not around them: wrapped around them (DragToMoveArea), its
-      // double-click recognizer made every button wait to see whether a
-      // second click came.
-      child: desktop
-          ? Stack(
-              fit: StackFit.expand,
-              children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanStart: (_) => windowManager.startDragging(),
-                  onDoubleTap: () async {
-                    if (await windowManager.isMaximized()) {
-                      await windowManager.unmaximize();
-                    } else {
-                      await windowManager.maximize();
-                    }
-                  },
-                ),
-                row,
-              ],
-            )
-          : row,
     );
   }
 }
@@ -522,7 +544,16 @@ class PanelHeader extends StatelessWidget implements PreferredSizeWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            child: Tooltip(
+              message: title,
+              waitDuration: rowTooltipWait,
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+            ),
           ),
           ...actions,
           IconBtn(icon: Icons.close, tooltip: '닫기 (Esc)', onPressed: () => Navigator.maybePop(context)),

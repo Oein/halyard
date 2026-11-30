@@ -230,7 +230,8 @@ Palette paletteFrom(Map<String, Color> c, Brightness b) {
     addBg: or('addBg', alpha(green, dark ? 0x1F : 0x1A)),
     delBg: or('delBg', alpha(red, dark ? 0x1F : 0x17)),
     select: or('select', Color.lerp(panel2, accent, dark ? 0.08 : 0.06)!),
-    hover: or('hover', Color.lerp(bg, panel2, 0.5)!),
+    // Translucent, laid over whatever the row is (see Palette.hover).
+    hover: or('hover', alpha(text, 0x12)),
   );
 }
 
@@ -342,7 +343,6 @@ final builtInThemes = <AppTheme>[
       'red': 0xFF6568,
       'amber': 0xF97316,
       'code': 0x1E1E1E,
-      'hover': 0x262626,
       'select': 0x353535,
     }),
     term: _ansi(0xFFFFFF, 0x282C34, 0xFFFFFF, 0x805A7898, const [
@@ -367,7 +367,6 @@ final builtInThemes = <AppTheme>[
       'red': 0xE40014,
       'amber': 0xEA580C,
       'code': 0xF5F5F5,
-      'hover': 0xF5F5F5,
       'select': 0xEAEAEA,
     }),
     term: _ansi(0x2E3434, 0xFFFFFF, 0x2E3434, 0x80ACCEF7, const [

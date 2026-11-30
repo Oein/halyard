@@ -221,7 +221,7 @@ class _PortRow extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 3),
       padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
       decoration: BoxDecoration(
-        color: p.panel2,
+        color: p.panel,
         border: Border.all(color: p.border),
         borderRadius: BorderRadius.circular(8),
       ),
@@ -250,6 +250,7 @@ class _PortRow extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(width: 6),
           if (canPreviewInApp) IconBtn(icon: Icons.visibility_outlined, tooltip: '앱에서 열기', onPressed: onOpen),
           IconBtn(icon: Icons.open_in_new, tooltip: '브라우저에서 열기', onPressed: onExternal),
           if (onForget != null) IconBtn(icon: Icons.close, tooltip: '목록에서 빼기 (포워딩 끄기)', onPressed: onForget),

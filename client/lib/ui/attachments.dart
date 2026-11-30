@@ -87,34 +87,57 @@ class AttachmentStrip extends StatelessWidget {
   }
 }
 
-/// An image as a thumbnail; tapping it opens the preview.
-class FileThumb extends StatelessWidget {
+/// An image as a thumbnail; tapping it opens the preview. The hover is a
+/// translucent wash over the image, which would hide ink drawn under it.
+class FileThumb extends StatefulWidget {
   const FileThumb({super.key, required this.name, required this.load});
   final String name;
   final Future<Uint8List> Function() load;
 
   @override
+  State<FileThumb> createState() => _FileThumbState();
+}
+
+class _FileThumbState extends State<FileThumb> {
+  bool _hover = false;
+
+  // Kept across hover rebuilds, which would otherwise fetch it again.
+  late Future<Uint8List> _data = widget.load();
+
+  @override
+  void didUpdateWidget(FileThumb old) {
+    super.didUpdateWidget(old);
+    if (old.name != widget.name) _data = widget.load();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Tooltip(
-      message: name,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(6),
-        onTap: () => showAttachment(context, name, load),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 240, maxHeight: 160, minWidth: 48, minHeight: 48),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: p.border),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: FutureBuilder(
-            future: load(),
-            builder: (context, snap) => switch (snap) {
-              AsyncSnapshot(:final data?) => Image.memory(data, fit: BoxFit.contain),
-              AsyncSnapshot(hasError: true) => Icon(Icons.broken_image_outlined, color: p.muted),
-              _ => const SizedBox(width: 48, height: 48),
-            },
+      message: widget.name,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: () => showAttachment(context, widget.name, widget.load),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 240, maxHeight: 160, minWidth: 48, minHeight: 48),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: p.border),
+            ),
+            foregroundDecoration: _hover ? BoxDecoration(color: p.hover, borderRadius: BorderRadius.circular(6)) : null,
+            clipBehavior: Clip.antiAlias,
+            child: FutureBuilder(
+              future: _data,
+              builder: (context, snap) => switch (snap) {
+                AsyncSnapshot(:final data?) => Image.memory(data, fit: BoxFit.contain),
+                AsyncSnapshot(hasError: true) => Icon(Icons.broken_image_outlined, color: p.muted),
+                _ => const SizedBox(width: 48, height: 48),
+              },
+            ),
           ),
         ),
       ),
@@ -130,11 +153,18 @@ class FileChip extends StatelessWidget {
   final VoidCallback? onDeleted;
 
   @override
-  Widget build(BuildContext context) => InputChip(
-    avatar: Icon(attachIcon(name), size: 16),
-    label: Text(name),
-    onPressed: () => showAttachment(context, name, load),
-    onDeleted: onDeleted,
+  Widget build(BuildContext context) => Tooltip(
+    message: name,
+    child: InputChip(
+      avatar: Icon(attachIcon(name), size: 16),
+      label: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 240),
+        child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      onPressed: () => showAttachment(context, name, load),
+      onDeleted: onDeleted,
+      deleteButtonTooltipMessage: '첨부 빼기',
+    ),
   );
 }
 

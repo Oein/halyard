@@ -52,7 +52,19 @@ class Palette extends ThemeExtension<Palette> {
   final Color bg, panel, panel2, border, code, text, muted, idle;
   final Color accent, onAccent, accentSoft, accentLine;
   final Color green, red, redSoft, amber, amberSoft, amberLine;
-  final Color addBg, delBg, select, hover;
+  final Color addBg, delBg;
+
+  /// The one selected or current row: opaque, and clearly stronger than
+  /// [hover], so a hovered selected row keeps reading as selected.
+  final Color select;
+
+  /// The one hover fill: a translucent overlay (text at 7%) laid over any
+  /// surface (bg, panel, panel2, [select], accentSoft, amberSoft) without
+  /// replacing the row's own colour.
+  final Color hover;
+
+  /// The pressed (tap-down) fill, a step stronger than [hover].
+  Color get pressed => text.withValues(alpha: 0.12);
 
   static const dark = Palette(
     bg: Color(0xFF0D0E10),
@@ -75,8 +87,8 @@ class Palette extends ThemeExtension<Palette> {
     amberLine: Color(0x59F5B544),
     addBg: Color(0x1F4ADE80),
     delBg: Color(0x1FF87171),
-    select: Color(0xFF1E2228),
-    hover: Color(0xFF181B1F),
+    select: Color(0xFF262B33),
+    hover: Color(0x12E7E9EC),
   );
 
   static const light = Palette(
@@ -100,8 +112,8 @@ class Palette extends ThemeExtension<Palette> {
     amberLine: Color(0x59B45309),
     addBg: Color(0x1A15803D),
     delBg: Color(0x17B91C1C),
-    select: Color(0xFFE8ECF6),
-    hover: Color(0xFFF1F3F6),
+    select: Color(0xFFE2E7F3),
+    hover: Color(0x1216181B),
   );
 
   static Palette of(BuildContext context) => Theme.of(context).extension<Palette>()!;
@@ -137,6 +149,30 @@ TextStyle mono(BuildContext context, {double size = 12, Color? color, FontWeight
 double get controlHeight => isDesktop ? 28 : 40;
 double get smallControlHeight => isDesktop ? 22 : 32;
 
+/// A single-line list row: sidebar sessions, shell rows, shell tabs,
+/// inspector one-liners.
+double get rowHeight => isDesktop ? 26 : 36;
+
+/// Every popup menu item and menu-bar item.
+double get menuItemHeight => isDesktop ? 32 : kMinInteractiveDimension;
+
+/// Every row and row-level hover fill: list rows, fold headers, menu item
+/// hover, palette rows, shell tabs.
+const rowRadius = BorderRadius.all(Radius.circular(6));
+
+/// Horizontal padding inside a row.
+const rowInset = 6.0;
+
+/// Tooltips on icon-only buttons, pills and marks.
+const tooltipWait = Duration(milliseconds: 400);
+
+/// Tooltips on rows, tabs and fold headers (a truncated title, or what a
+/// click does).
+const rowTooltipWait = Duration(milliseconds: 500);
+
+/// A fold chevron's turn and a hover chevron's fade.
+const foldDuration = Duration(milliseconds: 120);
+
 final _themes = Expando<ThemeData>();
 
 /// The app theme for a palette, made once per palette.
@@ -150,6 +186,8 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
     onPrimary: p.onAccent,
     secondary: p.accent,
     onSecondary: p.onAccent,
+    secondaryContainer: p.accentSoft,
+    onSecondaryContainer: p.accent,
     error: p.red,
     onError: p.onAccent,
     surface: p.panel,
@@ -182,7 +220,7 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
     extensions: [p],
     // A desktop app: no ink ripples or page slides, denser controls.
     splashFactory: desktop ? NoSplash.splashFactory : null,
-    highlightColor: desktop ? Colors.transparent : null,
+    highlightColor: p.pressed,
     hoverColor: p.hover,
     focusColor: p.accentSoft,
     visualDensity: desktop ? VisualDensity.compact : VisualDensity.standard,
@@ -207,12 +245,18 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
     ),
     menuButtonTheme: MenuButtonThemeData(
       style: ButtonStyle(
-        minimumSize: const WidgetStatePropertyAll(Size(200, 30)),
+        minimumSize: WidgetStatePropertyAll(Size(200, menuItemHeight)),
         padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
         textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: uiFont, fontSize: 13)),
         foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? p.idle : p.text),
-        overlayColor: WidgetStatePropertyAll(p.select),
-        shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
+        overlayColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.pressed)
+              ? p.pressed
+              : (s.contains(WidgetState.hovered) || s.contains(WidgetState.focused))
+              ? p.hover
+              : null,
+        ),
+        shape: const WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: rowRadius)),
       ),
     ),
     scaffoldBackgroundColor: p.bg,
@@ -252,6 +296,7 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: p.border),
       ),
+      titleTextStyle: text.titleMedium?.copyWith(fontSize: 15, fontWeight: FontWeight.w600, color: p.text),
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: p.panel,
@@ -344,6 +389,8 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
       style: IconButton.styleFrom(
         visualDensity: VisualDensity.standard,
         foregroundColor: p.muted,
+        hoverColor: p.hover,
+        highlightColor: p.pressed,
         shape: RoundedRectangleBorder(borderRadius: radius),
       ),
     ),
@@ -354,7 +401,7 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
         border: Border.all(color: p.border),
       ),
       textStyle: TextStyle(color: p.text, fontSize: 12, fontFamily: uiFont),
-      waitDuration: const Duration(milliseconds: 400),
+      waitDuration: tooltipWait,
     ),
     checkboxTheme: CheckboxThemeData(
       fillColor: WidgetStateProperty.resolveWith(
@@ -385,6 +432,11 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         textStyle: const TextStyle(fontFamily: uiFont, fontSize: 13),
+        selectedBackgroundColor: p.accentSoft,
+        selectedForegroundColor: p.accent,
+        foregroundColor: p.text,
+        side: BorderSide(color: p.border),
+        shape: RoundedRectangleBorder(borderRadius: radius),
       ),
     ),
     switchTheme: SwitchThemeData(

@@ -153,10 +153,12 @@ class _MenuState extends State<_Menu> {
                 for (final o in options)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
+                    // The option's own Material carries its fill, so the
+                    // theme's translucent hover shows over it (accentSoft too).
                     child: Material(
                       color: o['number'] == selected ? p.accentSoft : p.panel,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: rowRadius,
                         side: BorderSide(color: o['number'] == selected ? p.accentLine : p.border),
                       ),
                       clipBehavior: Clip.antiAlias,
@@ -169,10 +171,7 @@ class _MenuState extends State<_Menu> {
                               SizedBox(
                                 width: 24,
                                 child: _busy == o['number']
-                                    ? const SizedBox.square(
-                                        dimension: 12,
-                                        child: CircularProgressIndicator(strokeWidth: 1.6),
-                                      )
+                                    ? const Align(alignment: Alignment.centerLeft, child: Spinner(size: 12))
                                     : Text('${o['number']}.', style: mono(context, color: p.muted)),
                               ),
                               Expanded(
@@ -296,14 +295,12 @@ class _PlanMenuState extends State<_PlanMenu> {
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
-          runSpacing: 6,
+          runSpacing: 8,
           children: [
             for (final (i, o) in options.where((o) => o['input'] != true).indexed)
               (i == 0 ? FilledButton.new : OutlinedButton.new)(
                 onPressed: _busy != null ? null : () => _answer('allow', o['number'] as int),
-                child: _busy == o['number']
-                    ? const SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.6))
-                    : Text(_label('${o['label']}')),
+                child: _busy == o['number'] ? const Spinner(size: 12) : Text(_label('${o['label']}')),
               ),
           ],
         ),
@@ -318,13 +315,12 @@ class _PlanMenuState extends State<_PlanMenu> {
             decoration: InputDecoration(
               isDense: true,
               hintText: '고칠 점을 알려주면 Claude가 계획을 다시 씁니다',
-              suffixIcon: IconButton(
-                tooltip: '보내기',
-                icon: _busy == input['number']
-                    ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 1.6))
-                    : const Icon(Icons.send, size: 18),
-                onPressed: _busy != null ? null : send,
-              ),
+              suffixIcon: _busy == input['number']
+                  ? SizedBox.square(
+                      dimension: controlHeight,
+                      child: const Center(child: Spinner(size: 14)),
+                    )
+                  : IconBtn(icon: Icons.send, tooltip: '보내기', onPressed: _busy != null ? null : send),
             ),
           ),
         ],
@@ -354,6 +350,7 @@ class _Trust extends StatelessWidget {
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
+          runSpacing: 8,
           children: [
             FilledButton(
               onPressed: () => guard(context, () => ctl.respond(req, behavior: 'allow')),
@@ -466,6 +463,7 @@ class _ToolPermissionState extends State<_ToolPermission> {
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: p.red),
@@ -586,6 +584,7 @@ class _QuestionFormState extends State<_QuestionForm> {
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
+          runSpacing: 8,
           children: [
             FilledButton(
               onPressed: _busy || answers == null

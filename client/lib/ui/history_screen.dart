@@ -68,10 +68,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  [
-                    relativeTime(h.modifiedAt),
-                    if (h.firstPrompt != null && h.title.isNotEmpty) h.firstPrompt!,
-                  ].join(' · '),
+                  [ago(h.modifiedAt), if (h.firstPrompt != null && h.title.isNotEmpty) h.firstPrompt!].join(' · '),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -81,7 +78,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     style: TextStyle(color: Palette.of(context).accent),
                   ),
                   HistoryEntry(known: true) => const Text('앱에 있음 · 열기'),
-                  _ => const Icon(Icons.chevron_right),
+                  _ => Icon(Icons.chevron_right, size: 16, color: Palette.of(context).muted),
                 },
                 onTap: () => _open(h),
               );

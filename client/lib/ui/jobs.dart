@@ -44,7 +44,7 @@ class JobRow extends StatelessWidget {
         context: context,
         position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
         popUpAnimationStyle: AnimationStyle.noAnimation,
-        items: const [PopupMenuItem(value: 'rm', child: Text('삭제'))],
+        items: [menuItem('rm', '삭제')],
       );
       if (v == 'rm') onRemove?.call();
     }

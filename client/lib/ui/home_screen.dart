@@ -251,14 +251,16 @@ class _HomeScreenState extends State<HomeScreen> {
         CommandMenu('권한 모드', [
           for (final m in PermissionMode.regular)
             Command(
-              (info?.permissionMode == m ? '✓ ' : '') + PermissionMode.label(m),
+              PermissionMode.label(m),
               id: 'mode.$m',
+              checked: info?.permissionMode == m,
               onSelected: running ? _cmd(() => guard(context, () => ctl!.setMode(m))) : null,
             ),
           null,
           Command(
-            '${info?.permissionMode == PermissionMode.bypass ? '✓ ' : ''}권한 건너뛰기 (bypass)…',
+            '권한 건너뛰기 (bypass)…',
             id: 'mode.bypassPermissions',
+            checked: info?.permissionMode == PermissionMode.bypass,
             danger: true,
             onSelected: running ? _cmd(() => _bypass(ctl!)) : null,
           ),
@@ -628,7 +630,15 @@ class _HomeScreenState extends State<HomeScreen> {
           onAddProject: _addProject,
         );
         if (!_isWide) {
-          return Scaffold(appBar: _phoneBar(context), body: sidebar);
+          return Scaffold(
+            appBar: _phoneBar(context),
+            body: Column(
+              children: [
+                if (conn.status != LinkStatus.connected) _StatusBanner(conn: conn),
+                Expanded(child: sidebar),
+              ],
+            ),
+          );
         }
         final menus = _menus();
         return WindowScope(
@@ -720,73 +730,83 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ],
     );
+    // A server row: checked like menuItem's, with the address in grey.
+    PopupMenuItem<String> server(String value, bool current, Widget child) => PopupMenuItem<String>(
+      value: value,
+      height: menuItemHeight,
+      child: Row(
+        children: [
+          current ? Icon(Icons.check, size: 15, color: p.accent) : const SizedBox(width: 15),
+          const SizedBox(width: 8),
+          Flexible(child: child),
+        ],
+      ),
+    );
     return Row(
       children: [
         Flexible(
           flex: 2,
-          child: PopupMenuButton<String>(
-            popUpAnimationStyle: AnimationStyle.noAnimation,
-            tooltip: '서버',
-            onSelected: (v) {
-              if (v == '+') {
-                showPanel(context, const PairScreen(), width: 620, height: 600);
-              } else if (v == 'share') {
-                showShareServer(context, conn);
-              } else if (v == 'alias') {
-                editAlias(context, conn.profile);
-              } else if (v == 'local') {
-                guard(context, app.useLocal);
-              } else {
-                app.select(app.servers.firstWhere((s) => s.serverId == v));
-              }
-            },
-            itemBuilder: (_) => [
-              if (LocalServer.supported) ...[
-                CheckedPopupMenuItem(
-                  value: 'local',
-                  checked: conn.profile.local,
-                  child: item(app.localServer?.label ?? '이 Mac', '로컬'),
-                ),
-                if (app.remoteServers.isNotEmpty) const PopupMenuDivider(),
-              ],
-              for (final s in app.remoteServers)
-                CheckedPopupMenuItem(
-                  value: s.serverId,
-                  checked: s.serverId == conn.profile.serverId,
-                  child: item(s.label, where(s)),
-                ),
-              const PopupMenuDivider(),
-              PopupMenuItem(value: 'share', enabled: conn.connected, child: Text('다른 기기에서 ${conn.profile.label} 연결…')),
-              PopupMenuItem(value: 'alias', child: Text('${conn.profile.label} 별칭 정하기…')),
-              const PopupMenuItem(value: '+', child: Text('서버 추가…')),
-            ],
-            child: Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: p.border),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _LinkDot(conn.status),
-                  const SizedBox(width: 7),
-                  // The name matters more than the tunnel address, which
-                  // gives way first.
-                  Flexible(flex: 2, child: Text(conn.profile.label, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      '· ${where(conn.profile)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.muted),
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  Icon(Icons.expand_more, size: 14, color: p.muted),
+          // Its own Material, shaped like the box, so the button's ink shows.
+          child: Material(
+            type: MaterialType.transparency,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            clipBehavior: Clip.antiAlias,
+            child: PopupMenuButton<String>(
+              popUpAnimationStyle: AnimationStyle.noAnimation,
+              tooltip: '서버',
+              onSelected: (v) {
+                if (v == '+') {
+                  showPanel(context, const PairScreen(), width: 620, height: 600);
+                } else if (v == 'share') {
+                  showShareServer(context, conn);
+                } else if (v == 'alias') {
+                  editAlias(context, conn.profile);
+                } else if (v == 'local') {
+                  guard(context, app.useLocal);
+                } else {
+                  app.select(app.servers.firstWhere((s) => s.serverId == v));
+                }
+              },
+              itemBuilder: (_) => [
+                if (LocalServer.supported) ...[
+                  server('local', conn.profile.local, item(app.localServer?.label ?? '이 Mac', '로컬')),
+                  if (app.remoteServers.isNotEmpty) const PopupMenuDivider(),
                 ],
+                for (final s in app.remoteServers)
+                  server(s.serverId, s.serverId == conn.profile.serverId, item(s.label, where(s))),
+                const PopupMenuDivider(),
+                menuItem('share', '다른 기기에서 ${conn.profile.label} 연결…', checked: false, enabled: conn.connected),
+                menuItem('alias', '${conn.profile.label} 별칭 정하기…', checked: false),
+                menuItem('+', '서버 추가…', checked: false),
+              ],
+              child: Container(
+                height: 28,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: p.border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _LinkDot(conn.status),
+                    const SizedBox(width: 7),
+                    // The name matters more than the tunnel address, which
+                    // gives way first.
+                    Flexible(flex: 2, child: Text(conn.profile.label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        '· ${where(conn.profile)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: p.muted),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(Icons.expand_more, size: 14, color: p.muted),
+                  ],
+                ),
               ),
             ),
           ),
@@ -798,31 +818,35 @@ class _HomeScreenState extends State<HomeScreen> {
           flex: 3,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
-            child: InkWell(
-              onTap: _palette,
-              borderRadius: BorderRadius.circular(6),
-              child: Container(
-                height: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                decoration: BoxDecoration(
-                  color: p.bg,
-                  border: Border.all(color: p.border),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.search, size: 14, color: p.muted),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '세션, 프로젝트, 명령 검색',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: p.muted, fontSize: 12.5),
+            // The fill on the Material, so the hover shows over it.
+            child: Material(
+              color: p.bg,
+              borderRadius: BorderRadius.circular(8),
+              child: InkWell(
+                onTap: _palette,
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  height: 28,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: p.border),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.search, size: 14, color: p.muted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '세션, 프로젝트, 명령 검색',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.muted, fontSize: 12.5),
+                        ),
                       ),
-                    ),
-                    Kbd('${modKey}K'),
-                  ],
+                      Kbd('${modKey}K'),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -840,9 +864,11 @@ class _HomeScreenState extends State<HomeScreen> {
       if (waiting > 0)
         Padding(
           padding: const EdgeInsets.only(right: 4),
-          child: Tooltip(
-            message: '응답을 기다리는 세션 $waiting개',
-            child: Pill('$waiting', color: p.amber, icon: const StatusIcon(SessionState.waiting, size: 11)),
+          child: Pill(
+            '$waiting',
+            color: p.amber,
+            icon: const StatusIcon(SessionState.waiting, size: 11),
+            tooltip: '응답을 기다리는 세션 $waiting개',
           ),
         ),
       IconBtn(
@@ -850,7 +876,7 @@ class _HomeScreenState extends State<HomeScreen> {
         tooltip: _inspector ? '정보 패널 숨기기 (${modKey}I)' : '정보 패널 보기 (${modKey}I)',
         onPressed: () => setState(() => _inspector = !_inspector),
       ),
-      IconBtn(icon: Icons.settings_outlined, tooltip: '설정', onPressed: _settings),
+      IconBtn(icon: Icons.settings_outlined, tooltip: '설정 ($modKey,)', onPressed: _settings),
     ];
   }
 
@@ -868,12 +894,6 @@ class _HomeScreenState extends State<HomeScreen> {
         IconBtn(icon: Icons.settings_outlined, tooltip: '설정', onPressed: _settings),
         const SizedBox(width: 6),
       ],
-      bottom: conn.status == LinkStatus.connected
-          ? null
-          : PreferredSize(
-              preferredSize: const Size.fromHeight(64),
-              child: _StatusBanner(conn: conn),
-            ),
     );
   }
 
@@ -1080,14 +1100,14 @@ class _Tabs extends StatelessWidget {
       popUpAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       position: menuAt(context, at),
-      items: const [
-        PopupMenuItem(value: 'close', height: 32, child: Text('닫기')),
-        PopupMenuItem(value: 'others', height: 32, child: Text('다른 탭 닫기')),
-        PopupMenuDivider(),
-        PopupMenuItem(value: 'right', height: 32, child: Text('오른쪽으로 분할')),
-        PopupMenuItem(value: 'down', height: 32, child: Text('아래로 분할')),
-        PopupMenuItem(value: 'left', height: 32, child: Text('왼쪽으로 분할')),
-        PopupMenuItem(value: 'up', height: 32, child: Text('위로 분할')),
+      items: [
+        menuItem('close', '닫기'),
+        menuItem('others', '다른 탭 닫기'),
+        const PopupMenuDivider(),
+        menuItem('right', '오른쪽으로 분할'),
+        menuItem('down', '아래로 분할'),
+        menuItem('left', '왼쪽으로 분할'),
+        menuItem('up', '위로 분할'),
       ],
     );
     switch (v) {
@@ -1118,6 +1138,8 @@ class _Tabs extends StatelessWidget {
         onSecondaryTapUp: (d) => _menu(context, id, d.globalPosition),
         child: InkWell(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+          // The selected tab is marked by its fill and outline already.
+          hoverColor: selected ? Colors.transparent : p.hover,
           onTap: () => onSelect(id),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 240),
@@ -1139,6 +1161,7 @@ class _Tabs extends StatelessWidget {
                     ),
                   ),
                 ),
+                const SizedBox(width: 6),
                 IconBtn(icon: Icons.close, tooltip: '탭 닫기 ($modKey${'W'})', size: 13, onPressed: () => onClose(id)),
               ],
             ),
@@ -1193,16 +1216,27 @@ class _Tabs extends StatelessWidget {
                               feedback: Material(
                                 color: p.panel2,
                                 elevation: 4,
-                                borderRadius: BorderRadius.circular(6),
+                                borderRadius: BorderRadius.circular(8),
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      s.$1,
-                                      const SizedBox(width: 8),
-                                      Text(s.$2, style: TextStyle(color: p.text, fontSize: 13)),
-                                    ],
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 240),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        s.$1,
+                                        const SizedBox(width: 8),
+                                        if (s.$3) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
+                                        Flexible(
+                                          child: Text(
+                                            s.$2,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(color: p.text, fontSize: 13),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1362,10 +1396,7 @@ class _StatusBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          if (connecting)
-            const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
-          else
-            Icon(Icons.cloud_off_outlined, size: 16, color: p.red),
+          if (connecting) const Spinner(size: 14) else Icon(Icons.cloud_off_outlined, size: 16, color: p.red),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

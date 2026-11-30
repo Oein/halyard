@@ -72,7 +72,7 @@ class _KeybindingsSettingsState extends State<KeybindingsSettings> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.only(top: 16, bottom: 8),
+          padding: const EdgeInsets.only(bottom: 8),
           child: TextField(
             decoration: const InputDecoration(
               isDense: true,
@@ -106,17 +106,29 @@ class _KeybindingsSettingsState extends State<KeybindingsSettings> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(c.label.replaceFirst('✓ ', ''), style: const TextStyle(fontSize: 13)),
-                            Text(path, style: TextStyle(fontSize: 11, color: p.muted)),
+                            Text(
+                              c.label.replaceFirst('✓ ', ''),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                            Text(
+                              path,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: p.muted),
+                            ),
                           ],
                         ),
                       ),
-                      if (clash)
+                      const SizedBox(width: 6),
+                      if (clash) ...[
                         Tooltip(
                           message: '다른 명령과 같은 단축키입니다',
                           child: Icon(Icons.warning_amber_rounded, size: 15, color: p.amber),
                         ),
-                      const SizedBox(width: 6),
+                        const SizedBox(width: 4),
+                      ],
                       if (current != null)
                         Kbd(shortcutLabel(current))
                       else

@@ -140,18 +140,13 @@ class _TerminalPanelState extends State<TerminalPanel> {
     final clearKey = shortcutFor(AppScope.maybeOf(context)?.keybindings ?? const {}, 'terminal.clear', clear.shortcut);
     final clearKeys = clearKey == null ? '' : shortcutLabel(clearKey);
     final mod = _mac ? '⌘' : 'Ctrl+';
-    final v = await showMenu<String>(
-      context: context,
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
-      items: [
-        PopupMenuItem(value: 'copy', enabled: hasSelection, height: 32, child: Text('복사  ${mod}C')),
-        PopupMenuItem(value: 'paste', height: 32, child: Text('붙여넣기  ${mod}V')),
-        PopupMenuItem(value: 'all', height: 32, child: Text('모두 선택  ${mod}A')),
-        const PopupMenuDivider(),
-        PopupMenuItem(value: 'clear', height: 32, child: Text('화면 지우기  $clearKeys')),
-      ],
-    );
+    final v = await showAppMenu<String>(context, at: at, [
+      menuItem('copy', '복사  ${mod}C', enabled: hasSelection),
+      menuItem('paste', '붙여넣기  ${mod}V'),
+      menuItem('all', '모두 선택  ${mod}A'),
+      const PopupMenuDivider(),
+      menuItem('clear', '화면 지우기  $clearKeys'),
+    ]);
     switch (v) {
       case 'copy':
         _copySelection();
@@ -450,10 +445,30 @@ class TerminalKeyBar extends StatelessWidget {
                   onTap: mods.tapAlt,
                 ),
                 const _Gap(),
-                _BarKey(icon: Icons.keyboard_arrow_left, repeat: true, onTap: () => mods.key(TerminalKey.arrowLeft)),
-                _BarKey(icon: Icons.keyboard_arrow_up, repeat: true, onTap: () => mods.key(TerminalKey.arrowUp)),
-                _BarKey(icon: Icons.keyboard_arrow_down, repeat: true, onTap: () => mods.key(TerminalKey.arrowDown)),
-                _BarKey(icon: Icons.keyboard_arrow_right, repeat: true, onTap: () => mods.key(TerminalKey.arrowRight)),
+                _BarKey(
+                  icon: Icons.keyboard_arrow_left,
+                  semanticLabel: '왼쪽 화살표',
+                  repeat: true,
+                  onTap: () => mods.key(TerminalKey.arrowLeft),
+                ),
+                _BarKey(
+                  icon: Icons.keyboard_arrow_up,
+                  semanticLabel: '위 화살표',
+                  repeat: true,
+                  onTap: () => mods.key(TerminalKey.arrowUp),
+                ),
+                _BarKey(
+                  icon: Icons.keyboard_arrow_down,
+                  semanticLabel: '아래 화살표',
+                  repeat: true,
+                  onTap: () => mods.key(TerminalKey.arrowDown),
+                ),
+                _BarKey(
+                  icon: Icons.keyboard_arrow_right,
+                  semanticLabel: '오른쪽 화살표',
+                  repeat: true,
+                  onTap: () => mods.key(TerminalKey.arrowRight),
+                ),
                 const _Gap(),
                 _BarKey(label: '^C', tooltip: 'Ctrl-C', onTap: () => terminal.textInput('\x03')),
                 _BarKey(
@@ -490,6 +505,7 @@ class _BarKey extends StatefulWidget {
     this.label,
     this.icon,
     this.tooltip,
+    this.semanticLabel,
     this.mono = false,
     this.on = false,
     this.locked = false,
@@ -499,6 +515,10 @@ class _BarKey extends StatefulWidget {
   final String? label;
   final IconData? icon;
   final String? tooltip;
+
+  /// What a screen reader says for a key with no tooltip (the repeating
+  /// arrows), else [tooltip] or [label].
+  final String? semanticLabel;
   final bool mono, on, locked, repeat;
   final VoidCallback onTap;
 
@@ -531,7 +551,7 @@ class _BarKeyState extends State<_BarKey> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final fg = widget.on ? p.onAccent : p.text;
-    final bg = widget.on ? p.accent : (_down ? p.select : p.panel2);
+    final bg = widget.on ? p.accent : (_down ? Color.alphaBlend(p.pressed, p.panel2) : p.panel2);
     Widget key = AnimatedContainer(
       duration: const Duration(milliseconds: 80),
       constraints: const BoxConstraints(minWidth: 38),
@@ -541,7 +561,7 @@ class _BarKeyState extends State<_BarKey> {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: widget.locked ? p.text : p.border, width: widget.locked ? 1.5 : 1),
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), offset: const Offset(0, 1))],
       ),
@@ -574,7 +594,8 @@ class _BarKeyState extends State<_BarKey> {
       onLongPressEnd: widget.repeat ? (_) => _stop() : null,
       child: key,
     );
+    key = MouseRegion(cursor: SystemMouseCursors.click, child: key);
     if (widget.tooltip != null) key = Tooltip(message: widget.tooltip!, child: key);
-    return Semantics(button: true, label: widget.tooltip ?? widget.label, child: key);
+    return Semantics(button: true, label: widget.semanticLabel ?? widget.tooltip ?? widget.label, child: key);
   }
 }

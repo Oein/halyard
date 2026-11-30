@@ -194,7 +194,7 @@ class _UsageFooterState extends State<UsageFooter> {
               _pinned ? _portal.show() : _portal.hide();
             }),
             child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
+              padding: const EdgeInsets.fromLTRB(14, 7, 14, 7),
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: p.border)),
               ),
@@ -306,11 +306,11 @@ class _UsagePanelState extends State<UsagePanel> {
                     Text(' · 모든 에이전트', style: TextStyle(fontSize: 12, color: p.muted)),
                     const Spacer(),
                     _refreshing
-                        ? const Padding(
-                            padding: EdgeInsets.all(8),
-                            child: SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+                        ? SizedBox.square(
+                            dimension: smallControlHeight,
+                            child: const Center(child: Spinner(size: 12)),
                           )
-                        : IconBtn(icon: Icons.refresh, tooltip: '새로 고침', size: 15, onPressed: _refresh),
+                        : IconBtn(icon: Icons.refresh, tooltip: '새로 고침', size: 14, onPressed: _refresh),
                   ],
                 ),
               ),
@@ -318,10 +318,13 @@ class _UsagePanelState extends State<UsagePanel> {
               for (final u in rows)
                 MouseRegion(
                   onEnter: (_) => setState(() => _detail = u.agent),
+                  // The hovered row is the one shown in full: its select
+                  // fill is the hover.
                   child: InkWell(
+                    hoverColor: Colors.transparent,
                     onTap: () => setState(() => _detail = _detail == u.agent ? null : u.agent),
-                    child: Container(
-                      color: _detail == u.agent ? p.text.withValues(alpha: 0.06) : null,
+                    child: Ink(
+                      color: _detail == u.agent ? p.select : null,
                       padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
                       child: _AgentRow(u, name: widget.conn.agentById(u.agent)?.name ?? u.agent),
                     ),

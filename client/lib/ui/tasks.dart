@@ -110,7 +110,7 @@ class _TaskRow extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: t.running
-                  ? SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent))
+                  ? const Spinner(size: 13)
                   : Icon(
                       t.failed ? Icons.error_outline : Icons.check_circle_outline,
                       size: 14,
@@ -128,7 +128,12 @@ class _TaskRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                   ),
-                  Text(meta, style: TextStyle(fontSize: 11, color: p.muted)),
+                  Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.muted),
+                  ),
                   if (t.running && (t.lastEvent ?? '').isNotEmpty)
                     Text(
                       t.lastEvent!,
@@ -230,12 +235,16 @@ class _TaskScreenState extends State<TaskScreen> {
                 t.running ? '실행 중' : _status(t.status ?? 'completed'),
                 color: t.running ? p.accent : (t.failed ? p.red : p.green),
                 icon: t.running
-                    ? SizedBox(
-                        width: 10,
-                        height: 10,
-                        child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent),
-                      )
-                    : null,
+                    ? const Spinner(size: 10)
+                    : Icon(
+                        t.failed
+                            ? Icons.error_outline
+                            : (t.status == 'killed' || t.status == 'stopped'
+                                  ? Icons.stop_circle_outlined
+                                  : Icons.check),
+                        size: 11,
+                        color: t.failed ? p.red : p.green,
+                      ),
               ),
             ),
           ),

@@ -151,9 +151,9 @@ class _PairScreenState extends State<PairScreen> {
                 decoration: InputDecoration(
                   labelText: '페어링 링크',
                   hintText: 'rcl://pair?…',
-                  suffixIcon: IconButton(
-                    tooltip: 'Paste',
-                    icon: const Icon(Icons.content_paste),
+                  suffixIcon: IconBtn(
+                    icon: Icons.content_paste,
+                    tooltip: '붙여넣기',
                     onPressed: () async {
                       final d = await Clipboard.getData(Clipboard.kTextPlain);
                       if (d?.text != null) _link.text = d!.text!.trim();
@@ -174,7 +174,7 @@ class _PairScreenState extends State<PairScreen> {
               FilledButton(
                 onPressed: _busy ? null : () => _pair(_link.text),
                 child: _busy
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Text('연결'),
               ),
             ],

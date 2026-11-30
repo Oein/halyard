@@ -205,41 +205,84 @@ class _StatusPainter extends CustomPainter {
   bool shouldRepaint(_StatusPainter old) => old.state != state || old.p != p;
 }
 
-/// A small rounded label.
+/// A small rounded label. With [onTap] it is a button: its fill lives on
+/// a [Material], so the hover and press ink show over it.
 class Pill extends StatelessWidget {
-  const Pill(this.text, {super.key, required this.color, this.background, this.icon, this.bold = true});
+  const Pill(
+    this.text, {
+    super.key,
+    required this.color,
+    this.background,
+    this.icon,
+    this.bold = true,
+    this.onTap,
+    this.tooltip,
+  });
   final String text;
   final Color color;
   final Color? background;
   final Widget? icon;
   final bool bold;
+  final VoidCallback? onTap;
+  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 7),
-      decoration: BoxDecoration(
-        color: background ?? color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[icon!, const SizedBox(width: 4)],
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 11,
-              height: 1.2,
-              color: color,
-              fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
-            ),
+    final fill = background ?? color.withValues(alpha: 0.12);
+    final row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[icon!, const SizedBox(width: 4)],
+        Text(
+          text,
+          style: TextStyle(
+            fontSize: 11,
+            height: 1.2,
+            color: color,
+            fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
           ),
-        ],
-      ),
+        ),
+      ],
     );
+    Widget pill;
+    if (onTap == null) {
+      pill = Container(
+        height: 20,
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(10)),
+        child: row,
+      );
+    } else {
+      pill = Material(
+        color: fill,
+        shape: const StadiumBorder(),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          hoverColor: color.withValues(alpha: 0.10),
+          highlightColor: color.withValues(alpha: 0.16),
+          mouseCursor: SystemMouseCursors.click,
+          child: Container(height: 20, padding: const EdgeInsets.symmetric(horizontal: 7), child: row),
+        ),
+      );
+    }
+    if (tooltip != null) pill = Tooltip(message: tooltip!, child: pill);
+    return pill;
   }
+}
+
+/// A small spinner: something is under way. One that stands in for a
+/// button takes the button's box.
+class Spinner extends StatelessWidget {
+  const Spinner({super.key, this.size = 11, this.color});
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: CircularProgressIndicator(strokeWidth: 1.5, color: color ?? Palette.of(context).accent),
+  );
 }
 
 /// The red shield marking bypass mode.
@@ -657,9 +700,12 @@ class _FileDropZoneState extends State<FileDropZone> {
   }
 }
 
-/// A row that does something when clicked, and looks it on hover: a
-/// clear background, the pointer, a chevron at its end and, after a
-/// moment, [tooltip] saying what a click does.
+/// A row that does something when clicked, and looks it on hover: the
+/// translucent [Palette.hover] laid over its own fill, the pointer, a
+/// chevron at its end and, after a moment, [tooltip] saying what a click
+/// does. The generic row: sidebar sessions and projects, shell rows and
+/// tabs, palette rows (with [chevron] off where the row has buttons at its
+/// end).
 class HoverTile extends StatefulWidget {
   const HoverTile({
     super.key,
@@ -667,16 +713,38 @@ class HoverTile extends StatefulWidget {
     required this.onTap,
     this.tooltip,
     this.onLongPress,
+    this.onSecondaryTapUp,
     this.chevron = true,
+    this.selected = false,
+    this.fill,
+    this.hoverColor,
+    this.height,
+    this.padding = EdgeInsets.zero,
+    this.radius = rowRadius,
   });
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final GestureTapUpCallback? onSecondaryTapUp;
   final String? tooltip;
 
   /// Shows the chevron on hover (off where the row has buttons of its own
   /// at its end).
   final bool chevron;
+
+  /// The selected or current row: a [Palette.select] fill.
+  final bool selected;
+
+  /// The row's own colour (e.g. accentSoft for a picked row, amberSoft);
+  /// wins over [selected]. The hover is laid over it.
+  final Color? fill;
+
+  /// The hover overlay, [Palette.hover] by default. Transparent only for a
+  /// row that shows its state some other way.
+  final Color? hoverColor;
+  final double? height;
+  final EdgeInsetsGeometry padding;
+  final BorderRadius radius;
 
   @override
   State<HoverTile> createState() => _HoverTileState();
@@ -688,40 +756,215 @@ class _HoverTileState extends State<HoverTile> {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    Widget tile = MouseRegion(
-      cursor: widget.onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Material(
-        color: _hover && widget.onTap != null ? p.text.withValues(alpha: 0.07) : Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
-        child: InkWell(
-          onTap: widget.onTap,
-          onLongPress: widget.onLongPress,
-          borderRadius: BorderRadius.circular(6),
-          hoverColor: Colors.transparent,
-          child: Row(
-            children: [
-              Expanded(child: widget.child),
-              if (widget.chevron && widget.onTap != null)
-                AnimatedOpacity(
-                  opacity: _hover ? 1 : 0,
-                  duration: const Duration(milliseconds: 120),
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Icon(Icons.chevron_right, size: 16, color: p.muted),
+    Widget tile = Material(
+      color: widget.fill ?? (widget.selected ? p.select : Colors.transparent),
+      borderRadius: widget.radius,
+      child: InkWell(
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onSecondaryTapUp: widget.onSecondaryTapUp,
+        onHover: (h) => setState(() => _hover = h),
+        borderRadius: widget.radius,
+        hoverColor: widget.hoverColor ?? p.hover,
+        highlightColor: p.pressed,
+        mouseCursor: widget.onTap == null ? null : SystemMouseCursors.click,
+        child: SizedBox(
+          height: widget.height,
+          child: Padding(
+            padding: widget.padding,
+            child: Row(
+              children: [
+                Expanded(child: widget.child),
+                if (widget.chevron && widget.onTap != null)
+                  AnimatedOpacity(
+                    opacity: _hover ? 1 : 0,
+                    duration: foldDuration,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: Icon(Icons.chevron_right, size: 16, color: p.muted),
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
     if (widget.tooltip != null) {
-      tile = Tooltip(message: widget.tooltip!, waitDuration: const Duration(milliseconds: 500), child: tile);
+      tile = Tooltip(message: widget.tooltip!, waitDuration: rowTooltipWait, child: tile);
     }
     return tile;
   }
+}
+
+/// The fold glyph: a chevron pointing right when folded and down when
+/// open, turning between them.
+class FoldChevron extends StatelessWidget {
+  const FoldChevron({super.key, required this.open, this.color, this.size = 14});
+  final bool open;
+  final Color? color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => AnimatedRotation(
+    turns: open ? 0 : -0.25,
+    duration: foldDuration,
+    child: Icon(Icons.expand_more, size: size, color: color ?? Palette.of(context).muted),
+  );
+}
+
+/// A collapsible section's header: the chevron on the left, 4px before
+/// the label, both lightening on hover; a click folds or unfolds.
+class FoldHeader extends StatefulWidget {
+  const FoldHeader({
+    super.key,
+    required this.title,
+    required this.open,
+    required this.onToggle,
+    this.trailing,
+    this.padding = const EdgeInsets.symmetric(horizontal: rowInset, vertical: 3),
+  });
+  final String title;
+  final bool open;
+  final VoidCallback onToggle;
+  final Widget? trailing;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  State<FoldHeader> createState() => _FoldHeaderState();
+}
+
+class _FoldHeaderState extends State<FoldHeader> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Tooltip(
+            message: widget.open ? '접기' : '펼치기',
+            waitDuration: rowTooltipWait,
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: rowRadius,
+              child: InkWell(
+                onTap: widget.onToggle,
+                onHover: (h) => setState(() => _hover = h),
+                borderRadius: rowRadius,
+                hoverColor: p.hover,
+                highlightColor: p.pressed,
+                child: Padding(
+                  padding: widget.padding,
+                  child: Row(
+                    children: [
+                      FoldChevron(open: widget.open, color: _hover ? p.text : p.muted),
+                      const SizedBox(width: 4),
+                      Expanded(child: SectionLabel(widget.title, color: _hover ? p.text : null)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        ?widget.trailing,
+      ],
+    );
+  }
+}
+
+/// Which [FoldSection]s are folded, by id: the same in every session.
+final _folded = <String, bool>{};
+
+/// An inspector section that folds to its title: a click on the title (or
+/// its chevron) folds or unfolds it.
+class FoldSection extends StatefulWidget {
+  const FoldSection({super.key, required this.id, required this.title, required this.children, this.trailing});
+  final String id;
+  final String title;
+  final List<Widget> children;
+  final Widget? trailing;
+
+  @override
+  State<FoldSection> createState() => _FoldSectionState();
+}
+
+class _FoldSectionState extends State<FoldSection> {
+  @override
+  Widget build(BuildContext context) {
+    final folded = _folded[widget.id] ?? false;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FoldHeader(
+          title: widget.title,
+          open: !folded,
+          onToggle: () => setState(() => _folded[widget.id] = !folded),
+          trailing: widget.trailing,
+        ),
+        if (!folded) ...[const SizedBox(height: 4), ...widget.children],
+      ],
+    );
+  }
+}
+
+/// A popup menu item at [menuItemHeight]. In a menu with any checkable
+/// item every item passes [checked] (false for actions), so all labels
+/// share one left edge.
+PopupMenuItem<T> menuItem<T>(T value, String label, {bool? checked, bool enabled = true, Color? color}) =>
+    PopupMenuItem<T>(
+      value: value,
+      enabled: enabled,
+      height: menuItemHeight,
+      child: Builder(
+        builder: (context) {
+          final p = Palette.of(context);
+          return Row(
+            children: [
+              if (checked != null) ...[
+                checked ? Icon(Icons.check, size: 15, color: p.accent) : const SizedBox(width: 15),
+                const SizedBox(width: 8),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: color),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+/// Where a menu opened at screen point [global] goes: menus live in the
+/// (possibly zoomed) overlay, not in screen coordinates. (Same as
+/// desktop_chrome's menuAt.)
+RelativeRect _menuAt(BuildContext context, Offset global) {
+  final box = Overlay.of(context).context.findRenderObject() as RenderBox?;
+  final at = box?.globalToLocal(global) ?? global;
+  return RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy);
+}
+
+/// Opens [items] as a menu at screen point [at], or, without it, below the
+/// widget of [context] (a "⋯" button: wrap it in a [Builder] for its own
+/// context).
+Future<T?> showAppMenu<T>(BuildContext context, List<PopupMenuEntry<T>> items, {Offset? at}) {
+  var point = at;
+  if (point == null) {
+    final box = context.findRenderObject() as RenderBox?;
+    point = box == null || !box.hasSize ? Offset.zero : box.localToGlobal(box.size.bottomLeft(Offset.zero));
+  }
+  return showMenu<T>(
+    context: context,
+    position: _menuAt(context, point),
+    items: items,
+    popUpAnimationStyle: AnimationStyle.noAnimation,
+  );
 }
 
 /// Picks files to upload. On an iPhone or iPad, first asks where from: the
@@ -866,7 +1109,7 @@ class _ClampedColumnState extends State<ClampedColumn> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: open
-            ? [...rows, _MoreButton(label: '접기', up: true, onTap: toggle)]
+            ? [...rows, MoreButton(label: '접기', up: true, onTap: toggle)]
             : [
                 ...rows.take(widget.visible),
                 IgnorePointer(
@@ -881,7 +1124,7 @@ class _ClampedColumnState extends State<ClampedColumn> {
                     child: rows[widget.visible],
                   ),
                 ),
-                _MoreButton(label: '$hidden개 더 보기', up: false, onTap: toggle),
+                MoreButton(label: '$hidden개 더 보기', up: false, onTap: toggle),
               ],
       ),
     );
@@ -908,7 +1151,7 @@ class _ClampedColumnState extends State<ClampedColumn> {
             left: 0,
             right: 0,
             child: Center(
-              child: _MoreButton(label: '접기', up: true, onTap: _close, floating: true),
+              child: MoreButton(label: '접기', up: true, onTap: _close, floating: true),
             ),
           ),
       ],
@@ -916,8 +1159,17 @@ class _ClampedColumnState extends State<ClampedColumn> {
   }
 }
 
-class _MoreButton extends StatefulWidget {
-  const _MoreButton({required this.label, required this.up, required this.onTap, this.floating = false});
+/// "Show more" / "접기" under a clamped list or code: an arrow and a label,
+/// muted, lightening on hover.
+class MoreButton extends StatefulWidget {
+  const MoreButton({
+    super.key,
+    required this.label,
+    required this.up,
+    required this.onTap,
+    this.floating = false,
+    this.start = false,
+  });
   final String label;
   final bool up;
   final VoidCallback onTap;
@@ -925,52 +1177,70 @@ class _MoreButton extends StatefulWidget {
   /// Over the list at the bottom of the view: a pill that reads over rows.
   final bool floating;
 
+  /// At the start of its line, only as wide as its label (code and diff
+  /// toggles), rather than across the list.
+  final bool start;
+
   @override
-  State<_MoreButton> createState() => _MoreButtonState();
+  State<MoreButton> createState() => _MoreButtonState();
 }
 
-class _MoreButtonState extends State<_MoreButton> {
+class _MoreButtonState extends State<MoreButton> {
   bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final color = _hover ? p.text : p.muted;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          margin: widget.floating ? null : const EdgeInsets.only(top: 2),
-          padding: widget.floating
-              ? const EdgeInsets.symmetric(vertical: 4, horizontal: 12)
-              : const EdgeInsets.symmetric(vertical: 4),
-          decoration: widget.floating
-              ? BoxDecoration(
-                  color: _hover ? p.panel2 : p.panel,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: p.border),
-                  boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 2))],
-                )
-              : BoxDecoration(
-                  color: _hover ? p.text.withValues(alpha: 0.06) : null,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-          child: Row(
-            mainAxisSize: widget.floating ? MainAxisSize.min : MainAxisSize.max,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(widget.up ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, size: 15, color: color),
-              const SizedBox(width: 3),
-              Text(widget.label, style: TextStyle(fontSize: 11.5, color: color)),
-            ],
+    final row = Row(
+      mainAxisSize: widget.floating || widget.start ? MainAxisSize.min : MainAxisSize.max,
+      mainAxisAlignment: widget.start ? MainAxisAlignment.start : MainAxisAlignment.center,
+      children: [
+        Icon(widget.up ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, size: 15, color: color),
+        const SizedBox(width: 3),
+        Text(widget.label, style: TextStyle(fontSize: 11.5, color: color)),
+      ],
+    );
+    if (widget.floating) {
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
+            decoration: BoxDecoration(
+              color: _hover ? p.panel2 : p.panel,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: p.border),
+              boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 2))],
+            ),
+            child: row,
           ),
+        ),
+      );
+    }
+    final button = Material(
+      type: MaterialType.transparency,
+      borderRadius: rowRadius,
+      child: InkWell(
+        onTap: widget.onTap,
+        onHover: (h) => setState(() => _hover = h),
+        borderRadius: rowRadius,
+        hoverColor: p.hover,
+        highlightColor: p.pressed,
+        child: Padding(
+          padding: widget.start
+              ? const EdgeInsets.symmetric(horizontal: 4, vertical: 4)
+              : const EdgeInsets.symmetric(vertical: 4),
+          child: row,
         ),
       ),
     );
+    if (widget.start) return Align(alignment: AlignmentDirectional.centerStart, child: button);
+    return Padding(padding: const EdgeInsets.only(top: 2), child: button);
   }
 }
 

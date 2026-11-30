@@ -241,6 +241,10 @@ List<TimelineItem> buildItems(
 /// every bit of width is the conversation's.
 double _gutterOf(BuildContext context) => _narrow(context) ? 28 : 38;
 
+/// The timeline's avatar column, for a pinned header to line up with the
+/// blocks to its right.
+double timelineGutter(BuildContext context) => _gutterOf(context);
+
 bool _narrow(BuildContext context) => MediaQuery.sizeOf(context).width < 600;
 
 class TimelineTile extends StatelessWidget {
@@ -322,7 +326,7 @@ class _Streaming extends StatelessWidget {
           padding: const EdgeInsets.only(top: 4),
           child: Row(
             children: [
-              SizedBox.square(dimension: 9, child: CircularProgressIndicator(strokeWidth: 1.4, color: p.accent)),
+              const Spinner(),
               const SizedBox(width: 6),
               Text('작성 중', style: TextStyle(fontSize: 12, color: p.muted)),
             ],
@@ -420,19 +424,19 @@ class _UserRowState extends State<_UserRow> {
     // Its own column at the right, so it never covers the text; shown on
     // hover with a mouse, always on a touch screen.
     final button = SizedBox(
-      width: 28,
-      height: 28,
+      width: controlHeight,
+      height: controlHeight,
       child: _hover || touch
           ? SelectionContainer.disabled(
-              child: Tooltip(
-                message: can ? '이 메시지 전으로 되돌리기' : '되돌리기는 Claude가 실행 중이고 쉬고 있을 때만 됩니다',
-                child: IconButton(
-                  key: ValueKey('rewind-${e.uuid}'),
-                  icon: Icon(Icons.history, size: 16, color: can ? p.muted : p.idle),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-                  onPressed: can ? () => scope.onRewind!(e) : null,
-                ),
+              // IconBtn's look, but an IconButton itself carries the key.
+              child: IconButton(
+                key: ValueKey('rewind-${e.uuid}'),
+                tooltip: can ? '이 메시지 전으로 되돌리기' : '되돌리기는 Claude가 실행 중이고 쉬고 있을 때만 됩니다',
+                icon: Icon(Icons.history, size: 16, color: can ? p.muted : p.idle),
+                style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                padding: EdgeInsets.zero,
+                constraints: BoxConstraints.tightFor(width: controlHeight, height: controlHeight),
+                onPressed: can ? () => scope.onRewind!(e) : null,
               ),
             )
           : null,
@@ -559,14 +563,18 @@ class _Pasted extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final lines = '\n'.allMatches(text).length + 1;
-    return Container(
-      decoration: BoxDecoration(
-        color: p.panel2,
-        border: Border.all(color: p.border),
+    return Material(
+      color: p.panel2,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: p.border),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      clipBehavior: Clip.antiAlias,
       child: _Expandable(
+        // Inside the click area, so the hover fills the whole pill.
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+        radius: BorderRadius.zero,
+        inset: 10,
         header: Row(
           children: [
             Icon(Icons.content_paste, size: 13, color: p.muted),
@@ -623,7 +631,7 @@ class _BtwCard extends StatelessWidget {
             if (b.asking)
               Row(
                 children: [
-                  const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+                  const Spinner(),
                   const SizedBox(width: 8),
                   Text('답하는 중…', style: TextStyle(fontSize: 12, color: p.muted)),
                 ],
@@ -797,6 +805,7 @@ class _Thinking extends StatelessWidget {
     final p = Palette.of(context);
     return _Expandable(
       header: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Icon(Icons.psychology_outlined, size: 14, color: p.muted),
           const SizedBox(width: 6),
@@ -845,14 +854,20 @@ class _Summary extends StatelessWidget {
     final p = Palette.of(context);
     return _Expandable(
       header: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
             width: _gutterOf(context),
             child: Icon(Icons.compress, size: 14, color: p.muted),
           ),
-          Text('컨텍스트를 요약했습니다', style: mono(context, color: p.muted)),
-          const SizedBox(width: 6),
-          Text('요약 보기', style: TextStyle(fontSize: 12, color: p.accent)),
+          Flexible(
+            child: Text(
+              '컨텍스트를 요약했습니다',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: mono(context, color: p.muted),
+            ),
+          ),
         ],
       ),
       body: Padding(
@@ -893,14 +908,14 @@ class _Run extends StatelessWidget {
         ),
         if (it.running) ...[
           const SizedBox(width: 8),
-          SizedBox.square(dimension: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.accent)),
+          const Spinner(),
           const SizedBox(width: 6),
           Text('실행 중', style: TextStyle(fontSize: 11.5, color: p.muted)),
         ] else if (out != null) ...[
           const SizedBox(width: 8),
           Text(
             out.text.trim().isEmpty ? '출력 없음' : '${out.text.trimRight().split('\n').length}줄',
-            style: TextStyle(fontSize: 11.5, color: p.muted),
+            style: mono(context, color: p.muted),
           ),
         ],
       ],
@@ -958,9 +973,28 @@ class _Block extends StatelessWidget {
 }
 
 class _Expandable extends StatefulWidget {
-  const _Expandable({required this.header, required this.body, this.card = false, this.open = false});
+  const _Expandable({
+    required this.header,
+    required this.body,
+    this.card = false,
+    this.open = false,
+    this.padding = EdgeInsets.zero,
+    this.radius = rowRadius,
+    this.inset = 0,
+  });
   final Widget header;
   final Widget body;
+
+  /// Inside the clickable area, around the header and the body of an
+  /// inline block, so the hover fills a box drawn around it.
+  final EdgeInsetsGeometry padding;
+
+  /// The inline header's hover fill; none when a box around it clips it.
+  final BorderRadius radius;
+
+  /// How far an inline block's header sits in from its left edge, for the
+  /// pinned header to line up.
+  final double inset;
 
   /// A bordered card, its header a bar and its body below it, as tool
   /// calls show.
@@ -995,6 +1029,12 @@ class _ExpandableState extends State<_Expandable> with Foldable, AutomaticKeepAl
   Widget foldHeader(BuildContext context) => widget.header;
 
   @override
+  bool get foldCard => widget.card;
+
+  @override
+  double get foldInset => widget.card ? 11 : widget.inset;
+
+  @override
   void fold() => _set(false);
 
   @override
@@ -1019,7 +1059,16 @@ class _ExpandableState extends State<_Expandable> with Foldable, AutomaticKeepAl
                 onTap: () => _set(!_open),
                 child: SizedBox(
                   height: 32,
-                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: widget.header),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Row(
+                      children: [
+                        Expanded(child: widget.header),
+                        const SizedBox(width: 6),
+                        FoldChevron(open: _open, size: 16),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -1032,12 +1081,26 @@ class _ExpandableState extends State<_Expandable> with Foldable, AutomaticKeepAl
       key: trackFold(_open),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(6),
-          onTap: () => _set(!_open),
-          child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: widget.header),
+        Material(
+          type: MaterialType.transparency,
+          borderRadius: widget.radius,
+          child: InkWell(
+            borderRadius: widget.radius,
+            onTap: () => _set(!_open),
+            child: Padding(
+              padding: widget.padding.add(const EdgeInsets.symmetric(vertical: 4)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: widget.header),
+                  const SizedBox(width: 4),
+                  FoldChevron(open: _open),
+                ],
+              ),
+            ),
+          ),
         ),
-        if (_open) Padding(padding: const EdgeInsets.only(bottom: 4), child: widget.body),
+        if (_open) Padding(padding: widget.padding.add(const EdgeInsets.only(bottom: 4)), child: widget.body),
       ],
     );
   }
@@ -1143,7 +1206,17 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
       ? ChatActions.of(context)?.agentFor(widget.use?.toolUseId)
       : null;
 
-  Row _header(BuildContext context) {
+  /// The bar's row; [pinned] (drawn again at the top while the opened
+  /// row runs past it) leaves out the image button and the chevron.
+  Widget _header(BuildContext context, {bool pinned = false}) => LayoutBuilder(
+    // The run's and the subagent's status take the width they need (up to
+    // 45% of the bar) and the summary the rest, so the bar's end stays at
+    // its right edge: as two Flexibles they split the room evenly and a
+    // short status left the rest of its half empty before the chevron.
+    builder: (context, box) => _headerRow(context, pinned: pinned, statusMax: box.maxWidth * 0.45),
+  );
+
+  Row _headerRow(BuildContext context, {required bool pinned, required double statusMax}) {
     final p = Palette.of(context);
     final use = widget.use, result = widget.result;
     final failed = result?.isError ?? false;
@@ -1165,12 +1238,20 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
           child: run != null
               ? RunMark(run, size: 11)
               : running
-              ? SizedBox.square(dimension: 11, child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent))
+              ? const Spinner()
               : Text(failed ? '✗' : '✓', style: mono(context, color: failed ? p.red : p.green)),
         ),
         const SizedBox(width: 6),
-        Text(use?.toolName ?? '결과', style: mono(context, color: p.muted)),
-        const SizedBox(width: 8),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 160),
+          child: Text(
+            use?.toolName ?? '결과',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: mono(context, color: p.muted),
+          ),
+        ),
+        const SizedBox(width: 6),
         if (agent?.type != null && agent!.type!.isNotEmpty) ...[
           Pill(agent.type!, color: p.accent, bold: false),
           const SizedBox(width: 6),
@@ -1186,7 +1267,8 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
         if (run != null) ...[
           // The run as the terminal shows it: agents, time, tokens, phase.
           const SizedBox(width: 8),
-          Flexible(
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: statusMax),
             child: Ticking(
               on: run.running,
               builder: (_) => Text(
@@ -1205,7 +1287,8 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
         if (agent != null) ...[
           // How the subagent is doing: what it does now, or how much it did.
           const SizedBox(width: 8),
-          Flexible(
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: statusMax),
             child: Text(
               agent.running ? (agent.activity?.isNotEmpty ?? false ? agent.activity! : '실행 중') : '도구 ${agent.tools}번',
               maxLines: 1,
@@ -1222,18 +1305,14 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
           const SizedBox(width: 8),
           Text(meta, style: mono(context, color: p.muted)),
         ],
-        if (_readImage(context) case final open?)
-          IconButton(
-            tooltip: '이미지 보기',
-            onPressed: open,
-            visualDensity: VisualDensity.compact,
-            iconSize: 15,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 26, height: 26),
-            icon: Icon(Icons.image_outlined, color: p.accent),
-          ),
-        const SizedBox(width: 6),
-        Icon(_open ? Icons.expand_less : Icons.expand_more, size: 16, color: p.muted),
+        if (!pinned) ...[
+          if (_readImage(context) case final open?) ...[
+            const SizedBox(width: 4),
+            IconBtn(icon: Icons.image_outlined, tooltip: '이미지 보기', size: 15, color: p.accent, onPressed: open),
+          ],
+          const SizedBox(width: 6),
+          FoldChevron(open: _open, size: 16),
+        ],
       ],
     );
   }
@@ -1254,7 +1333,10 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
   }
 
   @override
-  Widget foldHeader(BuildContext context) => _header(context);
+  Widget foldHeader(BuildContext context) => _header(context, pinned: true);
+
+  @override
+  bool get foldCard => true;
 
   @override
   void fold() => _set(false);
@@ -1624,15 +1706,14 @@ class _CodeState extends State<_Code> {
           scrollDirection: Axis.horizontal,
           child: Text(shown, style: mono(context)),
         ),
-        if (cut)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(onPressed: () => setState(() => _all = true), child: Text('${lines.length}줄 모두 보기')),
-          )
-        else if (_all)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(onPressed: () => setState(() => _all = false), child: Text('${widget.maxLines}줄만 보기')),
+        if (cut || _all)
+          SelectionContainer.disabled(
+            child: MoreButton(
+              start: true,
+              up: _all,
+              label: _all ? '접기' : '${lines.length}줄 모두 보기',
+              onTap: () => setState(() => _all = !_all),
+            ),
           ),
       ],
     );
@@ -1730,15 +1811,14 @@ class _ShellViewState extends State<ShellView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         text,
-        if (cut)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(onPressed: () => setState(() => _all = true), child: Text('출력 ${lines.length}줄 모두 보기')),
-          )
-        else if (_all)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(onPressed: () => setState(() => _all = false), child: Text('${widget.maxLines}줄만 보기')),
+        if (cut || _all)
+          SelectionContainer.disabled(
+            child: MoreButton(
+              start: true,
+              up: _all,
+              label: _all ? '접기' : '출력 ${lines.length}줄 모두 보기',
+              onTap: () => setState(() => _all = !_all),
+            ),
           ),
         if (widget.truncated) Text('서버에서 출력을 잘랐습니다', style: TextStyle(fontSize: 11, color: p.muted)),
       ],
@@ -1778,15 +1858,22 @@ class _ResultText extends StatelessWidget {
 }
 
 /// A minimal line diff: removed lines on red, added on green.
-class DiffView extends StatelessWidget {
+class DiffView extends StatefulWidget {
   const DiffView({super.key, required this.oldText, required this.newText});
   final String oldText;
   final String newText;
 
   @override
+  State<DiffView> createState() => _DiffViewState();
+}
+
+class _DiffViewState extends State<DiffView> {
+  bool _all = false;
+
+  @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final a = oldText.split('\n'), b = newText.split('\n');
+    final a = widget.oldText.split('\n'), b = widget.newText.split('\n');
     var head = 0;
     while (head < a.length && head < b.length && a[head] == b[head]) {
       head++;
@@ -1801,8 +1888,9 @@ class DiffView extends StatelessWidget {
       for (final l in b.sublist(head, b.length - tail)) ('+ $l', p.addBg, p.text),
       for (final l in a.sublist(a.length - tail)) ('  $l', null, p.muted),
     ];
-    final shown = rows.length > 60 ? rows.sublist(0, 60) : rows;
-    return ClipRRect(
+    final long = rows.length > 60;
+    final shown = long && !_all ? rows.sublist(0, 60) : rows;
+    final diff = ClipRRect(
       borderRadius: BorderRadius.circular(6),
       child: LayoutBuilder(
         builder: (context, box) => SingleChildScrollView(
@@ -1820,17 +1908,27 @@ class DiffView extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Text(line, style: mono(context, color: fg)),
                     ),
-                  if (rows.length > shown.length)
-                    Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Text('… ${rows.length - shown.length}줄 더', style: TextStyle(color: p.muted)),
-                    ),
                 ],
               ),
             ),
           ),
         ),
       ),
+    );
+    if (!long) return diff;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        diff,
+        SelectionContainer.disabled(
+          child: MoreButton(
+            start: true,
+            up: _all,
+            label: _all ? '접기' : '${rows.length}줄 모두 보기',
+            onTap: () => setState(() => _all = !_all),
+          ),
+        ),
+      ],
     );
   }
 }
