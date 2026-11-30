@@ -84,15 +84,88 @@ RelativeRect menuAt(BuildContext context, Offset global) {
 
 /// One menu command.
 class Command {
-  const Command(this.label, {this.shortcut, this.onSelected, this.danger = false, this.keyOnly = false});
+  const Command(this.label, {this.id, this.shortcut, this.onSelected, this.danger = false, this.keyOnly = false});
   final String label;
+
+  /// Names the command for the keybindings the user sets ([bindKeys]).
+  final String? id;
   final SingleActivator? shortcut;
   final VoidCallback? onSelected;
   final bool danger;
 
   /// The app handles the shortcut itself: the macOS menu bar only shows it.
   final bool keyOnly;
+
+  Command _withShortcut(SingleActivator? s) =>
+      Command(label, id: id, shortcut: s, onSelected: onSelected, danger: danger, keyOnly: keyOnly);
 }
+
+/// [menus] with the user's keybindings in place of the commands' own:
+/// [custom] maps a command id to an encoded shortcut ([encodeShortcut]),
+/// "" for none.
+List<CommandMenu> bindKeys(List<CommandMenu> menus, Map<String, String> custom) {
+  if (custom.isEmpty) return menus;
+  List<Object?> bind(List<Object?> items) => [
+    for (final it in items)
+      switch (it) {
+        Command(:final id?) when custom.containsKey(id) => it._withShortcut(decodeShortcut(custom[id]!)),
+        CommandMenu(:final label, :final items) => CommandMenu(label, bind(items)),
+        _ => it,
+      },
+  ];
+  return [for (final m in menus) CommandMenu(m.label, bind(m.items))];
+}
+
+/// Every command with an id in [menus], in menu order, with the menu path
+/// it is under ("보기 › 테마").
+List<(String, Command)> commandsOf(List<CommandMenu> menus) {
+  final out = <(String, Command)>[];
+  void visit(String path, List<Object?> items) {
+    for (final it in items) {
+      switch (it) {
+        case Command(id: _?):
+          out.add((path, it));
+        case CommandMenu(:final label, :final items):
+          visit('$path › $label', items);
+      }
+    }
+  }
+
+  for (final m in menus) {
+    visit(m.label, m.items);
+  }
+  return out;
+}
+
+/// A shortcut as text: `ctrl+alt+shift+meta+KEYID`.
+String encodeShortcut(SingleActivator? a) {
+  if (a == null) return '';
+  return [
+    if (a.control) 'ctrl',
+    if (a.alt) 'alt',
+    if (a.shift) 'shift',
+    if (a.meta) 'meta',
+    '${a.trigger.keyId}',
+  ].join('+');
+}
+
+SingleActivator? decodeShortcut(String s) {
+  if (s.isEmpty) return null;
+  final parts = s.split('+');
+  final id = int.tryParse(parts.last);
+  if (id == null) return null;
+  final key = LogicalKeyboardKey.findKeyByKeyId(id) ?? LogicalKeyboardKey(id);
+  return SingleActivator(
+    key,
+    control: parts.contains('ctrl'),
+    alt: parts.contains('alt'),
+    shift: parts.contains('shift'),
+    meta: parts.contains('meta'),
+  );
+}
+
+/// Whether two shortcuts are the same keys.
+bool sameShortcut(SingleActivator? a, SingleActivator? b) => encodeShortcut(a) == encodeShortcut(b);
 
 /// A menu: commands, separators (null) and submenus.
 class CommandMenu {

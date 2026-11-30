@@ -9,6 +9,8 @@ import 'package:xterm/xterm.dart';
 
 import '../app.dart';
 import '../state/app_state.dart';
+import 'desktop_chrome.dart';
+import 'keybindings.dart';
 import 'ports_screen.dart';
 import '../state/session_controller.dart';
 import 'theme.dart';
@@ -105,19 +107,25 @@ class _TerminalPanelState extends State<TerminalPanel> {
   /// iTerm's keys: font size up, down and back, and clearing. ⌘ on a Mac,
   /// Ctrl+Shift elsewhere (Ctrl alone belongs to the program).
   Map<ShortcutActivator, VoidCallback> _keys(AppState? app, TerminalPrefs prefs) {
-    SingleActivator k(LogicalKeyboardKey key) =>
-        _mac ? SingleActivator(key, meta: true) : SingleActivator(key, control: true, shift: true);
+    final actions = <String, VoidCallback>{
+      'terminal.zoomIn': () => _zoom(app, prefs, 1),
+      'terminal.zoomOut': () => _zoom(app, prefs, -1),
+      'terminal.zoomReset': () => _zoom(app, prefs, 0),
+      'terminal.clear': _clear,
+    };
+    // The user's keys where set (Settings › 단축키), else these.
+    final custom = app?.keybindings ?? const <String, String>{};
     return {
-      k(LogicalKeyboardKey.equal): () => _zoom(app, prefs, 1),
-      k(LogicalKeyboardKey.add): () => _zoom(app, prefs, 1),
-      k(LogicalKeyboardKey.minus): () => _zoom(app, prefs, -1),
-      k(LogicalKeyboardKey.digit0): () => _zoom(app, prefs, 0),
-      k(LogicalKeyboardKey.keyK): _clear,
+      for (final (_, c) in terminalCommands())
+        if (shortcutFor(custom, c.id!, c.shortcut) case final key?) key: actions[c.id]!,
     };
   }
 
   Future<void> _menu(Offset at) async {
     final hasSelection = _controller.selection != null;
+    final clear = terminalCommands().firstWhere((c) => c.$2.id == 'terminal.clear').$2;
+    final clearKey = shortcutFor(AppScope.maybeOf(context)?.keybindings ?? const {}, 'terminal.clear', clear.shortcut);
+    final clearKeys = clearKey == null ? '' : shortcutLabel(clearKey);
     final mod = _mac ? '⌘' : 'Ctrl+';
     final v = await showMenu<String>(
       context: context,
@@ -128,7 +136,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
         PopupMenuItem(value: 'paste', height: 32, child: Text('붙여넣기  ${mod}V')),
         PopupMenuItem(value: 'all', height: 32, child: Text('모두 선택  ${mod}A')),
         const PopupMenuDivider(),
-        PopupMenuItem(value: 'clear', height: 32, child: Text('화면 지우기  ${_mac ? '⌘K' : 'Ctrl+Shift+K'}')),
+        PopupMenuItem(value: 'clear', height: 32, child: Text('화면 지우기  $clearKeys')),
       ],
     );
     switch (v) {

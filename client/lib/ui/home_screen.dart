@@ -102,57 +102,73 @@ class _HomeScreenState extends State<HomeScreen> {
 
   SessionController? get _ctl => _selected == null ? null : conn.controller(_selected!);
 
-  List<CommandMenu> _menus() {
+  /// The app's menus, with the shortcuts the user set.
+  List<CommandMenu> _menus() => bindKeys(_ownMenus(), AppScope.read(context).keybindings);
+
+  /// The app's menus with their own shortcuts.
+  List<CommandMenu> _ownMenus() {
     final ctl = _ctl;
     final info = _selected == null ? null : conn.sessions[_selected];
     final running = info?.running ?? false;
     final app = AppScope.read(context);
     return [
       CommandMenu('파일', [
-        Command('새 세션', shortcut: mod(LogicalKeyboardKey.keyN), onSelected: _cmd(() => _newSession(null))),
+        Command(
+          '새 세션',
+          id: 'session.new',
+          shortcut: mod(LogicalKeyboardKey.keyN),
+          onSelected: _cmd(() => _newSession(null)),
+        ),
         Command(
           '새 임시 세션',
+          id: 'session.newScratch',
           shortcut: mod(LogicalKeyboardKey.keyN, shift: true),
           onSelected: _cmd(() => _newSession(null, scratch: true)),
         ),
-        Command('프로젝트 추가…', shortcut: mod(LogicalKeyboardKey.keyO), onSelected: _cmd(_addProject)),
+        Command('프로젝트 추가…', id: 'project.add', shortcut: mod(LogicalKeyboardKey.keyO), onSelected: _cmd(_addProject)),
         null,
         Command(
           '탭 닫기',
+          id: 'tab.close',
           shortcut: mod(LogicalKeyboardKey.keyW),
           onSelected: _selected == null ? null : _cmd(() => _close(_selected!)),
         ),
         if (!isMac) ...[
           null,
-          Command('설정…', shortcut: mod(LogicalKeyboardKey.comma), onSelected: _cmd(_settings)),
+          Command('설정…', id: 'app.settings', shortcut: mod(LogicalKeyboardKey.comma), onSelected: _cmd(_settings)),
           null,
-          Command('종료', onSelected: () => windowManager.close()),
+          Command('종료', id: 'app.quit', onSelected: () => windowManager.close()),
         ],
       ]),
       CommandMenu('보기', [
-        Command('명령 팔레트…', shortcut: mod(LogicalKeyboardKey.keyK), onSelected: _cmd(_palette)),
+        Command('명령 팔레트…', id: 'app.palette', shortcut: mod(LogicalKeyboardKey.keyK), onSelected: _cmd(_palette)),
         null,
         Command(
           _sidebar ? '사이드바 숨기기' : '사이드바 보기',
+          id: 'view.sidebar',
           shortcut: mod(LogicalKeyboardKey.keyB),
           onSelected: _cmd(() => setState(() => _sidebar = !_sidebar)),
         ),
         Command(
           app.compactHeader ? '세션 헤더 자세히' : '세션 헤더 간단히',
+          id: 'view.compactHeader',
           onSelected: _cmd(() => app.setCompactHeader(!app.compactHeader)),
         ),
         Command(
           _inspector ? '정보 패널 숨기기' : '정보 패널 보기',
+          id: 'view.inspector',
           shortcut: mod(LogicalKeyboardKey.keyI),
           onSelected: _cmd(() => setState(() => _inspector = !_inspector)),
         ),
         Command(
           '터미널',
+          id: 'shell.open',
           shortcut: mod(LogicalKeyboardKey.backquote),
           onSelected: _selected == null ? null : _cmd(() => _openShell(_selected!)),
         ),
         Command(
           _selected != null && app.terminalView(_selected!) ? '채팅으로 보기' : '터미널로 보기',
+          id: 'view.terminal',
           shortcut: mod(LogicalKeyboardKey.keyJ),
           onSelected: _selected == null
               ? null
@@ -168,12 +184,14 @@ class _HomeScreenState extends State<HomeScreen> {
         // not get them first.
         Command(
           '다음 탭',
+          id: 'tab.next',
           shortcut: const SingleActivator(LogicalKeyboardKey.tab, control: true),
           keyOnly: true,
           onSelected: _layout.tabs.length > 1 ? _cmd(() => _cycleTab(1)) : null,
         ),
         Command(
           '이전 탭',
+          id: 'tab.previous',
           shortcut: const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true),
           keyOnly: true,
           onSelected: _layout.tabs.length > 1 ? _cmd(() => _cycleTab(-1)) : null,
@@ -181,54 +199,66 @@ class _HomeScreenState extends State<HomeScreen> {
         null,
         Command(
           '오른쪽으로 분할',
+          id: 'pane.splitRight',
           shortcut: mod(LogicalKeyboardKey.backslash),
           onSelected: _cmd(() => _split(SplitSide.right)),
         ),
         Command(
           '아래로 분할',
+          id: 'pane.splitDown',
           shortcut: mod(LogicalKeyboardKey.backslash, shift: true),
           onSelected: _cmd(() => _split(SplitSide.down)),
         ),
         Command(
           '다음 영역',
+          id: 'pane.next',
           shortcut: mod(LogicalKeyboardKey.bracketRight, alt: true),
           onSelected: _layout.isSplit ? _cmd(() => setState(() => _layout.focusNext(1))) : null,
         ),
         Command(
           '이전 영역',
+          id: 'pane.previous',
           shortcut: mod(LogicalKeyboardKey.bracketLeft, alt: true),
           onSelected: _layout.isSplit ? _cmd(() => setState(() => _layout.focusNext(-1))) : null,
         ),
-        Command('영역 닫기', onSelected: _layout.isSplit ? _cmd(() => _closeGroup(_layout.focused)) : null),
+        Command(
+          '영역 닫기',
+          id: 'pane.close',
+          onSelected: _layout.isSplit ? _cmd(() => _closeGroup(_layout.focused)) : null,
+        ),
         null,
-        Command('확대', shortcut: mod(LogicalKeyboardKey.equal), onSelected: () => app.stepZoom(1)),
-        Command('축소', shortcut: mod(LogicalKeyboardKey.minus), onSelected: () => app.stepZoom(-1)),
+        Command('확대', id: 'view.zoomIn', shortcut: mod(LogicalKeyboardKey.equal), onSelected: () => app.stepZoom(1)),
+        Command('축소', id: 'view.zoomOut', shortcut: mod(LogicalKeyboardKey.minus), onSelected: () => app.stepZoom(-1)),
         Command(
           '실제 크기',
+          id: 'view.zoomReset',
           shortcut: mod(LogicalKeyboardKey.digit0),
           onSelected: app.zoom == 1 ? null : () => app.stepZoom(0),
         ),
         null,
         CommandMenu('테마', [
-          Command('다크', onSelected: () => app.setThemeMode(ThemeMode.dark)),
-          Command('라이트', onSelected: () => app.setThemeMode(ThemeMode.light)),
-          Command('시스템 설정 따르기', onSelected: () => app.setThemeMode(ThemeMode.system)),
+          Command('다크', id: 'theme.dark', onSelected: () => app.setThemeMode(ThemeMode.dark)),
+          Command('라이트', id: 'theme.light', onSelected: () => app.setThemeMode(ThemeMode.light)),
+          Command('시스템 설정 따르기', id: 'theme.system', onSelected: () => app.setThemeMode(ThemeMode.system)),
         ]),
       ]),
       CommandMenu('세션', [
         Command(
           '중단',
+          id: 'session.interrupt',
           onSelected: info?.state == SessionState.working ? _cmd(() => guard(context, ctl!.interrupt)) : null,
         ),
         CommandMenu('권한 모드', [
           for (final m in PermissionMode.regular)
             Command(
               (info?.permissionMode == m ? '✓ ' : '') + PermissionMode.label(m),
+              id: 'mode.$m',
               onSelected: running ? _cmd(() => guard(context, () => ctl!.setMode(m))) : null,
             ),
           null,
           Command(
             '${info?.permissionMode == PermissionMode.bypass ? '✓ ' : ''}권한 건너뛰기 (bypass)…',
+            id: 'mode.bypassPermissions',
             danger: true,
             onSelected: running ? _cmd(() => _bypass(ctl!)) : null,
           ),
@@ -236,17 +266,22 @@ class _HomeScreenState extends State<HomeScreen> {
         null,
         Command(
           '이름 바꾸기…',
+          id: 'session.rename',
           shortcut: const SingleActivator(LogicalKeyboardKey.f2),
           onSelected: ctl == null ? null : _cmd(() => _rename(ctl)),
         ),
         if (running)
-          Command('Claude 멈추기', onSelected: _cmd(() => guard(context, ctl!.kill)))
+          Command('Claude 멈추기', id: 'session.stopOrResume', onSelected: _cmd(() => guard(context, ctl!.kill)))
         else
-          Command('재개', onSelected: ctl == null ? null : _cmd(() => guard(context, ctl.resume))),
+          Command(
+            '재개',
+            id: 'session.stopOrResume',
+            onSelected: ctl == null ? null : _cmd(() => guard(context, ctl.resume)),
+          ),
         null,
-        Command('삭제…', danger: true, onSelected: ctl == null ? null : _cmd(() => _delete(ctl))),
+        Command('삭제…', id: 'session.delete', danger: true, onSelected: ctl == null ? null : _cmd(() => _delete(ctl))),
       ]),
-      CommandMenu('도움말', [Command('Halyard 정보', onSelected: _cmd(_about))]),
+      CommandMenu('도움말', [Command('Halyard 정보', id: 'app.about', onSelected: _cmd(_about))]),
     ];
   }
 
@@ -536,7 +571,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (added != null && added.startSession && mounted) await _newSession(added.project);
   }
 
-  void _settings() => showPanel(context, SettingsScreen(conn: conn), width: 860, height: 680);
+  void _settings() =>
+      showPanel(context, SettingsScreen(conn: conn, commands: commandsOf(_ownMenus())), width: 860, height: 680);
 
   void _about() => showAboutDialog(
     context: context,

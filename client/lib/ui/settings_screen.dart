@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
+import 'keybindings.dart';
 import 'pair_screen.dart';
 import 'share_server.dart';
 import 'theme_editor.dart';
@@ -14,8 +15,11 @@ import 'theme.dart';
 import 'widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.conn});
+  const SettingsScreen({super.key, required this.conn, this.commands = const []});
   final ServerConn conn;
+
+  /// The app's menu commands, for editing their shortcuts (desktop).
+  final List<(String, Command)> commands;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -257,6 +261,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+      if (isDesktop) (Icons.keyboard_outlined, '단축키', () => [KeybindingsSettings(commands: widget.commands)]),
       (
         Icons.swap_horiz,
         '서버 목록',
@@ -348,7 +353,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               child: Icon(icon, size: 17, color: p.accent),
                             ),
                             title: Text(label),
-                            subtitle: switch (_summary(i, app, conn)) {
+                            subtitle: switch (_summary(label, app, conn)) {
                               final s? => Text(s, maxLines: 1, overflow: TextOverflow.ellipsis),
                               null => null,
                             },
@@ -432,16 +437,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
 }
 
 /// A line under a category in the phone's list: what is set there now.
-String? _summary(int category, AppState app, ServerConn conn) => switch (category) {
-  0 => switch (app.themeMode) {
+String? _summary(String category, AppState app, ServerConn conn) => switch (category) {
+  '화면' => switch (app.themeMode) {
     ThemeMode.dark => '다크 · ${app.darkTheme.name}',
     ThemeMode.light => '라이트 · ${app.lightTheme.name}',
     ThemeMode.system => '시스템 따라가기',
   },
-  1 => '${app.terminalPrefs.fontFamily} · ${app.terminalPrefs.fontSize.round()}pt',
-  2 => conn.profile.label,
-  3 => app.deviceName,
-  4 => '${app.servers.length}개',
+  '터미널' => '${app.terminalPrefs.fontFamily} · ${app.terminalPrefs.fontSize.round()}pt',
+  '이 서버' => conn.profile.label,
+  '이 기기' => app.deviceName,
+  '서버 목록' => '${app.servers.length}개',
   _ => null,
 };
 

@@ -76,6 +76,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     terminalDefault = await storage.get('terminalDefault') == 'true';
     compactHeader = await storage.get('compactHeader') == 'true';
     lastAgent = await storage.get('lastAgent') ?? 'claude';
+    try {
+      final kb = await storage.get('keybindings');
+      if (kb != null) keybindings = Map<String, String>.from(jsonDecode(kb) as Map);
+    } catch (_) {
+      keybindings = {};
+    }
     sidebarOpen = await storage.get('sidebarOpen') != 'false';
     inspectorOpen = await storage.get('inspectorOpen') != 'false';
     try {
@@ -323,6 +329,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     unawaited(_storage.set('sidebarOpen', '$sidebarOpen'));
     unawaited(_storage.set('inspectorOpen', '$inspectorOpen'));
+  }
+
+  /// Shortcuts the user set, by command id (encodeShortcut; "" for none),
+  /// in place of the commands' own.
+  Map<String, String> keybindings = {};
+
+  /// Sets command [id]'s shortcut to [encoded] ("" for none), or back to
+  /// its own with null.
+  void setKeybinding(String id, String? encoded) {
+    if (encoded == null) {
+      keybindings.remove(id);
+    } else {
+      keybindings[id] = encoded;
+    }
+    keybindings = Map.of(keybindings);
+    notifyListeners();
+    unawaited(_storage.set('keybindings', jsonEncode(keybindings)));
   }
 
   /// The agent new sessions start with (a [CodingAgent] id): the one
