@@ -84,14 +84,23 @@ class _Bar extends StatelessWidget {
 /// it: each agent's icon, a bar of its fullest limit, and its limits'
 /// percents. On hover (a tap on a phone) the whole of it shows.
 class UsageFooter extends StatefulWidget {
-  const UsageFooter({super.key, required this.conn});
+  const UsageFooter({super.key, required this.conn, this.agent});
   final ServerConn conn;
+
+  /// The agent of the session in view: the line shows only its usage
+  /// (all of them without one, or when it has none to show).
+  final String? agent;
 
   @override
   State<UsageFooter> createState() => _UsageFooterState();
 }
 
 class _UsageFooterState extends State<UsageFooter> {
+  List<AgentUsage> _shown(List<AgentUsage> rows) {
+    final mine = rows.where((u) => u.agent == (widget.agent ?? '')).toList();
+    return mine.isEmpty ? rows : mine;
+  }
+
   final _portal = OverlayPortalController();
   final _link = LayerLink();
   Timer? _hide;
@@ -170,7 +179,7 @@ class _UsageFooterState extends State<UsageFooter> {
               ),
               child: Row(
                 children: [
-                  for (final (i, u) in rows.indexed) ...[
+                  for (final (i, u) in _shown(rows).indexed) ...[
                     if (i > 0) const SizedBox(width: 10),
                     Flexible(child: _CompactAgent(u)),
                   ],

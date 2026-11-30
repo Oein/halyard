@@ -87,4 +87,53 @@ void main() {
     expect(limitLabel(w[1]), 'Claude·GPT 5시간');
     expect(limitLabel(UsageWindow(minutes: 300, usedPercent: 1)), '5시간');
   });
+
+  testWidgets("the line shows the usage of the session in view's agent", (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = ServerConn(
+      profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
+      identity: key,
+      deviceName: 't',
+      onProfileChanged: () async {},
+    );
+    conn.usage = [
+      AgentUsage.fromJson({
+        'agent': 'claude',
+        'windows': [
+          {'minutes': 300, 'usedPercent': 26},
+          {'minutes': 10080, 'usedPercent': 72},
+        ],
+      }),
+      AgentUsage.fromJson({
+        'agent': 'codex',
+        'windows': [
+          {'minutes': 10080, 'usedPercent': 79},
+        ],
+      }),
+    ];
+    Widget app(String? agent) => MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.bottomLeft,
+          child: SizedBox(
+            width: 260,
+            child: UsageFooter(conn: conn, agent: agent),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app('codex'));
+    expect(find.text('79%'), findsOneWidget);
+    expect(find.text('26% · 72%'), findsNothing);
+    await tester.pumpWidget(app('claude'));
+    expect(find.text('26% · 72%'), findsOneWidget);
+    expect(find.text('79%'), findsNothing);
+    // An agent without usage, or no session: all of them.
+    await tester.pumpWidget(app('antigravity'));
+    expect(find.text('26% · 72%'), findsOneWidget);
+    expect(find.text('79%'), findsOneWidget);
+    await tester.pumpWidget(app(null));
+    expect(find.text('79%'), findsOneWidget);
+  });
 }

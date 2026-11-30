@@ -416,7 +416,10 @@ class _SidebarState extends State<Sidebar> {
             ),
           ),
           if (_picked.length > 1 || (!isDesktop && _picked.isNotEmpty)) _bulkBar(context),
-          UsageFooter(conn: conn),
+          UsageFooter(
+            conn: conn,
+            agent: widget.selected == null ? null : (conn.sessions[widget.selected]?.agent ?? 'claude'),
+          ),
           Container(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
             decoration: BoxDecoration(
