@@ -1097,7 +1097,9 @@ void main() {
     expect(calls, 1, reason: 'no refetching');
   });
 
-  testWidgets('on a phone, swiping the input box down puts the keyboard away, and a long input scrolls', (tester) async {
+  testWidgets('on a phone, swiping the input box down puts the keyboard away, and a long input scrolls', (
+    tester,
+  ) async {
     debugIsDesktop = false;
     addTearDown(() => debugIsDesktop = null);
     tester.view.devicePixelRatio = 1;
@@ -1147,7 +1149,12 @@ void main() {
         ],
       }),
     );
-    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark), home: Scaffold(body: Inspector(ctl: ctl))));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: Inspector(ctl: ctl)),
+      ),
+    );
     await tester.pump();
     expect(find.text('아티팩트 · 1'), findsOneWidget);
     expect(find.text('UI 설계 근거'), findsOneWidget);
@@ -1275,7 +1282,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
-        home: Scaffold(body: SessionView(conn: conn, sessionId: 'ag', embedded: true)),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'ag', embedded: true),
+        ),
       ),
     );
     final ctl = conn.controller('ag');
@@ -1312,7 +1321,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
-        home: Scaffold(body: SessionView(conn: conn, sessionId: 'idl', embedded: true)),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'idl', embedded: true),
+        ),
       ),
     );
     conn.controller('idl').updateInfo(SessionInfo.fromJson({'id': 'idl', 'state': 'exited', 'idleStopped': true}));
@@ -1337,12 +1348,16 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
-        home: Scaffold(body: SessionView(conn: conn, sessionId: 'row', embedded: true)),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'row', embedded: true),
+        ),
       ),
     );
     conn.controller('row').updateInfo(SessionInfo.fromJson({'id': 'row', 'state': 'working'}));
     await tester.pump();
-    final send = tester.getSize(find.ancestor(of: find.byIcon(Icons.send_rounded), matching: find.byType(FilledButton)));
+    final send = tester.getSize(
+      find.ancestor(of: find.byIcon(Icons.send_rounded), matching: find.byType(FilledButton)),
+    );
     final stop = tester.getSize(find.ancestor(of: find.text('중단'), matching: find.byType(OutlinedButton)));
     final slash = tester.getSize(find.ancestor(of: find.text('/명령'), matching: find.byType(OutlinedButton)));
     expect(send.height, 28);
@@ -1360,7 +1375,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
-        home: Scaffold(body: SizedBox(width: 600, height: 300, child: TerminalPanel(ctl: ctl))),
+        home: Scaffold(
+          body: SizedBox(width: 600, height: 300, child: TerminalPanel(ctl: ctl)),
+        ),
       ),
     );
     await tester.pump();
@@ -1375,6 +1392,26 @@ void main() {
     expect(ctl.terminal.buffer.getText().trim(), isEmpty);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets("a program's OSC 52 copy reaches the clipboard, not an old one replayed", (tester) async {
+    final copied = <String?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String?);
+      return null;
+    });
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    final ctl = conn.controller('osc');
+    Uint8List osc(String text) => Uint8List.fromList(utf8.encode('\x1b]52;c;${base64Encode(utf8.encode(text))}\x07'));
+    // On attaching, the screen so far comes again: its copy is old.
+    ctl.onTerminalData(TerminalData(sessionId: 'osc', data: osc('old copy'), reset: true));
+    await tester.pump();
+    expect(copied, isEmpty);
+    // Live: Claude Code's /copy.
+    ctl.onTerminalData(TerminalData(sessionId: 'osc', data: osc('복사할 답'), reset: false));
+    await tester.pump();
+    expect(copied, ['복사할 답']);
   });
 
   testWidgets('a shell command and its output show in one block', (tester) async {

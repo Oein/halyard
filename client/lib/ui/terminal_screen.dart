@@ -71,6 +71,25 @@ class _TerminalPanelState extends State<TerminalPanel> {
 
   static bool get _mac => !kIsWeb && Platform.isMacOS;
 
+  final _viewKey = GlobalKey<TerminalViewState>();
+  MouseCursor _cursor = SystemMouseCursors.text;
+
+  void _setCursor(MouseCursor c) {
+    if (c != _cursor) setState(() => _cursor = c);
+  }
+
+  void _hoverLink(Offset global) {
+    final mod = _mac ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
+    final view = _viewKey.currentState;
+    if (!mod || view == null) {
+      _setCursor(SystemMouseCursors.text);
+      return;
+    }
+    final render = view.renderTerminal;
+    final cell = render.getCellOffset(render.globalToLocal(global));
+    _setCursor(urlAt(widget.ctl.terminal, cell) != null ? SystemMouseCursors.click : SystemMouseCursors.text);
+  }
+
   /// The selection, copied; a word in a toast unless [quiet].
   void _copySelection({bool quiet = false}) {
     final sel = _controller.selection;
@@ -237,26 +256,33 @@ class _TerminalPanelState extends State<TerminalPanel> {
                 onPointerUp: (e) {
                   if (prefs.copyOnSelect && e.kind == PointerDeviceKind.mouse) _copySelection(quiet: true);
                 },
-                child: TerminalView(
-                  widget.ctl.terminal,
-                  controller: _controller,
-                  focusNode: _focus,
-                  autofocus: true,
-                  // A phone's keyboard tells a backspace only by the field
-                  // getting shorter: it keeps a placeholder to shorten.
-                  deleteDetection: _touch,
-                  // ⌘/Ctrl-click on a link opens it, as in other terminals.
-                  onTapUp: (_, cell) => _openLinkAt(cell),
-                  // A right click the program does not take: copy, paste, clear.
-                  onSecondaryTapDown: (d, _) => _menu(d.globalPosition),
-                  // Input goes through the IME, so Korean and other composed
-                  // text works (see the patch in packages/xterm).
-                  backgroundOpacity: 1,
-                  // Claude Code's own colours assume a dark terminal by default.
-                  theme: theme,
-                  textStyle: prefs.style,
-                  cursorType: prefs.cursor,
-                  padding: const EdgeInsets.all(6),
+                child: MouseRegion(
+                  // ⌘/Ctrl over a link: the pointing hand, as it opens on a click.
+                  onHover: (e) => _hoverLink(e.position),
+                  onExit: (_) => _setCursor(SystemMouseCursors.text),
+                  child: TerminalView(
+                    key: _viewKey,
+                    mouseCursor: _cursor,
+                    widget.ctl.terminal,
+                    controller: _controller,
+                    focusNode: _focus,
+                    autofocus: true,
+                    // A phone's keyboard tells a backspace only by the field
+                    // getting shorter: it keeps a placeholder to shorten.
+                    deleteDetection: _touch,
+                    // ⌘/Ctrl-click on a link opens it, as in other terminals.
+                    onTapUp: (_, cell) => _openLinkAt(cell),
+                    // A right click the program does not take: copy, paste, clear.
+                    onSecondaryTapDown: (d, _) => _menu(d.globalPosition),
+                    // Input goes through the IME, so Korean and other composed
+                    // text works (see the patch in packages/xterm).
+                    backgroundOpacity: 1,
+                    // Claude Code's own colours assume a dark terminal by default.
+                    theme: theme,
+                    textStyle: prefs.style,
+                    cursorType: prefs.cursor,
+                    padding: const EdgeInsets.all(6),
+                  ),
                 ),
               ),
             ),

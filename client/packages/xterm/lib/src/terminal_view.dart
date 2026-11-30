@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm/src/core/buffer/cell_offset.dart';
+import 'package:xterm/src/core/mouse/mode.dart';
 
 import 'package:xterm/src/core/input/keys.dart';
 import 'package:xterm/src/terminal.dart';
@@ -152,6 +153,8 @@ class TerminalViewState extends State<TerminalView> {
   late final ShortcutManager _shortcutManager;
 
   final _customTextEditKey = GlobalKey<CustomTextEditState>();
+
+  CellOffset? _hoverCell;
 
   final _scrollableKey = GlobalKey<ScrollableState>();
 
@@ -311,6 +314,15 @@ class TerminalViewState extends State<TerminalView> {
 
     child = MouseRegion(
       cursor: widget.mouseCursor,
+      // remote-cl patch: the pointer moving with no button, for programs
+      // with any-event tracking (?1003), a report per cell entered.
+      onHover: (e) {
+        if (widget.terminal.mouseMode != MouseMode.upDownScrollMove || widget.readOnly) return;
+        final cell = renderTerminal.viewportCell(e.localPosition);
+        if (cell == _hoverCell) return;
+        _hoverCell = cell;
+        renderTerminal.mouseMotion(e.localPosition);
+      },
       child: child,
     );
 

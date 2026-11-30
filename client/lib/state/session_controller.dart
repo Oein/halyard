@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
 import '../core/models.dart';
@@ -373,6 +374,19 @@ class SessionController extends ChangeNotifier {
   DateTime _sizeClaimed = DateTime(0);
 
   Terminal get terminal => _terminal ??= Terminal(maxLines: 5000)
+    // A program putting text on the clipboard (OSC 52: Claude Code's /copy
+    // and its own selection): this device's clipboard. Not while the
+    // screen so far is replayed on attaching, which would put old copies
+    // back.
+    ..onPrivateOSC = (code, args) {
+      if (code != '52' || _replaying || args.length < 2 || args.last == '?') return;
+      try {
+        final text = utf8.decode(base64Decode(args.last), allowMalformed: true);
+        if (text.isNotEmpty) unawaited(Clipboard.setData(ClipboardData(text: text)));
+      } on FormatException {
+        // not base64
+      }
+    }
     ..onOutput = (data) {
       // Another device may have resized the terminal to its own screen
       // since; typing here claims it back (the server skips a resize to
@@ -437,8 +451,12 @@ class SessionController extends ChangeNotifier {
 
   ByteConversionSink? _decoder;
 
+  /// The screen so far is being written, on attaching (not live output).
+  bool _replaying = false;
+
   void onTerminalData(TerminalData d) {
     final t = terminal;
+    _replaying = d.reset;
     if (d.reset || _decoder == null) {
       if (d.reset) {
         t.buffer.clear();
@@ -450,6 +468,7 @@ class SessionController extends ChangeNotifier {
           .startChunkedConversion(StringConversionSink.fromStringSink(_TerminalSink(t)));
     }
     _decoder!.add(d.data);
+    _replaying = false;
   }
 }
 

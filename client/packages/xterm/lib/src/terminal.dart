@@ -346,6 +346,28 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
     return false;
   }
 
+  // remote-cl patch: motion reports, which upstream lacked. With a button
+  // held, for button-event tracking (?1002) and any-event tracking (?1003);
+  // with none, for any-event tracking only. [position] is in the viewport.
+  bool mouseMotion(CellOffset position, {TerminalMouseButton? button}) {
+    final mode = mouseMode;
+    if (mode != MouseMode.upDownScrollMove && !(mode == MouseMode.upDownScrollDrag && button != null)) {
+      return false;
+    }
+    final code = (button?.id ?? 3) + 32; // 32: motion; 3: no button
+    final x = position.x + 1, y = position.y + 1;
+    final out = switch (mouseReportMode) {
+      MouseReportMode.sgr => '\x1b[<$code;$x;${y}M',
+      MouseReportMode.urxvt => '\x1b[${32 + code};$x;${y}M',
+      _ => '\x1b[M${String.fromCharCode(32 + code)}${String.fromCharCode(32 + x)}${String.fromCharCode(32 + y)}',
+    };
+    onOutput?.call(out);
+    return true;
+  }
+
+  /// Whether the program takes drags (button-event or any-event tracking).
+  bool get reportsDrags => mouseMode == MouseMode.upDownScrollDrag || mouseMode == MouseMode.upDownScrollMove;
+
   /// Resize the terminal screen. [newWidth] and [newHeight] should be greater
   /// than 0. Text reflow is currently not implemented and will be avaliable in
   /// the future.

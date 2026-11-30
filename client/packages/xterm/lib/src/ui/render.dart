@@ -309,8 +309,44 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     TerminalMouseButtonState buttonState,
     Offset offset,
   ) {
-    final position = getCellOffset(offset);
-    return _terminal.mouseInput(button, buttonState, position);
+    return _terminal.mouseInput(button, buttonState, viewportCell(offset));
+  }
+
+  // remote-cl patch: programs get positions on the screen, not in the
+  // buffer with its scrollback (upstream sent those).
+  CellOffset viewportCell(Offset offset) {
+    final cell = getCellOffset(offset);
+    final top = max(_terminal.buffer.lines.length - _terminal.viewHeight, 0);
+    return CellOffset(cell.x, (cell.y - top).clamp(0, max(_terminal.viewHeight - 1, 0)));
+  }
+
+  /// Reports the pointer moving to [offset], with [button] held or none.
+  bool mouseMotion(Offset offset, {TerminalMouseButton? button}) =>
+      _terminal.mouseMotion(viewportCell(offset), button: button);
+
+  /// Selects the whole line at [offset] (a triple click).
+  void selectLine(Offset offset) {
+    final cell = getCellOffset(offset);
+    _controller.setSelection(
+      _terminal.buffer.createAnchorFromOffset(CellOffset(0, cell.y)),
+      _terminal.buffer.createAnchorFromOffset(CellOffset(_terminal.viewWidth, cell.y)),
+    );
+  }
+
+  /// Moves the selection's far end to [offset], keeping where it began
+  /// (a Shift-click); a new selection from there when there is none.
+  void extendSelection(Offset offset, {BufferRange? from}) {
+    final sel = from ?? _controller.selection;
+    final to = getCellOffset(offset);
+    if (sel == null) {
+      selectCharacters(offset);
+      return;
+    }
+    final begin = sel.normalized.begin;
+    _controller.setSelection(
+      _terminal.buffer.createAnchorFromOffset(begin),
+      _terminal.buffer.createAnchorFromOffset(CellOffset(to.x + 1, to.y)),
+    );
   }
 
   void _notifyEditableRect() {
