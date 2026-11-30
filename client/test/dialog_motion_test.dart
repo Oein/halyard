@@ -1,0 +1,36 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_cl/ui/theme.dart';
+import 'package:remote_cl/ui/widgets.dart';
+
+void main() {
+  testWidgets('a dialog fades and rises in, and out', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAppDialog<void>(
+              context: context,
+              builder: (_) => const AlertDialog(title: Text('hi')),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final scale = tester.widget<ScaleTransition>(
+      find.ancestor(of: find.text('hi'), matching: find.byType(ScaleTransition)).first,
+    );
+    expect(scale.scale.value, inExclusiveRange(0.96, 1.0), reason: 'on its way up');
+    await tester.pumpAndSettle();
+    expect(scale.scale.value, 1.0);
+    Navigator.of(tester.element(find.text('hi'))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 190));
+    expect(find.text('hi'), findsNothing, reason: 'gone in 180ms');
+  });
+}

@@ -308,7 +308,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   /// Code; the prompt comes back to the input to change and send again.
   Future<void> _rewind(TimelineEvent prompt) async {
     final p = Palette.of(context);
-    final restore = await showDialog<String>(
+    final restore = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('이 메시지 전으로 되돌릴까요?'),

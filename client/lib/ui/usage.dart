@@ -1,5 +1,6 @@
 // The agents' subscription usage, at the foot of the sidebar.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -106,9 +107,17 @@ class _UsageFooterState extends State<UsageFooter> {
   Timer? _hide;
   bool _pinned = false; // opened with a tap
 
+  /// Bumped each time it opens, to play its entrance again.
+  int _opened = 0;
+
   void _show() {
     _hide?.cancel();
-    if (!_portal.isShowing) setState(_portal.show);
+    if (!_portal.isShowing) {
+      setState(() {
+        _opened++;
+        _portal.show();
+      });
+    }
   }
 
   void _leave() {
@@ -157,7 +166,18 @@ class _UsageFooterState extends State<UsageFooter> {
               child: MouseRegion(
                 onEnter: (_) => _show(),
                 onExit: (_) => _leave(),
-                child: UsagePanel(conn: widget.conn),
+                // Comes in with a short fade and rise, each time it opens.
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey(_opened),
+                  tween: Tween(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, t, child) => Opacity(
+                    opacity: t,
+                    child: Transform.translate(offset: Offset(0, 6 * (1 - t)), child: child),
+                  ),
+                  child: UsagePanel(conn: widget.conn),
+                ),
               ),
             ),
           ],
@@ -170,6 +190,7 @@ class _UsageFooterState extends State<UsageFooter> {
             behavior: HitTestBehavior.opaque,
             onTap: () => setState(() {
               _pinned = !_portal.isShowing || !_pinned;
+              if (_pinned && !_portal.isShowing) _opened++;
               _pinned ? _portal.show() : _portal.hide();
             }),
             child: Container(
@@ -258,6 +279,10 @@ class _UsagePanelState extends State<UsagePanel> {
             if (u.windows.isNotEmpty) u,
         ];
         final detail = rows.where((u) => u.agent == _detail).firstOrNull;
+        // Beside each other where they fit; on a phone stacked, the agent in
+        // full above the list, both as wide as the screen allows.
+        final room = MediaQuery.sizeOf(context).width - 12;
+        final narrow = room < 320 + 6 + 300;
         Widget card(Widget child, {double width = 320}) => Material(
           color: p.panel,
           elevation: 10,
@@ -266,57 +291,65 @@ class _UsagePanelState extends State<UsagePanel> {
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: p.border),
           ),
-          child: SizedBox(width: width, child: child),
+          child: SizedBox(width: narrow ? math.min(room, 360) : width, child: child),
         );
+        final list = card(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 8, 6),
+                child: Row(
+                  children: [
+                    const Text('사용량', style: TextStyle(fontWeight: FontWeight.w600)),
+                    Text(' · 모든 에이전트', style: TextStyle(fontSize: 12, color: p.muted)),
+                    const Spacer(),
+                    _refreshing
+                        ? const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+                          )
+                        : IconBtn(icon: Icons.refresh, tooltip: '새로 고침', size: 15, onPressed: _refresh),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: p.border),
+              for (final u in rows)
+                MouseRegion(
+                  onEnter: (_) => setState(() => _detail = u.agent),
+                  child: InkWell(
+                    onTap: () => setState(() => _detail = _detail == u.agent ? null : u.agent),
+                    child: Container(
+                      color: _detail == u.agent ? p.text.withValues(alpha: 0.06) : null,
+                      padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
+                      child: _AgentRow(u, name: widget.conn.agentById(u.agent)?.name ?? u.agent),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 4),
+            ],
+          ),
+        );
+        final full = detail == null
+            ? null
+            : card(_Detail(detail, name: widget.conn.agentById(detail.agent)?.name ?? detail.agent), width: 300);
+        if (narrow) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (full != null) ...[full, const SizedBox(height: 6)],
+              list,
+            ],
+          );
+        }
         return Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           mainAxisSize: MainAxisSize.min,
           children: [
-            card(
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 8, 6),
-                    child: Row(
-                      children: [
-                        const Text('사용량', style: TextStyle(fontWeight: FontWeight.w600)),
-                        Text(' · 모든 에이전트', style: TextStyle(fontSize: 12, color: p.muted)),
-                        const Spacer(),
-                        _refreshing
-                            ? const Padding(
-                                padding: EdgeInsets.all(8),
-                                child: SizedBox.square(
-                                  dimension: 12,
-                                  child: CircularProgressIndicator(strokeWidth: 1.5),
-                                ),
-                              )
-                            : IconBtn(icon: Icons.refresh, tooltip: '새로 고침', size: 15, onPressed: _refresh),
-                      ],
-                    ),
-                  ),
-                  Divider(height: 1, color: p.border),
-                  for (final u in rows)
-                    MouseRegion(
-                      onEnter: (_) => setState(() => _detail = u.agent),
-                      child: InkWell(
-                        onTap: () => setState(() => _detail = _detail == u.agent ? null : u.agent),
-                        child: Container(
-                          color: _detail == u.agent ? p.text.withValues(alpha: 0.06) : null,
-                          padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
-                          child: _AgentRow(u, name: widget.conn.agentById(u.agent)?.name ?? u.agent),
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 4),
-                ],
-              ),
-            ),
-            if (detail != null) ...[
-              const SizedBox(width: 6),
-              card(_Detail(detail, name: widget.conn.agentById(detail.agent)?.name ?? detail.agent), width: 300),
-            ],
+            list,
+            if (full != null) ...[const SizedBox(width: 6), full],
           ],
         );
       },

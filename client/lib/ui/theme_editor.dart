@@ -846,7 +846,7 @@ class _Swatch extends StatelessWidget {
 }
 
 /// A color by hue, saturation, brightness and opacity, or typed as hex.
-Future<Color?> pickColor(BuildContext context, Color initial, {String? title}) => showDialog<Color>(
+Future<Color?> pickColor(BuildContext context, Color initial, {String? title}) => showAppDialog<Color>(
   context: context,
   builder: (_) => _ColorDialog(initial: initial, title: title),
 );

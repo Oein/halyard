@@ -136,4 +136,66 @@ void main() {
     await tester.pumpWidget(app(null));
     expect(find.text('79%'), findsOneWidget);
   });
+
+  testWidgets('on a phone the usage stays on the screen, the agent in full above the list', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = ServerConn(
+      profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
+      identity: key,
+      deviceName: 't',
+      onProfileChanged: () async {},
+    );
+    conn.usage = [
+      AgentUsage.fromJson({
+        'agent': 'claude',
+        'windows': [
+          {'minutes': 300, 'usedPercent': 26},
+          {'minutes': 10080, 'usedPercent': 72},
+        ],
+      }),
+      AgentUsage.fromJson({
+        'agent': 'codex',
+        'windows': [
+          {'minutes': 10080, 'usedPercent': 79},
+        ],
+      }),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomLeft,
+            child: UsageFooter(conn: conn),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('26% · 72%'));
+    await tester.pumpAndSettle();
+    expect(find.text('사용량'), findsOneWidget);
+    await tester.tap(find.text('5시간'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    final screen = Offset.zero & const Size(390, 844);
+    final cards = [
+      for (final m in tester.widgetList<Material>(find.byType(Material)).where((m) => m.elevation == 10))
+        tester.getRect(find.byWidget(m)),
+    ];
+    expect(cards, hasLength(2), reason: 'the list and the agent in full');
+    for (final r in cards) {
+      expect(
+        screen.contains(r.topLeft) && screen.contains(r.bottomRight - const Offset(0.1, 0.1)),
+        isTrue,
+        reason: '$r',
+      );
+    }
+    // The agent in full sits above the list.
+    final list = cards.firstWhere((r) => r.contains(tester.getCenter(find.text('사용량'))));
+    final full = cards.firstWhere((r) => r != list);
+    expect(full.bottom, lessThanOrEqualTo(list.top));
+  });
 }

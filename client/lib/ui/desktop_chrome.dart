@@ -487,7 +487,7 @@ Future<T?> showPanel<T>(BuildContext context, Widget child, {double width = 760,
   if (!isDesktop) {
     return Navigator.push<T>(context, MaterialPageRoute(builder: (_) => child));
   }
-  return showDialog<T>(
+  return showAppDialog<T>(
     context: context,
     builder: (context) {
       final size = MediaQuery.sizeOf(context);

@@ -16,7 +16,7 @@ class AddedProject {
 }
 
 Future<AddedProject?> showAddProjectDialog(BuildContext context, ServerConn conn) {
-  return showDialog<AddedProject>(
+  return showAppDialog<AddedProject>(
     context: context,
     builder: (_) => _AddProjectDialog(conn: conn),
   );

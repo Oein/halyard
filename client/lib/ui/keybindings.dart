@@ -145,7 +145,7 @@ class _KeybindingsSettingsState extends State<KeybindingsSettings> {
 
 /// Asks for a shortcut: the next key pressed with its modifiers. Null when
 /// cancelled; (null,) for none.
-Future<(SingleActivator?,)?> recordShortcut(BuildContext context, String label) => showDialog<(SingleActivator?,)>(
+Future<(SingleActivator?,)?> recordShortcut(BuildContext context, String label) => showAppDialog<(SingleActivator?,)>(
   context: context,
   builder: (context) => _Recorder(label: label),
 );

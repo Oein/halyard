@@ -461,7 +461,7 @@ Future<String?> promptText(
   String confirm = '확인',
 }) {
   final ctl = TextEditingController(text: initial);
-  return showDialog<String>(
+  return showAppDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title, style: Theme.of(context).textTheme.titleMedium),
@@ -489,7 +489,7 @@ Future<bool> confirmAction(
   String confirm = '확인',
   bool destructive = false,
 }) async {
-  final r = await showDialog<bool>(
+  final r = await showAppDialog<bool>(
     context: context,
     builder: (context) {
       final p = Palette.of(context);
@@ -857,6 +857,49 @@ class _MoreButtonState extends State<_MoreButton> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// How dialogs and panels come and go: a fade with a slight rise from a
+/// little smaller, eased out coming and in going (a dialog's route takes
+/// one duration both ways).
+const dialogAnimation = AnimationStyle(
+  duration: Duration(milliseconds: 180),
+  curve: Curves.easeOutCubic,
+  reverseCurve: Curves.easeInCubic,
+);
+
+/// [showDialog] with the app's motion ([dialogAnimation], [PopIn]).
+Future<T?> showAppDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  Color? barrierColor,
+}) => showDialog<T>(
+  context: context,
+  barrierDismissible: barrierDismissible,
+  barrierColor: barrierColor,
+  animationStyle: dialogAnimation,
+  builder: (context) => PopIn(child: builder(context)),
+);
+
+/// Scales its route's content up from 96% as the route comes in (the
+/// route fades it), back down as it goes.
+class PopIn extends StatelessWidget {
+  const PopIn({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim == null) return child;
+    return ScaleTransition(
+      scale: Tween(
+        begin: 0.96,
+        end: 1.0,
+      ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic)),
+      child: child,
     );
   }
 }

@@ -59,7 +59,7 @@ Future<void> showPalette(
         run: () => newSession(pr),
       ),
   ];
-  final picked = await showDialog<PaletteEntry>(
+  final picked = await showAppDialog<PaletteEntry>(
     context: context,
     barrierColor: Colors.black38,
     builder: (_) => _PaletteDialog(entries: entries),
