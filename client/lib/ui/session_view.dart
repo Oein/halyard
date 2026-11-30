@@ -771,7 +771,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             appBar: widget.embedded ? null : _phoneBar(context, info),
             body: Column(
               children: [
-                if (widget.embedded) _header(context, info),
+                if (widget.embedded) RepaintBoundary(child: _header(context, info)),
                 if (term)
                   Expanded(child: _terminalView(context, info, compact))
                 else
@@ -916,8 +916,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   Widget _conversation(BuildContext context, List<TimelineItem> items, SessionInfo? info, bool compact) {
     return Column(
       children: [
-        Expanded(child: _timeline(context, items, info, compact)),
-        if (info?.state == SessionState.working) const LinearProgressIndicator(minHeight: 2),
+        // The chat scrolls in a layer of its own (its scrollbar too), the
+        // input and the bar that moves while Claude works in theirs.
+        Expanded(child: RepaintBoundary(child: _timeline(context, items, info, compact))),
+        if (info?.state == SessionState.working) const RepaintBoundary(child: LinearProgressIndicator(minHeight: 2)),
         ..._pendingCards(context, compact),
         if (ctl.terminalPrompt)
           Padding(
@@ -949,7 +951,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 ],
               ),
             ),
-          _composer(context, info, compact),
+          RepaintBoundary(child: _composer(context, info, compact)),
         ],
       ],
     );

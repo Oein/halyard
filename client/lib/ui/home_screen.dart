@@ -641,20 +641,22 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Scaffold(
               body: Column(
                 children: [
-                  TitleBar(
-                    menus: menus,
-                    leading: [
-                      // The sidebar's toggle sits by the sidebar, the
-                      // inspector's at the right end, as in Xcode or Finder.
-                      IconBtn(
-                        icon: _sidebar ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-                        mirrored: true,
-                        tooltip: _sidebar ? '사이드바 숨기기 (${modKey}B)' : '사이드바 보기 (${modKey}B)',
-                        onPressed: () => setState(() => _sidebar = !_sidebar),
-                      ),
-                    ],
-                    center: _titleCenter(context),
-                    trailing: _titleTrailing(context),
+                  RepaintBoundary(
+                    child: TitleBar(
+                      menus: menus,
+                      leading: [
+                        // The sidebar's toggle sits by the sidebar, the
+                        // inspector's at the right end, as in Xcode or Finder.
+                        IconBtn(
+                          icon: _sidebar ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+                          mirrored: true,
+                          tooltip: _sidebar ? '사이드바 숨기기 (${modKey}B)' : '사이드바 보기 (${modKey}B)',
+                          onPressed: () => setState(() => _sidebar = !_sidebar),
+                        ),
+                      ],
+                      center: _titleCenter(context),
+                      trailing: _titleTrailing(context),
+                    ),
                   ),
                   Expanded(
                     child: Row(
@@ -667,7 +669,13 @@ class _HomeScreenState extends State<HomeScreen> {
                           if (_sidebarFolded)
                             const SizedBox.shrink()
                           else
-                            SizedBox(width: app.sidebarWidth, child: sidebar),
+                            // Each pane its own layer: a scroll or a spinner in
+                            // one does not redraw the others, and Skia can keep
+                            // a still pane's picture between frames.
+                            SizedBox(
+                              width: app.sidebarWidth,
+                              child: RepaintBoundary(child: sidebar),
+                            ),
                           PaneResizer(
                             onDrag: (_) {},
                             onDragTo: (global) => _dragSidebar(app, global),
@@ -918,11 +926,13 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           SizedBox(
             width: app.inspectorWidth,
-            child: Inspector(
-              key: ValueKey('inspector-$sel'),
-              ctl: conn.controller(sel!),
-              projectPath: conn.projectById(conn.sessions[sel]?.projectId)?.path,
-              onTerminal: running ? () => app.setTerminalView(sel, true) : null,
+            child: RepaintBoundary(
+              child: Inspector(
+                key: ValueKey('inspector-$sel'),
+                ctl: conn.controller(sel!),
+                projectPath: conn.projectById(conn.sessions[sel]?.projectId)?.path,
+                onTerminal: running ? () => app.setTerminalView(sel, true) : null,
+              ),
             ),
           ),
         ],

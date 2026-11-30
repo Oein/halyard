@@ -63,9 +63,13 @@ class StatusIcon extends StatelessWidget {
     } else if (state == SessionState.idle && agents) {
       icon = AgentsPulse(size: size);
     }
+    final moving =
+        state == SessionState.working || state == SessionState.starting || (state == SessionState.idle && agents);
+    final box = SizedBox.square(dimension: size, child: icon);
     return Semantics(
       label: label(state, agents: agents),
-      child: SizedBox.square(dimension: size, child: icon),
+      // Turning every frame: only this redraws, not the row or pane around it.
+      child: moving ? RepaintBoundary(child: box) : box,
     );
   }
 }
@@ -93,23 +97,24 @@ class _AgentsPulseState extends State<AgentsPulse> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     final color = widget.color ?? Palette.of(context).accent;
-    return SizedBox.square(
-      dimension: widget.size,
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (_, _) => CustomPaint(painter: _PulsePainter(_c.value, color)),
+    return RepaintBoundary(
+      child: SizedBox.square(
+        dimension: widget.size,
+        child: CustomPaint(painter: _PulsePainter(_c, color)),
       ),
     );
   }
 }
 
 class _PulsePainter extends CustomPainter {
-  _PulsePainter(this.t, this.color);
-  final double t;
+  // Repaints with the animation itself, without building anything.
+  _PulsePainter(this.anim, this.color) : super(repaint: anim);
+  final Animation<double> anim;
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final t = anim.value;
     final s = size.width;
     final c = Offset(s / 2, s / 2);
     canvas.drawCircle(c, s * 0.2, Paint()..color = color);
@@ -124,7 +129,7 @@ class _PulsePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_PulsePainter old) => old.t != t || old.color != color;
+  bool shouldRepaint(_PulsePainter old) => old.anim != anim || old.color != color;
 }
 
 class _Spin extends StatefulWidget {
