@@ -88,4 +88,40 @@ void main() {
     edit.updateEditingValue(const TextEditingValue(text: 'a\nb', selection: TextSelection.collapsed(offset: 3)));
     expect(out.join(), isNot(contains('\n')));
   });
+
+  testWidgets('Korean goes out syllable by syllable while the last is still composed (iOS)', (tester) async {
+    final out = <String>[];
+    final t = Terminal(onOutput: out.add);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SizedBox(width: 400, height: 200, child: TerminalView(t, autofocus: true))),
+      ),
+    );
+    await tester.pump();
+    final edit = tester.state<CustomTextEditState>(find.byType(CustomTextEdit));
+    void field(String text, [int? from]) => edit.updateEditingValue(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+        composing: from == null ? TextRange.empty : TextRange(start: from, end: text.length),
+      ),
+    );
+    // 가 → 간 (ㄴ may start the next syllable) → 가나: 가 is done.
+    field('ㄱ', 0);
+    field('가', 0);
+    field('간', 0);
+    expect(out, isEmpty);
+    field('가나', 1);
+    expect(out, ['가']);
+    field('가난', 1);
+    field('가나다', 2);
+    expect(out, ['가', '나']);
+    // A backspace inside the composed syllable sends nothing.
+    field('가나ㄷ', 2);
+    expect(out, ['가', '나']);
+    // The syllable is finished (a space, or the keyboard commits it).
+    field('가나다', 2);
+    field('가나다 ');
+    expect(out, ['가', '나', '다 ']);
+  });
 }

@@ -45,14 +45,8 @@ class TerminalPanel extends StatefulWidget {
 class _TerminalPanelState extends State<TerminalPanel> {
   final _controller = TerminalController();
   final _focus = FocusNode();
+  late final _mods = StickyMods(widget.ctl.terminal);
   String? _error;
-
-  static final _keyStyle = OutlinedButton.styleFrom(
-    minimumSize: const Size(0, 32),
-    padding: const EdgeInsets.symmetric(horizontal: 10),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    visualDensity: VisualDensity.compact,
-  );
 
   void _openLinkAt(CellOffset cell) {
     final mod = Platform.isMacOS ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
@@ -202,8 +196,6 @@ class _TerminalPanelState extends State<TerminalPanel> {
     super.dispose();
   }
 
-  void _key(String k) => guard(context, () => widget.ctl.key(k));
-
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
@@ -270,6 +262,12 @@ class _TerminalPanelState extends State<TerminalPanel> {
                     // A phone's keyboard tells a backspace only by the field
                     // getting shorter: it keeps a placeholder to shorten.
                     deleteDetection: _touch,
+                    // The key bar's Ctrl or Alt, when set, takes the next letter.
+                    onTextInput: _mods.apply,
+                    // iOS's e-mail keyboard (xterm's default, to keep autocorrect
+                    // off) may not offer other languages: a plain one, with
+                    // autocorrect, suggestions and smart punctuation off.
+                    keyboardType: !kIsWeb && Platform.isIOS ? TextInputType.text : TextInputType.emailAddress,
                     // ⌘/Ctrl-click on a link opens it, as in other terminals.
                     onTapUp: (_, cell) => _openLinkAt(cell),
                     // A right click the program does not take: copy, paste, clear.
@@ -288,42 +286,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
             ),
           ),
         ),
-        if (_touch)
-          SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                children: [
-                  // Puts the keyboard away, leaving the terminal to read.
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: OutlinedButton(
-                      style: _keyStyle,
-                      onPressed: () => _focus.unfocus(),
-                      child: const Tooltip(message: '키보드 내리기', child: Icon(Icons.keyboard_hide_outlined, size: 18)),
-                    ),
-                  ),
-                  for (final (label, key) in const [
-                    ('Esc', 'esc'),
-                    ('Tab', 'tab'),
-                    ('⇧Tab', 'shift-tab'),
-                    ('↑', 'up'),
-                    ('↓', 'down'),
-                    ('←', 'left'),
-                    ('→', 'right'),
-                    ('Enter', 'enter'),
-                    ('Ctrl-C', 'ctrl-c'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: OutlinedButton(style: _keyStyle, onPressed: () => _key(key), child: Text(label)),
-                    ),
-                ],
-              ),
-            ),
-          ),
+        if (_touch) TerminalKeyBar(terminal: widget.ctl.terminal, mods: _mods, onHide: () => _focus.unfocus()),
       ],
     );
   }
@@ -357,4 +320,261 @@ String? urlAt(Terminal t, CellOffset cell) {
     }
   }
   return null;
+}
+
+/// The phone key bar's Ctrl and Alt: set by a tap for the next key, held
+/// by a double tap until tapped again.
+class StickyMods extends ChangeNotifier {
+  StickyMods(this.terminal);
+  final Terminal terminal;
+
+  bool ctrl = false, alt = false;
+  bool ctrlLocked = false, altLocked = false;
+
+  void tapCtrl() {
+    final (on, locked) = _tap(ctrl, ctrlLocked, _lastCtrl);
+    ctrl = on;
+    ctrlLocked = locked;
+    _lastCtrl = DateTime.now();
+    notifyListeners();
+  }
+
+  void tapAlt() {
+    final (on, locked) = _tap(alt, altLocked, _lastAlt);
+    alt = on;
+    altLocked = locked;
+    _lastAlt = DateTime.now();
+    notifyListeners();
+  }
+
+  DateTime? _lastCtrl, _lastAlt;
+
+  /// Off → on; on, tapped again soon after → locked; otherwise → off.
+  (bool, bool) _tap(bool on, bool locked, DateTime? last) {
+    if (locked) return (false, false);
+    if (on && last != null && DateTime.now().difference(last) < const Duration(milliseconds: 350)) return (true, true);
+    return (!on, false);
+  }
+
+  /// After a key: what is not locked lets go.
+  void _used() {
+    if (!ctrlLocked) ctrl = false;
+    if (!altLocked) alt = false;
+    notifyListeners();
+  }
+
+  /// A key from the bar, with the modifiers set.
+  void key(TerminalKey k, {bool shift = false}) {
+    terminal.keyInput(k, ctrl: ctrl, alt: alt, shift: shift);
+    if (ctrl || alt) _used();
+  }
+
+  /// Text from the keyboard while a modifier is set: Ctrl makes its first
+  /// character a control character, Alt puts ESC before it. False when
+  /// nothing is set (the terminal takes the text as it is).
+  bool apply(String text) {
+    if (!ctrl && !alt || text.isEmpty) return false;
+    var first = text[0];
+    if (ctrl) first = controlChar(first) ?? first;
+    terminal.textInput('${alt ? '\x1b' : ''}$first${text.substring(1)}');
+    _used();
+    return true;
+  }
+
+  /// The control character Ctrl makes of [c]: ^A for a, ^[ (Esc) for [.
+  static String? controlChar(String c) {
+    final u = c.toLowerCase().codeUnitAt(0);
+    if (u >= 0x61 && u <= 0x7a) return String.fromCharCode(u - 0x60);
+    return switch (c) {
+      ' ' || '@' || '2' => '\x00',
+      '[' || '3' => '\x1b',
+      '\\' || '4' => '\x1c',
+      ']' || '5' => '\x1d',
+      '^' || '6' => '\x1e',
+      '_' || '-' || '7' => '\x1f',
+      '?' || '8' => '\x7f',
+      _ => null,
+    };
+  }
+}
+
+/// Keys a phone's keyboard lacks, over it: Esc, Tab, sticky Ctrl and Alt,
+/// arrows that repeat while held, and the symbols a shell wants.
+class TerminalKeyBar extends StatelessWidget {
+  const TerminalKeyBar({super.key, required this.terminal, required this.mods, required this.onHide});
+  final Terminal terminal;
+  final StickyMods mods;
+  final VoidCallback onHide;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    Widget text(String label, String send) => _BarKey(
+      label: label,
+      mono: true,
+      onTap: () {
+        if (!mods.apply(send)) terminal.textInput(send);
+      },
+    );
+    return Container(
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border(top: BorderSide(color: p.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 44,
+          child: ListenableBuilder(
+            listenable: mods,
+            builder: (context, _) => ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+              children: [
+                _BarKey(icon: Icons.keyboard_hide_outlined, tooltip: '키보드 내리기', onTap: onHide),
+                const _Gap(),
+                _BarKey(label: 'esc', onTap: () => mods.key(TerminalKey.escape)),
+                _BarKey(label: 'tab', onTap: () => mods.key(TerminalKey.tab)),
+                _BarKey(
+                  label: 'ctrl',
+                  on: mods.ctrl,
+                  locked: mods.ctrlLocked,
+                  tooltip: '다음 키에 Ctrl · 두 번 누르면 고정',
+                  onTap: mods.tapCtrl,
+                ),
+                _BarKey(
+                  label: 'alt',
+                  on: mods.alt,
+                  locked: mods.altLocked,
+                  tooltip: '다음 키에 Alt · 두 번 누르면 고정',
+                  onTap: mods.tapAlt,
+                ),
+                const _Gap(),
+                _BarKey(icon: Icons.keyboard_arrow_left, repeat: true, onTap: () => mods.key(TerminalKey.arrowLeft)),
+                _BarKey(icon: Icons.keyboard_arrow_up, repeat: true, onTap: () => mods.key(TerminalKey.arrowUp)),
+                _BarKey(icon: Icons.keyboard_arrow_down, repeat: true, onTap: () => mods.key(TerminalKey.arrowDown)),
+                _BarKey(icon: Icons.keyboard_arrow_right, repeat: true, onTap: () => mods.key(TerminalKey.arrowRight)),
+                const _Gap(),
+                _BarKey(label: '^C', tooltip: 'Ctrl-C', onTap: () => terminal.textInput('\x03')),
+                _BarKey(
+                  label: '⇧tab',
+                  tooltip: 'Shift-Tab (Claude Code의 모드 바꾸기)',
+                  onTap: () => mods.key(TerminalKey.tab, shift: true),
+                ),
+                const _Gap(),
+                for (final c in const ['/', '-', '|', '~', '`', r'$', '*', '_']) text(c, c),
+                const _Gap(),
+                _BarKey(label: 'home', onTap: () => mods.key(TerminalKey.home)),
+                _BarKey(label: 'end', onTap: () => mods.key(TerminalKey.end)),
+                _BarKey(label: 'pgup', onTap: () => mods.key(TerminalKey.pageUp)),
+                _BarKey(label: 'pgdn', onTap: () => mods.key(TerminalKey.pageDown)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Gap extends StatelessWidget {
+  const _Gap();
+  @override
+  Widget build(BuildContext context) => const SizedBox(width: 8);
+}
+
+/// A key on the bar: a tap (a light tick under the finger); held, an
+/// arrow repeats.
+class _BarKey extends StatefulWidget {
+  const _BarKey({
+    this.label,
+    this.icon,
+    this.tooltip,
+    this.mono = false,
+    this.on = false,
+    this.locked = false,
+    this.repeat = false,
+    required this.onTap,
+  });
+  final String? label;
+  final IconData? icon;
+  final String? tooltip;
+  final bool mono, on, locked, repeat;
+  final VoidCallback onTap;
+
+  @override
+  State<_BarKey> createState() => _BarKeyState();
+}
+
+class _BarKeyState extends State<_BarKey> {
+  bool _down = false;
+  Timer? _repeat;
+
+  void _press() {
+    HapticFeedback.selectionClick();
+    widget.onTap();
+  }
+
+  void _stop() {
+    _repeat?.cancel();
+    _repeat = null;
+    if (mounted) setState(() => _down = false);
+  }
+
+  @override
+  void dispose() {
+    _repeat?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final fg = widget.on ? p.onAccent : p.text;
+    final bg = widget.on ? p.accent : (_down ? p.select : p.panel2);
+    Widget key = AnimatedContainer(
+      duration: const Duration(milliseconds: 80),
+      constraints: const BoxConstraints(minWidth: 38),
+      height: 34,
+      margin: const EdgeInsets.only(right: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 9),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: widget.locked ? p.text : p.border, width: widget.locked ? 1.5 : 1),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), offset: const Offset(0, 1))],
+      ),
+      child: widget.icon != null
+          ? Icon(widget.icon, size: 20, color: fg)
+          : Text(
+              widget.label!,
+              style: TextStyle(
+                fontSize: widget.mono ? 15 : 12.5,
+                fontWeight: FontWeight.w500,
+                color: fg,
+                fontFamily: widget.mono ? monoFont : null,
+              ),
+            ),
+    );
+    key = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapCancel: _stop,
+      onTapUp: (_) {
+        _stop();
+        _press();
+      },
+      onLongPressStart: widget.repeat
+          ? (_) {
+              _press();
+              _repeat = Timer.periodic(const Duration(milliseconds: 70), (_) => widget.onTap());
+            }
+          : null,
+      onLongPressEnd: widget.repeat ? (_) => _stop() : null,
+      child: key,
+    );
+    if (widget.tooltip != null) key = Tooltip(message: widget.tooltip!, child: key);
+    return Semantics(button: true, label: widget.tooltip ?? widget.label, child: key);
+  }
 }

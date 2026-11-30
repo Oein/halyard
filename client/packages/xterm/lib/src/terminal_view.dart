@@ -41,6 +41,7 @@ class TerminalView extends StatefulWidget {
     this.onSecondaryTapUp,
     this.mouseCursor = SystemMouseCursors.text,
     this.keyboardType = TextInputType.emailAddress,
+    this.onTextInput,
     this.keyboardAppearance = Brightness.dark,
     this.cursorType = TerminalCursorType.block,
     this.alwaysShowCursor = false,
@@ -104,6 +105,10 @@ class TerminalView extends StatefulWidget {
   /// [TextInputType.emailAddress] by default.
   final TextInputType keyboardType;
 
+  /// remote-cl patch: text from the keyboard, before the terminal sends it;
+  /// true when it was taken (a phone's sticky Ctrl turning "c" into ^C).
+  final bool Function(String text)? onTextInput;
+
   /// The appearance of the keyboard. [Brightness.dark] by default.
   ///
   /// This setting is only honored on iOS devices.
@@ -166,8 +171,7 @@ class TerminalViewState extends State<TerminalView> {
 
   late ScrollController _scrollController;
 
-  RenderTerminal get renderTerminal =>
-      _viewportKey.currentContext!.findRenderObject() as RenderTerminal;
+  RenderTerminal get renderTerminal => _viewportKey.currentContext!.findRenderObject() as RenderTerminal;
 
   @override
   void initState() {
@@ -304,10 +308,8 @@ class TerminalViewState extends State<TerminalView> {
       terminalController: _controller,
       onTapUp: _onTapUp,
       onTapDown: _onTapDown,
-      onSecondaryTapDown:
-          widget.onSecondaryTapDown != null ? _onSecondaryTapDown : null,
-      onSecondaryTapUp:
-          widget.onSecondaryTapUp != null ? _onSecondaryTapUp : null,
+      onSecondaryTapDown: widget.onSecondaryTapDown != null ? _onSecondaryTapDown : null,
+      onSecondaryTapUp: widget.onSecondaryTapUp != null ? _onSecondaryTapUp : null,
       readOnly: widget.readOnly,
       child: child,
     );
@@ -348,8 +350,7 @@ class TerminalViewState extends State<TerminalView> {
   }
 
   Rect get globalCursorRect {
-    return renderTerminal.localToGlobal(renderTerminal.cursorOffset) &
-        renderTerminal.cellSize;
+    return renderTerminal.localToGlobal(renderTerminal.cursorOffset) & renderTerminal.cellSize;
   }
 
   void _onTapUp(TapUpDetails details) {
@@ -393,6 +394,10 @@ class TerminalViewState extends State<TerminalView> {
         if (i > 0) widget.terminal.keyInput(TerminalKey.enter);
         if (part.isNotEmpty) _onInsert(part);
       }
+      _scrollToBottom();
+      return;
+    }
+    if (widget.onTextInput?.call(text) ?? false) {
       _scrollToBottom();
       return;
     }

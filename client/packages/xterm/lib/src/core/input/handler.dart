@@ -116,7 +116,8 @@ class KeytabInputHandler implements TerminalInputHandler {
       alt: event.alt,
       shift: event.shift,
       newLineMode: event.state.lineFeedMode,
-      appCursorKeys: event.state.appKeypadMode,
+      // remote-cl patch: DECCKM (CSI ? 1 h), not the keypad's mode.
+      appCursorKeys: event.state.cursorKeysMode,
       appKeyPad: event.state.appKeypadMode,
       appScreen: event.altBuffer,
       macos: event.platform == TerminalTargetPlatform.macos,
@@ -171,8 +172,7 @@ class CtrlInputHandler implements TerminalInputHandler {
 
     final key = event.key;
 
-    if (key.index >= TerminalKey.keyA.index &&
-        key.index <= TerminalKey.keyZ.index) {
+    if (key.index >= TerminalKey.keyA.index && key.index <= TerminalKey.keyZ.index) {
       final input = key.index - TerminalKey.keyA.index + 1;
       return String.fromCharCode(input);
     }
@@ -198,8 +198,7 @@ class AltInputHandler implements TerminalInputHandler {
 
     final key = event.key;
 
-    if (key.index >= TerminalKey.keyA.index &&
-        key.index <= TerminalKey.keyZ.index) {
+    if (key.index >= TerminalKey.keyA.index && key.index <= TerminalKey.keyZ.index) {
       final charCode = key.index - TerminalKey.keyA.index + 65;
       final input = [0x1b, charCode];
       return String.fromCharCodes(input);

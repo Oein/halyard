@@ -190,6 +190,9 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
         autocorrect: false,
         enableSuggestions: false,
         enableIMEPersonalizedLearning: false,
+        // iOS would turn quotes curly and "--" into a dash.
+        smartQuotesType: SmartQuotesType.disabled,
+        smartDashesType: SmartDashesType.disabled,
       );
 
       _connection = TextInput.attach(this, config);
@@ -243,8 +246,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   @override
   void updateEditingValue(TextEditingValue value) {
     if (_resetFrom != null) {
-      final stale = value.text == _resetFrom &&
-          DateTime.now().difference(_resetAt!) < const Duration(milliseconds: 150);
+      final stale =
+          value.text == _resetFrom && DateTime.now().difference(_resetAt!) < const Duration(milliseconds: 150);
       _resetFrom = null;
       if (stale) {
         _connection?.setEditingState(_initEditingState);
@@ -253,15 +256,32 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     }
     _currentEditingState = value;
 
-    // Get input after composing is done
-    if (!value.composing.isCollapsed) {
+    // While a syllable is being composed, what comes before it is done:
+    // that goes out now, the syllable when it is finished. iOS keeps the
+    // last syllable marked until the next one starts (or longer), so
+    // waiting for no composition at all held Korean back.
+    if (!value.composing.isCollapsed && value.composing.isValid) {
       widget.onComposing(value.composing.textInside(value.text));
+      _sendChange(value.text.substring(0, value.composing.start));
       return;
     }
 
     widget.onComposing(null);
+    _sendChange(value.text);
 
+    // Start over only when the field has grown long, or when deletions have
+    // used up the placeholder that makes the next backspace detectable.
     final text = value.text;
+    final init = _initEditingState;
+    if (text.length > 256 || (widget.deleteDetection && text.length < init.text.length)) {
+      _seen = init.text;
+      _connection?.setEditingState(init);
+    }
+  }
+
+  /// Sends what changed from the text seen last to [text]: what was added,
+  /// or a backspace for each character taken away.
+  void _sendChange(String text) {
     if (text.startsWith(_seen)) {
       final delta = text.substring(_seen.length);
       if (delta.isNotEmpty) widget.onInsert(delta);
@@ -281,14 +301,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       if (common < text.length) widget.onInsert(text.substring(common));
     }
     _seen = text;
-
-    // Start over only when the field has grown long, or when deletions have
-    // used up the placeholder that makes the next backspace detectable.
-    final init = _initEditingState;
-    if (text.length > 256 || (widget.deleteDetection && text.length < init.text.length)) {
-      _seen = init.text;
-      _connection?.setEditingState(init);
-    }
   }
 
   @override
