@@ -69,6 +69,15 @@ void main() {
     expect(sol.terminal.background, const Color(0xFF002B36));
     // Colors a theme leaves out are worked out from the ones it names.
     expect(sol.palette.accentSoft, const Color(0xFF268BD2).withAlpha(0x24));
+    // Orca's: its app's neutral greys, its default terminal themes, and the
+    // hover and selected fills it names itself.
+    final orca = builtInThemes.firstWhere((t) => t.id == 'orca-dark');
+    expect(orca.palette.bg, const Color(0xFF0A0A0A));
+    expect(orca.palette.hover, const Color(0xFF262626));
+    expect(orca.terminal.background, const Color(0xFF282C34));
+    final orcaLight = builtInThemes.firstWhere((t) => t.id == 'orca-light');
+    expect(orcaLight.brightness, Brightness.light);
+    expect(orcaLight.terminal.background, const Color(0xFFFFFFFF));
   });
 
   test('a theme from JSON needs a name and every color, written as hex', () {

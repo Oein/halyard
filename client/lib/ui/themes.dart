@@ -322,6 +322,59 @@ final builtInThemes = <AppTheme>[
     term: _fallbackTerm,
     builtIn: true,
   ),
+  // Orca's own colours (its app's dark and light CSS variables, and the
+  // terminal themes it defaults to: Ghostty's dark style, Tango light).
+  AppTheme(
+    id: 'orca-dark',
+    name: 'Orca 다크',
+    brightness: Brightness.dark,
+    builtIn: true,
+    ui: _hex({
+      'bg': 0x0A0A0A,
+      'panel': 0x171717,
+      'panel2': 0x262626,
+      // #ffffff12 over its panels, made opaque.
+      'border': 0x232323,
+      'text': 0xFAFAFA,
+      'muted': 0xA1A1A1,
+      'accent': 0xE5E5E5,
+      'green': 0x86EFAC,
+      'red': 0xFF6568,
+      'amber': 0xF97316,
+      'code': 0x1E1E1E,
+      'hover': 0x262626,
+      'select': 0x353535,
+    }),
+    term: _ansi(0xFFFFFF, 0x282C34, 0xFFFFFF, 0x805A7898, const [
+      0x1D1F21, 0xCC6666, 0xB5BD68, 0xF0C674, 0x81A2BE, 0xB294BB, 0x8ABEB7, 0xC5C8C6, //
+      0x666666, 0xD54E53, 0xB9CA4A, 0xE7C547, 0x7AA6DA, 0xC397D8, 0x70C0B1, 0xEAEAEA,
+    ]),
+  ),
+  AppTheme(
+    id: 'orca-light',
+    name: 'Orca 라이트',
+    brightness: Brightness.light,
+    builtIn: true,
+    ui: _hex({
+      'bg': 0xFFFFFF,
+      'panel': 0xFAFAFA,
+      'panel2': 0xF5F5F5,
+      'border': 0xE5E5E5,
+      'text': 0x0A0A0A,
+      'muted': 0x737373,
+      'accent': 0x171717,
+      'green': 0x15803D,
+      'red': 0xE40014,
+      'amber': 0xEA580C,
+      'code': 0xF5F5F5,
+      'hover': 0xF5F5F5,
+      'select': 0xEAEAEA,
+    }),
+    term: _ansi(0x2E3434, 0xFFFFFF, 0x2E3434, 0x80ACCEF7, const [
+      0x2E3436, 0xCC0000, 0x4E9A06, 0x8E7700, 0x3465A4, 0x75507B, 0x05727E, 0x6A6A6A, //
+      0x555753, 0xEF2929, 0x1B7A1B, 0x6D5A00, 0x204A87, 0xAD7FA8, 0x034B50, 0x3D3D3D,
+    ]),
+  ),
   AppTheme(
     id: 'solarized-dark',
     name: 'Solarized Dark',
