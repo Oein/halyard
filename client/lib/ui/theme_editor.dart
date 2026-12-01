@@ -29,13 +29,22 @@ class ThemePicker extends StatelessWidget {
           padding: const EdgeInsets.only(top: 12, bottom: 8),
           child: Text(title, style: TextStyle(fontSize: 12, color: p.muted)),
         ),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            for (final t in themes)
-              ThemeCard(theme: t, active: t.id == (t.dark ? app.darkTheme.id : app.lightTheme.id)),
-          ],
+        // As many columns of about 168 as fit, and never fewer than two:
+        // a phone's width fits two a little narrower, not one.
+        LayoutBuilder(
+          builder: (context, c) {
+            const gap = 12.0;
+            final fit = ((c.maxWidth + gap) / (168 + gap)).floor();
+            final width = !c.maxWidth.isFinite || fit >= 2 ? 168.0 : (c.maxWidth - gap) / 2;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (final t in themes)
+                  ThemeCard(theme: t, width: width, active: t.id == (t.dark ? app.darkTheme.id : app.lightTheme.id)),
+              ],
+            );
+          },
         ),
       ],
     );
@@ -96,16 +105,17 @@ Future<void> editTheme(BuildContext context, AppTheme t) =>
     showPanel<void>(context, ThemeEditor(theme: t), width: 980, height: 760);
 
 class ThemeCard extends StatelessWidget {
-  const ThemeCard({super.key, required this.theme, required this.active});
+  const ThemeCard({super.key, required this.theme, required this.active, this.width = 168});
   final AppTheme theme;
   final bool active;
+  final double width;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final app = AppScope.read(context);
     return SizedBox(
-      width: 168,
+      width: width,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -1,6 +1,8 @@
 // Split panes: the session area divides into groups side by side or
 // stacked, each with its own tabs, as in editors. Tabs move between groups
 // by dragging, and dropping one on a group's edge splits it there.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'desktop_chrome.dart';
@@ -108,10 +110,39 @@ class PaneLayout {
     focused = all[(all.indexOf(focused) + step) % all.length];
   }
 
+  /// Each group's size as last laid out (see [SplitPanes]).
+  final _sizes = Expando<Size>();
+
+  /// The least a pane may be across, or high, split or dragged.
+  static const minPane = 260.0;
+
+  /// Whether [target] has the room to split on [side]: both halves at
+  /// least [minPane] across that way, given [extra] room it would gain (a
+  /// panel beside the panes giving way). A group not laid out yet may split.
+  bool canSplit(PaneGroup target, SplitSide side, {double extra = 0}) {
+    final size = _sizes[target];
+    if (size == null) return true;
+    final extent = (side.axis == Axis.horizontal ? size.width : size.height) + extra;
+    return (extent - 5) / 2 >= minPane; // 5: the divider between them
+  }
+
+  /// The most panes side by side anywhere in the layout.
+  int get columns {
+    int walk(Object n) => switch (n) {
+      PaneSplit(axis: Axis.horizontal) => n.children.fold(0, (a, c) => a + walk(c)),
+      PaneSplit() => n.children.fold(1, (a, c) => math.max(a, walk(c))),
+      _ => 1,
+    };
+    return walk(root);
+  }
+
   /// Splits [target], putting a new group on its [side]. With [move], that
   /// tab moves into the new group; without, the new group starts empty and
-  /// takes the next session opened. Returns the new group, focused.
-  PaneGroup? split(PaneGroup target, SplitSide side, {String? move}) {
+  /// takes the next session opened. Returns the new group, focused; null,
+  /// and nothing changes, where there is no room for it ([canSplit], with
+  /// [extra] room).
+  PaneGroup? split(PaneGroup target, SplitSide side, {String? move, double extra = 0}) {
+    if (!canSplit(target, side, extra: extra)) return null;
     final from = move == null ? null : groupOf(move);
     // Splitting a group off its only tab would leave it empty.
     if (from == target && target.tabs.length == 1) return null;
@@ -236,60 +267,63 @@ class SplitPanes extends StatelessWidget {
   /// A divider moved.
   final VoidCallback onChanged;
 
-  static const _minPane = 260.0;
+  static const _minPane = PaneLayout.minPane;
 
   @override
-  Widget build(BuildContext context) => _node(context, layout.root);
+  Widget build(BuildContext context) =>
+      LayoutBuilder(builder: (context, box) => _node(context, layout.root, Size(box.maxWidth, box.maxHeight)));
 
-  Widget _node(BuildContext context, Object n) {
-    if (n is PaneGroup) return KeyedSubtree(key: ObjectKey(n), child: group(context, n));
+  /// Node [n], given [size] to fill. Each group's size is noted on the
+  /// layout, which splits only groups with the room to halve.
+  Widget _node(BuildContext context, Object n, Size size) {
+    if (n is PaneGroup) {
+      layout._sizes[n] = size;
+      return KeyedSubtree(key: ObjectKey(n), child: group(context, n));
+    }
     final s = n as PaneSplit;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final horizontal = s.axis == Axis.horizontal;
-        final total = (horizontal ? box.maxWidth : box.maxHeight) - 5 * (s.children.length - 1);
-        final sum = s.weights.fold<double>(0, (a, b) => a + b);
-        final children = <Widget>[];
-        for (var i = 0; i < s.children.length; i++) {
-          if (i > 0) {
-            final k = i;
-            children.add(
-              PaneResizer(
-                axis: horizontal ? Axis.horizontal : Axis.vertical,
-                onDrag: (d) {
-                  // Moves weight between the panes on either side, keeping
-                  // both at a usable size.
-                  final dw = d / total * sum;
-                  final min = _minPane / total * sum;
-                  final a = s.weights[k - 1], b = s.weights[k];
-                  final na = (a + dw).clamp(min, a + b - min);
-                  if (a + b < 2 * min) return;
-                  s.weights[k - 1] = na;
-                  s.weights[k] = a + b - na;
-                  onChanged();
-                },
-                onEnd: () {},
-                onReset: () {
-                  final avg = (s.weights[k - 1] + s.weights[k]) / 2;
-                  s.weights[k - 1] = avg;
-                  s.weights[k] = avg;
-                  onChanged();
-                },
-              ),
-            );
-          }
-          children.add(
-            Flexible(
-              key: ObjectKey(s.children[i]),
-              fit: FlexFit.tight,
-              flex: (s.weights[i] / sum * 10000).round().clamp(1, 10000),
-              child: _node(context, s.children[i]),
-            ),
-          );
-        }
-        return Flex(direction: s.axis, crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
-      },
-    );
+    final horizontal = s.axis == Axis.horizontal;
+    final total = (horizontal ? size.width : size.height) - 5 * (s.children.length - 1);
+    final sum = s.weights.fold<double>(0, (a, b) => a + b);
+    final children = <Widget>[];
+    for (var i = 0; i < s.children.length; i++) {
+      if (i > 0) {
+        final k = i;
+        children.add(
+          PaneResizer(
+            axis: horizontal ? Axis.horizontal : Axis.vertical,
+            onDrag: (d) {
+              // Moves weight between the panes on either side, keeping
+              // both at a usable size.
+              final dw = d / total * sum;
+              final min = _minPane / total * sum;
+              final a = s.weights[k - 1], b = s.weights[k];
+              final na = (a + dw).clamp(min, a + b - min);
+              if (a + b < 2 * min) return;
+              s.weights[k - 1] = na;
+              s.weights[k] = a + b - na;
+              onChanged();
+            },
+            onEnd: () {},
+            onReset: () {
+              final avg = (s.weights[k - 1] + s.weights[k]) / 2;
+              s.weights[k - 1] = avg;
+              s.weights[k] = avg;
+              onChanged();
+            },
+          ),
+        );
+      }
+      final share = total * s.weights[i] / sum;
+      children.add(
+        Flexible(
+          key: ObjectKey(s.children[i]),
+          fit: FlexFit.tight,
+          flex: (s.weights[i] / sum * 10000).round().clamp(1, 10000),
+          child: _node(context, s.children[i], horizontal ? Size(share, size.height) : Size(size.width, share)),
+        ),
+      );
+    }
+    return Flex(direction: s.axis, crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
   }
 }
 

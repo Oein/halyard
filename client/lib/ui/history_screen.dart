@@ -52,7 +52,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
               title: '기록을 불러오지 못했습니다',
               body: '${snap.error}',
               action: TextButton(
-                onPressed: () => setState(() => _future = widget.conn.history(widget.project.id)),
+                onPressed: () => setState(() {
+                  // Its error is the FutureBuilder's to show, from the next
+                  // frame: a quick failure is not left unhandled before it.
+                  _future = widget.conn.history(widget.project.id)..ignore();
+                }),
                 child: const Text('다시 시도'),
               ),
             );

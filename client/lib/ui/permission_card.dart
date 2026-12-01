@@ -1,4 +1,7 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../core/models.dart';
 import '../state/session_controller.dart';
@@ -83,25 +86,131 @@ class TerminalPromptCard extends StatelessWidget {
 
 Widget _title(BuildContext context, IconData icon, String text, [String? sub]) {
   final p = Palette.of(context);
+  Widget title = Text(
+    text,
+    style: const TextStyle(fontWeight: FontWeight.w600),
+    maxLines: 2,
+    overflow: TextOverflow.ellipsis,
+  );
+  // Two lines hold any title of ours; a long one (a menu's) is read whole here.
+  if (text.length > 60) title = Tooltip(message: text, waitDuration: rowTooltipWait, child: title);
   return Row(
     children: [
       Icon(icon, size: 16, color: p.amber),
       const SizedBox(width: 8),
-      Flexible(
-        child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600)),
-      ),
+      Flexible(child: title),
       if (sub != null) ...[
         const SizedBox(width: 8),
         Flexible(
           child: Text(
             sub,
             style: TextStyle(color: p.muted),
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
         ),
       ],
     ],
   );
+}
+
+/// A card's parts. Docked above the input its height is bounded, and then
+/// the actions come first: pinned at the foot, never scrolled out of
+/// sight. The header keeps its own height (up to a share), and the body
+/// takes what is left, shrinking first. Unbounded (in a list of its own)
+/// they stack.
+class _CardLayout extends StatelessWidget {
+  const _CardLayout({required this.header, this.body, required this.footer});
+  final List<Widget> header;
+  final Widget? body;
+  final List<Widget> footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final head = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: header,
+    );
+    final foot = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: footer,
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (!box.hasBoundedHeight) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [head, ?body, foot],
+          );
+        }
+        return _CardParts(
+          children: [
+            SingleChildScrollView(child: head),
+            body ?? const SizedBox.shrink(),
+            SingleChildScrollView(child: foot),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Lays out a card's header, body and footer, in that order, within a
+/// bounded height: the header at its own height up to [headerShare], the
+/// footer at its own height in what that leaves (less a sliver for the
+/// body), the body in the rest. Each part scrolls itself when cut.
+class _CardParts extends MultiChildRenderObjectWidget {
+  const _CardParts({required super.children}) : assert(children.length == 3);
+
+  static const headerShare = 0.4;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderCardParts();
+}
+
+class _CardPartData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderCardParts extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _CardPartData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _CardPartData> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _CardPartData) child.parentData = _CardPartData();
+  }
+
+  @override
+  void performLayout() {
+    final c = constraints;
+    final h = c.maxHeight;
+    final width = c.hasBoundedWidth ? BoxConstraints.tightFor(width: c.maxWidth) : BoxConstraints(maxWidth: c.maxWidth);
+    final header = firstChild!;
+    final body = childAfter(header)!;
+    final footer = childAfter(body)!;
+    header.layout(width.copyWith(maxHeight: h * _CardParts.headerShare), parentUsesSize: true);
+    final hh = header.size.height;
+    // A sliver of the body stays, so a card cut short still shows it is there.
+    final sliver = min(16.0, h * 0.08);
+    footer.layout(width.copyWith(maxHeight: max(0.0, h - hh - sliver)), parentUsesSize: true);
+    final fh = footer.size.height;
+    body.layout(width.copyWith(maxHeight: max(0.0, h - hh - fh)), parentUsesSize: true);
+    final bh = body.size.height;
+    (header.parentData! as _CardPartData).offset = Offset.zero;
+    (body.parentData! as _CardPartData).offset = Offset(0, hh);
+    (footer.parentData! as _CardPartData).offset = Offset(0, hh + bh);
+    final w = [header, body, footer].map((r) => r.size.width).reduce(max);
+    size = c.constrain(Size(w, hh + bh + fh));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }
 
 /// A choice Claude Code drew in its terminal (/model, a command asking how
@@ -136,75 +245,102 @@ class _MenuState extends State<_Menu> {
     final selected = m['selected'] as int?;
     final body = m['body'] as String? ?? '';
     final more = m['more'] as String? ?? '';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return _CardLayout(
+      header: [
         _title(context, Icons.list_alt, m['title'] as String? ?? '선택'),
         if (body.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text(body, style: TextStyle(fontSize: 12.5, color: p.muted)),
+          ClampedText(body, maxLines: 4, style: TextStyle(fontSize: 12.5, color: p.muted)),
         ],
-        const SizedBox(height: 8),
-        ConstrainedBox(
+      ],
+      body: Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 320),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final o in options)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    // The option's own Material carries its fill, so the
-                    // theme's translucent hover shows over it (accentSoft too).
-                    child: Material(
-                      color: o['number'] == selected ? p.accentSoft : p.panel,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: rowRadius,
-                        side: BorderSide(color: o['number'] == selected ? p.accentLine : p.border),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: _busy != null ? null : () => _answer('allow', o['number'] as int),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 24,
-                                child: _busy == o['number']
-                                    ? const Align(alignment: Alignment.centerLeft, child: Spinner(size: 12))
-                                    : Text('${o['number']}.', style: mono(context, color: p.muted)),
-                              ),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('${o['label']}', style: const TextStyle(fontWeight: FontWeight.w500)),
-                                    if ((o['description'] as String? ?? '').isNotEmpty)
-                                      Text(o['description'] as String, style: TextStyle(fontSize: 12, color: p.muted)),
-                                  ],
-                                ),
-                              ),
-                            ],
+          // Built as they scroll in: a menu read off the screen can run long.
+          // Enough options fill the box anyway, so only a short list
+          // measures them all to sit no taller than they are.
+          child: ListView.builder(
+            shrinkWrap: options.length <= 24,
+            padding: EdgeInsets.zero,
+            itemCount: options.length,
+            itemBuilder: (context, i) {
+              final o = options[i];
+              final description = o['description'] as String? ?? '';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                // The option's own Material carries its fill, so the
+                // theme's translucent hover shows over it (accentSoft too).
+                child: Material(
+                  color: o['number'] == selected ? p.accentSoft : p.panel,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: rowRadius,
+                    side: BorderSide(color: o['number'] == selected ? p.accentLine : p.border),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: _busy != null ? null : () => _answer('allow', o['number'] as int),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 24,
+                            child: _busy == o['number']
+                                ? const Align(alignment: Alignment.centerLeft, child: Spinner(size: 12))
+                                : Text('${o['number']}.', style: mono(context, color: p.muted)),
                           ),
-                        ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${o['label']}',
+                                  style: const TextStyle(fontWeight: FontWeight.w500),
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (description.isNotEmpty)
+                                  Text(
+                                    description,
+                                    style: TextStyle(fontSize: 12, color: p.muted),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+              );
+            },
           ),
         ),
+      ),
+      footer: [
         if (more.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text('$more · 나머지는 터미널에서 고를 수 있습니다', style: TextStyle(fontSize: 12, color: p.muted)),
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '$more · 나머지는 터미널에서 고를 수 있습니다',
+              style: TextStyle(fontSize: 12, color: p.muted),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         const SizedBox(height: 4),
         Row(
           children: [
             Expanded(
-              child: Text('터미널 화면에만 뜬 선택지입니다', style: TextStyle(fontSize: 11.5, color: p.muted)),
+              child: Text(
+                '터미널 화면에만 뜬 선택지입니다',
+                style: TextStyle(fontSize: 11.5, color: p.muted),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
             TextButton(onPressed: _busy != null ? null : () => _answer('deny'), child: const Text('취소 (Esc)')),
           ],
@@ -274,26 +410,28 @@ class _PlanMenuState extends State<_PlanMenu> {
       _answer('allow', input['number'] as int, t);
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _title(context, Icons.checklist, '이 계획대로 진행할까요?'),
-        if (plan != null && plan.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 280),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-              decoration: BoxDecoration(
-                color: p.panel,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: p.border),
+    return _CardLayout(
+      header: [_title(context, Icons.checklist, '이 계획대로 진행할까요?')],
+      // The plan gives way first: the answers below it stay in sight.
+      body: plan != null && plan.isNotEmpty
+          ? Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                  decoration: BoxDecoration(
+                    color: p.panel,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: SelectionArea(child: SingleChildScrollView(child: MarkdownText(plan))),
+                ),
               ),
-              child: SelectionArea(child: SingleChildScrollView(child: MarkdownText(plan))),
-            ),
-          ),
-        ],
-        const SizedBox(height: 10),
+            )
+          : null,
+      footer: [
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -301,7 +439,9 @@ class _PlanMenuState extends State<_PlanMenu> {
             for (final (i, o) in options.where((o) => o['input'] != true).indexed)
               (i == 0 ? FilledButton.new : OutlinedButton.new)(
                 onPressed: _busy != null ? null : () => _answer('allow', o['number'] as int),
-                child: _busy == o['number'] ? const Spinner(size: 12) : Text(_label('${o['label']}')),
+                child: _busy == o['number']
+                    ? const Spinner(size: 12)
+                    : Text(_label('${o['label']}'), maxLines: 2, overflow: TextOverflow.ellipsis),
               ),
           ],
         ),
@@ -342,13 +482,14 @@ class _Trust extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+    return _CardLayout(
+      header: [
         _title(context, Icons.folder_open_outlined, '이 폴더를 신뢰할까요?'),
         const SizedBox(height: 6),
         Text('Claude Code가 ${ctl.info?.cwd ?? '이 폴더'}의 파일을 읽고, 고치고, 실행할 수 있게 됩니다.'),
-        const SizedBox(height: 10),
+      ],
+      footer: [
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -368,8 +509,21 @@ class _Trust extends StatelessWidget {
   }
 }
 
-/// Words for one of Claude Code's permission suggestions.
+List<String> _suggestionItems(Map<String, dynamic> s) => switch (s['type']) {
+  'addRules' => [
+    for (final r in (s['rules'] as List? ?? const []))
+      if (r is Map) r['ruleContent'] != null ? '${r['toolName']}(${r['ruleContent']})' : '${r['toolName']}',
+  ],
+  'addDirectories' => [for (final d in (s['directories'] as List? ?? const [])) '$d'],
+  _ => const [],
+};
+
+/// Words for one of Claude Code's permission suggestions. A list of rules
+/// or folders names its first and counts the rest, so the button stays
+/// short: [suggestionDetail] has them all.
 String suggestionLabel(Map<String, dynamic> s) {
+  final items = _suggestionItems(s);
+  final list = items.length > 1 ? '${items.first} 외 ${items.length - 1}개' : items.join();
   switch (s['type']) {
     case 'setMode':
       return switch (s['mode']) {
@@ -379,15 +533,23 @@ String suggestionLabel(Map<String, dynamic> s) {
         final m => '허용하고 $m 모드로',
       };
     case 'addRules':
-      final rules = [
-        for (final r in (s['rules'] as List? ?? const []))
-          if (r is Map) r['ruleContent'] != null ? '${r['toolName']}(${r['ruleContent']})' : '${r['toolName']}',
-      ];
-      return '항상 허용: ${rules.join(', ')}';
+      return '항상 허용: $list';
     case 'addDirectories':
-      return '${(s['directories'] as List? ?? const []).join(', ')} 접근 허용';
+      return '$list 접근 허용';
   }
   return '허용하고 기억하기';
+}
+
+/// Every rule or folder a suggestion names, one a line, for its tooltip.
+/// Null when its label already says it all.
+String? suggestionDetail(Map<String, dynamic> s) {
+  final items = _suggestionItems(s);
+  if (items.length <= 1 && suggestionLabel(s).length <= 40) return null;
+  return switch (s['type']) {
+    'addRules' => '항상 허용:\n${items.join('\n')}',
+    'addDirectories' => '접근 허용:\n${items.join('\n')}',
+    _ => suggestionLabel(s),
+  };
 }
 
 /// What the agent said of the tool call it asks about, shown above it:
@@ -412,6 +574,14 @@ class _ToolPermission extends StatefulWidget {
 }
 
 class _ToolPermissionState extends State<_ToolPermission> {
+  /// The phone's secondary answers under 허용 / 거부: a row shorter than a
+  /// full button, so they all stay in sight over the keyboard.
+  static ButtonStyle get _compactSecondary => TextButton.styleFrom(
+    minimumSize: Size(0, smallControlHeight),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    padding: const EdgeInsets.symmetric(horizontal: 10),
+  );
+
   bool _busy = false;
   bool _denying = false;
   final _reason = TextEditingController();
@@ -449,16 +619,40 @@ class _ToolPermissionState extends State<_ToolPermission> {
       onPressed: _busy ? null : () => setState(() => _denying = true),
       child: const Text('거부…'),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    // A list of rules reads in full in its tooltip (a long press on a phone).
+    Widget suggestion(int i, Map<String, dynamic> s) {
+      final label = Text(suggestionLabel(s), maxLines: 2, overflow: TextOverflow.ellipsis);
+      void onPressed() => _respond('allow', suggestion: i);
+      final button = widget.compact
+          ? TextButton(style: _compactSecondary, onPressed: _busy ? null : onPressed, child: label)
+          : OutlinedButton(onPressed: _busy ? null : onPressed, child: label);
+      final detail = suggestionDetail(s);
+      return detail == null ? button : Tooltip(message: detail, waitDuration: rowTooltipWait, child: button);
+    }
+
+    final terminal = TextButton(onPressed: _busy ? null : () => _respond('terminal'), child: const Text('터미널에서 답하기'));
+    final sub = permissionSubtitle(r);
+    return _CardLayout(
+      header: [
         _title(context, Icons.lock_outline, title, widget.ctl.info?.title),
-        if (permissionSubtitle(r) case final sub?) ...[
+        if (sub != null) ...[
           const SizedBox(height: 6),
-          Text(sub, style: TextStyle(fontSize: 13, color: p.muted)),
+          Tooltip(
+            message: sub,
+            waitDuration: rowTooltipWait,
+            child: Text(
+              sub,
+              style: TextStyle(fontSize: 13, color: p.muted),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
-        const SizedBox(height: 8),
-        ConstrainedBox(
+      ],
+      // The input gives way first: the buttons below it stay in sight.
+      body: Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 240),
           child: Container(
             padding: const EdgeInsets.all(10),
@@ -468,7 +662,9 @@ class _ToolPermissionState extends State<_ToolPermission> {
             ),
           ),
         ),
-        const SizedBox(height: 10),
+      ),
+      footer: [
+        const SizedBox(height: 8),
         if (_denying) ...[
           TextField(
             controller: _reason,
@@ -499,25 +695,20 @@ class _ToolPermissionState extends State<_ToolPermission> {
               Expanded(child: SizedBox(height: 44, child: allow)),
             ],
           ),
-          for (final (i, s) in r.suggestions.indexed)
-            TextButton(
-              onPressed: _busy ? null : () => _respond('allow', suggestion: i),
-              child: Text(suggestionLabel(s)),
-            ),
-          TextButton(onPressed: _busy ? null : () => _respond('terminal'), child: const Text('터미널에서 답하기')),
+          // Side by side where they fit, so the row of them stays short.
+          Wrap(children: [for (final (i, s) in r.suggestions.indexed) suggestion(i, s), terminal]),
         ] else
           Wrap(
             spacing: 8,
             runSpacing: 8,
+            // On a touch screen (a phone on its side) 거부 stays beside 허용, in
+            // the first row, which a short card always shows.
             children: [
               allow,
-              for (final (i, s) in r.suggestions.indexed)
-                OutlinedButton(
-                  onPressed: _busy ? null : () => _respond('allow', suggestion: i),
-                  child: Text(suggestionLabel(s)),
-                ),
-              deny,
-              TextButton(onPressed: _busy ? null : () => _respond('terminal'), child: const Text('터미널에서 답하기')),
+              if (!isDesktop) deny,
+              for (final (i, s) in r.suggestions.indexed) suggestion(i, s),
+              if (isDesktop) deny,
+              terminal,
             ],
           ),
       ],
@@ -557,49 +748,105 @@ class _QuestionFormState extends State<_QuestionForm> {
     final p = Palette.of(context);
     final qs = widget.req.questions;
     final answers = _answers(qs);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _title(context, Icons.help_outline, 'Claude의 질문', widget.ctl.info?.title),
-        for (final q in qs) ...[
-          const SizedBox(height: 12),
-          if (q.header.isNotEmpty) Text(q.header.toUpperCase(), style: Theme.of(context).textTheme.labelSmall),
-          Text(q.question, style: const TextStyle(fontSize: 14)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final o in q.options)
-                Tooltip(
-                  message: o.description,
-                  child: ChoiceChip(
-                    label: Text(o.label),
-                    selected: _picked[q.question]?.contains(o.label) ?? false,
-                    showCheckmark: q.multiSelect,
-                    onSelected: (on) => setState(() {
+    Widget option(Question q, QuestionOption o) {
+      final on = _picked[q.question]?.contains(o.label) ?? false;
+      final icon = q.multiSelect
+          ? (on ? Icons.check_box : Icons.check_box_outline_blank)
+          : (on ? Icons.radio_button_checked : Icons.radio_button_unchecked);
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        // A label cut at three lines reads in full here (a long press on a phone).
+        child: Tooltip(
+          message: o.description.isEmpty ? o.label : '${o.label}\n\n${o.description}',
+          waitDuration: rowTooltipWait,
+          child: Material(
+            color: on ? p.accentSoft : p.panel,
+            shape: RoundedRectangleBorder(
+              borderRadius: rowRadius,
+              side: BorderSide(color: on ? p.accentLine : p.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: _busy
+                  ? null
+                  : () => setState(() {
                       final set = _picked.putIfAbsent(q.question, () => {});
                       if (!q.multiSelect) set.clear();
-                      on ? set.add(o.label) : set.remove(o.label);
+                      on ? set.remove(o.label) : set.add(o.label);
                     }),
-                  ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(icon, size: 16, color: on ? p.accent : p.muted),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            o.label,
+                            style: const TextStyle(fontWeight: FontWeight.w500),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (o.description.isNotEmpty)
+                            Text(
+                              o.description,
+                              style: TextStyle(fontSize: 12, color: p.muted),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-            ],
-          ),
-          for (final o in q.options.where((o) => _picked[q.question]?.contains(o.label) ?? false))
-            if (o.description.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(o.description, style: TextStyle(fontSize: 12, color: p.muted)),
               ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _otherFor(q.question),
-            decoration: const InputDecoration(hintText: '직접 답하기'),
-            onChanged: (_) => setState(() {}),
+            ),
           ),
-        ],
-        const SizedBox(height: 12),
+        ),
+      );
+    }
+
+    return _CardLayout(
+      header: [_title(context, Icons.help_outline, 'Claude의 질문', widget.ctl.info?.title)],
+      body: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, q) in qs.indexed) ...[
+              const SizedBox(height: 12),
+              if (q.header.isNotEmpty)
+                Text(
+                  q.header.toUpperCase(),
+                  style: Theme.of(context).textTheme.labelSmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ClampedText(q.question, maxLines: 4, style: const TextStyle(fontSize: 14)),
+              const SizedBox(height: 8),
+              ClampedColumn(
+                id: 'question-${widget.req.requestId}-$i',
+                visible: 5,
+                children: [for (final o in q.options) option(q, o)],
+              ),
+              const SizedBox(height: 4),
+              TextField(
+                controller: _otherFor(q.question),
+                decoration: const InputDecoration(isDense: true, hintText: '직접 답하기'),
+                onChanged: (_) => setState(() {}),
+              ),
+            ],
+          ],
+        ),
+      ),
+      footer: [
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,

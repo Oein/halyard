@@ -317,7 +317,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     size: 18,
                     color: s.serverId == conn.profile.serverId ? p.accent : null,
                   ),
-                  title: Text(s.label),
+                  // One line like its address; the whole name on hover or a
+                  // long press.
+                  title: Tooltip(
+                    message: s.label,
+                    waitDuration: rowTooltipWait,
+                    child: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
                   subtitle: Text(s.local ? '앱에 들어 있는 rcld' : s.url, maxLines: 1, overflow: TextOverflow.ellipsis),
                   onTap: () {
                     app.select(s);

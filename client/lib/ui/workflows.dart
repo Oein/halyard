@@ -187,16 +187,27 @@ class WorkflowList extends StatelessWidget {
   final List<WorkflowRun> runs;
 
   /// Shows the running rows, this many at most, the next fading into
-  /// "더 보기".
+  /// "더 보기". Without it the list scrolls on its own and builds only the
+  /// rows in view (the all-runs panel).
   final int? limit;
 
   @override
   Widget build(BuildContext context) {
     final sorted = [...runs.where((r) => r.running), ...runs.where((r) => !r.running).toList().reversed];
-    final rows = [for (final r in sorted) WorkflowRow(r: r, onTap: () => showWorkflow(context, ctl, r.id))];
-    if (limit == null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+    Widget row(WorkflowRun r) => WorkflowRow(r: r, onTap: () => showWorkflow(context, ctl, r.id));
+    if (limit == null) {
+      return ListView.builder(
+        padding: const EdgeInsets.all(12),
+        itemCount: sorted.length,
+        itemBuilder: (context, i) => row(sorted[i]),
+      );
+    }
     final running = runs.where((r) => r.running).length;
-    return ClampedColumn(id: 'workflows', visible: math.min(running, limit!), children: rows);
+    return ClampedColumn(
+      id: 'workflows',
+      visible: math.min(running, limit!),
+      children: [for (final r in sorted) row(r)],
+    );
   }
 }
 
@@ -248,7 +259,10 @@ class _RunDetail extends StatelessWidget {
         if (r.description != null && r.description!.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Text(r.description!, style: TextStyle(fontSize: 13, color: p.text)),
+            // A finished run's description is its summary, which can run to
+            // a report: its first lines, the rest behind "더 보기", so the
+            // status and the phases stay near the top.
+            child: ClampedText(r.description!, maxLines: 4, style: TextStyle(fontSize: 13, color: p.text)),
           ),
         Row(
           children: [
@@ -369,14 +383,11 @@ class _RunAgent extends StatelessWidget {
 /// The session's workflow runs, in a panel.
 void showWorkflows(BuildContext context, SessionController ctl) => showPanel<void>(
   context,
-  ListenableBuilder(
-    listenable: ctl,
-    builder: (context, _) => Scaffold(
-      appBar: const PanelHeader(title: '워크플로'),
-      body: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [WorkflowList(ctl: ctl, runs: ctl.info?.workflows ?? const [])],
-      ),
+  Scaffold(
+    appBar: const PanelHeader(title: '워크플로'),
+    body: ListenableBuilder(
+      listenable: ctl,
+      builder: (context, _) => WorkflowList(ctl: ctl, runs: ctl.info?.workflows ?? const []),
     ),
   ),
   width: 560,

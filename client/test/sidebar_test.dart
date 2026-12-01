@@ -139,8 +139,10 @@ void main() {
     await tester.pump();
     expect(tester.getTopLeft(find.text('project a')).dy, lessThan(top + 30));
     expect(find.text('project a'), findsOneWidget);
+    // Rows are built lazily: one scrolled under the pinned row counts as
+    // offstage.
     expect(
-      tester.getTopLeft(find.text('a-run')).dy,
+      tester.getTopLeft(find.text('a-run', skipOffstage: false)).dy,
       lessThan(tester.getTopLeft(find.text('project a')).dy + 5),
       reason: 'its sessions scroll under it',
     );
@@ -180,6 +182,9 @@ void main() {
       });
     }
     c.memory['sidebar.archived'] = true;
+    // Project a's own "4개 더 보기" out of the way (it used to be opened by
+    // the test before, through fold state shared by every sidebar).
+    c.memory['sidebar.open'] = <String, bool>{'a': false};
     await tester.pumpWidget(app(c));
     await tester.pump();
     expect(find.text('arc-7'), findsOneWidget);

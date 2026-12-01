@@ -418,7 +418,20 @@ class _AgentRow extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(limitLabel(w), style: TextStyle(fontSize: 11, color: p.muted)),
+                        // A long group name (Antigravity's models) ends in
+                        // "…" at the line's width; the bar and percent stay.
+                        Flexible(
+                          child: Tooltip(
+                            message: limitLabel(w),
+                            waitDuration: rowTooltipWait,
+                            child: Text(
+                              limitLabel(w),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: p.muted),
+                            ),
+                          ),
+                        ),
                         const SizedBox(width: 5),
                         _Bar(w.usedPercent, width: 36),
                         const SizedBox(width: 5),
@@ -471,18 +484,31 @@ class _Detail extends StatelessWidget {
           for (final w in u.windows) ...[
             Row(
               children: [
-                Text(limitLabel(w), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                if (w.resetsAt != null)
-                  Expanded(
-                    child: Text(
-                      ' · ${untilLabel(w.resetsAt!)} 후 초기화',
+                // The label and when it resets in one line, cut at its end
+                // when the label is long; the percent stays at the edge.
+                Expanded(
+                  child: Tooltip(
+                    message: limitLabel(w),
+                    waitDuration: rowTooltipWait,
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: limitLabel(w),
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                          ),
+                          if (w.resetsAt != null)
+                            TextSpan(
+                              text: ' · ${untilLabel(w.resetsAt!)} 후 초기화',
+                              style: TextStyle(fontSize: 12, color: p.muted),
+                            ),
+                        ],
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: p.muted),
                     ),
-                  )
-                else
-                  const Spacer(),
+                  ),
+                ),
                 Text('${w.usedPercent.round()}%', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
               ],
             ),

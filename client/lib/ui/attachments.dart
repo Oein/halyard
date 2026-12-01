@@ -2,6 +2,7 @@
 // shows images, plays video and audio, and reads text files.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -67,23 +68,80 @@ class AttachmentScope extends InheritedWidget {
 }
 
 /// The attachments of a sent message: image thumbnails and file chips.
-class AttachmentStrip extends StatelessWidget {
+/// A few show as they are; more come as small tiles, two rows of them
+/// and "N개 더 보기" for the rest, whose thumbnails are only built (and
+/// fetched) once shown.
+class AttachmentStrip extends StatefulWidget {
   const AttachmentStrip(this.files, {super.key});
   final List<Attachment> files;
+
+  /// Up to this many images keep their full-size thumbnails.
+  static const few = 4;
+
+  /// The small tiles' size, when there are more.
+  static const tile = Size(96, 72);
+
+  @override
+  State<AttachmentStrip> createState() => _AttachmentStripState();
+}
+
+class _AttachmentStripState extends State<AttachmentStrip> {
+  /// Rows of tiles shown beyond the first two.
+  int _more = 0;
+
+  /// Rows each "더 보기" adds.
+  static const _page = 6;
+  static const _gap = 6.0;
 
   @override
   Widget build(BuildContext context) {
     final load = AttachmentScope.of(context)?.load;
     if (load == null) return const SizedBox();
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final f in files)
-          attachKind(f.name) == AttachKind.image
-              ? FileThumb(name: f.name, cacheKey: 'attachment:${f.id}', load: () => load(f.id))
-              : FileChip(name: f.name, load: () => load(f.id)),
-      ],
+    final files = widget.files;
+    final images = files.where((f) => attachKind(f.name) == AttachKind.image).length;
+    Widget item(Attachment f, {bool small = false}) => attachKind(f.name) == AttachKind.image
+        ? FileThumb(
+            name: f.name,
+            cacheKey: 'attachment:${f.id}',
+            load: () => load(f.id),
+            size: small ? AttachmentStrip.tile : null,
+          )
+        : FileChip(name: f.name, load: () => load(f.id));
+    if (images <= AttachmentStrip.few && files.length <= AttachmentStrip.few + 2) {
+      return Wrap(spacing: _gap, runSpacing: _gap, children: [for (final f in files) item(f)]);
+    }
+    return LayoutBuilder(
+      builder: (context, box) {
+        // As many tiles as fit across, two rows of them to begin with.
+        final across = math.max(1, ((box.maxWidth + _gap) / (AttachmentStrip.tile.width + _gap)).floor());
+        final rows = 2 + _more;
+        var count = math.max(AttachmentStrip.few, across * rows);
+        // The last few come with the rest, rather than behind a button.
+        if (count + 2 >= files.length) count = files.length;
+        final hidden = files.length - count;
+        final more = MoreButton(
+          start: true,
+          up: false,
+          label: '$hidden개 더 보기',
+          onTap: () => setState(() => _more += _page),
+        );
+        final fold = MoreButton(start: true, up: true, label: '접기', onTap: () => setState(() => _more = 0));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: _gap,
+              runSpacing: _gap,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [for (final f in files.take(count)) item(f, small: true)],
+            ),
+            if (hidden > 0 || _more > 0)
+              SelectionContainer.disabled(
+                child: Wrap(spacing: 12, children: [if (hidden > 0) more, if (_more > 0) fold]),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -91,11 +149,17 @@ class AttachmentStrip extends StatelessWidget {
 /// An image as a thumbnail; tapping it opens the preview. The hover is a
 /// translucent wash over the image, which would hide ink drawn under it.
 class FileThumb extends StatefulWidget {
-  const FileThumb({super.key, required this.name, required this.load, this.cacheKey});
+  const FileThumb({super.key, required this.name, required this.load, this.cacheKey, this.size});
   final String name;
   final Future<Uint8List> Function() load;
 
-  /// Names the file across thumbnails ("attachment:<id>", "read:<path>"):
+  /// A tile of this size, the image filling it; by default the image
+  /// keeps its shape, up to 240x160.
+  final Size? size;
+
+  static const _max = Size(240, 160);
+
+  /// Names the file across thumbnails (`attachment:<id>`, `read:<path>`):
   /// one built again (scrolled away and back, its row rebuilt) shows the
   /// bytes already fetched, with no empty frame while they come again. An
   /// image reloading under the pointer changed the row's height, which
@@ -151,9 +215,28 @@ class _FileThumbState extends State<FileThumb> {
     }
   }
 
+  /// The bytes as a picture decoded at the size it is shown, not at a
+  /// phone photo's: a dozen 12 MP photos took hundreds of MB.
+  ImageProvider _image(BuildContext context, Uint8List data) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final tile = widget.size;
+    // A tile is covered, so the image's shorter side has to fill it: a box
+    // twice the tile's longer side does for a phone's portrait screenshot
+    // (9:16) as for a panorama, where one of the tile's own size left a
+    // portrait image 54 px wide stretched over 96.
+    final box = tile == null ? FileThumb._max : Size.square(2 * math.max(tile.width, tile.height));
+    return ResizeImage(
+      MemoryImage(data),
+      width: (box.width * dpr).round(),
+      height: (box.height * dpr).round(),
+      policy: ResizeImagePolicy.fit,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final tile = widget.size;
     return Tooltip(
       message: widget.name,
       child: MouseRegion(
@@ -164,7 +247,14 @@ class _FileThumbState extends State<FileThumb> {
           borderRadius: BorderRadius.circular(6),
           onTap: () => showAttachment(context, widget.name, widget.load),
           child: Container(
-            constraints: const BoxConstraints(maxWidth: 240, maxHeight: 160, minWidth: 48, minHeight: 48),
+            constraints: tile != null
+                ? BoxConstraints.tight(tile)
+                : BoxConstraints(
+                    maxWidth: FileThumb._max.width,
+                    maxHeight: FileThumb._max.height,
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: p.border),
@@ -175,7 +265,11 @@ class _FileThumbState extends State<FileThumb> {
               future: _data,
               initialData: FileThumb._cached(widget.cacheKey),
               builder: (context, snap) => switch (snap) {
-                AsyncSnapshot(:final data?) => Image.memory(data, fit: BoxFit.contain, gaplessPlayback: true),
+                AsyncSnapshot(:final data?) => Image(
+                  image: _image(context, data),
+                  fit: tile != null ? BoxFit.cover : BoxFit.contain,
+                  gaplessPlayback: true,
+                ),
                 AsyncSnapshot(hasError: true) => Icon(Icons.broken_image_outlined, color: p.muted),
                 _ => const SizedBox(width: 48, height: 48),
               },

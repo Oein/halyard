@@ -6,6 +6,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../core/transfer.dart';
@@ -229,20 +230,31 @@ class Pill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fill = background ?? color.withValues(alpha: 0.12);
-    final row = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (icon != null) ...[icon!, const SizedBox(width: 4)],
-        Text(
-          text,
-          style: TextStyle(
-            fontSize: 11,
-            height: 1.2,
-            color: color,
-            fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+    // Short pills keep their width; a long label ends in "…" at the width
+    // it is given (a Wrap's line, a Flexible's share). The finite cap lets
+    // a pill in an unbounded Row take its own width, as before.
+    final label = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 4096),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[icon!, const SizedBox(width: 4)],
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.2,
+                color: color,
+                fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
     Widget pill;
     if (onTap == null) {
@@ -250,7 +262,7 @@ class Pill extends StatelessWidget {
         height: 20,
         padding: const EdgeInsets.symmetric(horizontal: 7),
         decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(10)),
-        child: row,
+        child: label,
       );
     } else {
       pill = Material(
@@ -262,11 +274,16 @@ class Pill extends StatelessWidget {
           hoverColor: color.withValues(alpha: 0.10),
           highlightColor: color.withValues(alpha: 0.16),
           mouseCursor: SystemMouseCursors.click,
-          child: Container(height: 20, padding: const EdgeInsets.symmetric(horizontal: 7), child: row),
+          child: Container(height: 20, padding: const EdgeInsets.symmetric(horizontal: 7), child: label),
         ),
       );
     }
-    if (tooltip != null) pill = Tooltip(message: tooltip!, child: pill);
+    if (tooltip != null) {
+      pill = Tooltip(message: tooltip!, child: pill);
+    } else if (text.length > 32) {
+      // It may be cut short: the whole label on hover or a long press.
+      pill = Tooltip(message: text, waitDuration: rowTooltipWait, child: pill);
+    }
     return pill;
   }
 }
@@ -403,19 +420,94 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showToast(
 }) {
   if (!context.mounted) return null;
   final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+  // A few lines at most: a long error (a command's whole output) would
+  // fill the screen and push the action off it. Cut short, the rest is a
+  // tap away in a dialog, unless the caller has an action of its own.
+  final lines = isDesktop ? 4 : 3;
+  final margin = _toastMargin(context);
+  final long = '\n'.allMatches(text).length >= lines || _toastOverflows(context, text, lines, margin);
+  final SnackBarAction? action;
+  if (actionLabel != null) {
+    action = SnackBarAction(label: actionLabel, onPressed: onAction ?? () {});
+  } else if (long) {
+    final root = Navigator.maybeOf(context, rootNavigator: true)?.context;
+    action = root == null
+        ? null
+        : SnackBarAction(
+            label: '자세히',
+            onPressed: () => showTextDialog(root, title: '알림', text: text),
+          );
+  } else {
+    action = null;
+  }
   return messenger.showSnackBar(
     SnackBar(
-      content: Text(text),
+      content: Text(text, maxLines: lines, overflow: TextOverflow.ellipsis),
       duration: const Duration(seconds: 5),
       // With an action Flutter keeps a snack bar until it is dismissed.
       persist: false,
-      margin: _toastMargin(context),
-      action: actionLabel == null ? null : SnackBarAction(label: actionLabel, onPressed: onAction ?? () {}),
+      margin: margin,
+      action: action,
     ),
   );
 }
 
+/// A long text in full: scrolling, selectable, with a copy button (a toast
+/// that was cut short).
+Future<void> showTextDialog(BuildContext context, {required String title, required String text}) {
+  return showAppDialog<void>(
+    context: context,
+    builder: (context) {
+      final size = MediaQuery.sizeOf(context);
+      return AlertDialog(
+        titlePadding: dialogTitlePadding(context),
+        contentPadding: dialogContentPadding(context),
+        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        content: SizedBox(
+          width: 520,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: size.height * 0.6),
+            child: SingleChildScrollView(child: SelectableText(text, style: mono(context, size: 12))),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              Navigator.pop(context);
+            },
+            child: const Text('복사'),
+          ),
+          FilledButton(autofocus: true, onPressed: () => Navigator.pop(context), child: const Text('닫기')),
+        ],
+      );
+    },
+  );
+}
+
 Future<void> showError(BuildContext context, Object e) async => showToast(context, e.toString());
+
+/// Whether [text] runs past [lines] in a toast, measured at the width the
+/// toast's text gets beside an action (a Korean message passes four lines
+/// at well under a hundred characters).
+bool _toastOverflows(BuildContext context, String text, int lines, EdgeInsets? margin) {
+  final theme = Theme.of(context);
+  final style = theme.textTheme.bodyMedium?.merge(theme.snackBarTheme.contentTextStyle);
+  // The default floating margin (15 a side), the content's padding and room
+  // for an action button.
+  final outer = margin?.horizontal ?? 30;
+  final width = MediaQuery.sizeOf(context).width - outer - 32 - 88;
+  if (width <= 0) return true;
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    maxLines: lines,
+    textDirection: Directionality.maybeOf(context) ?? TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout(maxWidth: width);
+  final over = painter.didExceedMaxLines;
+  painter.dispose();
+  return over;
+}
 
 EdgeInsets? _toastMargin(BuildContext context) {
   final width = MediaQuery.sizeOf(context).width;
@@ -507,7 +599,9 @@ Future<String?> promptText(
   return showAppDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+      titlePadding: dialogTitlePadding(context),
+      contentPadding: dialogContentPadding(context),
+      title: DialogTitle(title),
       content: SizedBox(
         width: 380,
         child: TextField(
@@ -537,7 +631,11 @@ Future<bool> confirmAction(
     builder: (context) {
       final p = Palette.of(context);
       return AlertDialog(
-        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        // A tall title or body scrolls; the buttons stay below it.
+        scrollable: true,
+        titlePadding: dialogTitlePadding(context),
+        contentPadding: dialogContentPadding(context),
+        title: DialogTitle(title),
         content: SizedBox(width: 380, child: Text(body)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
@@ -562,34 +660,54 @@ class EmptyState extends StatelessWidget {
   final String? body;
   final Widget? action;
 
+  /// A body longer than this (a stack trace, a command's output) shows its
+  /// first lines and a "더 보기".
+  static const _bodyLines = 6;
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final t = Theme.of(context).textTheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 36, color: p.idle),
-            const SizedBox(height: 12),
-            Text(title, style: t.titleMedium, textAlign: TextAlign.center),
-            if (body != null) ...[
-              const SizedBox(height: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Text(
-                  body!,
-                  style: t.bodyMedium?.copyWith(color: p.muted),
-                  textAlign: TextAlign.center,
+    final bodyStyle = t.bodyMedium?.copyWith(color: p.muted);
+    final text = body;
+    final long = text != null && (text.length > 400 || '\n'.allMatches(text).length >= _bodyLines);
+    return LayoutBuilder(
+      builder: (context, box) {
+        // A short pane (a landscape phone with the keyboard up, a stacked
+        // split): no icon and less room around, so the action still fits.
+        final tight = box.maxHeight < 200;
+        final content = Padding(
+          padding: tight ? const EdgeInsets.symmetric(horizontal: 16, vertical: 8) : const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!tight) ...[Icon(icon, size: 36, color: p.idle), const SizedBox(height: 12)],
+              Text(title, style: t.titleMedium, textAlign: TextAlign.center),
+              if (text != null) ...[
+                const SizedBox(height: 6),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: long
+                      ? ClampedText(text, style: bodyStyle, maxLines: _bodyLines, textAlign: TextAlign.center)
+                      : Text(text, style: bodyStyle, textAlign: TextAlign.center),
                 ),
-              ),
+              ],
+              if (action != null) ...[SizedBox(height: tight ? 8 : 16), action!],
             ],
-            if (action != null) ...[const SizedBox(height: 16), action!],
-          ],
-        ),
-      ),
+          ),
+        );
+        if (!box.maxHeight.isFinite) return Center(child: content);
+        // Centred while it fits; past that it scrolls, starting from its
+        // end so the action is in reach.
+        return SingleChildScrollView(
+          primary: false,
+          reverse: true,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: box.maxHeight),
+            child: Center(child: content),
+          ),
+        );
+      },
     );
   }
 }
@@ -659,22 +777,31 @@ class _FileDropZoneState extends State<FileDropZone> {
       child: IgnorePointer(
         child: Container(
           margin: const EdgeInsets.all(6),
+          // The page dimmed under a dashed-looking frame, and the label on
+          // the accent itself: accent text on the accent's soft tint read
+          // poorly in several themes.
           decoration: BoxDecoration(
-            color: p.accentSoft.withValues(alpha: 0.85),
+            color: p.bg.withValues(alpha: 0.82),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: p.accent, width: 2),
           ),
           alignment: Alignment.center,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.file_download_outlined, color: p.accent),
-              const SizedBox(width: 8),
-              Text(
-                widget.label,
-                style: TextStyle(color: p.accent, fontWeight: FontWeight.w600),
-              ),
-            ],
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(20)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.file_download_outlined, color: p.onAccent, size: 18),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    style: TextStyle(color: p.onAccent, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1005,17 +1132,39 @@ Future<List<UploadSource>> pickUploads(BuildContext context) async {
   return [for (final f in files) UploadSource(f.name, () async => await f.length() ?? 0, f.readAsByteStream)];
 }
 
-/// Which [ClampedColumn]s are opened in full, by id: the same everywhere.
-final _clampOpen = <String, bool>{};
+/// How many rows past their first [ClampedColumn.visible] the opened
+/// [ClampedColumn]s show (0 or missing: folded), by id within the keyed
+/// subtree they sit in (a server's home screen, a keyed sidebar or pane).
+final _clampShown = <_ClampKey, int>{};
+
+/// A [ClampedColumn]'s place: its id and the [LocalKey]s above it, so the
+/// same list on another server (whose subtree is keyed apart) keeps its
+/// own fold.
+class _ClampKey {
+  _ClampKey(this.scope, this.id);
+  final List<Key> scope;
+  final String id;
+
+  @override
+  bool operator ==(Object other) => other is _ClampKey && other.id == id && listEquals(other.scope, scope);
+
+  @override
+  int get hashCode => Object.hash(id, Object.hashAll(scope));
+}
 
 /// A list that shows its first [visible] rows, the next one fading out,
-/// and a "더 보기" under them; opened, it shows all with "접기" at its foot.
-/// A list that is short enough shows as it is.
+/// and a "더 보기" under them. Opened, it shows the rest a page at a time
+/// ([page] rows more per "더 보기", so a list of thousands never lays them
+/// all out at once), with "접기" at its foot. A list that is short enough
+/// shows as it is.
 class ClampedColumn extends StatefulWidget {
   const ClampedColumn({super.key, required this.id, required this.children, this.visible = 4});
   final String id;
   final List<Widget> children;
   final int visible;
+
+  /// Rows each "더 보기" adds once opened.
+  static const page = 100;
 
   @override
   State<ClampedColumn> createState() => _ClampedColumnState();
@@ -1030,6 +1179,24 @@ class _ClampedColumnState extends State<ClampedColumn> {
   double? _floatAt;
 
   static const _buttonHeight = 26.0;
+
+  _ClampKey? _key;
+
+  /// Its fold's key: the keys above it cannot change while it is mounted
+  /// (a new key there mounts it anew), so they are read once.
+  _ClampKey get _clampKey {
+    if (_key?.id == widget.id) return _key!;
+    final scope = <Key>[];
+    context.visitAncestorElements((e) {
+      final k = e.widget.key;
+      if (k is LocalKey) scope.add(k);
+      return true;
+    });
+    return _key = _ClampKey(scope, widget.id);
+  }
+
+  int get _shown => _clampShown[_clampKey] ?? 0;
+  set _shown(int v) => v == 0 ? _clampShown.remove(_clampKey) : _clampShown[_clampKey] = v;
 
   @override
   void didChangeDependencies() {
@@ -1055,15 +1222,17 @@ class _ClampedColumnState extends State<ClampedColumn> {
     double? at;
     final box = context.findRenderObject() as RenderBox?;
     final view = _scrollable?.context.findRenderObject() as RenderBox?;
-    if ((_clampOpen[widget.id] ?? false) &&
-        box != null &&
-        view != null &&
-        box.attached &&
-        view.attached &&
-        box.hasSize) {
+    if (_shown > 0 && box != null && view != null && box.attached && view.attached && box.hasSize) {
       final top = box.localToGlobal(Offset.zero, ancestor: view).dy;
       final bottom = top + box.size.height;
-      final viewBottom = view.size.height;
+      // The view's bottom, less what the screen hides there: a phone's
+      // home indicator or keyboard over a list that runs to the screen's
+      // edge (a bottom sheet's).
+      final mq = MediaQuery.of(context);
+      final hidden =
+          view.localToGlobal(Offset(0, view.size.height)).dy -
+          (mq.size.height - mq.viewPadding.bottom - mq.viewInsets.bottom);
+      final viewBottom = view.size.height - (hidden > 0 ? hidden : 0);
       // The list's own button is out of sight below, and enough of the
       // list is in sight for a button over it to make sense.
       if (bottom > viewBottom && top < viewBottom - _buttonHeight * 2) {
@@ -1075,7 +1244,7 @@ class _ClampedColumnState extends State<ClampedColumn> {
 
   void _close() {
     setState(() {
-      _clampOpen[widget.id] = false;
+      _shown = 0;
       _floatAt = null;
     });
     // Folded, the list's top may be above the view: bring it back.
@@ -1097,38 +1266,52 @@ class _ClampedColumnState extends State<ClampedColumn> {
     if (rows.length <= widget.visible + 1) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
     }
-    final open = _clampOpen[widget.id] ?? false;
-    void toggle() {
-      if (open) return _close();
-      setState(() => _clampOpen[widget.id] = true);
-    }
+    final shown = _shown;
+    final open = shown > 0;
+    // Opened, the rows a "더 보기" brought; all of them, once few are left.
+    var count = open ? widget.visible + shown : widget.visible;
+    if (open && count + 1 >= rows.length) count = rows.length;
+    void more() => setState(() => _shown = shown + ClampedColumn.page);
 
-    final hidden = rows.length - widget.visible;
+    final hidden = rows.length - count;
     final list = AnimatedSize(
       duration: const Duration(milliseconds: 160),
       curve: Curves.easeOut,
       alignment: Alignment.topCenter,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: open
-            ? [...rows, MoreButton(label: '접기', up: true, onTap: toggle)]
-            : [
-                ...rows.take(widget.visible),
-                // Faded, but still a row: it hovers and opens like the others.
-                RepaintBoundary(
-                  child: ShaderMask(
-                    blendMode: BlendMode.dstIn,
-                    shaderCallback: (r) => const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.white, Color(0x00FFFFFF)],
-                      stops: [0.05, 1],
-                    ).createShader(r),
-                    child: rows[widget.visible],
-                  ),
+        children: [
+          ...rows.take(count),
+          if (hidden > 0)
+            // Faded, but still a row: it hovers and opens like the others.
+            RepaintBoundary(
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (r) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.white, Color(0x00FFFFFF)],
+                  stops: [0.05, 1],
+                ).createShader(r),
+                child: rows[count],
+              ),
+            ),
+          if (!open)
+            MoreButton(label: '$hidden개 더 보기', up: false, onTap: more)
+          else if (hidden > 0)
+            Row(
+              children: [
+                Expanded(
+                  child: MoreButton(label: '$hidden개 더 보기', up: false, onTap: more),
                 ),
-                MoreButton(label: '$hidden개 더 보기', up: false, onTap: toggle),
+                Expanded(
+                  child: MoreButton(label: '접기', up: true, onTap: _close),
+                ),
               ],
+            )
+          else
+            MoreButton(label: '접기', up: true, onTap: _close),
+        ],
       ),
     );
     if (!open) return list;
@@ -1201,7 +1384,16 @@ class _MoreButtonState extends State<MoreButton> {
       children: [
         Icon(widget.up ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, size: 15, color: color),
         const SizedBox(width: 3),
-        Text(widget.label, style: TextStyle(fontSize: 11.5, color: color)),
+        // A narrow column ("1893개 더 보기" beside "접기") cuts it short.
+        Flexible(
+          child: Text(
+            widget.label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, color: color),
+          ),
+        ),
       ],
     );
     if (widget.floating) {
@@ -1256,7 +1448,9 @@ const dialogAnimation = AnimationStyle(
   reverseCurve: Curves.easeInCubic,
 );
 
-/// [showDialog] with the app's motion ([dialogAnimation], [PopIn]).
+/// [showDialog] with the app's motion ([dialogAnimation], [PopIn]). On a
+/// phone's width the dialog keeps closer to the screen's edges, and its
+/// buttons to its own.
 Future<T?> showAppDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -1267,8 +1461,54 @@ Future<T?> showAppDialog<T>({
   barrierDismissible: barrierDismissible,
   barrierColor: barrierColor,
   animationStyle: dialogAnimation,
-  builder: (context) => PopIn(child: builder(context)),
+  builder: (context) {
+    final child = PopIn(child: builder(context));
+    if (!isPhoneWidth(context)) return child;
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        dialogTheme: theme.dialogTheme.copyWith(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        ),
+      ),
+      child: child,
+    );
+  },
 );
+
+/// Narrower than a tablet: dialogs keep tighter paddings.
+bool isPhoneWidth(BuildContext context) => MediaQuery.sizeOf(context).width < 600;
+
+/// An [AlertDialog]'s title padding: tighter on a phone's width, the
+/// default elsewhere.
+EdgeInsetsGeometry? dialogTitlePadding(BuildContext context) =>
+    isPhoneWidth(context) ? const EdgeInsets.fromLTRB(16, 16, 16, 0) : null;
+
+/// An [AlertDialog]'s content padding: tighter on a phone's width, the
+/// default elsewhere.
+EdgeInsetsGeometry? dialogContentPadding(BuildContext context) =>
+    isPhoneWidth(context) ? const EdgeInsets.fromLTRB(16, 12, 16, 16) : null;
+
+/// A dialog's title, held to three lines (one made from a prompt or a file
+/// name can run long); the whole of it on hover or a long press.
+class DialogTitle extends StatelessWidget {
+  const DialogTitle(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = Text(
+      text,
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.titleMedium,
+    );
+    // Only a title that may be cut short says itself again.
+    if (text.length < 80) return title;
+    return Tooltip(message: text, waitDuration: rowTooltipWait, child: title);
+  }
+}
 
 /// Scales its route's content up from 96% as the route comes in (the
 /// route fades it), back down as it goes.
@@ -1294,10 +1534,11 @@ class PopIn extends StatelessWidget {
 /// "더 보기" under them when there is more; opened, all of it with "접기" at
 /// its foot. Selectable either way it is drawn in full.
 class ClampedText extends StatefulWidget {
-  const ClampedText(this.text, {super.key, this.style, this.maxLines = 4});
+  const ClampedText(this.text, {super.key, this.style, this.maxLines = 4, this.textAlign});
   final String text;
   final TextStyle? style;
   final int maxLines;
+  final TextAlign? textAlign;
 
   @override
   State<ClampedText> createState() => _ClampedTextState();
@@ -1314,17 +1555,18 @@ class _ClampedTextState extends State<ClampedText> {
         final painter = TextPainter(
           text: TextSpan(text: widget.text, style: style),
           maxLines: widget.maxLines,
+          textAlign: widget.textAlign ?? TextAlign.start,
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
         )..layout(maxWidth: box.maxWidth);
         final long = painter.didExceedMaxLines;
         painter.dispose();
-        if (!long) return SelectableText(widget.text, style: style);
+        if (!long) return SelectableText(widget.text, style: style, textAlign: widget.textAlign);
         if (_open) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SelectableText(widget.text, style: style),
+              SelectableText(widget.text, style: style, textAlign: widget.textAlign),
               MoreButton(label: '접기', up: true, onTap: () => setState(() => _open = false)),
             ],
           );
@@ -1340,7 +1582,13 @@ class _ClampedTextState extends State<ClampedText> {
                 colors: [Colors.white, Colors.white, Color(0x00FFFFFF)],
                 stops: [0, 0.55, 1],
               ).createShader(r),
-              child: Text(widget.text, style: style, maxLines: widget.maxLines, overflow: TextOverflow.clip),
+              child: Text(
+                widget.text,
+                style: style,
+                maxLines: widget.maxLines,
+                overflow: TextOverflow.clip,
+                textAlign: widget.textAlign,
+              ),
             ),
             MoreButton(label: '더 보기', up: false, onTap: () => setState(() => _open = true)),
           ],

@@ -2,6 +2,7 @@
 // as compact log rows that expand to their input and output.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -486,7 +487,13 @@ class _UserRowState extends State<_UserRow> {
               children: [
                 for (final (i, part) in splitPasted(text).indexed)
                   switch (part) {
-                    (final t, false) => Text(t, style: queued ? TextStyle(color: p.muted) : null),
+                    // Held to a few lines: a long log sent from the composer
+                    // comes typed, not pasted, and would bury the chat.
+                    (final t, false) => _Clamped(
+                      t,
+                      maxLines: queued ? 3 : 12,
+                      style: queued ? TextStyle(color: p.muted) : null,
+                    ),
                     (final t, true) => Padding(
                       padding: EdgeInsets.only(top: i == 0 ? 0 : 4, bottom: 4),
                       child: _Pasted(t),
@@ -500,13 +507,32 @@ class _UserRowState extends State<_UserRow> {
                 if (queued)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Row(
+                    // In a narrow pane the button goes to the next line, and
+                    // the label ends in "…", rather than running off the edge.
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
                       children: [
-                        Icon(Icons.schedule, size: 12, color: p.muted),
-                        const SizedBox(width: 4),
-                        Text('대기 중 · Claude가 이어서 읽습니다', style: TextStyle(fontSize: 11, color: p.muted)),
-                        if (ChatActions.of(context)?.onSendNow case final send?) ...[
-                          const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.schedule, size: 12, color: p.muted),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Tooltip(
+                                message: '대기 중 · Claude가 이어서 읽습니다',
+                                waitDuration: rowTooltipWait,
+                                child: Text(
+                                  '대기 중 · Claude가 이어서 읽습니다',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11, color: p.muted),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (ChatActions.of(context)?.onSendNow case final send?)
                           SelectionContainer.disabled(
                             child: Tooltip(
                               message: '지금 하던 일을 멈추고 이 메시지를 바로 보냅니다',
@@ -522,7 +548,6 @@ class _UserRowState extends State<_UserRow> {
                               ),
                             ),
                           ),
-                        ],
                       ],
                     ),
                   ),
@@ -595,9 +620,114 @@ class _Pasted extends StatelessWidget {
             ),
           ],
         ),
-        body: Text(text, style: mono(context)),
+        // Its first lines and "N줄 모두 보기", as code shows: opened in full,
+        // a long paste was a tile of tens of thousands of pixels.
+        body: _Code(text, maxLines: 30),
       ),
     );
+  }
+}
+
+/// Text held to its first [maxLines] lines, the last fading out, with
+/// "더 보기" under it; opened, all of it with "접기". A plain [Text], unlike
+/// [ClampedText]'s SelectableText, so the chat's one selection runs
+/// through it as through the rest.
+class _Clamped extends StatefulWidget {
+  const _Clamped(this.text, {this.style, this.maxLines = 12});
+  final String text;
+  final TextStyle? style;
+  final int maxLines;
+
+  @override
+  State<_Clamped> createState() => _ClampedState();
+}
+
+class _ClampedState extends State<_Clamped> {
+  bool _open = false;
+
+  /// Its first [_Clamped.maxLines] lines, and no more than a few screens'
+  /// worth of characters: all a folded view lays out.
+  late String _head = _headOf();
+
+  @override
+  void didUpdateWidget(_Clamped old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text || old.maxLines != widget.maxLines) _head = _headOf();
+  }
+
+  String _headOf() {
+    final (head, _) = _headLines(widget.text, widget.maxLines);
+    final cap = widget.maxLines * 400;
+    return head.length > cap ? head.substring(0, cap) : head;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style.merge(widget.style);
+    Widget toggle(bool open) => SelectionContainer.disabled(
+      child: MoreButton(label: open ? '접기' : '더 보기', up: open, onTap: () => setState(() => _open = !open)),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        var long = _head.length < widget.text.length;
+        if (!long) {
+          final painter = TextPainter(
+            text: TextSpan(text: _head, style: style),
+            maxLines: widget.maxLines,
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+          )..layout(maxWidth: box.maxWidth);
+          long = painter.didExceedMaxLines;
+          painter.dispose();
+        }
+        if (!long) return Text(widget.text, style: style);
+        if (_open) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(widget.text, style: style),
+              toggle(true),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (r) => const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.white, Colors.white, Color(0x00FFFFFF)],
+                stops: [0, 0.55, 1],
+              ).createShader(r),
+              child: Text(_head, style: style, maxLines: widget.maxLines, overflow: TextOverflow.clip),
+            ),
+            toggle(false),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// [text]'s first [n] lines, and how many lines it has in all.
+(String, int) _headLines(String text, int n) {
+  var count = 1, cut = -1;
+  for (var i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) {
+    if (count == n) cut = i;
+    count++;
+  }
+  return (cut < 0 ? text : text.substring(0, cut), count);
+}
+
+/// Whether [text] has no more than [n] lines, read no further than that.
+bool _atMostLines(String text, int n) {
+  var i = -1;
+  for (var count = 1; ; count++) {
+    i = text.indexOf('\n', i + 1);
+    if (i < 0) return true;
+    if (count >= n) return false;
   }
 }
 
@@ -684,6 +814,10 @@ class MarkdownText extends StatelessWidget {
           h1: t.textTheme.titleMedium?.copyWith(fontSize: 17),
           h2: t.textTheme.titleMedium,
           h3: t.textTheme.titleSmall,
+          // Columns as wide as their content (up to a cap), the table scrolling
+          // sideways: squeezed to fit, a wide table's cells were a few letters
+          // wide, or none on a phone.
+          tableColumnWidth: const _CappedColumnWidth(),
         ),
         builders: {'pre': _CodeBlockBuilder()},
         onTapLink: (text, href, title) {
@@ -720,6 +854,23 @@ class MarkdownText extends StatelessWidget {
   }
 }
 
+/// A table column as wide as its widest cell, up to a readable measure;
+/// longer cells wrap. An [IntrinsicColumnWidth] still, which is what has
+/// flutter_markdown put the table in a sideways scroll.
+class _CappedColumnWidth extends IntrinsicColumnWidth {
+  const _CappedColumnWidth();
+
+  static const _max = 320.0;
+
+  @override
+  double minIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      math.min(super.minIntrinsicWidth(cells, containerWidth), _max);
+
+  @override
+  double maxIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      math.min(super.maxIntrinsicWidth(cells, containerWidth), _max);
+}
+
 /// Fenced code blocks get a copy button.
 class _CodeBlockBuilder extends MarkdownElementBuilder {
   @override
@@ -748,7 +899,18 @@ class _CodeBlock extends StatefulWidget {
 }
 
 class _CodeBlockState extends State<_CodeBlock> {
+  /// Lines shown until "모두 보기": a whole file in a fence was a reply tens
+  /// of thousands of pixels tall, its copy button scrolled far away.
+  static const _maxLines = 30;
   bool _copied = false;
+  bool _all = false;
+  late (String, int) _cut = _headLines(widget.code, _maxLines);
+
+  @override
+  void didUpdateWidget(_CodeBlock old) {
+    super.didUpdateWidget(old);
+    if (old.code != widget.code) _cut = _headLines(widget.code, _maxLines);
+  }
 
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: widget.code));
@@ -761,6 +923,8 @@ class _CodeBlockState extends State<_CodeBlock> {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final (head, count) = _cut;
+    final long = count > _maxLines;
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -791,9 +955,21 @@ class _CodeBlockState extends State<_CodeBlock> {
           ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-            child: Text(widget.code, style: mono(context, size: 12.5)),
+            padding: EdgeInsets.fromLTRB(10, 0, 10, long ? 2 : 10),
+            child: Text(long && !_all ? head : widget.code, style: mono(context, size: 12.5)),
           ),
+          if (long)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+              child: SelectionContainer.disabled(
+                child: MoreButton(
+                  start: true,
+                  up: _all,
+                  label: _all ? '접기' : '$count줄 모두 보기',
+                  onTap: () => setState(() => _all = !_all),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -835,13 +1011,19 @@ class _Note extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
+          // Beside the first line, however many there are.
+          Container(
             width: _gutterOf(context),
+            padding: const EdgeInsets.only(top: 2),
+            alignment: Alignment.topCenter,
             child: Icon(icon, size: 14, color: p.muted),
           ),
-          Flexible(
-            child: Text(text, style: mono(context, color: p.muted)),
+          // A goal or a task's report can run to pages: two lines, the rest
+          // on "더 보기" (a task's note may be its only copy of the result).
+          Expanded(
+            child: _Clamped(text, maxLines: 2, style: mono(context, color: p.muted)),
           ),
         ],
       ),
@@ -1208,6 +1390,21 @@ int _lines(String c) {
   return null;
 }
 
+/// [toolLineCounts] of a call, worked out once per event: a header is
+/// built again whenever the session's agents or runs change, and a big
+/// edit's count goes over all its text.
+final _countsOf = Expando<((int, int)?,)>('toolLineCounts');
+
+(int, int)? _cachedLineCounts(TimelineEvent? use) {
+  if (use == null) return null;
+  return (_countsOf[use] ??= (toolLineCounts(use.toolName, use.input),)).$1;
+}
+
+/// Lines of a tool's result, worked out once per event.
+final _resultLines = Expando<int>('resultLines');
+
+int _cachedResultLines(TimelineEvent result) => _resultLines[result] ??= '\n'.allMatches(result.text).length + 1;
+
 /// A tool call as one log row; tapping shows its input and output.
 class ToolRow extends StatefulWidget {
   const ToolRow({super.key, this.use, this.result});
@@ -1234,10 +1431,10 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
     final u = widget.use;
     if (u == null) return false;
     if (u.toolName == 'TodoWrite') return true;
-    if (u.toolName == 'Edit') return ('${u.input?['old_string'] ?? ''}').split('\n').length <= 12;
+    if (u.toolName == 'Edit') return _atMostLines('${u.input?['old_string'] ?? ''}', 12);
     if (u.toolName == 'ApplyPatch') {
       final diff = '${u.input?['diff'] ?? ''}';
-      return u.input?['delete'] != true && diff.isNotEmpty && diff.trimRight().split('\n').length <= 12;
+      return u.input?['delete'] != true && diff.isNotEmpty && _atMostLines(diff.trimRight(), 12);
     }
     return false;
   }
@@ -1262,16 +1459,59 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
     final use = widget.use, result = widget.result;
     final failed = result?.isError ?? false;
     final running = use != null && result == null;
-    final counts = toolLineCounts(use?.toolName, use?.input);
+    final counts = _cachedLineCounts(use);
     final agent = _agent(context);
     final run = widget.use?.toolName == 'Workflow' ? ChatActions.of(context)?.workflowFor(widget.use?.toolUseId) : null;
     final meta = switch (use?.toolName) {
       'Read' ||
       'Bash' ||
       'Grep' ||
-      'Glob' when result != null && !failed => result.text.isEmpty ? '' : '${'\n'.allMatches(result.text).length + 1}줄',
+      'Glob' when result != null && !failed => result.text.isEmpty ? '' : '${_cachedResultLines(result)}줄',
       _ => '',
     };
+    final type = agent?.type ?? '';
+    // How the run or the subagent is doing, at the bar's end.
+    final Widget? status = run != null
+        // The run as the terminal shows it: agents, time, tokens, phase.
+        ? Ticking(
+            on: run.running,
+            builder: (_) => Text(
+              [
+                runLine(run),
+                if (run.running && run.phase != null) run.phase!,
+                if (!run.running) runStatus(run),
+              ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: run.running ? p.accent : p.muted),
+            ),
+          )
+        : agent != null
+        // What the subagent does now, or how much it did.
+        ? Builder(
+            builder: (context) {
+              final text = agent.running
+                  ? (agent.activity?.isNotEmpty ?? false ? agent.activity! : '실행 중')
+                  : '도구 ${agent.tools}번';
+              return Tooltip(
+                message: text,
+                waitDuration: rowTooltipWait,
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: agent.running ? p.accent : p.muted),
+                ),
+              );
+            },
+          )
+        : null;
+    final summary = Text(
+      toolSummary(use?.toolName, use?.input),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: mono(context),
+    );
     return Row(
       children: [
         SizedBox(
@@ -1284,7 +1524,8 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
         ),
         const SizedBox(width: 6),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 160),
+          // A third of a narrow bar at most, so the rest still fits.
+          constraints: BoxConstraints(maxWidth: math.min(160, statusMax * 0.75)),
           child: Text(
             use?.toolName ?? '결과',
             maxLines: 1,
@@ -1293,51 +1534,42 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
           ),
         ),
         const SizedBox(width: 6),
-        if (agent?.type != null && agent!.type!.isNotEmpty) ...[
-          Pill(agent.type!, color: p.accent, bold: false),
-          const SizedBox(width: 6),
-        ],
         Expanded(
-          child: Text(
-            toolSummary(use?.toolName, use?.input),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: mono(context),
-          ),
+          child: type.isEmpty && status == null
+              ? summary
+              // The agent's type, the summary and the status share what is
+              // left, each held to a part of it, so on a phone or in a
+              // narrow pane they end in "…" rather than push the chevron off.
+              : LayoutBuilder(
+                  builder: (context, box) {
+                    final w = box.maxWidth;
+                    final pill = type.isNotEmpty && w >= 120;
+                    final showStatus = status != null && w >= 24;
+                    final pillWidget = Pill(type, color: p.accent, bold: false);
+                    return Row(
+                      children: [
+                        if (pill) ...[
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: w * 0.3),
+                            child: type.length > 32
+                                ? pillWidget
+                                : Tooltip(message: type, waitDuration: rowTooltipWait, child: pillWidget),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Expanded(child: summary),
+                        if (showStatus) ...[
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: math.min(statusMax, w * (pill ? 0.45 : 0.6))),
+                            child: status,
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                ),
         ),
-        if (run != null) ...[
-          // The run as the terminal shows it: agents, time, tokens, phase.
-          const SizedBox(width: 8),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: statusMax),
-            child: Ticking(
-              on: run.running,
-              builder: (_) => Text(
-                [
-                  runLine(run),
-                  if (run.running && run.phase != null) run.phase!,
-                  if (!run.running) runStatus(run),
-                ].join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.5, color: run.running ? p.accent : p.muted),
-              ),
-            ),
-          ),
-        ],
-        if (agent != null) ...[
-          // How the subagent is doing: what it does now, or how much it did.
-          const SizedBox(width: 8),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: statusMax),
-            child: Text(
-              agent.running ? (agent.activity?.isNotEmpty ?? false ? agent.activity! : '실행 중') : '도구 ${agent.tools}번',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, color: agent.running ? p.accent : p.muted),
-            ),
-          ),
-        ],
         if (counts != null && (counts.$1 > 0 || counts.$2 > 0)) ...[
           const SizedBox(width: 8),
           if (counts.$1 > 0) Text('+${counts.$1}', style: mono(context, color: p.green)),
@@ -1434,7 +1666,7 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
                       running: result == null,
                     )
                   else if (use != null)
-                    ToolInputView(name: use.toolName, input: use.input ?? const {}),
+                    ToolInputView(name: use.toolName, input: use.input ?? const {}, id: use.toolUseId ?? '${use.seq}'),
                   if ((_agent(context), ChatActions.of(context)?.onOpenAgent) case (final a?, final open?))
                     Align(
                       alignment: Alignment.centerLeft,
@@ -1488,9 +1720,12 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
 
 /// Tool input, shown the way each tool is best read.
 class ToolInputView extends StatelessWidget {
-  const ToolInputView({super.key, required this.name, required this.input});
+  const ToolInputView({super.key, required this.name, required this.input, this.id = ''});
   final String? name;
   final Map<String, dynamic> input;
+
+  /// Names the call (its tool use id), for its long lists' folds.
+  final String id;
 
   @override
   Widget build(BuildContext context) {
@@ -1512,12 +1747,20 @@ class ToolInputView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _Path(s('file_path')),
-            for (final e in (input['edits'] as List? ?? const []))
-              if (e is Map)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: DiffView(oldText: '${e['old_string'] ?? ''}', newText: '${e['new_string'] ?? ''}'),
-                ),
+            // Its first edits, the rest on "N개 더 보기": each diff is cut,
+            // but fifty of them were not.
+            ClampedColumn(
+              id: 'multiedit:$id',
+              visible: 3,
+              children: [
+                for (final e in (input['edits'] as List? ?? const []))
+                  if (e is Map)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: DiffView(oldText: '${e['old_string'] ?? ''}', newText: '${e['new_string'] ?? ''}'),
+                    ),
+              ],
+            ),
           ],
         );
       case 'Write':
@@ -1578,8 +1821,10 @@ class ToolInputView extends StatelessWidget {
           ('사이트', [for (final d in input['allowed_domains'] as List? ?? const []) '$d'].join(', '), true),
         ]);
       case 'TodoWrite':
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        // Opened by default: a list of a hundred is held to its first rows.
+        return ClampedColumn(
+          id: 'todo:$id',
+          visible: 8,
           children: [
             for (final todo in (input['todos'] as List? ?? const []))
               if (todo is Map) TodoLine(todo),
@@ -1588,14 +1833,15 @@ class ToolInputView extends StatelessWidget {
       case 'Task' || 'Agent':
         // Codex keeps its subagents' tasks encrypted: no prompt to show.
         if (s('prompt').isEmpty) return const SizedBox.shrink();
-        return Text(s('prompt'), style: TextStyle(fontSize: 12, color: p.muted));
+        return _Clamped(s('prompt'), maxLines: 12, style: TextStyle(fontSize: 12, color: p.muted));
       case 'Workflow':
         final script = s('script');
         final (_, description, phases) = workflowMeta(script);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (description.isNotEmpty) Text(description, style: TextStyle(fontSize: 12.5, color: p.text)),
+            if (description.isNotEmpty)
+              _Clamped(description, maxLines: 6, style: TextStyle(fontSize: 12.5, color: p.text)),
             if (phases.isNotEmpty) ...[
               const SizedBox(height: 6),
               Wrap(
@@ -1666,7 +1912,9 @@ class _Fields extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: code ? _Code(value, maxLines: 12) : Text(value, style: const TextStyle(fontSize: 12.5)),
+                  child: code
+                      ? _Code(value, maxLines: 12)
+                      : _Clamped(value, maxLines: 6, style: const TextStyle(fontSize: 12.5)),
                 ),
               ],
             ),
@@ -1757,11 +2005,20 @@ class _Code extends StatefulWidget {
 class _CodeState extends State<_Code> {
   bool _all = false;
 
+  /// Its first lines and how many it has, worked out once per text.
+  late (String, int) _cut = _headLines(widget.text, widget.maxLines);
+
+  @override
+  void didUpdateWidget(_Code old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text || old.maxLines != widget.maxLines) _cut = _headLines(widget.text, widget.maxLines);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final lines = widget.text.split('\n');
-    final cut = !_all && lines.length > widget.maxLines;
-    final shown = cut ? lines.take(widget.maxLines).join('\n') : widget.text;
+    final (head, count) = _cut;
+    final cut = !_all && count > widget.maxLines;
+    final shown = cut ? head : widget.text;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1774,7 +2031,7 @@ class _CodeState extends State<_Code> {
             child: MoreButton(
               start: true,
               up: _all,
-              label: _all ? '접기' : '${lines.length}줄 모두 보기',
+              label: _all ? '접기' : '$count줄 모두 보기',
               onTap: () => setState(() => _all = !_all),
             ),
           ),
@@ -1823,6 +2080,10 @@ class ShellView extends StatefulWidget {
 class _ShellViewState extends State<ShellView> {
   bool _all = false;
 
+  /// Command lines shown until "모두 보기": a heredoc of thousands was a
+  /// row as tall.
+  static const _commandLines = 8;
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
@@ -1831,7 +2092,9 @@ class _ShellViewState extends State<ShellView> {
     final lines = out?.split('\n') ?? const <String>[];
     final cut = !widget.follow && !_all && lines.length > widget.maxLines;
     final shown = cut ? lines.take(widget.maxLines).join('\n') : out;
-    final cmd = widget.command.trimRight().split('\n');
+    final command = widget.command.trimRight().split('\n');
+    final cutCommand = !widget.follow && !_all && command.length > _commandLines;
+    final cmd = cutCommand ? command.take(_commandLines) : command;
     Widget text = Text.rich(
       TextSpan(
         children: [
@@ -1846,6 +2109,11 @@ class _ShellViewState extends State<ShellView> {
               style: TextStyle(color: p.text),
             ),
           ],
+          if (cutCommand)
+            TextSpan(
+              text: '\n${' ' * widget.prompt.length}…',
+              style: TextStyle(color: p.idle),
+            ),
           if (out != null) ...[
             const TextSpan(text: '\n'),
             if (out.isEmpty && !widget.running)
@@ -1874,12 +2142,14 @@ class _ShellViewState extends State<ShellView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         text,
-        if (cut || _all)
+        if (cut || cutCommand || _all)
           SelectionContainer.disabled(
             child: MoreButton(
               start: true,
               up: _all,
-              label: _all ? '접기' : '출력 ${lines.length}줄 모두 보기',
+              label: _all
+                  ? '접기'
+                  : '${[if (cutCommand) '명령 ${command.length}줄', if (cut) '출력 ${lines.length}줄'].join(' · ')} 모두 보기',
               onTap: () => setState(() => _all = !_all),
             ),
           ),
@@ -1930,12 +2200,15 @@ class DiffView extends StatefulWidget {
   State<DiffView> createState() => _DiffViewState();
 }
 
-class _DiffViewState extends State<DiffView> {
-  bool _all = false;
+class _DiffViewState extends State<DiffView> with _DiffLines<DiffView> {
+  @override
+  void didUpdateWidget(DiffView old) {
+    super.didUpdateWidget(old);
+    if (old.oldText != widget.oldText || old.newText != widget.newText) resetLines();
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
+  List<(String, _LineKind)> computeLines() {
     final a = widget.oldText.split('\n'), b = widget.newText.split('\n');
     var head = 0;
     while (head < a.length && head < b.length && a[head] == b[head]) {
@@ -1945,55 +2218,16 @@ class _DiffViewState extends State<DiffView> {
     while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] == b[b.length - 1 - tail]) {
       tail++;
     }
-    final rows = <(String, Color?, Color)>[
-      for (final l in a.sublist(0, head)) ('  $l', null, p.muted),
-      for (final l in a.sublist(head, a.length - tail)) ('- $l', p.delBg, p.text),
-      for (final l in b.sublist(head, b.length - tail)) ('+ $l', p.addBg, p.text),
-      for (final l in a.sublist(a.length - tail)) ('  $l', null, p.muted),
+    return [
+      for (final l in a.sublist(0, head)) ('  $l', _LineKind.same),
+      for (final l in a.sublist(head, a.length - tail)) ('- $l', _LineKind.removed),
+      for (final l in b.sublist(head, b.length - tail)) ('+ $l', _LineKind.added),
+      for (final l in a.sublist(a.length - tail)) ('  $l', _LineKind.same),
     ];
-    final long = rows.length > 60;
-    final shown = long && !_all ? rows.sublist(0, 60) : rows;
-    final diff = ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: LayoutBuilder(
-        builder: (context, box) => SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: ConstrainedBox(
-            // Rows span the full width even when the text is short.
-            constraints: BoxConstraints(minWidth: box.maxWidth),
-            child: IntrinsicWidth(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final (line, bg, fg) in shown)
-                    Container(
-                      color: bg,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(line, style: mono(context, color: fg)),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (!long) return diff;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        diff,
-        SelectionContainer.disabled(
-          child: MoreButton(
-            start: true,
-            up: _all,
-            label: _all ? '접기' : '${rows.length}줄 모두 보기',
-            onTap: () => setState(() => _all = !_all),
-          ),
-        ),
-      ],
-    );
   }
+
+  @override
+  Widget build(BuildContext context) => buildLines(context);
 }
 
 /// A unified diff as it is written (Codex's patches): added lines on
@@ -2006,52 +2240,112 @@ class UnifiedDiffView extends StatefulWidget {
   State<UnifiedDiffView> createState() => _UnifiedDiffViewState();
 }
 
-class _UnifiedDiffViewState extends State<UnifiedDiffView> {
-  bool _all = false;
+class _UnifiedDiffViewState extends State<UnifiedDiffView> with _DiffLines<UnifiedDiffView> {
+  @override
+  void didUpdateWidget(UnifiedDiffView old) {
+    super.didUpdateWidget(old);
+    if (old.diff != widget.diff) resetLines();
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
+  List<(String, _LineKind)> computeLines() {
     final lines = widget.diff.endsWith('\n')
         ? widget.diff.substring(0, widget.diff.length - 1).split('\n')
         : widget.diff.split('\n');
-    final rows = <(String, Color?, Color)>[
+    return [
       for (final l in lines)
-        if (l.startsWith('@@'))
-          (l, null, p.muted)
-        else if (l.startsWith('+') && !l.startsWith('+++'))
-          (l, p.addBg, p.text)
+        if (l.startsWith('+') && !l.startsWith('+++'))
+          (l, _LineKind.added)
         else if (l.startsWith('-') && !l.startsWith('---'))
-          (l, p.delBg, p.text)
+          (l, _LineKind.removed)
         else
-          (l, null, p.muted),
+          (l, _LineKind.same),
     ];
-    final long = rows.length > 60;
-    final shown = long && !_all ? rows.sublist(0, 60) : rows;
-    final diff = ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: LayoutBuilder(
-        builder: (context, box) => SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minWidth: box.maxWidth),
-            child: IntrinsicWidth(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final (line, bg, fg) in shown)
-                    Container(
-                      color: bg,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(line, style: mono(context, color: fg)),
-                    ),
-                ],
-              ),
-            ),
-          ),
+  }
+
+  @override
+  Widget build(BuildContext context) => buildLines(context);
+}
+
+enum _LineKind { same, removed, added }
+
+/// A diff's lines: its first 60, then all of them on "모두 보기". Up to 60
+/// show as a row each; more as one text over a band of color for each run
+/// of removed or added lines, one paragraph however long, laid out again
+/// only when its lines change (rows sized together for the widest cost
+/// every rebuild of a diff of thousands as much as the first).
+mixin _DiffLines<T extends StatefulWidget> on State<T> {
+  static const _cut = 60;
+
+  /// A minified file's line ends in "…" here: the copy has all of it.
+  static const _maxChars = 2000;
+
+  bool _all = false;
+  List<(String, _LineKind)>? _lines;
+
+  /// What [_span] and [_bands] were drawn for: the palette and the lines shown.
+  (Palette, int)? _drawn;
+  InlineSpan? _span;
+  List<(int, int, Color)> _bands = const [];
+
+  List<(String, _LineKind)> computeLines();
+
+  void resetLines() {
+    _lines = null;
+    _drawn = null;
+  }
+
+  void _draw(Palette p, List<(String, _LineKind)> lines, int shown) {
+    final spans = <InlineSpan>[];
+    final bands = <(int, int, Color)>[];
+    final buf = StringBuffer();
+    Color? fg;
+    void flush() {
+      if (buf.isEmpty) return;
+      spans.add(
+        TextSpan(
+          text: buf.toString(),
+          style: TextStyle(color: fg),
         ),
-      ),
-    );
+      );
+      buf.clear();
+    }
+
+    for (var i = 0; i < shown; i++) {
+      final (raw, kind) = lines[i];
+      final color = kind == _LineKind.same ? p.muted : p.text;
+      if (color != fg) {
+        flush();
+        fg = color;
+      }
+      if (i > 0) buf.write('\n');
+      // An empty line still takes its height, so every band lines up.
+      buf.write(raw.isEmpty ? ' ' : _clip(raw));
+      final bg = switch (kind) {
+        _LineKind.removed => p.delBg,
+        _LineKind.added => p.addBg,
+        _LineKind.same => null,
+      };
+      if (bg != null) {
+        if (bands.isNotEmpty && bands.last.$2 == i && bands.last.$3 == bg) {
+          bands.last = (bands.last.$1, i + 1, bg);
+        } else {
+          bands.add((i, i + 1, bg));
+        }
+      }
+    }
+    flush();
+    _span = TextSpan(children: spans);
+    _bands = bands;
+    _drawn = (p, shown);
+  }
+
+  Widget buildLines(BuildContext context) {
+    final p = Palette.of(context);
+    final lines = _lines ??= computeLines();
+    final long = lines.length > _cut;
+    final shown = long && !_all ? _cut : lines.length;
+    final diff = shown <= _cut ? _rows(context, p, lines, shown) : _paragraph(context, p, lines, shown);
     if (!long) return diff;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2061,13 +2355,100 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
           child: MoreButton(
             start: true,
             up: _all,
-            label: _all ? '접기' : '${rows.length}줄 모두 보기',
+            label: _all ? '접기' : '${lines.length}줄 모두 보기',
             onTap: () => setState(() => _all = !_all),
           ),
         ),
       ],
     );
   }
+
+  static String _clip(String line) => line.length > _maxChars ? '${line.substring(0, _maxChars)}…' : line;
+
+  Widget _rows(BuildContext context, Palette p, List<(String, _LineKind)> lines, int shown) => ClipRRect(
+    borderRadius: BorderRadius.circular(6),
+    child: LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          // Rows span the full width even when the text is short.
+          constraints: BoxConstraints(minWidth: box.maxWidth),
+          child: IntrinsicWidth(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (line, kind) in lines.take(shown))
+                  Container(
+                    color: switch (kind) {
+                      _LineKind.removed => p.delBg,
+                      _LineKind.added => p.addBg,
+                      _LineKind.same => null,
+                    },
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(_clip(line), style: mono(context, color: kind == _LineKind.same ? p.muted : p.text)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _paragraph(BuildContext context, Palette p, List<(String, _LineKind)> lines, int shown) {
+    if (_drawn case (final dp, final ds) when identical(dp, p) && ds == shown) {
+      // Drawn already: the same span, so the paragraph is not laid out again.
+    } else {
+      _draw(p, lines, shown);
+    }
+    final style = mono(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            // The bands span the full width even when the text is short.
+            constraints: BoxConstraints(minWidth: box.maxWidth),
+            child: CustomPaint(
+              painter: _BandPainter(_bands, shown),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text.rich(
+                  _span!,
+                  style: style,
+                  softWrap: false,
+                  // Every line the same height, whatever font a glyph falls
+                  // back to, so the bands sit under their lines.
+                  strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The colored bands under a diff's lines, [rows] lines of equal height.
+class _BandPainter extends CustomPainter {
+  _BandPainter(this.bands, this.rows);
+  final List<(int, int, Color)> bands;
+  final int rows;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (rows == 0) return;
+    final h = size.height / rows;
+    final paint = Paint();
+    for (final (from, to, color) in bands) {
+      canvas.drawRect(Rect.fromLTRB(0, from * h, size.width, to * h), paint..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BandPainter old) => !identical(old.bands, bands) || old.rows != rows;
 }
 
 /// The conversation, newest at the bottom, with [older] above the oldest
@@ -2085,28 +2466,34 @@ class TimelineList extends StatefulWidget {
 }
 
 class _TimelineListState extends State<TimelineList> {
-  /// Each item's row, kept while the item is: a row given the same widget
-  /// again is not rebuilt, so a long chat does not lay out and parse its
-  /// markdown again whenever anything about the session changes.
-  Map<TimelineItem, Widget> _rows = {};
+  /// Each item's row by its seq, kept while the item shows the same: a row
+  /// given the same widget again is not rebuilt, so a long chat does not lay
+  /// out and parse its markdown again whenever anything about the session
+  /// changes. The items are made anew on every revision, so an item counts
+  /// as the same when it holds the same events.
+  Map<int, (TimelineItem, Widget)> _rows = {};
 
   @override
   Widget build(BuildContext context) {
     final items = widget.items;
     final index = {for (final (i, item) in items.indexed) item.seq: items.length - 1 - i};
-    final rows = <TimelineItem, Widget>{};
-    Widget row(TimelineItem item) => rows[item] ??=
-        _rows[item] ??
-        Align(
-          key: ValueKey(item.seq),
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 860),
-            child: SizedBox(width: double.infinity, child: TimelineTile(item)),
-          ),
-        );
+    final rows = <int, (TimelineItem, Widget)>{};
+    Widget row(TimelineItem item) {
+      if (rows[item.seq] case (final it, final w) when identical(it, item)) return w;
+      final w = Align(
+        key: ValueKey(item.seq),
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 860),
+          child: SizedBox(width: double.infinity, child: TimelineTile(item)),
+        ),
+      );
+      rows[item.seq] = (item, w);
+      return w;
+    }
+
     for (final item in items) {
-      if (_rows[item] case final w?) rows[item] = w;
+      if (_rows[item.seq] case (final it, final w) when _sameItem(it, item)) rows[item.seq] = (item, w);
     }
     _rows = rows;
     // One selection for the whole chat, across lines and messages.
@@ -2128,6 +2515,27 @@ class _TimelineListState extends State<TimelineList> {
       ),
     );
   }
+}
+
+/// Whether [b] shows what [a] did: the same kind, holding the same events
+/// (they are never changed once made), in the same place in a turn.
+bool _sameItem(TimelineItem a, TimelineItem b) {
+  if (identical(a, b)) return true;
+  if (a.lead != b.lead) return false;
+  return switch ((a, b)) {
+    (UserItem a, UserItem b) => identical(a.e, b.e) && a.queued == b.queued,
+    (TextItem a, TextItem b) => identical(a.e, b.e),
+    (ThinkingItem a, ThinkingItem b) => identical(a.e, b.e),
+    (ToolItem a, ToolItem b) => identical(a.use, b.use) && identical(a.result, b.result),
+    (BtwItem a, BtwItem b) => identical(a.b, b.b),
+    (NoteItem a, NoteItem b) => identical(a.e, b.e) && a.icon == b.icon && a.text == b.text,
+    (SummaryItem a, SummaryItem b) => identical(a.e, b.e),
+    (RunItem a, RunItem b) =>
+      identical(a.e, b.e) && a.shell == b.shell && a.running == b.running && identical(a.output, b.output),
+    (OutputItem a, OutputItem b) => identical(a.e, b.e),
+    // A reply being written changes with every chunk.
+    _ => false,
+  };
 }
 
 // A string in any of JS's quotes, the others allowed inside it.

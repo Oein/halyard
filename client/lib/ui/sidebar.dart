@@ -66,26 +66,203 @@ class _SidebarState extends State<Sidebar> {
 
   /// A project's sessions under its row: those running and its shells,
   /// then the stopped ones fading into "N개 더 보기".
-  Widget _projectSessions(Project pr) {
-    final p = Palette.of(context);
+  List<_Item> _projectItems(Project pr, List<SessionInfo> sessions) {
     final conn = widget.conn;
-    final sessions = conn.sessionsOf(pr.id);
     final shells = conn.shellsOf(pr.id);
     if (sessions.isEmpty && shells.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(10, 2, 6, 6),
-        child: Text('세션 없음', style: TextStyle(fontSize: 12, color: p.muted)),
-      );
+      return [
+        (
+          extent: _hintExtent,
+          build: () => Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: Text('세션 없음', style: TextStyle(fontSize: 12, color: Palette.of(context).muted)),
+            ),
+          ),
+        ),
+      ];
     }
     final running = sessions.where((s) => s.running).toList();
-    return ClampedColumn(
-      id: 'sidebar.project.${pr.id}',
-      visible: math.max(running.length + shells.length, _leastShown),
-      children: [
-        for (final s in running) _row(s),
-        for (final sh in shells) ShellRow(conn: conn, shell: sh, title: pr.name),
-        for (final s in sessions.where((s) => !s.running)) _row(s),
+    final shellExtent = smallControlHeight + 6;
+    return _clamp('project.${pr.id}', math.max(running.length + shells.length, _leastShown), [
+      for (final s in running) _rowItem(s),
+      for (final sh in shells) (extent: shellExtent, build: () => ShellRow(conn: conn, shell: sh, title: pr.name)),
+      for (final s in sessions.where((s) => !s.running)) _rowItem(s),
+    ]);
+  }
+
+  _Item _rowItem(SessionInfo s) => (extent: rowHeight, build: () => _row(s));
+
+  /// Lists opened past their fold ("N개 더 보기"), by id. Kept by the
+  /// connection, so another server's lists stay as they were there.
+  Set<String> get _more => widget.conn.memory.putIfAbsent('sidebar.more', () => <String>{}) as Set<String>;
+
+  /// [rows] folded as [ClampedColumn] folds them: [visible] rows, one
+  /// fading, then "N개 더 보기"; opened, all of them and "접기". Rows are
+  /// built only as they scroll into view (see [_list]), so a list of
+  /// thousands opens as quickly as one of ten.
+  List<_Item> _clamp(String id, int visible, List<_Item> rows) {
+    // The faded row and the button cost more than one row would.
+    if (rows.length <= visible + 1) return rows;
+    if (_more.contains(id)) {
+      // What folding keeps (the rows shown and the faded one) and takes away.
+      final kept = rows.take(visible + 1).fold<double>(0, (a, r) => a + r.extent);
+      final removed = rows.skip(visible + 1).fold<double>(0, (a, r) => a + r.extent);
+      _opened[id] = (kept: kept, removed: removed, total: kept + removed + _moreExtent);
+      return [...rows, (extent: _moreExtent, build: () => MoreButton(label: '접기', up: true, onTap: () => _fold(id)))];
+    }
+    final faded = rows[visible];
+    return [
+      ...rows.take(visible),
+      (extent: faded.extent, build: () => _Faded(child: faded.build())),
+      (
+        extent: _moreExtent,
+        build: () =>
+            MoreButton(label: '${rows.length - visible}개 더 보기', up: false, onTap: () => setState(() => _more.add(id))),
+      ),
+    ];
+  }
+
+  /// The lists opened past their fold in this build: the height of what
+  /// folding keeps, of what it takes away, and of the whole list.
+  final _opened = <String, ({double kept, double removed, double total})>{};
+
+  /// How far each opened list's top has scrolled above the view, as last
+  /// laid out.
+  final _listScroll = <String, double>{};
+
+  /// The opened list running past the bottom of the view, whose "접기"
+  /// floats there: its own is out of sight below.
+  final _float = ValueNotifier<String?>(null);
+
+  final _scroll = ScrollController();
+
+  /// Folds list [id], keeping the view on it: rows folded away above the
+  /// view's top would otherwise leave it far down the sidebar.
+  void _fold(String id) {
+    final o = _opened[id];
+    setState(() => _more.remove(id));
+    if (_float.value == id) _float.value = null;
+    if (o == null || !_scroll.hasClients) return;
+    final shift = ((_listScroll[id] ?? 0) - o.kept).clamp(0.0, o.removed);
+    final pos = _scroll.position;
+    if (shift > 0) pos.jumpTo(math.max(pos.minScrollExtent, pos.pixels - shift));
+  }
+
+  /// List [id]'s rows as a sliver; opened, it also tells whether it runs
+  /// past the bottom of the view, for its "접기" to float there.
+  Widget _list(String id, List<_Item> items) {
+    final sliver = _lazy(items);
+    final o = _opened[id];
+    if (o == null) return sliver;
+    return SliverLayoutBuilder(
+      builder: (context, c) {
+        _listScroll[id] = c.scrollOffset + c.overlap;
+        // In view down to the bottom and on past it, with enough of it
+        // showing for a button over it to make sense.
+        final crossing =
+            c.remainingPaintExtent > 0 &&
+            o.total - c.scrollOffset > c.remainingPaintExtent + 0.5 &&
+            (c.scrollOffset > 0 || c.remainingPaintExtent > _moreExtent * 2);
+        if (crossing != (_float.value == id)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            if (crossing) {
+              _float.value = id;
+            } else if (_float.value == id) {
+              _float.value = null;
+            }
+          });
+        }
+        // The same sliver each time: a scroll lays it out again, and
+        // only its rows coming into view are built.
+        return sliver;
+      },
+    );
+  }
+
+  /// Fixed-height rows built only near the view.
+  static Widget _lazy(List<_Item> items) => SliverVariedExtentList.builder(
+    itemCount: items.length,
+    itemExtentBuilder: (i, _) => i < items.length ? items[i].extent : null,
+    itemBuilder: (context, i) => items[i].build(),
+  );
+
+  // The projects as last laid out: which of them were built, for which
+  // build of the sidebar.
+  int _generation = 0;
+  (int, int, int)? _projectsBuiltFor;
+  Widget? _projectsBuilt;
+
+  /// The project tree: each project's row stays at the top while its
+  /// sessions scroll under it, until the next project's pushes it away.
+  /// Only the projects near the view are built; the rest are space of
+  /// their known height, so hundreds of projects cost what a few do.
+  Widget _projects(List<_ProjectGroup> groups, double gutter, double indent) {
+    final p = Palette.of(context);
+    final header = groupRowHeight;
+    final starts = <double>[];
+    var total = 0.0;
+    for (final g in groups) {
+      starts.add(total);
+      total += g.extent(header);
+    }
+    final generation = ++_generation;
+    Widget group(_ProjectGroup g) => SliverMainAxisGroup(
+      key: ValueKey(g.project.id),
+      slivers: [
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: _PinnedRow(height: header, color: p.panel, gutter: gutter, child: g.header),
+        ),
+        if (g.open)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(indent, 0, gutter, 0),
+            sliver: _list('project.${g.project.id}', g.items),
+          ),
       ],
+    );
+    return SliverLayoutBuilder(
+      builder: (context, c) {
+        // What the view and its cache hold, in this sliver's own terms.
+        final from = c.scrollOffset + c.cacheOrigin, to = from + c.remainingCacheExtent;
+        var a = 0;
+        while (a < groups.length && starts[a] + groups[a].extent(header) <= from) {
+          a++;
+        }
+        var b = a;
+        while (b < groups.length && starts[b] < to) {
+          b++;
+        }
+        final key = (generation, a, b);
+        if (key == _projectsBuiltFor && _projectsBuilt != null) return _projectsBuilt!;
+        // A project gone from the view takes its floating "접기" along.
+        final f = _float.value;
+        if (f != null && f.startsWith('project.') && !groups.sublist(a, b).any((g) => f == 'project.${g.project.id}')) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _float.value == f) _float.value = null;
+          });
+        }
+        final before = a < groups.length ? starts[a] : total;
+        final after = b < groups.length ? total - starts[b] : 0.0;
+        _projectsBuiltFor = key;
+        return _projectsBuilt = SliverMainAxisGroup(
+          slivers: [
+            if (before > 0)
+              SliverToBoxAdapter(
+                key: const ValueKey('before'),
+                child: SizedBox(height: before),
+              ),
+            for (var i = a; i < b; i++) group(groups[i]),
+            if (after > 0)
+              SliverToBoxAdapter(
+                key: const ValueKey('after'),
+                child: SizedBox(height: after),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -274,22 +451,130 @@ class _SidebarState extends State<Sidebar> {
   bool _isOpen(Project p, List<SessionInfo> sessions) =>
       _open[p.id] ?? (sessions.any((s) => s.running) || sessions.any((s) => s.id == widget.selected));
 
+  /// Rebuilds on the connection's changes itself, so whoever holds the
+  /// sidebar need not rebuild for them.
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.conn.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(Sidebar old) {
+    super.didUpdateWidget(old);
+    if (old.conn != widget.conn) {
+      old.conn.removeListener(_changed);
+      widget.conn.addListener(_changed);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.conn.removeListener(_changed);
+    _float.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final conn = widget.conn;
-    final waiting = conn.waitingSessions;
-    final scratch = conn.sessionsOf(null);
-    final archived = conn.archivedSessions;
+    // A phone's width: the gutters give the rows more of it.
+    final compact = isPhoneWidth(context);
+    final gutter = compact ? 4.0 : 8.0;
+    _opened.clear();
+    // Every list's sessions sorted once a build: the build runs on every
+    // push, and sorting each project's sessions for each use of them cost
+    // seconds with hundreds of projects.
+    int recent(SessionInfo a, SessionInfo b) =>
+        (b.lastActiveAt ?? DateTime(0)).compareTo(a.lastActiveAt ?? DateTime(0));
+    final byProject = <String, List<SessionInfo>>{};
+    final scratch = <SessionInfo>[], archived = <SessionInfo>[], waiting = <SessionInfo>[];
+    for (final s in conn.sessions.values) {
+      if (s.state == SessionState.waiting) waiting.add(s);
+      if (s.archived) {
+        archived.add(s);
+        continue;
+      }
+      if (s.scratch) scratch.add(s);
+      if (s.projectId case final id?) (byProject[id] ??= []).add(s);
+    }
+    scratch.sort(recent);
+    archived.sort(recent);
+    for (final l in byProject.values) {
+      l.sort(recent);
+    }
+    // The one waiting longest first: the cards shown stay put as more come.
+    waiting.sort((a, b) => recent(b, a));
+    final projectById = {for (final pr in conn.projects) pr.id: pr};
+    // The project whose sessions were active most recently first; one with
+    // none goes by when it was added.
+    DateTime at(Project pr) => byProject[pr.id]?.first.lastActiveAt ?? pr.createdAt ?? DateTime(0);
+    final projects = [...conn.projects]..sort((a, b) => at(b).compareTo(at(a)));
+    // Jobs waiting for an answer first, then those still going.
     final jobs = conn.recentJobs;
+    final sortedJobs = [
+      ...jobs.where((j) => j.needsYou),
+      ...jobs.where((j) => !j.needsYou && !j.done),
+      ...jobs.where((j) => !j.needsYou && j.done),
+    ];
     final app = AppScope.of(context);
-    final projects = conn.projectsByActivity;
+    final groups = <_ProjectGroup>[];
+    for (final pr in projects) {
+      final sessions = byProject[pr.id] ?? const <SessionInfo>[];
+      final open = _isOpen(pr, sessions);
+      groups.add(
+        _ProjectGroup(
+          project: pr,
+          sessions: sessions,
+          open: open,
+          items: open ? _projectItems(pr, sessions) : const [],
+          header: _ProjectRow(
+            conn: conn,
+            project: pr,
+            sessions: sessions,
+            open: open,
+            onToggle: (v) => setState(() => _open[pr.id] = v),
+            onNew: () => widget.onNewSession(pr),
+            onOpenSession: widget.onOpen,
+          ),
+        ),
+      );
+    }
     _order = [
-      for (final pr in projects)
-        if (_isOpen(pr, conn.sessionsOf(pr.id))) ..._runningFirst(conn.sessionsOf(pr.id)).map((s) => s.id),
+      for (final g in groups)
+        if (g.open) ..._runningFirst(g.sessions).map((s) => s.id),
       if (_showScratch) ..._runningFirst(scratch).map((s) => s.id),
     ];
-    _picked.removeWhere((id) => !_order.contains(id));
+    final shown = _order.toSet();
+    _picked.removeWhere((id) => !shown.contains(id));
+    final anyOpen = groups.any((g) => g.open);
+    final archivedItems = !_showArchived
+        ? const <_Item>[]
+        : _clamp('archived', 8, [
+            for (final s in archived)
+              (
+                extent: rowHeight,
+                build: () => SessionRow(
+                  s: s,
+                  selected: s.id == widget.selected,
+                  onTap: () => widget.onOpen(s.id),
+                  onMenu: (at) => _sessionMenu(s, at),
+                  subtitle: s.scratch ? '임시' : projectById[s.projectId]?.name,
+                  action: IconBtn(
+                    icon: Icons.unarchive_outlined,
+                    tooltip: '보관 해제',
+                    size: 14,
+                    onPressed: () => guard(context, () => conn.controller(s.id).archive(false)),
+                  ),
+                ),
+              ),
+          ]);
     // A Material, not a coloured Container: the rows' hover ink paints on
     // it, where a Container's colour would cover it.
     return Material(
@@ -298,194 +583,211 @@ class _SidebarState extends State<Sidebar> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 10, 8, 6),
+            padding: compact ? const EdgeInsets.fromLTRB(6, 6, 6, 4) : const EdgeInsets.fromLTRB(8, 10, 8, 6),
             child: FilledButton(
               onPressed: conn.connected ? () => widget.onNewSession(null) : null,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.add, size: 16),
-                  const SizedBox(width: 6),
-                  const Text('새 세션'),
-                  if (isDesktop) ...[const SizedBox(width: 8), Kbd('${modKey}N', color: p.onAccent)],
-                ],
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  // The shortcut only where it fits beside the label.
+                  final kbd = isDesktop && box.maxWidth >= 40 + 100 * MediaQuery.textScalerOf(context).scale(1);
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.add, size: 16),
+                      const SizedBox(width: 6),
+                      const Flexible(
+                        child: Text('새 세션', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+                      ),
+                      if (kbd) ...[const SizedBox(width: 8), Kbd('${modKey}N', color: p.onAccent)],
+                    ],
+                  );
+                },
               ),
             ),
           ),
           Expanded(
-            child: Listener(
-              onPointerUp: (_) => _dragFrom = null,
-              onPointerCancel: (_) => _dragFrom = null,
-              child: RefreshIndicator(
-                onRefresh: () => guard(context, conn.refresh),
-                // Slivers: each project's row stays at the top while its
-                // sessions scroll under it, until the next project's pushes
-                // it away.
-                child: CustomScrollView(
-                  slivers: [
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                      sliver: SliverList.list(
-                        children: [
-                          if (waiting.isNotEmpty) ...[
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                              child: SectionLabel('응답 필요 · ${waiting.length}', color: p.amber),
-                            ),
-                            for (final s in waiting) _NeedsYou(conn: conn, s: s, onTap: () => widget.onOpen(s.id)),
-                            const SizedBox(height: 8),
-                          ],
-                          if (jobs.isNotEmpty) ...[
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                              child: Tooltip(
-                                message: 'claude --bg, /background로 띄운 세션입니다. 누르면 터미널로 엽니다.',
-                                child: SectionLabel('백그라운드 에이전트 · ${jobs.length}'),
-                              ),
-                            ),
-                            for (final j in jobs)
-                              JobRow(
-                                job: j,
-                                onTap: () => showJobTerminal(context, conn, j),
-                                onRemove: () => removeJob(context, conn, j),
-                              ),
-                            const SizedBox(height: 8),
-                          ],
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(6, 4, 0, 2),
-                            child: SectionLabel(
-                              '프로젝트',
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (projects.isNotEmpty)
-                                    Builder(
-                                      builder: (context) {
-                                        final anyOpen = projects.any((pr) => _isOpen(pr, conn.sessionsOf(pr.id)));
-                                        return IconBtn(
-                                          icon: anyOpen ? Icons.unfold_less : Icons.unfold_more,
-                                          tooltip: anyOpen ? '프로젝트 모두 접기' : '프로젝트 모두 펼치기',
-                                          size: 14,
-                                          onPressed: () => setState(() {
-                                            for (final pr in projects) {
-                                              _open[pr.id] = !anyOpen;
-                                            }
-                                          }),
-                                        );
-                                      },
-                                    ),
-                                  IconBtn(
-                                    icon: Icons.add,
-                                    tooltip: '프로젝트 추가',
-                                    size: 14,
-                                    onPressed: conn.connected ? widget.onAddProject : null,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (conn.projects.isEmpty && conn.connected)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
-                              child: Text(
-                                '서버의 폴더를 추가하거나 GitHub 저장소를 clone하세요.',
-                                style: TextStyle(fontSize: 12, color: p.muted),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    for (final pr in projects)
-                      SliverMainAxisGroup(
-                        slivers: [
-                          SliverPersistentHeader(
-                            pinned: true,
-                            delegate: _PinnedRow(
-                              height: groupRowHeight,
-                              color: p.panel,
-                              child: _ProjectRow(
-                                conn: conn,
-                                project: pr,
-                                open: _isOpen(pr, conn.sessionsOf(pr.id)),
-                                onToggle: (v) => setState(() => _open[pr.id] = v),
-                                onNew: () => widget.onNewSession(pr),
-                                onOpenSession: widget.onOpen,
-                              ),
-                            ),
-                          ),
-                          if (_isOpen(pr, conn.sessionsOf(pr.id)))
+            child: LayoutBuilder(
+              builder: (context, box) {
+                // A short sidebar folds the lists above the projects sooner,
+                // so the projects are still in sight below them.
+                final short = box.maxHeight < 600;
+                return Listener(
+                  onPointerUp: (_) => _dragFrom = null,
+                  onPointerCancel: (_) => _dragFrom = null,
+                  child: Stack(
+                    children: [
+                      RefreshIndicator(
+                        onRefresh: () => guard(context, conn.refresh),
+                        child: CustomScrollView(
+                          controller: _scroll,
+                          slivers: [
                             SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
-                              sliver: SliverToBoxAdapter(child: _projectSessions(pr)),
-                            ),
-                        ],
-                      ),
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(8, 10, 8, 12),
-                      sliver: SliverList.list(
-                        children: [
-                          FoldHeader(
-                            title: '임시 세션',
-                            open: _showScratch,
-                            onToggle: () => setState(() => _showScratch = !_showScratch),
-                            trailing: IconBtn(
-                              icon: Icons.add,
-                              tooltip: '새 임시 세션',
-                              size: 14,
-                              onPressed: conn.connected ? widget.onNewScratch : null,
-                            ),
-                          ),
-                          if (_showScratch) ...[
-                            if (scratch.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
-                                child: Text(
-                                  '프로젝트 없이 임시 폴더에서 바로 시작합니다.',
-                                  style: TextStyle(fontSize: 12, color: p.muted),
-                                ),
-                              ),
-                            ClampedColumn(
-                              id: 'sidebar.scratch',
-                              visible: math.max(scratch.where((s) => s.running).length, _leastShown),
-                              children: [for (final s in _runningFirst(scratch)) _row(s)],
-                            ),
-                          ],
-                          if (archived.isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            FoldHeader(
-                              title: '보관함 · ${archived.length}',
-                              open: _showArchived,
-                              onToggle: () => setState(() => _showArchived = !_showArchived),
-                            ),
-                            if (_showArchived)
-                              // Eight, then the rest fading into "더 보기".
-                              ClampedColumn(
-                                id: 'sidebar.archived',
-                                visible: 8,
+                              padding: EdgeInsets.fromLTRB(gutter, compact ? 2 : 4, gutter, 0),
+                              sliver: SliverList.list(
                                 children: [
-                                  for (final s in archived)
-                                    SessionRow(
-                                      s: s,
-                                      selected: s.id == widget.selected,
-                                      onTap: () => widget.onOpen(s.id),
-                                      onMenu: (at) => _sessionMenu(s, at),
-                                      subtitle: s.scratch ? '임시' : conn.projectById(s.projectId)?.name,
-                                      action: IconBtn(
-                                        icon: Icons.unarchive_outlined,
-                                        tooltip: '보관 해제',
-                                        size: 14,
-                                        onPressed: () => guard(context, () => conn.controller(s.id).archive(false)),
+                                  if (waiting.isNotEmpty) ...[
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                                      child: SectionLabel('응답 필요 · ${waiting.length}', color: p.amber),
+                                    ),
+                                    // The rest fold away: dozens waiting at once
+                                    // would push the projects screens down.
+                                    ClampedColumn(
+                                      id: 'sidebar.waiting',
+                                      visible: short ? 2 : 4,
+                                      children: [
+                                        for (final s in waiting)
+                                          _NeedsYou(
+                                            s: s,
+                                            project: projectById[s.projectId]?.name ?? '임시',
+                                            onTap: () => widget.onOpen(s.id),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  if (jobs.isNotEmpty) ...[
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                                      child: Tooltip(
+                                        message: 'claude --bg, /background로 띄운 세션입니다. 누르면 터미널로 엽니다.',
+                                        child: SectionLabel('백그라운드 에이전트 · ${jobs.length}'),
+                                      ),
+                                    ),
+                                    // Those waiting for an answer never fold away.
+                                    ClampedColumn(
+                                      id: 'sidebar.jobs',
+                                      visible: math.max(short ? 2 : 3, jobs.where((j) => j.needsYou).length),
+                                      children: [
+                                        for (final j in sortedJobs)
+                                          JobRow(
+                                            job: j,
+                                            onTap: () => showJobTerminal(context, conn, j),
+                                            onRemove: () => removeJob(context, conn, j),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(6, 4, 0, 2),
+                                    child: SectionLabel(
+                                      '프로젝트',
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (projects.isNotEmpty)
+                                            IconBtn(
+                                              icon: anyOpen ? Icons.unfold_less : Icons.unfold_more,
+                                              tooltip: anyOpen ? '프로젝트 모두 접기' : '프로젝트 모두 펼치기',
+                                              size: 14,
+                                              onPressed: () => setState(() {
+                                                for (final pr in projects) {
+                                                  _open[pr.id] = !anyOpen;
+                                                }
+                                              }),
+                                            ),
+                                          IconBtn(
+                                            icon: Icons.add,
+                                            tooltip: '프로젝트 추가',
+                                            size: 14,
+                                            onPressed: conn.connected ? widget.onAddProject : null,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (conn.projects.isEmpty && conn.connected)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                                      child: Text(
+                                        '서버의 폴더를 추가하거나 GitHub 저장소를 clone하세요.',
+                                        style: TextStyle(fontSize: 12, color: p.muted),
                                       ),
                                     ),
                                 ],
                               ),
+                            ),
+                            _projects(groups, gutter, compact ? 14 : 20),
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(gutter, compact ? 6 : 10, gutter, 0),
+                              sliver: SliverList.list(
+                                children: [
+                                  FoldHeader(
+                                    title: '임시 세션',
+                                    open: _showScratch,
+                                    onToggle: () => setState(() => _showScratch = !_showScratch),
+                                    trailing: IconBtn(
+                                      icon: Icons.add,
+                                      tooltip: '새 임시 세션',
+                                      size: 14,
+                                      onPressed: conn.connected ? widget.onNewScratch : null,
+                                    ),
+                                  ),
+                                  if (_showScratch && scratch.isEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                                      child: Text(
+                                        '프로젝트 없이 임시 폴더에서 바로 시작합니다.',
+                                        style: TextStyle(fontSize: 12, color: p.muted),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (_showScratch)
+                              SliverPadding(
+                                padding: EdgeInsets.symmetric(horizontal: gutter),
+                                sliver: _list(
+                                  'scratch',
+                                  _clamp(
+                                    'scratch',
+                                    math.max(scratch.where((s) => s.running).length, _leastShown),
+                                    _runningFirst(scratch).map(_rowItem).toList(),
+                                  ),
+                                ),
+                              ),
+                            if (archived.isNotEmpty) ...[
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(gutter, compact ? 6 : 10, gutter, 0),
+                                sliver: SliverToBoxAdapter(
+                                  child: FoldHeader(
+                                    title: '보관함 · ${archived.length}',
+                                    open: _showArchived,
+                                    onToggle: () => setState(() => _showArchived = !_showArchived),
+                                  ),
+                                ),
+                              ),
+                              // Eight, then the rest fading into "더 보기".
+                              if (_showArchived)
+                                SliverPadding(
+                                  padding: EdgeInsets.symmetric(horizontal: gutter),
+                                  sliver: _list('archived', archivedItems),
+                                ),
+                            ],
+                            SliverToBoxAdapter(child: SizedBox(height: compact ? 8 : 12)),
                           ],
-                        ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
+                      // An opened list's "접기", over its rows at the bottom of
+                      // the view while its own is out of sight below.
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 6,
+                        child: ValueListenableBuilder(
+                          valueListenable: _float,
+                          builder: (context, id, _) => id == null
+                              ? const SizedBox.shrink()
+                              : Center(
+                                  child: MoreButton(label: '접기', up: true, floating: true, onTap: () => _fold(id)),
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
           if (_picked.length > 1 || (!isDesktop && _picked.isNotEmpty)) _bulkBar(context),
@@ -494,7 +796,7 @@ class _SidebarState extends State<Sidebar> {
             agent: widget.selected == null ? null : (conn.sessions[widget.selected]?.agent ?? 'claude'),
           ),
           Container(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+            padding: compact ? const EdgeInsets.fromLTRB(10, 6, 10, 8) : const EdgeInsets.fromLTRB(14, 8, 14, 10),
             decoration: BoxDecoration(
               border: Border(top: BorderSide(color: p.border)),
             ),
@@ -519,10 +821,62 @@ class _SidebarState extends State<Sidebar> {
   }
 }
 
+/// A row of a lazily built list: its height, fixed so the list can place
+/// the rows it has not built, and how to build it.
+typedef _Item = ({double extent, Widget Function() build});
+
+/// [MoreButton]'s height under a list.
+const _moreExtent = 26.0;
+
+/// "세션 없음" under an empty project.
+const _hintExtent = 24.0;
+
+/// A project in the tree: its row, and the rows under it when open.
+class _ProjectGroup {
+  _ProjectGroup({
+    required this.project,
+    required this.sessions,
+    required this.open,
+    required this.items,
+    required this.header,
+  });
+  final Project project;
+  final List<SessionInfo> sessions;
+  final bool open;
+  final List<_Item> items;
+  final Widget header;
+
+  late final double _rows = items.fold<double>(0, (a, r) => a + r.extent);
+  double extent(double header) => header + _rows;
+}
+
+/// The row a folded list shows fading into its "더 보기": still a row, it
+/// hovers and opens like the others.
+class _Faded extends StatelessWidget {
+  const _Faded({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (r) => const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.white, Color(0x00FFFFFF)],
+        stops: [0.05, 1],
+      ).createShader(r),
+      child: child,
+    ),
+  );
+}
+
 class _NeedsYou extends StatelessWidget {
-  const _NeedsYou({required this.conn, required this.s, required this.onTap});
-  final ServerConn conn;
+  const _NeedsYou({required this.s, required this.project, required this.onTap});
   final SessionInfo s;
+
+  /// Its project's name, or 임시.
+  final String project;
   final VoidCallback onTap;
 
   @override
@@ -534,7 +888,6 @@ class _NeedsYou extends StatelessWidget {
       'trust' => '폴더 신뢰 확인',
       _ => '${req?.toolName ?? '도구'} 허용 요청',
     };
-    final project = conn.projectById(s.projectId)?.name ?? '임시';
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Material(
@@ -642,56 +995,75 @@ class SessionRow extends StatelessWidget {
         [
           StatusIcon.label(s.state, agents: s.agentsOnly),
           if (!s.claude) s.agent!,
+          ?subtitle,
+          if (s.bypass) '권한 건너뛰기',
+          if (s.worktree != null) s.branch ?? s.worktree!,
           '마지막 활동 ${relativeTime(s.lastActiveAt)}',
         ].join(' · '),
       ].join('\n'),
-      child: Row(
-        children: [
-          StatusIcon(s.state, agents: s.agentsOnly),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Text(
-              s.displayTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: stopped ? p.muted : p.text),
-            ),
-          ),
-          const SizedBox(width: 6),
-          if (subtitle != null) ...[
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 90),
-              child: Text(
-                subtitle!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: p.muted),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // A narrow sidebar: the marks give way to the title (the tooltip
+          // still tells them), and the row's button always keeps its room.
+          final roomy = box.maxWidth >= _roomyRow;
+          return Row(
+            children: [
+              StatusIcon(s.state, agents: s.agentsOnly),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  s.displayTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: stopped ? p.muted : p.text),
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-          ],
-          if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
-          AgentIcon(s.agent ?? 'claude', size: 13),
-          const SizedBox(width: 4),
-          if (s.worktree != null) ...[
-            Tooltip(
-              message: s.branch ?? '',
-              child: Icon(Icons.call_split, size: 12, color: p.muted),
-            ),
-            const SizedBox(width: 4),
-          ],
-          trailing,
-          if (action != null) ...[const SizedBox(width: 2), action!],
-        ],
+              const SizedBox(width: 6),
+              if (subtitle != null) ...[
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 90),
+                    child: Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: p.muted),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              if (roomy) ...[
+                if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
+                AgentIcon(s.agent ?? 'claude', size: 13),
+                const SizedBox(width: 4),
+                if (s.worktree != null) ...[
+                  Tooltip(
+                    message: s.branch ?? '',
+                    child: Icon(Icons.call_split, size: 12, color: p.muted),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+              ],
+              trailing,
+              if (action != null) ...[const SizedBox(width: 2), action!],
+            ],
+          );
+        },
       ),
     );
   }
+
+  /// A row's content narrower than this (a sidebar under about 240px)
+  /// drops its marks.
+  static const _roomyRow = 210.0;
 }
 
 class _ProjectRow extends StatelessWidget {
   const _ProjectRow({
     required this.conn,
     required this.project,
+    required this.sessions,
     required this.open,
     required this.onToggle,
     required this.onNew,
@@ -699,6 +1071,9 @@ class _ProjectRow extends StatelessWidget {
   });
   final ServerConn conn;
   final Project project;
+
+  /// Its sessions, as the sidebar sorted them.
+  final List<SessionInfo> sessions;
   final bool open;
   final ValueChanged<bool> onToggle;
   final VoidCallback onNew;
@@ -773,66 +1148,72 @@ class _ProjectRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final sessions = conn.sessionsOf(project.id);
     final waiting = sessions.where((s) => s.state == SessionState.waiting).length;
     final working = sessions.where((s) => s.state == SessionState.working || s.state == SessionState.starting).length;
+    final total = sessions.isEmpty ? null : Pill('${sessions.length}', color: p.muted, bold: false);
+    final waitingPill = waiting == 0
+        ? null
+        : Pill(
+            '$waiting',
+            color: p.amber,
+            icon: Text(
+              '!',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: p.amber),
+            ),
+          );
+    final workingPill = working == 0
+        ? null
+        : Pill('$working', color: p.accent, icon: const StatusIcon(SessionState.working, size: 9));
     return HoverTile(
       chevron: false,
       height: groupRowHeight,
       padding: const EdgeInsets.only(left: rowInset),
       onTap: () => onToggle(!open),
       onSecondaryTapUp: (d) => _showMenu(context, d.globalPosition),
-      child: Row(
-        children: [
-          FoldChevron(open: open),
-          const SizedBox(width: 4),
-          Expanded(
-            child: Tooltip(
-              message: project.path,
-              waitDuration: rowTooltipWait,
-              child: Text(
-                project.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w500),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // The total stays; what is waiting or working comes beside it. A
+          // narrow row keeps only the most urgent, so the buttons stay in it.
+          final pills = box.maxWidth >= _allPills
+              ? [?total, ?waitingPill, ?workingPill]
+              : [?(waitingPill ?? workingPill ?? total)];
+          return Row(
+            children: [
+              FoldChevron(open: open),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Tooltip(
+                  message: project.path,
+                  waitDuration: rowTooltipWait,
+                  child: Text(
+                    project.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w500),
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          // The total stays; what is waiting or working comes beside it.
-          if (sessions.isNotEmpty) ...[
-            Pill('${sessions.length}', color: p.muted, bold: false),
-            const SizedBox(width: 4),
-          ],
-          if (waiting > 0) ...[
-            Pill(
-              '$waiting',
-              color: p.amber,
-              icon: Text(
-                '!',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: p.amber),
+              const SizedBox(width: 6),
+              for (final pill in pills) ...[pill, const SizedBox(width: 4)],
+              IconBtn(
+                icon: Icons.add_comment_outlined,
+                tooltip: '이 프로젝트에 새 세션',
+                size: 14,
+                onPressed: conn.connected ? onNew : null,
               ),
-            ),
-            const SizedBox(width: 4),
-          ],
-          if (working > 0) ...[
-            Pill('$working', color: p.accent, icon: const StatusIcon(SessionState.working, size: 9)),
-            const SizedBox(width: 4),
-          ],
-          IconBtn(
-            icon: Icons.add_comment_outlined,
-            tooltip: '이 프로젝트에 새 세션',
-            size: 14,
-            onPressed: conn.connected ? onNew : null,
-          ),
-          Builder(
-            builder: (bc) =>
-                IconBtn(icon: Icons.more_horiz, size: 14, tooltip: '프로젝트 메뉴', onPressed: () => _showMenu(bc, null)),
-          ),
-        ],
+              Builder(
+                builder: (bc) =>
+                    IconBtn(icon: Icons.more_horiz, size: 14, tooltip: '프로젝트 메뉴', onPressed: () => _showMenu(bc, null)),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
+
+  /// A row narrower than this (a sidebar under about 250px) shows one pill.
+  static const _allPills = 230.0;
 }
 
 extension on SessionInfo {
@@ -842,9 +1223,10 @@ extension on SessionInfo {
 
 /// A row that stays at the top of the list while what it heads scrolls by.
 class _PinnedRow extends SliverPersistentHeaderDelegate {
-  _PinnedRow({required this.height, required this.color, required this.child});
+  _PinnedRow({required this.height, required this.color, required this.gutter, required this.child});
   final double height;
   final Color color;
+  final double gutter;
   final Widget child;
 
   @override
@@ -855,7 +1237,10 @@ class _PinnedRow extends SliverPersistentHeaderDelegate {
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => ColoredBox(
     color: color,
-    child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: child),
+    child: Padding(
+      padding: EdgeInsets.symmetric(horizontal: gutter),
+      child: child,
+    ),
   );
 
   @override

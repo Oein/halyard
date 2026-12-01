@@ -13,6 +13,7 @@ import 'sticky_fold.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
+import 'workflows.dart';
 
 void showAgent(BuildContext context, SessionController ctl, AgentInfo a) =>
     showPanel<void>(context, AgentScreen(ctl: ctl, agent: a), width: 860, height: 720);
@@ -29,10 +30,7 @@ void showAgents(BuildContext context, SessionController ctl) => showPanel<void>(
         if (agents.isEmpty) {
           return const EmptyState(icon: Icons.hub_outlined, title: '이 세션에서 띄운 에이전트가 없습니다');
         }
-        return ListView(
-          padding: const EdgeInsets.all(12),
-          children: [AgentList(ctl: ctl, agents: agents)],
-        );
+        return AgentList(ctl: ctl, agents: agents);
       },
     ),
   ),
@@ -48,46 +46,35 @@ String elapsed(Duration d) {
 }
 
 /// Running agents first, then the rest, newest first. The running ones'
-/// clocks tick.
-class AgentList extends StatefulWidget {
+/// clocks tick, each on its own.
+class AgentList extends StatelessWidget {
   const AgentList({super.key, required this.ctl, required this.agents, this.limit});
   final SessionController ctl;
   final List<AgentInfo> agents;
 
   /// Shows the running rows, this many at most, the next fading into
-  /// "더 보기".
+  /// "더 보기". Without it the list scrolls on its own and builds only the
+  /// rows in view (the all-agents panel, with hundreds of them).
   final int? limit;
 
   @override
-  State<AgentList> createState() => _AgentListState();
-}
-
-class _AgentListState extends State<AgentList> {
-  Timer? _tick;
-
-  @override
-  void initState() {
-    super.initState();
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (widget.agents.any((a) => a.running)) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _tick?.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final running = widget.agents.where((a) => a.running).toList().reversed;
-    final done = widget.agents.where((x) => !x.running).toList().reversed;
-    final rows = [
-      for (final a in [...running, ...done]) _AgentRow(a: a, onTap: () => showAgent(context, widget.ctl, a)),
-    ];
-    if (widget.limit == null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
-    return ClampedColumn(id: 'agents', visible: math.min(running.length, widget.limit!), children: rows);
+    final running = agents.where((a) => a.running).toList().reversed;
+    final done = agents.where((x) => !x.running).toList().reversed;
+    final sorted = [...running, ...done];
+    Widget row(AgentInfo a) => _AgentRow(a: a, onTap: () => showAgent(context, ctl, a));
+    if (limit == null) {
+      return ListView.builder(
+        padding: const EdgeInsets.all(12),
+        itemCount: sorted.length,
+        itemBuilder: (context, i) => row(sorted[i]),
+      );
+    }
+    return ClampedColumn(
+      id: 'agents',
+      visible: math.min(running.length, limit!),
+      children: [for (final a in sorted) row(a)],
+    );
   }
 }
 
@@ -99,13 +86,16 @@ class _AgentRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final start = a.startedAt;
-    final end = a.running ? DateTime.now() : a.updatedAt;
-    final meta = [
-      a.type ?? 'agent',
-      if (a.tools > 0) '도구 ${a.tools}회',
-      if (start != null && end != null) elapsed(end.difference(start)),
-    ].join(' · ');
+    String meta() {
+      final start = a.startedAt;
+      final end = a.running ? DateTime.now() : a.updatedAt;
+      return [
+        a.type ?? 'agent',
+        if (a.tools > 0) '도구 ${a.tools}회',
+        if (start != null && end != null) elapsed(end.difference(start)),
+      ].join(' · ');
+    }
+
     return HoverTile(
       onTap: onTap,
       tooltip: '${a.description ?? a.id}\n${a.running ? '눌러서 진행 상황 보기' : '눌러서 이 에이전트의 대화 보기'}',
@@ -131,11 +121,15 @@ class _AgentRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                   ),
-                  Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: p.muted),
+                  // Only the clock ticks, not the row around it.
+                  Ticking(
+                    on: a.running,
+                    builder: (_) => Text(
+                      meta(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: p.muted),
+                    ),
                   ),
                   if (a.running && (a.activity ?? '').isNotEmpty)
                     Text(
@@ -239,17 +233,10 @@ class _AgentScreenState extends State<AgentScreen> {
           read: widget.ctl.readPath,
           child: StickyFold(
             padding: 20,
-            child: SelectionArea(
-              child: ListView.builder(
-                reverse: true,
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-                itemCount: items.length,
-                itemBuilder: (context, i) {
-                  final item = items[items.length - 1 - i];
-                  return TimelineTile(item, key: ValueKey(item.seq));
-                },
-              ),
-            ),
+            // The chat's own list: rows kept by item, and found again by
+            // seq when a new call lands below them, so a row the user
+            // opened stays open across the polls.
+            child: TimelineList(items: items, padding: const EdgeInsets.fromLTRB(20, 12, 20, 16)),
           ),
         ),
       },

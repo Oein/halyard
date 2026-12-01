@@ -210,26 +210,45 @@ class _TerminalPanelState extends State<TerminalPanel> {
               color: p.panel,
               border: Border(bottom: BorderSide(color: p.border)),
             ),
-            child: Row(
-              children: [
-                Icon(Icons.terminal, size: 14, color: p.muted),
-                const SizedBox(width: 8),
-                Text(
+            // In a narrow pane the subtitle goes first, then the icon, and
+            // the buttons fold into one menu, so closing stays in reach.
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final w = box.maxWidth;
+                final title = Text(
                   widget.title,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 12, color: p.muted, fontWeight: FontWeight.w500),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    widget.subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: p.idle),
-                  ),
-                ),
-                ...widget.actions,
-                IconBtn(icon: Icons.close, tooltip: '터미널 닫기', size: 14, onPressed: widget.onClose),
-              ],
+                );
+                final fold = widget.actions.length > 1 && w < 64 + (widget.actions.length + 1) * smallControlHeight;
+                return Row(
+                  children: [
+                    if (w >= 120) ...[Icon(Icons.terminal, size: 14, color: p.muted), const SizedBox(width: 8)],
+                    if (w >= 220) ...[
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: w / 2),
+                        child: title,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          widget.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: p.idle),
+                        ),
+                      ),
+                    ] else
+                      Expanded(
+                        child: Tooltip(message: '${widget.title}\n${widget.subtitle}', child: title),
+                      ),
+                    if (fold) _FoldedActions(widget.actions) else ...widget.actions,
+                    IconBtn(icon: Icons.close, tooltip: '터미널 닫기', size: 14, onPressed: widget.onClose),
+                  ],
+                );
+              },
             ),
           ),
         if (_error != null) Padding(padding: const EdgeInsets.all(12), child: Text(_error!)),
@@ -597,5 +616,37 @@ class _BarKeyState extends State<_BarKey> {
     key = MouseRegion(cursor: SystemMouseCursors.click, child: key);
     if (widget.tooltip != null) key = Tooltip(message: widget.tooltip!, child: key);
     return Semantics(button: true, label: widget.semanticLabel ?? widget.tooltip ?? widget.label, child: key);
+  }
+}
+
+/// A narrow title bar's buttons as one "⋯" menu: each [IconBtn] by its
+/// tooltip; anything else stays as it is.
+class _FoldedActions extends StatelessWidget {
+  const _FoldedActions(this.actions);
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final buttons = actions.whereType<IconBtn>().toList();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ...actions.where((a) => a is! IconBtn),
+        if (buttons.isNotEmpty)
+          Builder(
+            builder: (context) => IconBtn(
+              icon: Icons.more_horiz,
+              tooltip: '더 보기',
+              size: 14,
+              onPressed: () async {
+                final i = await showAppMenu<int>(context, [
+                  for (final (i, b) in buttons.indexed) menuItem(i, b.tooltip, enabled: b.onPressed != null),
+                ]);
+                if (i != null) buttons[i].onPressed?.call();
+              },
+            ),
+          ),
+      ],
+    );
   }
 }

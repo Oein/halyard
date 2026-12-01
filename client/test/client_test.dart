@@ -1754,10 +1754,11 @@ void main() {
     expect(during, hasLength(3));
     expect(before.every((w) => during.any((d) => identical(d, w))), isTrue);
 
-    // A new event builds the list again.
+    // A new event builds the list again, but the rows whose events did not
+    // change are kept: only the new reply's row is made.
     ctl.addEvents([ev(3, EventKind.assistantText, text: 'Written')]);
     await tester.pump();
-    expect(before.any((w) => rows().any((d) => identical(d, w))), isFalse);
+    expect(before.every((w) => rows().any((d) => identical(d, w))), isTrue);
     await tester.pumpWidget(const SizedBox());
   });
 

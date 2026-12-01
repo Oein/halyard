@@ -1,6 +1,7 @@
 // Adding a project: clone a GitHub repository with the server's gh login,
 // pick a folder on the server, or clone any git URL.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,74 +41,118 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final size = MediaQuery.sizeOf(context);
+    // A phone's keyboard takes the bottom of the screen: the dialog fits
+    // in what is left (it was cut off below), with less margin around it.
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final phone = size.width < 600;
+    final inset = phone ? 8.0 : 16.0;
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(phone ? 14 : 20, phone ? 8 : 14, phone ? 6 : 10, 0),
+      child: Row(
+        children: [
+          Expanded(child: Text('프로젝트 추가', style: Theme.of(context).dialogTheme.titleTextStyle)),
+          IconBtn(icon: Icons.close, tooltip: '닫기', onPressed: () => Navigator.pop(context)),
+        ],
+      ),
+    );
+    final tabs = TabBar(
+      isScrollable: true,
+      tabAlignment: TabAlignment.start,
+      labelColor: p.text,
+      unselectedLabelColor: p.muted,
+      indicatorColor: p.accent,
+      dividerColor: p.border,
+      padding: EdgeInsets.symmetric(horizontal: phone ? 2 : 8),
+      tabs: const [
+        Tab(text: 'GitHub'),
+        Tab(text: '서버 폴더'),
+        Tab(text: 'Git URL'),
+      ],
+    );
+    final views = TabBarView(
+      children: [
+        _GitHubTab(conn: widget.conn, onDone: _done, keyboard: phone && keyboard > 0),
+        _FolderTab(conn: widget.conn, onDone: _done),
+        _UrlTab(conn: widget.conn, onDone: _done),
+      ],
+    );
+    final footer = Container(
+      padding: EdgeInsets.fromLTRB(phone ? 6 : 12, phone ? 2 : 4, phone ? 14 : 20, phone ? 4 : 10),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: p.border)),
+      ),
+      child: CheckboxListTile(
+        value: _startSession,
+        onChanged: (v) => setState(() => _startSession = v ?? false),
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        title: const Text('추가한 뒤 바로 새 세션 시작'),
+      ),
+    );
     return Dialog(
-      insetPadding: const EdgeInsets.all(16),
+      insetPadding: EdgeInsets.all(inset),
       child: SizedBox(
         width: 720,
-        height: size.height < 700 ? size.height - 32 : 640,
+        height: (size.height - keyboard - inset * 2 - MediaQuery.paddingOf(context).vertical).clamp(240.0, 640.0),
         child: DefaultTabController(
           length: 3,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 10, 0),
-                child: Row(
-                  children: [
-                    Expanded(child: Text('프로젝트 추가', style: Theme.of(context).dialogTheme.titleTextStyle)),
-                    IconBtn(icon: Icons.close, tooltip: '닫기', onPressed: () => Navigator.pop(context)),
-                  ],
-                ),
-              ),
-              TabBar(
-                isScrollable: true,
-                tabAlignment: TabAlignment.start,
-                labelColor: p.text,
-                unselectedLabelColor: p.muted,
-                indicatorColor: p.accent,
-                dividerColor: p.border,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                tabs: const [
-                  Tab(text: 'GitHub'),
-                  Tab(text: '서버 폴더'),
-                  Tab(text: 'Git URL'),
-                ],
-              ),
-              Expanded(
-                child: TabBarView(
-                  children: [
-                    _GitHubTab(conn: widget.conn, onDone: _done),
-                    _FolderTab(conn: widget.conn, onDone: _done),
-                    _UrlTab(conn: widget.conn, onDone: _done),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.fromLTRB(12, 4, 20, 10),
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: p.border)),
-                ),
-                child: CheckboxListTile(
-                  value: _startSession,
-                  onChanged: (v) => setState(() => _startSession = v ?? false),
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('추가한 뒤 바로 새 세션 시작'),
-                ),
-              ),
-            ],
+            children: phone
+                ? [
+                    // On a phone the title, the tabs and the tab's page
+                    // scroll as one when the keyboard leaves too little
+                    // room; the page keeps enough height for its list.
+                    Expanded(
+                      child: CustomScrollView(
+                        slivers: [
+                          SliverToBoxAdapter(child: header),
+                          SliverToBoxAdapter(child: tabs),
+                          SliverLayoutBuilder(
+                            builder: (context, c) {
+                              final tab = DefaultTabController.of(context);
+                              return ListenableBuilder(
+                                listenable: tab,
+                                builder: (context, child) => SliverToBoxAdapter(
+                                  child: SizedBox(
+                                    height: math.max(
+                                      _phonePage[tab.index],
+                                      c.viewportMainAxisExtent - c.precedingScrollExtent,
+                                    ),
+                                    child: child,
+                                  ),
+                                ),
+                                child: views,
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    footer,
+                  ]
+                : [header, tabs, Expanded(child: views), footer],
           ),
         ),
       ),
     );
   }
+
+  /// The least height each tab's page gets on a phone, by tab: the rows
+  /// around its list (the GitHub tab's login row goes while the keyboard
+  /// is up) and two repositories or a few folders; the URL tab scrolls.
+  static const _phonePage = [280.0, 230.0, 200.0];
 }
 
 class _GitHubTab extends StatefulWidget {
-  const _GitHubTab({required this.conn, required this.onDone});
+  const _GitHubTab({required this.conn, required this.onDone, this.keyboard = false});
   final ServerConn conn;
   final void Function(Project) onDone;
+
+  /// A phone's keyboard is up. Read above the dialog: a [Dialog] hides the
+  /// keyboard's inset from what it holds.
+  final bool keyboard;
 
   @override
   State<_GitHubTab> createState() => _GitHubTabState();
@@ -283,35 +328,50 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
     final repos = _repos ?? const <GitHubRepo>[];
     final dest =
         '${widget.conn.info?.projectsDir ?? '~/projects'}/${_name.text.isEmpty ? (_picked?.name ?? '…') : _name.text}';
+    final phone = isPhoneWidth(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      padding: EdgeInsets.fromLTRB(phone ? 12 : 20, phone ? 8 : 12, phone ? 12 : 20, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 13,
-                backgroundColor: p.accentSoft,
-                child: Text(
-                  st.login!.substring(0, 1).toUpperCase(),
-                  style: TextStyle(fontSize: 12, color: p.accent, fontWeight: FontWeight.w600),
+          // With a phone's keyboard up the list needs the room more than
+          // who is logged in.
+          if (!widget.keyboard) ...[
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 13,
+                  backgroundColor: p.accentSoft,
+                  child: Text(
+                    st.login!.substring(0, 1).toUpperCase(),
+                    style: TextStyle(fontSize: 12, color: p.accent, fontWeight: FontWeight.w600),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('서버의 gh 로그인 사용 · ${st.login}', style: const TextStyle(fontWeight: FontWeight.w500)),
-                    Text('앱은 토큰을 따로 받지 않습니다', style: TextStyle(fontSize: 12, color: p.muted)),
-                  ],
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '서버의 gh 로그인 사용 · ${st.login}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w500),
+                      ),
+                      Text(
+                        '앱은 토큰을 따로 받지 않습니다',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: p.muted),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              TextButton(onPressed: _load, child: const Text('새로 고침')),
-            ],
-          ),
-          const SizedBox(height: 10),
+                TextButton(onPressed: _load, child: const Text('새로 고침')),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
           Row(
             children: [
               Container(
@@ -351,7 +411,9 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
               Expanded(
                 child: TextField(
                   controller: _query,
-                  autofocus: true,
+                  // On a phone the keyboard would take half the dialog
+                  // before anything is typed.
+                  autofocus: isDesktop,
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search, size: 16),
                     hintText: _owner == null ? '저장소 검색' : '${_owner!.label}에서 검색',
@@ -364,9 +426,7 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
           const SizedBox(height: 10),
           Expanded(
             child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-              ),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(10)),
               // The border over the clipped content, or the content's corners
               // cut into its curve.
               foregroundDecoration: BoxDecoration(
@@ -471,6 +531,9 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
                   decoration: InputDecoration(
                     labelText: '폴더 이름',
                     helperText: dest.replaceFirst(widget.conn.info?.home ?? '\u0000', '~'),
+                    // A long projects folder wraps, so the folder name at
+                    // its end, the part being edited, still shows.
+                    helperMaxLines: 3,
                   ),
                   onChanged: (_) => setState(() {}),
                   onSubmitted: (_) => _picked == null || _busy ? null : _clone(),
@@ -563,13 +626,38 @@ class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMix
     await _add('${l.path}/$name', create: true);
   }
 
+  /// A subfolder: a click goes in, "추가" adds it. A git repository says so
+  /// on its line, so every tile is one height.
+  Widget _dirTile(FsListing l, FsEntry e) {
+    final p = Palette.of(context);
+    return ListTile(
+      leading: Icon(e.git ? Icons.source_outlined : Icons.folder_outlined, size: 18),
+      title: Row(
+        children: [
+          Flexible(
+            child: Tooltip(
+              message: e.name,
+              waitDuration: rowTooltipWait,
+              child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+          if (e.git) ...[const SizedBox(width: 6), Pill('git 저장소', color: p.muted, background: p.panel2, bold: false)],
+        ],
+      ),
+      onTap: () => _go('${l.path == '/' ? '' : l.path}/${e.name}'),
+      trailing: TextButton(onPressed: () => _add('${l.path}/${e.name}'), child: const Text('추가')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final p = Palette.of(context);
     final l = _listing;
+    final phone = isPhoneWidth(context);
+    final dirs = l == null ? const <FsEntry>[] : l.entries.where((e) => e.dir).toList();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+      padding: EdgeInsets.fromLTRB(phone ? 12 : 20, phone ? 8 : 12, phone ? 12 : 20, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -604,7 +692,7 @@ class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMix
                         ),
                       )
                     : Tooltip(
-                        message: '눌러서 경로 입력',
+                        message: l == null ? '눌러서 경로 입력' : '${l.path}\n눌러서 경로 입력',
                         waitDuration: rowTooltipWait,
                         child: MouseRegion(
                           cursor: SystemMouseCursors.text,
@@ -613,7 +701,14 @@ class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMix
                             onTap: l == null ? null : _startTyping,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 6),
-                              child: Text(l?.path ?? '', style: mono(context), overflow: TextOverflow.ellipsis),
+                              // A long path scrolls sideways and opens at its
+                              // end: the folder it is in stays in view.
+                              child: SingleChildScrollView(
+                                key: ValueKey(l?.path),
+                                scrollDirection: Axis.horizontal,
+                                reverse: true,
+                                child: Text(l?.path ?? '', style: mono(context), maxLines: 1, softWrap: false),
+                              ),
                             ),
                           ),
                         ),
@@ -629,13 +724,23 @@ class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMix
               ),
             ],
           ),
-          if (_error != null) Text(_error!, style: TextStyle(color: p.red)),
+          if (_error != null)
+            // Two lines at most (an error with a long path in it); the whole
+            // of it on hover or a long press.
+            Tooltip(
+              message: _error!,
+              waitDuration: rowTooltipWait,
+              child: Text(
+                _error!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: p.red),
+              ),
+            ),
           const SizedBox(height: 6),
           Expanded(
             child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-              ),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(10)),
               // The border over the clipped content, or the content's corners
               // cut into its curve.
               foregroundDecoration: BoxDecoration(
@@ -645,17 +750,12 @@ class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMix
               clipBehavior: Clip.antiAlias,
               child: l == null
                   ? const Center(child: CircularProgressIndicator())
-                  : ListView(
-                      children: [
-                        for (final e in l.entries.where((e) => e.dir))
-                          ListTile(
-                            leading: Icon(e.git ? Icons.source_outlined : Icons.folder_outlined, size: 18),
-                            title: Text(e.name),
-                            subtitle: e.git ? const Text('git 저장소') : null,
-                            onTap: () => _go('${l.path == '/' ? '' : l.path}/${e.name}'),
-                            trailing: TextButton(onPressed: () => _add('${l.path}/${e.name}'), child: const Text('추가')),
-                          ),
-                      ],
+                  // Built as it scrolls, every tile one height, so a folder
+                  // of thousands opens and jumps without laying them all out.
+                  : ListView.builder(
+                      itemCount: dirs.length,
+                      prototypeItem: dirs.isEmpty ? null : _dirTile(l, dirs.first),
+                      itemBuilder: (context, i) => _dirTile(l, dirs[i]),
                     ),
             ),
           ),
@@ -702,8 +802,9 @@ class _UrlTabState extends State<_UrlTab> {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final phone = isPhoneWidth(context);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+      padding: EdgeInsets.fromLTRB(phone ? 12 : 20, phone ? 12 : 16, phone ? 12 : 20, 8),
       children: [
         TextField(
           controller: _url,
@@ -718,6 +819,7 @@ class _UrlTabState extends State<_UrlTab> {
           decoration: InputDecoration(
             labelText: '폴더 이름 (선택)',
             helperText: '${widget.conn.info?.projectsDir ?? '~/projects'} 아래에 clone합니다',
+            helperMaxLines: 3,
           ),
         ),
         const SizedBox(height: 8),

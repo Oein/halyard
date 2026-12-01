@@ -43,6 +43,57 @@ class SessionScreen extends StatelessWidget {
 // Drafts survive switching between sessions.
 final _drafts = <String, String>{};
 
+// Big pastes held out of the input, by session: each shows there as its
+// placeholder ("[붙여 넣은 텍스트 #1 · 1,234줄]") and goes out in its place.
+final _pastes = <String, Map<String, String>>{};
+
+/// A paste at least this long (or [_pasteLines] lines) is held out of the
+/// input: laid out in full, every keystroke after it relaid out it all.
+const _pasteChars = 20000;
+const _pasteLines = 300;
+
+/// Hands [onBig] what one edit inserts when it is a big paste, putting
+/// the placeholder it returns there instead. Any paste: a phone keyboard's
+/// own comes as an edit from the input method, never through [_paste].
+class _BigPaste extends TextInputFormatter {
+  _BigPaste(this.onBig);
+  final String Function(String text) onBig;
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final a = oldValue.text, b = newValue.text;
+    // Cheap for every keystroke: only a jump in length is looked at.
+    if (b.length - a.length < _pasteLines) return newValue;
+    var start = 0;
+    final most = min(a.length, b.length);
+    while (start < most && a.codeUnitAt(start) == b.codeUnitAt(start)) {
+      start++;
+    }
+    var end = 0;
+    while (end < most - start && a.codeUnitAt(a.length - 1 - end) == b.codeUnitAt(b.length - 1 - end)) {
+      end++;
+    }
+    final inserted = b.substring(start, b.length - end);
+    if (!_isBig(inserted)) return newValue;
+    final token = onBig(inserted);
+    final text = b.replaceRange(start, b.length - end, token);
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: start + token.length),
+    );
+  }
+}
+
+bool _isBig(String text) {
+  if (text.length >= _pasteChars) return true;
+  if (text.length < _pasteLines) return false;
+  var lines = 0;
+  for (var i = 0; i < text.length; i++) {
+    if (text.codeUnitAt(i) == 10 && ++lines >= _pasteLines) return true;
+  }
+  return false;
+}
+
 class SessionView extends StatefulWidget {
   const SessionView({
     super.key,
@@ -86,6 +137,34 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   /// The attachments' own scroll, when there are more than fit.
   final _chips = ScrollController();
+
+  /// This session's big pastes, by the placeholder that stands for each.
+  Map<String, String> get _held => _pastes.putIfAbsent(widget.sessionId, () => {});
+
+  /// Holds [text] out of the input and returns its placeholder.
+  String _holdPaste(String text) {
+    final lines = '\n'.allMatches(text).length + (text.endsWith('\n') ? 0 : 1);
+    var n = _held.length + 1;
+    while (_held.keys.any((k) => k.startsWith('[붙여 넣은 텍스트 #$n '))) {
+      n++;
+    }
+    final token = '[붙여 넣은 텍스트 #$n · ${_count(lines)}줄]';
+    _held[token] = text;
+    return token;
+  }
+
+  static String _count(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
+
+  /// [t] with each big paste's placeholder put back to its text.
+  String _expandPastes(String t) {
+    var out = t;
+    for (final e in _held.entries) {
+      if (out.contains(e.key)) out = out.replaceAll(e.key, e.value);
+    }
+    return out;
+  }
+
+  late final _bigPaste = _BigPaste(_holdPaste);
 
   /// Uploads in flight; a message sent meanwhile waits for them.
   bool get _uploading => ctl.uploading;
@@ -256,10 +335,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       return;
     }
     final ok = await guard(context, () async {
-      await ctl.send(t, attachments: [for (final a in sent) a.$1]);
+      await ctl.send(_expandPastes(t), attachments: [for (final a in sent) a.$1]);
       return true;
     });
     if (typed && ok != true) _restore(t);
+    if (ok == true && typed) _held.removeWhere((token, _) => t.contains(token));
     if (!mounted) return;
     if (ok == true) _maybeShowTerminal(t);
     setState(() {
@@ -362,7 +442,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       return;
     }
     // The prompt back in the input, before anything typed meanwhile.
-    final body = splitAttachments(text).$1.trimRight();
+    var body = splitAttachments(text).$1.trimRight();
+    if (_isBig(body)) body = _holdPaste(body);
     final rest = _input.text;
     final all = rest.trim().isEmpty ? body : '$body\n$rest';
     _input.value = TextEditingValue(
@@ -427,8 +508,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       await _upload([UploadSource.bytes('pasted-$stamp.png', image)]);
       return;
     }
-    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    if (text == null || text.isEmpty) return;
+    var text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (text == null || text.isEmpty || !mounted) return;
+    if (_isBig(text)) text = _holdPaste(text);
     final v = _input.value;
     final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
     _input.value = v
@@ -535,7 +617,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   bool _updateAt() {
     final v = _input.value;
     final end = v.selection.isCollapsed ? v.selection.baseOffset : -1;
-    final m = end < 0 ? null : _atQuery.firstMatch(v.text.substring(0, end));
+    // Only the end before the cursor: the whole text, at every keystroke,
+    // was what a long draft cost.
+    final from = max(0, end - 256);
+    var m = end < 0 || end > v.text.length ? null : _atQuery.firstMatch(v.text.substring(from, end));
+    // Matched at the cut: a mention only if a space came before it.
+    if (m != null && from > 0 && m.start == 0 && m.group(1)!.isEmpty && v.text[from - 1].trim().isNotEmpty) m = null;
     if (m == null || !_focus.hasFocus || _slashDismissed == v.text) return false;
     final query = m.group(2)!;
     final at = (end - query.length - 1, end);
@@ -605,17 +692,24 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     return KeyEventResult.handled;
   }
 
+  /// Scrolls the list so the selected row shows whole, with the list's
+  /// padding past it at either end.
   void _revealSlash() {
     if (!_slashScroll.hasClients) return;
-    const row = _SlashList.rowHeight;
-    final top = _slashIndex * row;
+    const pad = _SlashList.listPad;
+    final row = _SlashList.rowExtent(files: _at != null, width: _slashWidth);
+    final top = pad + _slashIndex * row;
     final pos = _slashScroll.position;
-    if (top < pos.pixels) {
-      _slashScroll.jumpTo(top);
-    } else if (top + row > pos.pixels + pos.viewportDimension) {
-      _slashScroll.jumpTo(top + row - pos.viewportDimension);
+    if (top - pad < pos.pixels) {
+      _slashScroll.jumpTo(top - pad);
+    } else if (top + row + pad > pos.pixels + pos.viewportDimension) {
+      _slashScroll.jumpTo((top + row + pad - pos.viewportDimension).clamp(0.0, pos.maxScrollExtent));
     }
   }
+
+  /// How wide the list is, as last laid out: its rows take two lines
+  /// when narrow.
+  double _slashWidth = double.infinity;
 
   /// Completes the input to a command, or sends it when [run] and it
   /// needs no arguments.
@@ -632,7 +726,6 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     _focus.requestFocus();
   }
 
-  /// Hangs the suggestions above [composer], as wide as it.
   /// The space above the input, below the screen's top (and its notch), for
   /// the command list; on a phone with the keyboard up it is little.
   double _roomAbove(BuildContext context) {
@@ -643,39 +736,51 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   final _composerKey = GlobalKey();
 
+  /// Hangs the suggestions above [composer], as wide as it. With less room
+  /// there than one row (a landscape phone with the keyboard up), it comes
+  /// down over the input's top as far as that row needs, never past the
+  /// screen's top.
   Widget _withSlashList(Widget composer) => LayoutBuilder(
-    builder: (context, box) => OverlayPortal(
-      controller: _slashPortal,
-      overlayChildBuilder: (_) => Positioned(
-        left: 0,
-        top: 0,
-        child: CompositedTransformFollower(
-          link: _slashLink,
-          targetAnchor: Alignment.topLeft,
-          followerAnchor: Alignment.bottomLeft,
-          offset: const Offset(0, -6),
-          child: TextFieldTapRegion(
-            child: SizedBox(
-              width: box.maxWidth,
-              child: _SlashList(
-                files: _at != null,
-                commands: _matches,
-                busy: ctl.info?.state == SessionState.working,
-                selected: _slashIndex.clamp(0, _matches.length - 1),
-                controller: _slashScroll,
-                onHover: (i) => setState(() => _slashIndex = i),
-                onPick: (c) => _at != null ? _pickFile(c.name) : _pickSlash(c, run: true),
-                room: _roomAbove(context),
+    builder: (context, box) {
+      _slashWidth = box.maxWidth;
+      return OverlayPortal(
+        controller: _slashPortal,
+        overlayChildBuilder: (context) {
+          final room = _roomAbove(context);
+          final least = _SlashList.leastHeight(files: _at != null, width: box.maxWidth);
+          final down = room.isFinite ? max(0.0, least - room) : 0.0;
+          return Positioned(
+            left: 0,
+            top: 0,
+            child: CompositedTransformFollower(
+              link: _slashLink,
+              targetAnchor: Alignment.topLeft,
+              followerAnchor: Alignment.bottomLeft,
+              offset: Offset(0, down - 6),
+              child: TextFieldTapRegion(
+                child: SizedBox(
+                  width: box.maxWidth,
+                  child: _SlashList(
+                    files: _at != null,
+                    commands: _matches,
+                    busy: ctl.info?.state == SessionState.working,
+                    selected: _slashIndex.clamp(0, _matches.length - 1),
+                    controller: _slashScroll,
+                    onHover: (i) => setState(() => _slashIndex = i),
+                    onPick: (c) => _at != null ? _pickFile(c.name) : _pickSlash(c, run: true),
+                    room: room + down,
+                  ),
+                ),
               ),
             ),
-          ),
+          );
+        },
+        child: CompositedTransformTarget(
+          link: _slashLink,
+          child: KeyedSubtree(key: _composerKey, child: composer),
         ),
-      ),
-      child: CompositedTransformTarget(
-        link: _slashLink,
-        child: KeyedSubtree(key: _composerKey, child: composer),
-      ),
-    ),
+      );
+    },
   );
 
   /// Commands that answer in the TUI open the terminal next to the chat.
@@ -738,8 +843,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         showPorts(context, widget.conn, cwd: info?.cwd);
       case 'agents':
         showAgents(context, ctl);
+      case 'workflows':
+        showWorkflows(context, ctl);
       case 'tasks':
         showTasks(context, ctl);
+      case 'header':
+        final app = AppScope.maybeOf(context);
+        app?.setCompactHeader(!app.compactHeader);
       case 'terminal':
         await _openShell();
       case 'rename':
@@ -820,71 +930,68 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             return Scaffold(
               backgroundColor: p.bg,
               appBar: widget.embedded ? null : _phoneBar(context, info),
-              body: Column(
-                children: [
-                  if (widget.embedded) RepaintBoundary(child: _header(context, info)),
-                  if (term)
-                    Expanded(child: _terminalView(context, info, compact))
-                  else
-                    Expanded(
-                      child: FileDropZone(
-                        label: '놓으면 메시지에 첨부합니다',
-                        onFiles: _upload,
-                        // This Mac's own rcld reads the folder where it is.
-                        onFolders: widget.conn.profile.local ? _insertPaths : null,
-                        child: AttachmentScope(
-                          load: ctl.download,
-                          read: ctl.readPath,
-                          child: PortScope(
-                            conn: widget.conn,
-                            child: ChatActions(
-                              // Claude Code's rewind, and Codex's; other agents have none rcld drives.
-                              onRewind:
-                                  info != null &&
-                                      info.running &&
-                                      info.state == SessionState.idle &&
-                                      (info.claude || info.agent == 'codex')
-                                  ? _rewind
-                                  : null,
-                              onSendNow: info?.state == SessionState.working
-                                  ? () async => guard(context, ctl.sendNow)
-                                  : null,
-                              agents: info?.agents ?? const [],
-                              onOpenAgent: (a) => showAgent(context, ctl, a),
-                              workflows: info?.workflows ?? const [],
-                              onOpenWorkflow: (r) => showWorkflow(context, ctl, r.id),
-                              child: _conversation(context, items, info, compact),
+              body: LayoutBuilder(
+                builder: (context, view) => Column(
+                  children: [
+                    if (widget.embedded) RepaintBoundary(child: _header(context, info)),
+                    if (term)
+                      Expanded(child: _terminalView(context, info, compact))
+                    else
+                      Expanded(
+                        child: FileDropZone(
+                          label: '놓으면 메시지에 첨부합니다',
+                          onFiles: _upload,
+                          // This Mac's own rcld reads the folder where it is.
+                          onFolders: widget.conn.profile.local ? _insertPaths : null,
+                          child: AttachmentScope(
+                            load: ctl.download,
+                            read: ctl.readPath,
+                            child: PortScope(
+                              conn: widget.conn,
+                              child: ChatActions(
+                                // Claude Code's rewind, and Codex's; other agents have none rcld drives.
+                                onRewind:
+                                    info != null &&
+                                        info.running &&
+                                        info.state == SessionState.idle &&
+                                        (info.claude || info.agent == 'codex')
+                                    ? _rewind
+                                    : null,
+                                onSendNow: info?.state == SessionState.working
+                                    ? () async => guard(context, ctl.sendNow)
+                                    : null,
+                                agents: info?.agents ?? const [],
+                                onOpenAgent: (a) => showAgent(context, ctl, a),
+                                workflows: info?.workflows ?? const [],
+                                onOpenWorkflow: (r) => showWorkflow(context, ctl, r.id),
+                                child: _conversation(context, items, info, compact),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  if (widget.shellOpen && info != null) ...[
-                    PaneResizer(
-                      axis: Axis.vertical,
-                      onDrag: (dy) => setState(
-                        () => _terminalHeight = (_terminalHeight - dy).clamp(
-                          140,
-                          MediaQuery.sizeOf(context).height - 260,
+                    if (widget.shellOpen && info != null) ...[
+                      PaneResizer(
+                        axis: Axis.vertical,
+                        onDrag: (dy) => setState(
+                          () => _terminalHeight = (_terminalHeight - dy).clamp(120.0, _shellMost(view.maxHeight)),
+                        ),
+                        onEnd: () {},
+                        onReset: () => setState(() => _terminalHeight = 320),
+                      ),
+                      SizedBox(
+                        height: _terminalHeight.clamp(120.0, _shellMost(view.maxHeight)),
+                        child: _SessionShell(
+                          key: ValueKey('shell-${widget.sessionId}'),
+                          conn: widget.conn,
+                          sessionId: widget.sessionId,
+                          cwd: info.cwd,
+                          onClose: widget.onCloseShell,
                         ),
                       ),
-                      onEnd: () {},
-                      onReset: () => setState(() => _terminalHeight = 320),
-                    ),
-                    SizedBox(
-                      // At most half the view, so the conversation and its input keep
-                      // room in a small window.
-                      height: _terminalHeight.clamp(120.0, max(120.0, MediaQuery.sizeOf(context).height * 0.5)),
-                      child: _SessionShell(
-                        key: ValueKey('shell-${widget.sessionId}'),
-                        conn: widget.conn,
-                        sessionId: widget.sessionId,
-                        cwd: info.cwd,
-                        onClose: widget.onCloseShell,
-                      ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             );
           },
@@ -893,52 +1000,68 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     );
   }
 
+  /// How tall the shell panel may be in a view [height] tall: half of it,
+  /// and never so much that the header, the conversation and its input
+  /// lose the 300 or so they need in a small window.
+  static double _shellMost(double height) => max(120.0, min(height * 0.5, height - 300));
+
   /// The whole session as Claude Code's own screen. Permission requests
   /// still come through the app's hooks, so their cards stay above it.
   Widget _terminalView(BuildContext context, SessionInfo? info, bool compact) {
     final running = info?.running ?? false;
     final fresh = info?.fresh ?? false;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ..._pendingCards(context, compact),
-        if (ctl.pending.isNotEmpty) const SizedBox(height: 8),
-        Expanded(
-          child: running
-              ? TerminalPanel(
-                  key: ValueKey('fullterm-${widget.sessionId}'),
-                  ctl: ctl,
-                  focusRequest: widget.focusRequest,
-                )
-              : EmptyState(
-                  icon: Icons.terminal,
-                  title: fresh ? '터미널에서 ${josa(_agentLong, '을', '를')} 시작합니다' : '${josa(_agentLong, '이', '가')} 멈춰 있습니다',
-                  body: ctl.error,
-                  action: FilledButton.icon(
-                    onPressed: () => guard(context, ctl.resume),
-                    icon: const Icon(Icons.play_arrow, size: 16),
-                    label: Text(fresh ? '시작' : '재개'),
+    // The cards share the view with the terminal, which keeps a good part
+    // of it: its rows (and the server's PTY) never shrink to nothing.
+    return LayoutBuilder(
+      builder: (context, box) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (ctl.pending.isNotEmpty) ...[
+            _pendingCards(compact, _pendingRoom(box.maxHeight - 8, keep: _terminalKeep(box.maxHeight))),
+            const SizedBox(height: 8),
+          ],
+          Expanded(
+            child: running
+                ? TerminalPanel(
+                    key: ValueKey('fullterm-${widget.sessionId}'),
+                    ctl: ctl,
+                    focusRequest: widget.focusRequest,
+                  )
+                : EmptyState(
+                    icon: Icons.terminal,
+                    title: fresh
+                        ? '터미널에서 ${josa(_agentLong, '을', '를')} 시작합니다'
+                        : '${josa(_agentLong, '이', '가')} 멈춰 있습니다',
+                    body: ctl.error,
+                    action: FilledButton.icon(
+                      onPressed: () => guard(context, ctl.resume),
+                      icon: const Icon(Icons.play_arrow, size: 16),
+                      label: Text(fresh ? '시작' : '재개'),
+                    ),
                   ),
-                ),
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 
-  List<Widget> _pendingCards(BuildContext context, bool compact) => [
-    for (final r in ctl.pending)
-      Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 8, compact ? 10 : 24, 0),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: 860, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
-            child: SingleChildScrollView(
-              child: PermissionCard(key: ValueKey(r.requestId), ctl: ctl, req: r, compact: compact),
-            ),
-          ),
-        ),
-      ),
-  ];
+  /// What the terminal keeps of [room] while cards are up.
+  static double _terminalKeep(double room) => max(room * 0.45, min(160, room * 0.6));
+
+  /// What the timeline keeps of [room] (the height it and the cards share
+  /// once the input has its own) while cards are up: a few rows of it, and
+  /// less as room runs short (the keyboard up), where the request the
+  /// agent waits on comes first.
+  static double _timelineKeep(double room) => (room * 0.3 - 60).clamp(min(48, room * 0.2), 240);
+
+  /// How tall the pending cards may be in [room], of which the view beside
+  /// them keeps [keep]: some 60% of it, or 400px where that leaves a card
+  /// too little for its buttons (a short screen, the keyboard up).
+  static double _pendingRoom(double room, {required double keep}) => max(0, min(room - keep, max(room * 0.6, 400)));
+
+  /// The requests waiting on the user, in one region at most [maxHeight] tall.
+  Widget _pendingCards(bool compact, double maxHeight) =>
+      _PendingCards(key: const ValueKey('pending'), ctl: ctl, compact: compact, maxHeight: maxHeight);
 
   // The chat's items, built again only when what they come from changed:
   // the session pushes many updates (its status, other sessions) that
@@ -970,14 +1093,39 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     return _items;
   }
 
+  /// What the timeline keeps of [room] (the conversation's height) from
+  /// the input, however much is typed or attached.
+  static double _inputKeep(double room) => isDesktop ? min(120, room * 0.35) : min(60, room * 0.15);
+
   Widget _conversation(BuildContext context, List<TimelineItem> items, SessionInfo? info, bool compact) {
+    // The height the conversation really has: below the header, above the
+    // keyboard and the shell panel.
+    return LayoutBuilder(builder: (context, outer) => _conversationIn(context, items, info, compact, outer.maxHeight));
+  }
+
+  Widget _conversationIn(BuildContext context, List<TimelineItem> items, SessionInfo? info, bool compact, double room) {
+    final inputMax = room.isFinite ? max(0.0, room - _inputKeep(room)) : double.infinity;
     return Column(
       children: [
         // The chat scrolls in a layer of its own (its scrollbar too), the
         // input and the bar that moves while Claude works in theirs.
-        Expanded(child: RepaintBoundary(child: _timeline(context, items, info, compact))),
-        if (info?.state == SessionState.working) const RepaintBoundary(child: LinearProgressIndicator(minHeight: 2)),
-        ..._pendingCards(context, compact),
+        // The pending cards share what the input leaves with the timeline,
+        // which keeps a few rows: laid out after the input, they can never
+        // push it off the screen.
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: RepaintBoundary(child: _timeline(context, items, info, compact))),
+                if (info?.state == SessionState.working)
+                  const RepaintBoundary(child: LinearProgressIndicator(minHeight: 2)),
+                if (ctl.pending.isNotEmpty)
+                  _pendingCards(compact, _pendingRoom(box.maxHeight - 2, keep: _timelineKeep(box.maxHeight))),
+              ],
+            ),
+          ),
+        ),
         if (ctl.terminalPrompt)
           Padding(
             padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 8, compact ? 10 : 24, 0),
@@ -1019,7 +1167,20 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           // Keyed: the progress bar coming and going above it took its
           // place, and the input was built anew, leaving the / list's
           // portal controller detached (no list while Claude worked).
-          RepaintBoundary(key: const ValueKey('composer'), child: _composer(context, info, compact)),
+          // At most what the timeline leaves: sized to fit it, and past
+          // that (a short landscape screen) its top scrolls away, never the
+          // input and Send at its bottom.
+          RepaintBoundary(
+            key: const ValueKey('composer'),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: inputMax),
+              child: SingleChildScrollView(
+                primary: false,
+                reverse: true,
+                child: _composer(context, info, compact, room: room, most: inputMax),
+              ),
+            ),
+          ),
         ],
       ],
     );
@@ -1081,17 +1242,24 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     );
   }
 
-  Widget _moreMenu(SessionInfo? info) {
+  /// The session's menu. [folded]: also what a narrow header has no room
+  /// for (the terminal, the header toggle).
+  Widget _moreMenu(SessionInfo? info, {bool folded = false}) {
     return Builder(
       builder: (bc) => IconBtn(
         icon: Icons.more_horiz,
         tooltip: '더보기',
         onPressed: () async {
+          final app = AppScope.maybeOf(context);
+          final compactHeader = app?.compactHeader ?? false;
           final picked = await showAppMenu<String>(bc, [
+            if (folded && info != null && widget.conn.connected) menuItem('terminal', '터미널'),
+            if (folded && app != null) menuItem('header', compactHeader ? '헤더 자세히' : '헤더 간단히'),
             menuItem('files', '파일 보기'),
             menuItem('ports', '포트 미리보기'),
             if (Goal.latest(ctl.events) != null) menuItem('goal', '목표'),
             if (info?.agents.isNotEmpty ?? false) menuItem('agents', '에이전트'),
+            if (info?.workflows.isNotEmpty ?? false) menuItem('workflows', '워크플로'),
             if (info?.tasks.isNotEmpty ?? false) menuItem('tasks', '백그라운드 작업'),
             menuItem('rename', '이름 바꾸기'),
             if (ctl.running) menuItem('stop', '$_agentShort 멈추기') else if (!ctl.fresh) menuItem('resume', '재개'),
@@ -1124,99 +1292,130 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: p.border)),
       ),
-      // Narrow windows drop the less important bits rather than overflow.
+      // Narrow windows drop the less important bits rather than overflow:
+      // the controls at the end always show, the title keeps a share, and
+      // the pills between scroll sideways in what is left.
       child: LayoutBuilder(
         builder: (context, box) {
           final w = box.maxWidth;
+          // A narrow pane: the terminal and the header toggle move to the
+          // more menu, the status to its icon.
+          final tight = w < 300;
+          final hidden = !widget.inspectorShown;
+          final pills = <Widget>[
+            Tooltip(
+              message: w < 360 ? StatusIcon.label(state, agents: info?.agentsOnly ?? false) : '',
+              child: w < 360
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: StatusIcon(state, size: 11, agents: info?.agentsOnly ?? false),
+                    )
+                  : Pill(
+                      StatusIcon.label(state, agents: info?.agentsOnly ?? false),
+                      color: p.stateColor(state),
+                      icon: StatusIcon(state, size: 11, agents: info?.agentsOnly ?? false),
+                    ),
+            ),
+            if (info?.bypass ?? false)
+              if (w >= 560)
+                Pill(
+                  'bypass',
+                  color: p.onAccent,
+                  background: p.red,
+                  icon: Icon(Icons.shield, size: 11, color: p.onAccent),
+                )
+              else
+                const BypassMark(),
+            if (goal != null && goal.active && hidden)
+              Pill(
+                '목표',
+                color: p.accent,
+                icon: Icon(Icons.flag_outlined, size: 11, color: p.accent),
+                tooltip: goal.condition,
+                onTap: () => showGoal(context, ctl),
+              ),
+            if ((info?.runningAgents ?? 0) > 0 && hidden)
+              Pill(
+                '에이전트 ${info!.runningAgents}',
+                color: p.accent,
+                icon: const AgentsPulse(size: 11),
+                tooltip: '실행 중인 에이전트 보기',
+                onTap: () => showAgents(context, ctl),
+              ),
+            if ((info?.runningWorkflows ?? 0) > 0 && hidden)
+              Pill(
+                '워크플로 ${info!.runningWorkflows}',
+                color: p.accent,
+                icon: Icon(Icons.account_tree_outlined, size: 11, color: p.accent),
+                tooltip: '실행 중인 워크플로 보기',
+                onTap: () => info.runningWorkflows == 1
+                    ? showWorkflow(context, ctl, info.workflows.firstWhere((w) => w.running).id)
+                    : showWorkflows(context, ctl),
+              ),
+            if ((info?.runningTasks ?? 0) > 0 && hidden)
+              Pill(
+                '백그라운드 ${info!.runningTasks}',
+                color: p.accent,
+                icon: Icon(Icons.terminal, size: 11, color: p.accent),
+                tooltip: '실행 중인 백그라운드 작업 보기',
+                onTap: () => showTasks(context, ctl),
+              ),
+            if ((info?.modelName ?? info?.model) != null && w >= 760)
+              Pill(info!.modelName ?? info.model!, color: p.muted, background: p.panel2, bold: false),
+          ];
           return Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Tooltip(
-                      message: compact ? crumb : '',
-                      child: Text(
-                        info?.title ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    if (!compact)
-                      Text(
-                        crumb,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: mono(context, color: p.muted),
-                      ),
-                  ],
+                child: LayoutBuilder(
+                  builder: (context, start) {
+                    // The title keeps at least this much; the pills get the rest
+                    // of the room they need, scrolling past it.
+                    final title = min(start.maxWidth, max(64.0, start.maxWidth * 0.4));
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Tooltip(
+                            message: compact ? '${info?.title ?? ''}\n$crumb' : info?.title ?? '',
+                            waitDuration: rowTooltipWait,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  info?.title ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600),
+                                ),
+                                if (!compact)
+                                  Text(
+                                    crumb,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: mono(context, color: p.muted),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: max(0.0, start.maxWidth - title - 12)),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            primary: false,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (final (i, pill) in pills.indexed) ...[if (i > 0) const SizedBox(width: 6), pill],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
-              const SizedBox(width: 12),
-              Pill(
-                StatusIcon.label(state, agents: info?.agentsOnly ?? false),
-                color: p.stateColor(state),
-                icon: StatusIcon(state, size: 11, agents: info?.agentsOnly ?? false),
-              ),
-              if (info?.bypass ?? false) ...[
-                const SizedBox(width: 6),
-                if (w >= 560)
-                  Pill(
-                    'bypass',
-                    color: p.onAccent,
-                    background: p.red,
-                    icon: Icon(Icons.shield, size: 11, color: p.onAccent),
-                  )
-                else
-                  const BypassMark(),
-              ],
-              if (goal != null && goal.active && !widget.inspectorShown) ...[
-                const SizedBox(width: 6),
-                Pill(
-                  '목표',
-                  color: p.accent,
-                  icon: Icon(Icons.flag_outlined, size: 11, color: p.accent),
-                  tooltip: goal.condition,
-                  onTap: () => showGoal(context, ctl),
-                ),
-              ],
-              if ((info?.runningAgents ?? 0) > 0 && !widget.inspectorShown) ...[
-                const SizedBox(width: 6),
-                Pill(
-                  '에이전트 ${info!.runningAgents}',
-                  color: p.accent,
-                  icon: const AgentsPulse(size: 11),
-                  tooltip: '실행 중인 에이전트 보기',
-                  onTap: () => showAgents(context, ctl),
-                ),
-              ],
-              if ((info?.runningWorkflows ?? 0) > 0 && !widget.inspectorShown) ...[
-                const SizedBox(width: 6),
-                Pill(
-                  '워크플로 ${info!.runningWorkflows}',
-                  color: p.accent,
-                  icon: Icon(Icons.account_tree_outlined, size: 11, color: p.accent),
-                  tooltip: '실행 중인 워크플로 보기',
-                  onTap: () => info.runningWorkflows == 1
-                      ? showWorkflow(context, ctl, info.workflows.firstWhere((w) => w.running).id)
-                      : showWorkflows(context, ctl),
-                ),
-              ],
-              if ((info?.runningTasks ?? 0) > 0 && !widget.inspectorShown) ...[
-                const SizedBox(width: 6),
-                Pill(
-                  '백그라운드 ${info!.runningTasks}',
-                  color: p.accent,
-                  icon: Icon(Icons.terminal, size: 11, color: p.accent),
-                  tooltip: '실행 중인 백그라운드 작업 보기',
-                  onTap: () => showTasks(context, ctl),
-                ),
-              ],
-              if ((info?.modelName ?? info?.model) != null && w >= 760) ...[
-                const SizedBox(width: 6),
-                Pill(info!.modelName ?? info.model!, color: p.muted, background: p.panel2, bold: false),
-              ],
               const SizedBox(width: 8),
               if (info != null && !info.claude && info.chat) ...[
                 Tooltip(
@@ -1237,7 +1436,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                   ),
                 ),
               const SizedBox(width: 4),
-              if (w >= 680)
+              if (tight)
+                const SizedBox.shrink()
+              else if (w >= 680)
                 Tooltip(
                   message: '터미널 ($modKey`)',
                   child: OutlinedButton.icon(
@@ -1255,13 +1456,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                   tooltip: '터미널 ($modKey`)',
                   onPressed: info != null && widget.conn.connected ? _openShell : null,
                 ),
-              if (app != null)
+              if (app != null && !tight)
                 IconBtn(
                   icon: compact ? Icons.unfold_more : Icons.unfold_less,
                   tooltip: compact ? '헤더 자세히' : '헤더 간단히',
                   onPressed: () => app.setCompactHeader(!compact),
                 ),
-              _moreMenu(info),
+              _moreMenu(info, folded: tight),
             ],
           );
         },
@@ -1353,6 +1554,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   Widget _stoppedBar(BuildContext context, SessionInfo info, bool compact) {
     final p = Palette.of(context);
+    // A long error (a panic and its stack) shows its first line here, the
+    // rest behind "자세히": the bar keeps its height, and 재개 its place.
+    final error = info.exitError?.trim() ?? '';
+    final first = error.split('\n').first;
+    // Two lines of a phone's bar hold some 40 characters after "종료됐습니다:";
+    // a first line longer than that is cut, so it too reads in full there.
+    final more = error.length > first.length || first.length > 40;
     return SafeArea(
       top: false,
       child: Container(
@@ -1370,11 +1578,22 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                info.exitError?.isNotEmpty ?? false
-                    ? '${josa(_agentShort, '이', '가')} 종료됐습니다: ${info.exitError}'
+                error.isNotEmpty
+                    ? '${josa(_agentShort, '이', '가')} 종료됐습니다: $first'
                     : '이 세션에서 ${josa(_agentShort, '이', '가')} 실행 중이 아닙니다.',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (more) ...[
+              const SizedBox(width: 6),
+              TextButton(
+                style: _rowButton(TextButton.styleFrom()),
+                onPressed: () => _showExitError(context, error),
+                child: const Text('자세히'),
+              ),
+            ],
+            const SizedBox(width: 6),
             FilledButton.icon(
               onPressed: () => guard(context, ctl.resume),
               icon: const Icon(Icons.play_arrow, size: 16),
@@ -1382,6 +1601,30 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// The whole of the agent's exit error, to read and copy.
+  void _showExitError(BuildContext context, String error) {
+    showAppDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('${josa(_agentShort, '이', '가')} 종료된 이유'),
+        content: SizedBox(
+          width: 640,
+          child: SingleChildScrollView(child: SelectableText(error, style: mono(context, size: 12))),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: error));
+              showToast(context, '오류를 복사했습니다');
+            },
+            child: const Text('복사'),
+          ),
+          FilledButton(autofocus: true, onPressed: () => Navigator.pop(context), child: const Text('닫기')),
+        ],
       ),
     );
   }
@@ -1559,7 +1802,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     }
   }
 
-  Widget _modeButton(BuildContext context, SessionInfo? info, {bool compact = false}) {
+  /// [bare] (a very narrow pane): in bypass its shield alone, which the
+  /// label beside it left no room for.
+  Widget _modeButton(BuildContext context, SessionInfo? info, {bool compact = false, bool bare = false}) {
     final p = Palette.of(context);
     final mode = info?.permissionMode;
     final bypass = mode == PermissionMode.bypass;
@@ -1594,7 +1839,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         ],
         child: Container(
           height: controlHeight,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
+          padding: EdgeInsets.symmetric(horizontal: bare ? 6 : (compact ? 8 : 10)),
           decoration: BoxDecoration(
             border: Border.all(color: outline),
             borderRadius: BorderRadius.circular(8),
@@ -1602,9 +1847,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (bypass) ...[Icon(Icons.shield, size: 12, color: p.red), const SizedBox(width: 5)],
+              if (bypass && !bare) ...[Icon(Icons.shield, size: 12, color: p.red), const SizedBox(width: 5)],
               if (_switchingMode)
                 const Spinner(size: 10)
+              else if (bypass && bare)
+                Icon(Icons.shield, size: 12, color: p.red, semanticLabel: PermissionMode.label(mode))
               else
                 Flexible(
                   child: Text(
@@ -1642,20 +1889,70 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     return v.viewInsets.bottom / v.devicePixelRatio;
   }
 
-  int _inputLines(BuildContext context) {
-    if (isDesktop) return 10;
-    final v = View.of(context);
-    final free = v.physicalSize.height / v.devicePixelRatio - _keyboard(context);
-    return (free * 0.22 / 22).floor().clamp(3, 8);
-  }
+  /// Claude Code's suggestion as a chip to tap (a phone has no Tab), while
+  /// the input is empty. [dense]: low enough for the input's button row.
+  Widget _suggestionChip({bool dense = false}) => ValueListenableBuilder(
+    valueListenable: _input,
+    builder: (context, v, _) => v.text.isNotEmpty || _suggestion == null
+        ? const SizedBox.shrink()
+        : ActionChip(
+            avatar: const Icon(Icons.subdirectory_arrow_right, size: 14),
+            label: Text(_suggestion!, maxLines: 1, overflow: TextOverflow.ellipsis),
+            onPressed: _takeSuggestion,
+            materialTapTargetSize: dense ? MaterialTapTargetSize.shrinkWrap : null,
+            visualDensity: dense ? VisualDensity.compact : null,
+          ),
+  );
 
-  Widget _composer(BuildContext context, SessionInfo? info, bool compact) {
+  /// The input box, sized from what the conversation has: [room] is its
+  /// height (below the header, above the keyboard or the shell panel),
+  /// [most] what of it the input may take.
+  Widget _composer(
+    BuildContext context,
+    SessionInfo? info,
+    bool compact, {
+    double room = double.infinity,
+    double most = double.infinity,
+  }) {
     final p = Palette.of(context);
     final busy = ctl.busy;
+    // Low (a landscape phone with the keyboard up, a short window with
+    // the shell open): tighter all round, as on a phone.
+    final dense = compact || room < 320;
+    // On a short phone the suggestion goes in the button row rather than
+    // a line of its own.
+    final short = !isDesktop && room < 200;
+    final picker = info != null && info.fresh && widget.conn.installedAgents.length > 1;
+    final suggest = !isDesktop && !busy && _suggestion != null;
+    final files = _attachments.isNotEmpty || _uploading;
+    // Many files scroll in a few rows of their own: on a phone (chips 48
+    // tall with their touch target) one and a half rows, or one when low.
+    final filesMax = isDesktop
+        ? min(112.0, max(40.0, room * 0.18))
+        : short
+        ? 52.0
+        : min(80.0, max(52.0, room * 0.2));
+    // Past this many lines the input scrolls instead of growing: as many
+    // as fit in what is left of [most] (and in a share of the room),
+    // so the input never pushes Send off the screen.
+    const lineHeight = 21.0;
+    final chrome =
+        (dense ? 10 : 26) +
+        MediaQuery.paddingOf(context).bottom +
+        (dense ? 8 : 16) +
+        2 +
+        controlHeight +
+        12 +
+        (picker ? 44 : 0) +
+        (suggest && !short && _input.text.isEmpty ? 40 : 0) +
+        (files ? filesMax : 0);
+    final fit = most.isFinite ? ((most - chrome) / lineHeight).floor() : 99;
+    final share = room.isFinite ? (room * (isDesktop ? 0.4 : 0.25) / lineHeight).floor() : 99;
+    final maxLines = min(fit, share).clamp(1, isDesktop ? 10 : 8);
     return SafeArea(
       top: false,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 6 : 24, compact ? 4 : 10, compact ? 6 : 24, compact ? 6 : 16),
+        padding: EdgeInsets.fromLTRB(compact ? 6 : 24, dense ? 4 : 10, compact ? 6 : 24, dense ? 6 : 16),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 860),
@@ -1663,7 +1960,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (info != null && info.fresh && widget.conn.installedAgents.length > 1)
+                if (picker)
                   AgentPicker(
                     agents: widget.conn.installedAgents,
                     selected: info.agent ?? 'claude',
@@ -1680,9 +1977,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                     enabled: !isDesktop && _keyboard(context) > 0,
                     onPull: () => FocusManager.instance.primaryFocus?.unfocus(),
                     child: Container(
-                      padding: compact
-                          ? const EdgeInsets.fromLTRB(10, 4, 4, 4)
-                          : const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                      padding: dense ? const EdgeInsets.fromLTRB(10, 4, 4, 4) : const EdgeInsets.fromLTRB(12, 8, 8, 8),
                       decoration: BoxDecoration(
                         color: p.panel,
                         border: Border.all(color: p.border),
@@ -1692,11 +1987,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (_attachments.isNotEmpty || _uploading)
-                            // Many files scroll in a few rows of their own
-                            // instead of pushing the input off the screen.
+                          if (files)
                             ConstrainedBox(
-                              constraints: BoxConstraints(maxHeight: isDesktop ? 112 : 74),
+                              constraints: BoxConstraints(maxHeight: filesMax),
                               child: Scrollbar(
                                 controller: _chips,
                                 child: SingleChildScrollView(
@@ -1704,35 +1997,30 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                   child: Wrap(
                                     spacing: 6,
                                     runSpacing: 6,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
                                     children: [
+                                      // Those going up first: the one under way, its
+                                      // ring and percent, always in the first row.
+                                      for (final (i, job) in ctl.uploads.indexed)
+                                        _UploadChip(job: job, first: i == 0, onCancel: () => ctl.cancelUpload(job)),
+                                      if (ctl.uploads.length > 1)
+                                        TextButton(
+                                          style: _rowButton(TextButton.styleFrom()),
+                                          onPressed: ctl.cancelUploads,
+                                          child: Text('${ctl.uploads.length}개 모두 취소'),
+                                        ),
                                       for (final a in _attachments)
                                         FileChip(
                                           name: a.$2,
                                           load: () => ctl.download(a.$1),
                                           onDeleted: () => ctl.removeAttachment(a),
                                         ),
-                                      for (final (i, job) in ctl.uploads.indexed)
-                                        _UploadChip(job: job, first: i == 0, onCancel: ctl.cancelUploads),
                                     ],
                                   ),
                                 ),
                               ),
                             ),
-                          // No Tab on a phone: the suggestion is a chip to tap.
-                          if (!isDesktop && !busy && _suggestion != null)
-                            ValueListenableBuilder(
-                              valueListenable: _input,
-                              builder: (context, v, _) => v.text.isNotEmpty
-                                  ? const SizedBox.shrink()
-                                  : Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: ActionChip(
-                                        avatar: const Icon(Icons.subdirectory_arrow_right, size: 14),
-                                        label: Text(_suggestion!, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                        onPressed: _takeSuggestion,
-                                      ),
-                                    ),
-                            ),
+                          if (suggest && !short) Align(alignment: Alignment.centerLeft, child: _suggestionChip()),
                           TextField(
                             controller: _input,
                             focusNode: _focus,
@@ -1740,11 +2028,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                             // only, so nothing is typed or sent that would leave
                             // without them.
                             readOnly: _uploading,
-                            minLines: compact ? 1 : 2,
-                            // Past this many lines the input scrolls instead of
-                            // growing: on a phone, as many as fit in about a
-                            // fifth of what the keyboard leaves of the screen.
-                            maxLines: _inputLines(context),
+                            minLines: min(dense ? 1 : 2, maxLines),
+                            maxLines: maxLines,
+                            // A big paste stays out of the field, as a placeholder.
+                            inputFormatters: [_bigPaste],
                             textInputAction: TextInputAction.newline,
                             keyboardType: TextInputType.multiline,
                             contextMenuBuilder: (context, state) => AdaptiveTextSelectionToolbar.buttonItems(
@@ -1766,10 +2053,31 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                   ? '파일을 올리는 중… 다 올라가면 입력할 수 있습니다'
                                   : busy
                                   ? '${josa(_agentShort, '이', '가')} 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다'
-                                  : _suggestion != null
-                                  ? (isDesktop ? '$_suggestion   ⇥ Tab' : _suggestion)
-                                  : '$_agentShort에게 메시지 — / 로 명령',
+                                  : _suggestion ?? '$_agentShort에게 메시지 — / 로 명령',
                               hintMaxLines: 2,
+                              // How to take the suggestion, beside it rather than
+                              // after it in the hint, where a long one cut it off.
+                              suffixIcon: isDesktop && !busy && !_uploading && _suggestion != null
+                                  ? ValueListenableBuilder(
+                                      valueListenable: _input,
+                                      builder: (context, v, _) => v.text.isNotEmpty
+                                          ? const SizedBox.shrink()
+                                          : Padding(
+                                              padding: const EdgeInsets.only(left: 8),
+                                              child: Tooltip(
+                                                message: '제안 넣기',
+                                                child: MouseRegion(
+                                                  cursor: SystemMouseCursors.click,
+                                                  child: GestureDetector(
+                                                    onTap: _takeSuggestion,
+                                                    child: const Kbd('⇥ Tab'),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                    )
+                                  : null,
+                              suffixIconConstraints: const BoxConstraints(),
                               filled: false,
                               border: InputBorder.none,
                               enabledBorder: InputBorder.none,
@@ -1807,10 +2115,17 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Flexible(child: _modeButton(context, info, compact: w < 440)),
+                                          // A very narrow pane: the mode as its mark alone.
+                                          Flexible(
+                                            child: _modeButton(context, info, compact: w < 440, bare: w < 300),
+                                          ),
                                           const SizedBox(width: 6),
                                           // A phone's row has no room for the effort's label.
                                           _effortButton(context, info, compact: w < 440),
+                                          if (suggest && short) ...[
+                                            const SizedBox(width: 6),
+                                            Flexible(child: _suggestionChip(dense: true)),
+                                          ],
                                         ],
                                       ),
                                     ),
@@ -1909,56 +2224,156 @@ class _SlashList extends StatelessWidget {
   final ValueChanged<int> onHover;
   final ValueChanged<SlashCommand> onPick;
 
+  /// A row on one line, and the list's padding above and below its rows.
   static const rowHeight = 34.0;
+  static const listPad = 4.0;
+
+  /// The footer under the rows, with its border.
+  static const _footer = 27.0;
+
+  /// Below this width a command's row takes two lines: its name (and where
+  /// it comes from) on the first, what it does on the second.
+  static const _narrow = 440.0;
+
+  static double rowExtent({required bool files, required double width}) => !files && width < _narrow ? 46.0 : rowHeight;
+
+  /// The least the list takes: one row, its padding and its border.
+  static double leastHeight({required bool files, required double width}) =>
+      rowExtent(files: files, width: width) + listPad * 2 + 2;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    return Material(
-      color: p.panel2,
-      elevation: 8,
-      shadowColor: Colors.black54,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: p.border),
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = box.maxWidth;
+        final row = rowExtent(files: files, width: width);
+        // Never taller than the room: the footer goes first, then rows, down
+        // to one.
+        final footer = room >= row * 2 + listPad * 2 + 2 + _footer;
+        final listMax = ((footer ? room - _footer : room) - 2).clamp(row + listPad * 2, row * 8 + listPad * 2);
+        return Material(
+          color: p.panel2,
+          elevation: 8,
+          shadowColor: Colors.black54,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: p.border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: listMax),
+                child: ListView.builder(
+                  controller: controller,
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: listPad),
+                  itemExtent: row,
+                  itemCount: commands.length,
+                  itemBuilder: (context, i) => files
+                      ? _fileRow(context, p, commands[i], i == selected, i)
+                      : _row(context, p, commands[i], i == selected, i, twoLines: width < _narrow),
+                ),
+              ),
+              if (footer)
+                Container(
+                  height: _footer - 1,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    border: Border(top: BorderSide(color: p.border)),
+                  ),
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    files
+                        ? (isDesktop ? '↑↓ 이동 · Tab/⏎ 넣기 · Esc 닫기' : '눌러서 넣기')
+                        : (isDesktop ? '↑↓ 이동 · Tab 완성 · ⏎ 실행 · Esc 닫기' : '눌러서 실행'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.muted),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// One row, hovered to select and tapped to pick.
+  Widget _tile(Palette p, SlashCommand c, bool on, int i, {required Widget child, bool dim = false}) => MouseRegion(
+    cursor: SystemMouseCursors.click,
+    onEnter: (_) => onHover(i),
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onPick(c),
+      child: Opacity(
+        opacity: dim ? 0.45 : 1,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: rowRadius),
+          child: child,
+        ),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ConstrainedBox(
-            // The footer (26) under it; at least two rows, the list scrolls.
-            constraints: BoxConstraints(maxHeight: (room - 28).clamp(rowHeight * 2 + 8, rowHeight * 8 + 8)),
-            child: ListView.builder(
-              controller: controller,
-              shrinkWrap: true,
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              itemExtent: rowHeight,
-              itemCount: commands.length,
-              itemBuilder: (context, i) => _row(context, p, commands[i], i == selected, i),
-            ),
+    ),
+  );
+
+  /// A path for an "@": the file's own name first, whole where it can be,
+  /// then the folder it is in, which is what gets cut short.
+  Widget _fileRow(BuildContext context, Palette p, SlashCommand c, bool on, int i) {
+    final dir = c.name.endsWith('/');
+    final path = dir ? c.name.substring(0, c.name.length - 1) : c.name;
+    final cut = path.lastIndexOf('/');
+    final name = '${path.substring(cut + 1)}${dir ? '/' : ''}';
+    final parent = cut < 0 ? '' : path.substring(0, cut + 1);
+    return Tooltip(
+      message: c.name,
+      waitDuration: rowTooltipWait,
+      child: _tile(
+        p,
+        c,
+        on,
+        i,
+        child: LayoutBuilder(
+          builder: (context, box) => Row(
+            children: [
+              Icon(
+                dir ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+                size: 14,
+                color: on ? p.accent : p.muted,
+              ),
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: max(0.0, (box.maxWidth - 22) * (parent.isEmpty ? 1 : 0.75))),
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: mono(context, size: 13, color: on ? p.accent : p.text),
+                ),
+              ),
+              if (parent.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    parent,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context, size: 12, color: p.muted),
+                  ),
+                ),
+              ],
+            ],
           ),
-          Container(
-            height: 26,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: p.border)),
-            ),
-            alignment: Alignment.centerLeft,
-            child: Text(
-              files
-                  ? (isDesktop ? '↑↓ 이동 · Tab/⏎ 넣기 · Esc 닫기' : '눌러서 넣기')
-                  : (isDesktop ? '↑↓ 이동 · Tab 완성 · ⏎ 실행 · Esc 닫기' : '눌러서 실행'),
-              style: TextStyle(fontSize: 11, color: p.muted),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _row(BuildContext context, Palette p, SlashCommand c, bool on, int i) {
+  Widget _row(BuildContext context, Palette p, SlashCommand c, bool on, int i, {required bool twoLines}) {
     final source = switch (c.source) {
       'project' => '프로젝트',
       'user' => '사용자',
@@ -1966,87 +2381,104 @@ class _SlashList extends StatelessWidget {
       'synced' => 'claude.ai',
       _ => null,
     };
-    final refused = busy && c.idleOnly && !files;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => onHover(i),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => onPick(c),
-        child: Opacity(
-          opacity: refused ? 0.45 : 1,
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: rowRadius),
-            child: Row(
+    final refused = busy && c.idleOnly;
+    final described = refused ? '작업 중에는 쓸 수 없습니다' : c.description;
+    final name = Tooltip(
+      message: '/${c.name}${c.hint.isEmpty ? '' : ' ${c.hint}'}',
+      waitDuration: rowTooltipWait,
+      child: Text(
+        '/${c.name}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: mono(context, size: 13, color: on ? p.accent : p.text),
+      ),
+    );
+    // Its end marks, always at the row's right end.
+    final marks = [
+      if (c.terminal) ...[
+        const SizedBox(width: 8),
+        Tooltip(
+          message: '결과가 터미널에 표시됩니다',
+          child: Icon(Icons.terminal, size: 13, color: p.idle),
+        ),
+      ],
+      if (source != null) ...[const SizedBox(width: 8), Pill(source, color: p.muted, background: p.panel, bold: false)],
+    ];
+    if (twoLines) {
+      // Narrow (a phone, a split pane): the name and its marks, then the
+      // hint and what it does under them.
+      final under = [if (c.hint.isNotEmpty) c.hint, if (described.isNotEmpty) described].join(' · ');
+      return _tile(
+        p,
+        c,
+        on,
+        i,
+        dim: refused,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                if (files) ...[
-                  Icon(
-                    c.name.endsWith('/') ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
-                    size: 14,
-                    color: on ? p.accent : p.muted,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      c.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: mono(context, size: 13, color: on ? p.accent : p.text),
-                    ),
-                  ),
-                ] else
-                  // The name and hint as wide as they are (up to a point), the
-                  // description the rest: as Flexibles they left their unused
-                  // share after the row, and its marks did not line up at the end.
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 240),
-                    child: Text(
-                      '/${c.name}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: mono(context, size: 13, color: on ? p.accent : p.text),
-                    ),
-                  ),
-                if (c.hint.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 160),
-                    child: Text(
-                      c.hint,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: mono(context, size: 12, color: p.idle),
-                    ),
-                  ),
-                ],
-                if (!files) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      refused ? '작업 중에는 쓸 수 없습니다' : c.description,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: p.muted),
-                    ),
-                  ),
-                ],
-                if (c.terminal) ...[
-                  const SizedBox(width: 8),
-                  Tooltip(
-                    message: '결과가 터미널에 표시됩니다',
-                    child: Icon(Icons.terminal, size: 13, color: p.idle),
-                  ),
-                ],
-                if (source != null) ...[
-                  const SizedBox(width: 8),
-                  Pill(source, color: p.muted, background: p.panel, bold: false),
-                ],
+                Expanded(child: name),
+                ...marks,
               ],
             ),
-          ),
+            if (under.isNotEmpty)
+              Text(
+                under,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: p.muted),
+              ),
+          ],
         ),
+      );
+    }
+    return _tile(
+      p,
+      c,
+      on,
+      i,
+      dim: refused,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final w = box.maxWidth;
+          return Row(
+            children: [
+              // The name and hint as wide as they are (up to a share of the
+              // row), the description the rest: as Flexibles they left their
+              // unused share after the row, and its marks did not line up at
+              // the end.
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: min(240, w * 0.4)),
+                child: name,
+              ),
+              if (c.hint.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: min(160, w * 0.2)),
+                  child: Text(
+                    c.hint,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context, size: 12, color: p.idle),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  described,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: p.muted),
+                ),
+              ),
+              ...marks,
+            ],
+          );
+        },
       ),
     );
   }
@@ -2492,18 +2924,23 @@ class _ToLatestState extends State<_ToLatest> {
 }
 
 /// A file going up for the next message: its name and progress, and a
-/// button that cancels what is still going up.
+/// button that cancels it.
 class _UploadChip extends StatelessWidget {
   const _UploadChip({required this.job, required this.first, required this.onCancel});
   final UploadJob job;
   final bool first;
   final VoidCallback onCancel;
 
+  /// As tall as a [FileChip] beside it shows, and on a phone taking the
+  /// same 48 with the room around it, so a row of both lines up.
+  static const _visual = 34.0;
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Container(
-      height: 32,
+      height: _visual,
+      margin: EdgeInsets.symmetric(vertical: isDesktop ? 0 : (kMinInteractiveDimension - _visual) / 2),
       padding: const EdgeInsets.only(left: 10, right: 2),
       decoration: BoxDecoration(
         color: p.panel2,
@@ -2523,9 +2960,21 @@ class _UploadChip extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 200),
-            child: Text(job.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+          // The name gives way first: the progress and × always show.
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 200),
+              child: Tooltip(
+                message: job.name,
+                waitDuration: rowTooltipWait,
+                child: Text(
+                  job.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+            ),
           ),
           if (first)
             ValueListenableBuilder(
@@ -2563,3 +3012,87 @@ const _defaultEfforts = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
 List<(String, String, String)> effortItems(List<String>? efforts) => [
   for (final id in efforts ?? _defaultEfforts) (id, effortLabels[id]?.$1 ?? id, effortLabels[id]?.$2 ?? ''),
 ];
+
+/// The requests waiting on the user, docked in one region at most
+/// [maxHeight] tall, however many there are: the oldest in full, its
+/// buttons in sight, and the rest behind a "N개 더 보기" that opens them
+/// all in one scroll.
+class _PendingCards extends StatefulWidget {
+  const _PendingCards({super.key, required this.ctl, required this.compact, required this.maxHeight});
+  final SessionController ctl;
+  final bool compact;
+  final double maxHeight;
+
+  @override
+  State<_PendingCards> createState() => _PendingCardsState();
+}
+
+class _PendingCardsState extends State<_PendingCards> {
+  bool _open = false;
+
+  /// The fold row under the cards, about a [MoreButton]'s height.
+  static const _foldHeight = 26.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final reqs = widget.ctl.pending;
+    final rest = reqs.length - 1;
+    if (rest < 1) _open = false;
+    final side = widget.compact ? 10.0 : 24.0;
+    // One card fills the region at most, less the gap above it and the
+    // fold row under it.
+    // Squeezed to almost nothing (a landscape phone with the keyboard up),
+    // the fold row goes rather than overflow; the card left still scrolls.
+    final fold = rest > 0 && widget.maxHeight >= 8 + _foldHeight * 2;
+    final cardMax = max(0.0, widget.maxHeight - 8 - (fold ? _foldHeight : 0));
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: widget.maxHeight),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(side, 8, side, 0),
+        child: Center(
+          // As tall as the cards, not the room they may take.
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (i, r) in (_open ? reqs : reqs.take(1)).indexed) ...[
+                          if (i > 0) const SizedBox(height: 8),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: cardMax),
+                            child: PermissionCard(
+                              key: ValueKey(r.requestId),
+                              ctl: widget.ctl,
+                              req: r,
+                              compact: widget.compact,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                if (fold)
+                  SizedBox(
+                    height: _foldHeight,
+                    child: MoreButton(
+                      label: _open ? '접기' : '다른 요청 $rest개 더 보기',
+                      up: _open,
+                      onTap: () => setState(() => _open = !_open),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

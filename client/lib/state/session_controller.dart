@@ -70,6 +70,14 @@ class SessionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Stops [job] alone: one waiting is skipped, the one under way stops
+  /// after its piece and is not attached; the others go on.
+  void cancelUpload(UploadJob job) {
+    job.cancelled = true;
+    uploads.remove(job);
+    notifyListeners();
+  }
+
   void removeAttachment((String, String) a) => removeAttachments([a]);
 
   /// Those sent with a message.

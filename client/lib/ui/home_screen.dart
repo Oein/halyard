@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -97,6 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // sessions are in.
     _app = AppScope.read(context)..openRequest.addListener(_takeOpenRequest);
     conn.addListener(_takeOpenRequest);
+    conn.addListener(_onConn);
     _takeOpenRequest();
   }
 
@@ -129,14 +133,21 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _app?.openRequest.removeListener(_takeOpenRequest);
     conn.removeListener(_takeOpenRequest);
+    conn.removeListener(_onConn);
     HardwareKeyboard.instance.removeHandler(_onKey);
     _alerts?.cancel();
     _resolved?.cancel();
     super.dispose();
   }
 
-  /// Desktop builds always use the desktop layout.
-  bool get _isWide => isDesktop || MediaQuery.sizeOf(context).width >= _wide;
+  /// Desktop builds always use the desktop layout. A phone in landscape
+  /// is wide enough but too short for it (a title bar, tabs and the
+  /// keyboard leave the session no room): only tablets get it.
+  bool get _isWide {
+    if (isDesktop) return true;
+    final size = MediaQuery.sizeOf(context);
+    return size.width >= _wide && size.shortestSide >= 600;
+  }
 
   /// True unless a dialog or another page is on top.
   bool get _top => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
@@ -394,18 +405,20 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _open(String id) {
+  /// Shows session [id]: in the panes, or full-screen on a phone ([instant]:
+  /// without sliding in, for the session the wide layout showed).
+  void _open(String id, {bool instant = false}) {
     if (_isWide) {
       setState(() => _layout.open(id));
     } else {
       _phoneOpen = id;
-      final route = _phoneRoute = MaterialPageRoute<void>(
-        builder: (_) => SessionScreen(conn: conn, sessionId: id),
-      );
+      Widget page(BuildContext _) => SessionScreen(conn: conn, sessionId: id);
+      final route = _phoneRoute = instant ? _InstantRoute<void>(builder: page) : MaterialPageRoute<void>(builder: page);
       Navigator.push(context, route).whenComplete(() {
         // Another session can be open by now (from a notification).
         if (_phoneRoute == route) _phoneOpen = _phoneRoute = null;
-        _discardIfFresh(id);
+        // Not when it went on in the panes (the layout turned wide).
+        if (!_layout.tabs.contains(id)) _discardIfFresh(id);
       });
     }
   }
@@ -424,7 +437,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  /// Pages open as tabs ("web:<n>"), kept across server switches.
+  /// Pages open as tabs (`web:<n>`), kept across server switches.
   late final Map<String, BrowserPage> _pages =
       conn.memory.putIfAbsent('pages', () => <String, BrowserPage>{}) as Map<String, BrowserPage>;
 
@@ -596,11 +609,26 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Splits the focused group: its tab moves to the new pane, or, when it
   /// is the only one, the new pane starts empty for the next session.
-  void _split(SplitSide side, {PaneGroup? group, String? tab}) => setState(() {
+  void _split(SplitSide side, {PaneGroup? group, String? tab}) {
     final g = group ?? _layout.focused;
-    final move = tab ?? (g.tabs.length > 1 ? g.selected : null);
-    _layout.split(g, side, move: move);
-  });
+    // Too small to halve: the panes would be too narrow (or short) to use.
+    final extra = _splitExtra(side);
+    if (!_layout.canSplit(g, side, extra: extra)) {
+      showToast(context, '공간이 부족해 분할할 수 없습니다');
+      return;
+    }
+    setState(() {
+      final move = tab ?? (g.tabs.length > 1 ? g.selected : null);
+      _layout.split(g, side, move: move, extra: extra);
+    });
+  }
+
+  /// Room a split on [side] gains besides the pane's own: side by side,
+  /// the inspector's, which gives way to the panes.
+  double _splitExtra(SplitSide side) {
+    final horizontal = side == SplitSide.left || side == SplitSide.right;
+    return horizontal && _showInspector ? AppScope.read(context).inspectorWidth + 5 : 0.0;
+  }
 
   void _closeGroup(PaneGroup g) => setState(() {
     g.tabs.forEach(_discardIfFresh);
@@ -678,101 +706,170 @@ class _HomeScreenState extends State<HomeScreen> {
     openSettings: _settings,
   );
 
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    return ListenableBuilder(
-      listenable: conn,
-      builder: (context, _) {
-        // Forget tabs of deleted sessions.
-        _layout.retain(_tabAlive);
-        _restore();
-        final sidebar = Sidebar(
-          conn: conn,
-          selected: _isWide ? _selected : null,
-          onOpen: _open,
-          onNewSession: _newSession,
-          onNewScratch: () => _newSession(null, scratch: true),
-          onAddProject: _addProject,
-        );
-        if (!_isWide) {
-          return Scaffold(
-            appBar: _phoneBar(context),
-            body: Column(
-              children: [
-                if (conn.status != LinkStatus.connected) _StatusBanner(conn: conn),
-                Expanded(child: sidebar),
-              ],
-            ),
-          );
-        }
-        final menus = _menus();
-        return WindowScope(
-          openPage: _openPage,
-          openShell: _openShellTab,
-          child: MacMenuBar(
-            menus: menus,
-            onAbout: _cmd(_about),
-            onSettings: _cmd(_settings),
-            child: Scaffold(
-              body: Column(
-                children: [
-                  RepaintBoundary(
-                    child: TitleBar(
-                      menus: menus,
-                      leading: [
-                        // The sidebar's toggle sits by the sidebar, the
-                        // inspector's at the right end, as in Xcode or Finder.
-                        IconBtn(
-                          icon: _sidebar ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-                          mirrored: true,
-                          tooltip: _sidebar ? '사이드바 숨기기 (${modKey}B)' : '사이드바 보기 (${modKey}B)',
-                          onPressed: () => setState(() => _sidebar = !_sidebar),
-                        ),
-                      ],
-                      center: _titleCenter(context),
-                      trailing: _titleTrailing(context),
-                    ),
-                  ),
-                  Expanded(
-                    child: Row(
-                      key: _bodyKey,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_sidebar || _sidebarDrag) ...[
-                          // Folded while dragged past its fold point: kept in
-                          // the tree (an empty box) so the drag goes on.
-                          if (_sidebarFolded)
-                            const SizedBox.shrink()
-                          else
-                            // Each pane its own layer: a scroll or a spinner in
-                            // one does not redraw the others, and Skia can keep
-                            // a still pane's picture between frames.
-                            SizedBox(
-                              width: app.sidebarWidth,
-                              child: RepaintBoundary(child: sidebar),
-                            ),
-                          PaneResizer(
-                            onDrag: (_) {},
-                            onDragTo: (global) => _dragSidebar(app, global),
-                            onEnd: () => _endSidebarDrag(app),
-                            onReset: () => app.setPaneWidths(sidebar: AppState.defaultSidebarWidth, save: true),
-                          ),
-                        ],
-                        Expanded(child: _center(context)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+  /// What the window's chrome shows of the connection: the title bar, the
+  /// menus (on macOS sent to the system on every build), a phone's app bar.
+  /// The screen builds again when this changes, not on every push about
+  /// some session; the sidebar and the panes follow the connection
+  /// themselves.
+  Object _chrome() {
+    final info = _selected == null ? null : conn.sessions[_selected];
+    return (
+      conn.status,
+      conn.error,
+      conn.profile.label,
+      conn.profile.url,
+      conn.profile.local,
+      conn.waitingSessions.length,
+      conn.agents.length,
+      info?.state,
+      info?.permissionMode,
+      info?.running,
+      info?.agent,
+      _layout.tabs.join('\n'),
+      _selected,
+      _layout.isSplit,
     );
   }
 
-  Widget _titleCenter(BuildContext context) {
+  Object? _shownChrome;
+
+  void _onConn() {
+    if (!mounted) return;
+    // Forget tabs of deleted sessions.
+    _layout.retain(_tabAlive);
+    _restore();
+    if (_chrome() != _shownChrome) setState(() {});
+  }
+
+  /// The layout last built: wide, narrow, or none yet.
+  bool? _wasWide;
+
+  /// From the wide layout to a phone's (a tablet turned upright), or
+  /// opened narrow on a layout a wide one left: the session it showed goes
+  /// on full-screen, as a phone shows one. Back to the wide layout (the
+  /// tablet turned again), the session on full-screen goes into the panes.
+  void _followLayout(bool wide) {
+    final was = _wasWide;
+    _wasWide = wide;
+    if (wide) {
+      final route = _phoneRoute, id = _phoneOpen;
+      if (was != false || route == null || id == null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_isWide || _phoneRoute != route || !route.isActive) return;
+        _phoneOpen = _phoneRoute = null;
+        setState(() => _layout.open(id));
+        Navigator.of(context).removeRoute(route);
+      });
+      return;
+    }
+    if (was == false) return;
+    final sel = _selected;
+    if (sel == null || _phoneOpen != null || !conn.sessions.containsKey(sel)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_isWide && _phoneOpen == null) _open(sel, instant: true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    _layout.retain(_tabAlive);
+    _restore();
+    _shownChrome = _chrome();
+    final wide = _isWide;
+    _followLayout(wide);
+    final sidebar = Sidebar(
+      conn: conn,
+      selected: wide ? _selected : null,
+      onOpen: _open,
+      onNewSession: _newSession,
+      onNewScratch: () => _newSession(null, scratch: true),
+      onAddProject: _addProject,
+    );
+    if (!wide) {
+      return Scaffold(
+        // Nothing here takes text: the keyboard (a dialog's) goes over the
+        // list rather than squeezing the banner and the sidebar's footers.
+        resizeToAvoidBottomInset: false,
+        appBar: _phoneBar(context),
+        body: Column(
+          children: [
+            if (conn.status != LinkStatus.connected) _StatusBanner(conn: conn),
+            Expanded(child: sidebar),
+          ],
+        ),
+      );
+    }
+    final menus = _menus();
+    return WindowScope(
+      openPage: _openPage,
+      openShell: _openShellTab,
+      child: MacMenuBar(
+        menus: menus,
+        onAbout: _cmd(_about),
+        onSettings: _cmd(_settings),
+        child: Scaffold(
+          body: Column(
+            children: [
+              RepaintBoundary(
+                child: TitleBar(
+                  menus: menus,
+                  leading: [
+                    // The sidebar's toggle sits by the sidebar, the
+                    // inspector's at the right end, as in Xcode or Finder.
+                    IconBtn(
+                      icon: _sidebar ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+                      mirrored: true,
+                      tooltip: _sidebar ? '사이드바 숨기기 (${modKey}B)' : '사이드바 보기 (${modKey}B)',
+                      onPressed: () => setState(() => _sidebar = !_sidebar),
+                    ),
+                  ],
+                  center: _titleCenter(context),
+                  trailing: _titleTrailing(context),
+                ),
+              ),
+              Expanded(
+                child: Row(
+                  key: _bodyKey,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_sidebar || _sidebarDrag) ...[
+                      // Folded while dragged past its fold point: kept in
+                      // the tree (an empty box) so the drag goes on.
+                      if (_sidebarFolded)
+                        const SizedBox.shrink()
+                      else
+                        // Each pane its own layer: a scroll or a spinner in
+                        // one does not redraw the others, and Skia can keep
+                        // a still pane's picture between frames.
+                        SizedBox(
+                          width: app.sidebarWidth,
+                          child: RepaintBoundary(child: sidebar),
+                        ),
+                      PaneResizer(
+                        onDrag: (_) {},
+                        onDragTo: (global) => _dragSidebar(app, global),
+                        onEnd: () => _endSidebarDrag(app),
+                        onReset: () => app.setPaneWidths(sidebar: AppState.defaultSidebarWidth, save: true),
+                      ),
+                    ],
+                    // The panes show their sessions' titles and states:
+                    // they follow every push, the chrome above does not.
+                    Expanded(
+                      child: ListenableBuilder(listenable: conn, builder: (context, _) => _center(context)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The server menu, from the title bar's server button (a phone's title).
+  List<PopupMenuEntry<String>> _serverMenu(BuildContext context) {
     final p = Palette.of(context);
     final app = AppScope.of(context);
     // Where each server is, in grey after its name: the button and the
@@ -808,6 +905,79 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
     );
+    // The actions first: with dozens of servers they would be at the end
+    // of a long scroll.
+    return [
+      menuItem('+', '서버 추가…', checked: false),
+      _named('share', '다른 기기에서 ', conn.profile.label, ' 연결…', enabled: conn.connected),
+      _named('alias', '', conn.profile.label, ' 별칭 정하기…'),
+      const PopupMenuDivider(),
+      if (LocalServer.supported) ...[
+        server('local', conn.profile.local, item(app.localServer?.label ?? LocalServer.thisComputer, '로컬')),
+        if (app.remoteServers.isNotEmpty) const PopupMenuDivider(),
+      ],
+      for (final s in app.remoteServers)
+        server(s.serverId, s.serverId == conn.profile.serverId, item(s.label, where(s))),
+    ];
+  }
+
+  /// A menu item about server [name] (as [menuItem] lays it out, unchecked):
+  /// a long name gives way, never what the item does.
+  PopupMenuItem<String> _named(String value, String before, String name, String after, {bool enabled = true}) =>
+      PopupMenuItem<String>(
+        value: value,
+        enabled: enabled,
+        height: menuItemHeight,
+        child: Row(
+          children: [
+            const SizedBox(width: 15 + 8),
+            Flexible(
+              child: Builder(
+                builder: (context) {
+                  // Measured against the widest a menu gets (280, less
+                  // its padding and the check's room): a menu sizes to its
+                  // items' intrinsic widths, which a LayoutBuilder lacks.
+                  final whole = TextPainter(
+                    text: TextSpan(text: '$before$name$after', style: DefaultTextStyle.of(context).style),
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                    maxLines: 1,
+                  )..layout();
+                  final fits = whole.width <= 280 - 2 * 16 - 23;
+                  whole.dispose();
+                  if (fits) return Text('$before$name$after', maxLines: 1);
+                  return Row(
+                    children: [
+                      if (before.isNotEmpty) Text(before, maxLines: 1),
+                      Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      Text(after, maxLines: 1),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+
+  void _serverPicked(BuildContext context, String v) {
+    final app = AppScope.of(context);
+    if (v == '+') {
+      showPanel(context, const PairScreen(), width: 620, height: 600);
+    } else if (v == 'share') {
+      showShareServer(context, conn);
+    } else if (v == 'alias') {
+      editAlias(context, conn.profile);
+    } else if (v == 'local') {
+      guard(context, app.useLocal);
+    } else {
+      app.select(app.servers.firstWhere((s) => s.serverId == v));
+    }
+  }
+
+  Widget _titleCenter(BuildContext context) {
+    final p = Palette.of(context);
+    final where = conn.profile.local ? '로컬' : Uri.tryParse(conn.profile.url)?.host ?? '';
     return Row(
       children: [
         Flexible(
@@ -820,59 +990,53 @@ class _HomeScreenState extends State<HomeScreen> {
             child: PopupMenuButton<String>(
               popUpAnimationStyle: AnimationStyle.noAnimation,
               tooltip: '서버',
-              onSelected: (v) {
-                if (v == '+') {
-                  showPanel(context, const PairScreen(), width: 620, height: 600);
-                } else if (v == 'share') {
-                  showShareServer(context, conn);
-                } else if (v == 'alias') {
-                  editAlias(context, conn.profile);
-                } else if (v == 'local') {
-                  guard(context, app.useLocal);
-                } else {
-                  app.select(app.servers.firstWhere((s) => s.serverId == v));
-                }
-              },
-              itemBuilder: (_) => [
-                if (LocalServer.supported) ...[
-                  server('local', conn.profile.local, item(app.localServer?.label ?? LocalServer.thisComputer, '로컬')),
-                  if (app.remoteServers.isNotEmpty) const PopupMenuDivider(),
-                ],
-                for (final s in app.remoteServers)
-                  server(s.serverId, s.serverId == conn.profile.serverId, item(s.label, where(s))),
-                const PopupMenuDivider(),
-                menuItem('share', '다른 기기에서 ${conn.profile.label} 연결…', checked: false, enabled: conn.connected),
-                menuItem('alias', '${conn.profile.label} 별칭 정하기…', checked: false),
-                menuItem('+', '서버 추가…', checked: false),
-              ],
-              child: Container(
-                height: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: p.border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _LinkDot(conn.status),
-                    const SizedBox(width: 7),
-                    // The name matters more than the tunnel address, which
-                    // gives way first.
-                    Flexible(flex: 2, child: Text(conn.profile.label, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        '· ${where(conn.profile)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: p.muted),
-                      ),
+              onSelected: (v) => _serverPicked(context, v),
+              itemBuilder: (_) => _serverMenu(context),
+              // Narrow (a small window, zoomed in): the address gives way,
+              // then the name; the dot and the chevron stay.
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final roomy = box.maxWidth >= 140, named = box.maxWidth >= 72;
+                  // Not even the dot and the chevron fit: the bar is too
+                  // crowded for the button (the settings still list servers).
+                  if (box.maxWidth < 36) return const SizedBox.shrink();
+                  return Container(
+                    height: 28,
+                    padding: EdgeInsets.symmetric(horizontal: named ? 8 : 4),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: p.border),
                     ),
-                    const SizedBox(width: 2),
-                    Icon(Icons.expand_more, size: 14, color: p.muted),
-                  ],
-                ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _LinkDot(conn.status),
+                        if (named) ...[
+                          const SizedBox(width: 7),
+                          // The name matters more than the tunnel address,
+                          // which gives way first.
+                          Flexible(
+                            flex: 2,
+                            child: Text(conn.profile.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
+                        ],
+                        if (roomy) ...[
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              '· $where',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: p.muted),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 2),
+                        Icon(Icons.expand_more, size: 14, color: p.muted),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ),
@@ -891,28 +1055,39 @@ class _HomeScreenState extends State<HomeScreen> {
               child: InkWell(
                 onTap: _palette,
                 borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  height: 28,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: p.border),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.search, size: 14, color: p.muted),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '세션, 프로젝트, 명령 검색',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: p.muted, fontSize: 12.5),
-                        ),
+                // Narrow: the shortcut gives way, then the words; the icon
+                // still opens the palette.
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final words = box.maxWidth >= 90, kbd = box.maxWidth >= 170;
+                    // No room even for the icon: ⌘K still opens the palette.
+                    if (box.maxWidth < 26) return const SizedBox.shrink();
+                    return Container(
+                      height: 28,
+                      padding: EdgeInsets.symmetric(horizontal: words ? 8 : 4),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: p.border),
+                        borderRadius: BorderRadius.circular(8),
                       ),
-                      Kbd('${modKey}K'),
-                    ],
-                  ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.search, size: 14, color: p.muted),
+                          if (words) ...[
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '세션, 프로젝트, 명령 검색',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: p.muted, fontSize: 12.5),
+                              ),
+                            ),
+                          ],
+                          if (kbd) Kbd('${modKey}K'),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -948,12 +1123,25 @@ class _HomeScreenState extends State<HomeScreen> {
 
   PreferredSizeWidget _phoneBar(BuildContext context) {
     return AppBar(
-      title: Row(
-        children: [
-          _LinkDot(conn.status),
-          const SizedBox(width: 8),
-          Flexible(child: Text(conn.profile.label, overflow: TextOverflow.ellipsis)),
-        ],
+      // The server's name opens the server menu, as on the desktop.
+      title: PopupMenuButton<String>(
+        tooltip: '서버 바꾸기',
+        position: PopupMenuPosition.under,
+        onSelected: (v) => _serverPicked(context, v),
+        itemBuilder: (_) => _serverMenu(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _LinkDot(conn.status),
+              const SizedBox(width: 8),
+              Flexible(child: Text(conn.profile.label, overflow: TextOverflow.ellipsis)),
+              const SizedBox(width: 2),
+              Icon(Icons.expand_more, size: 18, color: Palette.of(context).muted),
+            ],
+          ),
+        ),
       ),
       actions: [
         IconBtn(icon: Icons.search, tooltip: '검색', onPressed: _palette),
@@ -999,7 +1187,10 @@ class _HomeScreenState extends State<HomeScreen> {
   /// The panes and, beside them, the inspector as wide as it was made, or
   /// as wide as leaves the panes [_minCenter].
   Widget _centerRow(BuildContext context, AppState app, String? sel, double width) {
-    final room = width - 5 - _minCenter; // 5: the resizer
+    // Panes side by side each keep their least width: the inspector gives
+    // way to them as to one pane's.
+    final columns = _layout.columns;
+    final room = width - 5 - math.max(_minCenter, columns * PaneLayout.minPane + 5 * (columns - 1)); // 5: the resizer
     _roomForInspector = room >= _minInspector;
     _showInspector = _inspector && _roomForInspector && sel != null;
     final inspectorWidth = app.inspectorWidth.clamp(_minInspector, room < _minInspector ? _minInspector : room);
@@ -1067,10 +1258,9 @@ class _HomeScreenState extends State<HomeScreen> {
             child: _PaneBody(
               dim: _layout.isSplit && !focused,
               onDrop: (id, side) => setState(() {
-                if (side == null) {
+                // No room to split there: the tab moves into the pane.
+                if (side == null || _layout.split(g, side, move: id, extra: _splitExtra(side)) == null) {
                   _layout.move(id, g);
-                } else {
-                  _layout.split(g, side, move: id);
                 }
               }),
               child: sel == null
@@ -1135,7 +1325,7 @@ class _PaneBodyState extends State<_PaneBody> {
   }
 }
 
-class _Tabs extends StatelessWidget {
+class _Tabs extends StatefulWidget {
   const _Tabs({
     required this.look,
     required this.group,
@@ -1168,6 +1358,86 @@ class _Tabs extends StatelessWidget {
   /// A tab dragged onto this tab bar: before the tab at index, or at the
   /// end when it lands past the last one.
   final void Function(String id, int index) onDrop;
+
+  @override
+  State<_Tabs> createState() => _TabsState();
+}
+
+class _TabsState extends State<_Tabs> {
+  final _scroll = ScrollController();
+
+  /// Each tab's key, to bring the selected one into sight.
+  final _keys = <String, GlobalKey>{};
+
+  /// The selected tab last brought into sight.
+  String? _shown;
+
+  PaneGroup get group => widget.group;
+  bool get focused => widget.focused;
+  bool get split => widget.split;
+  ValueChanged<String> get onSelect => widget.onSelect;
+  ValueChanged<String> get onClose => widget.onClose;
+  ValueChanged<String> get onCloseOthers => widget.onCloseOthers;
+  void Function(String id, SplitSide side) get onSplit => widget.onSplit;
+  VoidCallback get onCloseGroup => widget.onCloseGroup;
+  void Function(String id, int index) get onDrop => widget.onDrop;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Brings the selected tab into sight once it is laid out, whenever it
+  /// changes: from the keyboard, the sidebar, the palette, a notification.
+  void _reveal() {
+    final id = group.selected;
+    if (id == _shown) return;
+    _shown = id;
+    if (id == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _bringIntoSight(id, 0));
+  }
+
+  void _bringIntoSight(String id, int attempt) {
+    if (!mounted || group.selected != id) return;
+    final ctx = _keys[id]?.currentContext;
+    final box = ctx != null && ctx.mounted ? ctx.findRenderObject() : null;
+    if (box != null && box.attached && _scroll.hasClients) {
+      // Only a tab cut off by an edge moves, to that edge: a click on one
+      // in sight leaves the bar where it is.
+      final pos = _scroll.position, viewport = RenderAbstractViewport.of(box);
+      final atStart = viewport.getOffsetToReveal(box, 0).offset, atEnd = viewport.getOffsetToReveal(box, 1).offset;
+      final to = pos.pixels > atStart
+          ? atStart
+          : pos.pixels < atEnd
+          ? atEnd
+          : null;
+      if (to != null) {
+        pos.animateTo(
+          to.clamp(pos.minScrollExtent, pos.maxScrollExtent),
+          duration: const Duration(milliseconds: 150),
+          curve: Curves.easeOut,
+        );
+      }
+      return;
+    }
+    // Far along the bar, not built yet: jump to about where it is, and
+    // look again once that is laid out.
+    final i = group.tabs.indexOf(id);
+    if (i < 0 || attempt >= 4 || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    pos.jumpTo(pos.maxScrollExtent * i / math.max(1, group.tabs.length - 1));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _bringIntoSight(id, attempt + 1));
+  }
+
+  /// A plain (vertical) mouse wheel over the bar scrolls it sideways.
+  void _wheel(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || e.scrollDelta.dx != 0 || !_scroll.hasClients) return;
+    GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+      final pos = _scroll.position;
+      pos.jumpTo((pos.pixels + e.scrollDelta.dy).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    });
+  }
 
   Future<void> _menu(BuildContext context, String id, Offset at) async {
     final v = await showMenu<String>(
@@ -1253,6 +1523,9 @@ class _Tabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final look = widget.look;
+    _keys.removeWhere((id, _) => !group.tabs.contains(id));
+    _reveal();
     return DragTarget<String>(
       // Past the last tab: to the end. The tabs themselves take drops
       // aimed at them, before this does.
@@ -1276,53 +1549,58 @@ class _Tabs extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.only(left: 8, top: 4),
-                    children: [
-                      for (final id in group.tabs)
-                        if (look(id) case final s?)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 2),
-                            child: Draggable<String>(
-                              data: id,
-                              dragAnchorStrategy: pointerDragAnchorStrategy,
-                              feedback: Material(
-                                color: p.panel2,
-                                elevation: 4,
-                                borderRadius: BorderRadius.circular(8),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(maxWidth: 240),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        s.$1,
-                                        const SizedBox(width: 8),
-                                        if (s.$3) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
-                                        Flexible(
-                                          child: Text(
-                                            s.$2,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(color: p.text, fontSize: 13),
+                  child: Listener(
+                    onPointerSignal: _wheel,
+                    child: ListView(
+                      controller: _scroll,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(left: 8, top: 4),
+                      children: [
+                        for (final id in group.tabs)
+                          if (look(id) case final s?)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 2),
+                              child: Draggable<String>(
+                                data: id,
+                                dragAnchorStrategy: pointerDragAnchorStrategy,
+                                feedback: Material(
+                                  color: p.panel2,
+                                  elevation: 4,
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 240),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          s.$1,
+                                          const SizedBox(width: 8),
+                                          if (s.$3) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
+                                          Flexible(
+                                            child: Text(
+                                              s.$2,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(color: p.text, fontSize: 13),
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              childWhenDragging: Opacity(opacity: 0.4, child: _tab(context, id, s)),
-                              child: _TabSlot(
-                                id: id,
-                                onDrop: (dragged, after) => onDrop(dragged, group.tabs.indexOf(id) + (after ? 1 : 0)),
-                                child: _tab(context, id, s),
+                                childWhenDragging: Opacity(opacity: 0.4, child: _tab(context, id, s)),
+                                child: _TabSlot(
+                                  key: _keys.putIfAbsent(id, GlobalKey.new),
+                                  id: id,
+                                  onDrop: (dragged, after) => onDrop(dragged, group.tabs.indexOf(id) + (after ? 1 : 0)),
+                                  child: _tab(context, id, s),
+                                ),
                               ),
                             ),
-                          ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 IconBtn(
@@ -1375,7 +1653,7 @@ class _OpenTabBorder extends CustomPainter {
 }
 
 class _TabSlot extends StatefulWidget {
-  const _TabSlot({required this.id, required this.onDrop, required this.child});
+  const _TabSlot({super.key, required this.id, required this.onDrop, required this.child});
   final String id;
   final void Function(String dragged, bool after) onDrop;
   final Widget child;
@@ -1460,9 +1738,11 @@ class _StatusBanner extends StatelessWidget {
     final p = Palette.of(context);
     final rejected = conn.status == LinkStatus.rejected;
     final connecting = conn.status == LinkStatus.connecting;
+    // A phone's width: tighter, for the list below.
+    final compact = isPhoneWidth(context);
     return Container(
-      margin: const EdgeInsets.all(12),
-      padding: const EdgeInsets.all(12),
+      margin: EdgeInsets.all(compact ? 8 : 12),
+      padding: EdgeInsets.all(compact ? 10 : 12),
       decoration: BoxDecoration(
         color: connecting ? p.panel2 : Color.alphaBlend(p.redSoft, p.panel),
         border: Border.all(color: connecting ? p.border : p.red.withValues(alpha: 0.4)),
@@ -1504,4 +1784,16 @@ class _StatusBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A full-screen page that is there at once, without sliding in (going
+/// back, it slides out as usual).
+class _InstantRoute<T> extends MaterialPageRoute<T> {
+  _InstantRoute({required super.builder});
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
 }

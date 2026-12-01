@@ -164,36 +164,48 @@ class _Unreachable extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final denied = job.cwdProblem == 'denied';
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(denied ? Icons.lock_outline : Icons.folder_off_outlined, color: p.amber),
-                  const SizedBox(width: 8),
-                  Text(job.problem!, style: Theme.of(context).textTheme.titleMedium),
-                ],
-              ),
-              const SizedBox(height: 8),
-              SelectableText(job.cwd, style: mono(context)),
-              const SizedBox(height: 12),
-              Text(
-                denied
-                    ? '시스템이 서버(rcld)의 이 폴더 접근을 막고 있어 세션을 깨울 수 없습니다. '
-                          'Mac이라면 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더(또는 전체 디스크 접근 권한)에서 '
-                          'Halyard를 허용한 뒤 다시 여세요.'
-                    : '이 백그라운드 세션이 시작된 폴더가 지워졌거나 옮겨져서 세션을 깨울 수 없습니다. '
-                          '필요 없으면 위의 삭제 버튼으로 지우세요.',
-                style: TextStyle(color: p.muted),
-              ),
-            ],
-          ),
+    // Centred while it fits; a short pane or a large text size scrolls.
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        primary: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight.isFinite ? box.maxHeight : 0),
+          child: Center(child: _content(context, p, denied)),
+        ),
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context, Palette p, bool denied) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(denied ? Icons.lock_outline : Icons.folder_off_outlined, color: p.amber),
+                const SizedBox(width: 8),
+                Expanded(child: Text(job.problem!, style: Theme.of(context).textTheme.titleMedium)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // A deep folder scrolls in three lines of its own.
+            SelectableText(job.cwd, style: mono(context), minLines: 1, maxLines: 3),
+            const SizedBox(height: 12),
+            Text(
+              denied
+                  ? '시스템이 서버(rcld)의 이 폴더 접근을 막고 있어 세션을 깨울 수 없습니다. '
+                        'Mac이라면 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더(또는 전체 디스크 접근 권한)에서 '
+                        'Halyard를 허용한 뒤 다시 여세요.'
+                  : '이 백그라운드 세션이 시작된 폴더가 지워졌거나 옮겨져서 세션을 깨울 수 없습니다. '
+                        '필요 없으면 위의 삭제 버튼으로 지우세요.',
+              style: TextStyle(color: p.muted),
+            ),
+          ],
         ),
       ),
     );
