@@ -46,9 +46,20 @@ type Notifier interface {
 	ShellsChanged(shells []proto.ShellInfo)
 	// UsageChanged reports the agents' subscription usage.
 	UsageChanged(usage []proto.AgentUsage)
-	// Alert is for push notifications: the session finished a turn or
-	// needs an answer.
-	Alert(sessionID, title, body string)
+	// Alert is for notifications: the session finished a turn, needs an
+	// answer, or stopped on an error. kind is one of the proto.Alert*
+	// kinds, title the session's title, detail the specific text.
+	Alert(sessionID, kind, title, detail string)
+}
+
+// PushWorder is a Notifier that also sends push notifications to closed
+// iOS apps, which show them as rcld words them. Some alerts keep there the
+// wording they have always had, which their kind and detail alone do not
+// tell apart (a menu waiting for a choice reads as a question): those come
+// with the push notification's own title and body. Empty ones mean the
+// usual wording for the kind.
+type PushWorder interface {
+	AlertWorded(sessionID, kind, title, detail, pushTitle, pushBody string)
 }
 
 type Manager struct {

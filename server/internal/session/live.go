@@ -49,6 +49,10 @@ type live struct {
 	exitErr    string
 	screen     claude.Screen
 	trusted    bool
+	// texts counts the replies read from the transcript; textsAtPrompt is
+	// the count when the last prompt was submitted (see alertDone).
+	texts         int
+	textsAtPrompt int
 	// term draws the TUI as a terminal would, to read menus off it.
 	term      vt10x.Terminal
 	menuCheck *time.Timer
@@ -71,6 +75,10 @@ type live struct {
 	ports       map[int]proto.SharedPort // shared by Claude (share_port); gone with this live
 	agent       agents.Agent             // another agent than Claude Code (its ID set), see agent.go
 	osc         string                   // the agent's last OSC 7501 state
+	sawWork     bool                     // the agent showed it was working since it was last idle or waiting
+	oscErr      bool                     // the agent reported an error not yet alerted (state=error)
+	outAt       time.Time                // when the agent last wrote to its screen
+	settleSince time.Time                // when the pending screen read was first due; zero when none is
 	activeAt    time.Time                // the last sign of use, for stopping it when idle (idle.go)
 	suggestion  string                   // the prompt Claude Code suggests in its input box
 	leaf        string
@@ -307,6 +315,7 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 		case proto.KindAssistantText:
 			if !e.Sidechain {
 				l.lastText = e.Text
+				l.texts++
 				settled = true
 			}
 		case proto.KindInterrupted:
@@ -426,7 +435,8 @@ func (l *live) watchScreen(b []byte) {
 	l.mu.Unlock()
 	l.setState(proto.StateWaiting, false)
 	l.m.n.Permission(req)
-	l.m.n.Alert(l.id, "Trust this folder?", "Claude Code is asking whether to trust the session's folder.")
+	l.alertWorded(proto.AlertPermission, l.trustDetail(),
+		"Trust this folder?", "Claude Code is asking whether to trust the session's folder.")
 }
 
 // acceptTrust moves the trust dialog's cursor to "Yes" and confirms. The
@@ -545,6 +555,7 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 	case "UserPromptSubmit":
 		l.mu.Lock()
 		l.submits++
+		l.textsAtPrompt = l.texts
 		l.settleLocked(nil, true) // a new turn: nothing from the last waits
 		l.mu.Unlock()
 		_, _ = l.m.store.UpdateSession(l.id, func(s *store.Session) { s.LastActiveAt = time.Now() })
@@ -572,25 +583,79 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 		}
 	case "Stop", "StopFailure":
 		l.mu.Lock()
-		text := l.lastText
+		seen := l.texts
 		l.settleLocked(nil, true) // the turn is over: nothing in it waits
 		l.mu.Unlock()
 		l.setState(proto.StateIdle, true)
-		title := l.title()
 		if event == "StopFailure" {
+			// The apps get the error's first line; a closed iOS app, the
+			// whole message, as it always has.
 			msg := p.Error
 			if msg == "" {
 				msg = "The turn ended with an error."
 			}
-			l.m.n.Alert(l.id, title, "⚠️ "+msg)
+			l.alertWorded(proto.AlertError, firstLine(p.Error, 180), "", "⚠️ "+msg)
 		} else {
-			if text == "" {
-				text = "Finished."
-			}
-			l.m.n.Alert(l.id, title, firstLine(text, 180))
+			go l.alertDone(p.LastAssistantMessage, seen)
 		}
 	}
 	return nil
+}
+
+// alertDone tells the apps a turn is over, with the first line of its
+// reply. Newer Claude Code hands the reply to the Stop hook; otherwise it
+// comes from the transcript, which rcld polls and which may be a moment
+// behind the hook: it waits briefly for text newer than seen (the count of
+// replies read when the turn ended). Text from before the turn's prompt
+// is the last turn's, not this one's.
+func (l *live) alertDone(reply string, seen int) {
+	if reply == "" {
+		end := time.Now().Add(700 * time.Millisecond)
+		for {
+			l.mu.Lock()
+			texts, atPrompt, text := l.texts, l.textsAtPrompt, l.lastText
+			l.mu.Unlock()
+			if texts > seen || !time.Now().Before(end) {
+				if texts > atPrompt {
+					reply = text
+				}
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	l.m.n.Alert(l.id, proto.AlertDone, l.title(), firstLine(reply, 180))
+}
+
+// alertWorded alerts the apps as Alert does, and words the push
+// notification of a closed iOS app as pushTitle and pushBody.
+func (l *live) alertWorded(kind, detail, pushTitle, pushBody string) {
+	if w, ok := l.m.n.(PushWorder); ok {
+		w.AlertWorded(l.id, kind, l.title(), detail, pushTitle, pushBody)
+		return
+	}
+	l.m.n.Alert(l.id, kind, l.title(), detail)
+}
+
+// questionText is the first question an AskUserQuestion asks.
+func questionText(input json.RawMessage) string {
+	var in struct {
+		Questions []struct {
+			Question string `json:"question"`
+		} `json:"questions"`
+	}
+	if json.Unmarshal(input, &in) != nil || len(in.Questions) == 0 {
+		return ""
+	}
+	return firstLine(in.Questions[0].Question, 180)
+}
+
+// trustDetail names what the folder trust dialog asks about.
+func (l *live) trustDetail() string {
+	if s, err := l.m.store.Session(l.id); err == nil && s.Cwd != "" {
+		return "Trust folder " + s.Cwd
+	}
+	return "Trust this folder"
 }
 
 func (l *live) title() string {
@@ -629,9 +694,9 @@ func (l *live) permission(ctx context.Context, p hooks.Payload) []byte {
 	l.setState(proto.StateWaiting, true)
 	l.m.n.Permission(req)
 	if kind == "question" {
-		l.m.n.Alert(l.id, l.title(), "❓ Claude has a question for you")
+		l.m.n.Alert(l.id, proto.AlertQuestion, l.title(), questionText(p.ToolInput))
 	} else {
-		l.m.n.Alert(l.id, l.title(), "🔐 Permission needed: "+describeTool(p.ToolName, p.ToolInput))
+		l.m.n.Alert(l.id, proto.AlertPermission, l.title(), describeTool(p.ToolName, p.ToolInput))
 	}
 
 	timer := time.NewTimer(l.m.cfg.PermissionTimeout())

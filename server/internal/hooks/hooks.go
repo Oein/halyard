@@ -207,6 +207,8 @@ type Payload struct {
 	NotificationType string            `json:"notification_type"`
 	Error            string            `json:"error"`
 	Trigger          string            `json:"trigger"` // PreCompact, PostCompact: manual or auto
+	// LastAssistantMessage is the turn's reply, in Stop (newer Claude Code).
+	LastAssistantMessage string `json:"last_assistant_message"`
 }
 
 // Decision builds a PermissionRequest hook's output.

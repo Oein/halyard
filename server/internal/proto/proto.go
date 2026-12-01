@@ -61,7 +61,28 @@ const (
 	PushSessionBtw         = "session.btw"         // SessionBtw, subscribers only
 	PushPortData           = "port.data"           // PortData, the stream's opener only
 	PushPortClosed         = "port.closed"         // PortClosed: the server side closed the stream
+	PushAlert              = "alert"               // Alert, everyone
 )
+
+// Alert kinds: what a session wants the user to know about.
+const (
+	AlertDone       = "done"       // a turn finished normally
+	AlertQuestion   = "question"   // Claude asks something, or waits for a choice in a menu
+	AlertPermission = "permission" // a tool, or the folder, needs the user's approval
+	AlertError      = "error"      // the turn stopped because of an error
+)
+
+// Alert is a notification-worthy moment in a session, pushed to every
+// connected app; each app decides, by its own settings, whether to show it.
+// Detail is the specific text (the reply's first line, the question, the
+// tool) with no wording around it, so apps phrase it in their own language.
+type Alert struct {
+	SessionID string    `json:"sessionId"`
+	Kind      string    `json:"kind"`
+	Title     string    `json:"title"`
+	Detail    string    `json:"detail,omitempty"`
+	Time      time.Time `json:"time"`
+}
 
 // Event is one entry of a session's chat timeline, derived from Claude
 // Code's transcript. Seq is dense and starts at 1; replaying a transcript

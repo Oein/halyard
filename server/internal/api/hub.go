@@ -240,6 +240,10 @@ func (h *Hub) DisconnectDevice(id string) {
 
 // session.Notifier
 
+// The manager words some push notifications itself, through a hub that
+// can: one that could not would quietly send them in other words.
+var _ session.PushWorder = (*Hub)(nil)
+
 func (h *Hub) SessionState(info proto.SessionInfo) {
 	h.each(func(c *client) { c.push(proto.PushSessionState, info) })
 }
@@ -295,26 +299,69 @@ func (h *Hub) PermissionResolved(sessionID, requestID, behavior string) {
 	h.each(func(c *client) { c.push(proto.PushPermissionResolved, msg) })
 }
 
-// Alert sends a push notification to each registered device that has no
-// open connection; connected apps show the change themselves.
-func (h *Hub) Alert(sessionID, title, body string) {
+// Alert tells every connected app (each shows a notification or not by
+// its own settings), and sends a push notification to each registered iOS
+// device that has no open connection.
+func (h *Hub) Alert(sessionID, kind, title, detail string) {
+	h.AlertWorded(sessionID, kind, title, detail, "", "")
+}
+
+// AlertWorded is Alert with the push notification's own title and body,
+// when not empty (see session.PushWorder).
+func (h *Hub) AlertWorded(sessionID, kind, title, detail, pushTitle, body string) {
+	a := proto.Alert{SessionID: sessionID, Kind: kind, Title: title, Detail: detail, Time: time.Now()}
+	connected := map[string]bool{}
+	h.each(func(c *client) {
+		connected[c.device.ID] = true
+		c.push(proto.PushAlert, a)
+	})
 	if h.Push == nil || !h.Push.Enabled() {
 		return
 	}
-	connected := map[string]bool{}
-	h.each(func(c *client) { connected[c.device.ID] = true })
+	if pushTitle == "" {
+		pushTitle = title
+	}
+	if body == "" {
+		body = pushBody(kind, detail)
+	}
 	for _, d := range h.Store.Devices() {
 		if d.APNsToken == "" || connected[d.ID] {
 			continue
 		}
 		go func(d store.Device) {
-			if err := h.Push.Send(d, sessionID, title, body); err != nil {
+			if err := h.Push.Send(d, sessionID, pushTitle, body); err != nil {
 				log.Printf("push to %s: %v", d.Name, err)
 				if errors.Is(err, ErrPushTokenGone) {
 					_ = h.Store.UpdateDevice(d.ID, func(x *store.Device) { x.APNsToken = "" })
 				}
 			}
 		}(d)
+	}
+}
+
+// pushBody words an alert for APNs, which shows it as it is: the app has
+// no say in the text of a notification that arrives while it is closed.
+// The wording is the one these notifications have always had; a question
+// is not quoted, as it never was.
+func pushBody(kind, detail string) string {
+	switch kind {
+	case proto.AlertError:
+		if detail == "" {
+			detail = "The turn ended with an error."
+		}
+		return "⚠️ " + detail
+	case proto.AlertQuestion:
+		return "❓ Claude has a question for you"
+	case proto.AlertPermission:
+		if detail == "" {
+			return "🔐 Permission needed"
+		}
+		return "🔐 Permission needed: " + detail
+	default:
+		if detail == "" {
+			return "Finished."
+		}
+		return detail
 	}
 }
 

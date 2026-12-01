@@ -83,11 +83,24 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 // its state off it.
 const agentSettle = 400 * time.Millisecond
 
+// agentMaxSettle is the longest rcld waits for the screen to settle before
+// reading it anyway: TUIs animate a spinner for the whole of a turn, and a
+// screen that is never read in the middle of one hides that it was one.
+const agentMaxSettle = 1500 * time.Millisecond
+
 func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 	l.proc = proc
 	cols, rows := proc.Size()
 	l.term = vt10x.New(vt10x.WithSize(cols, rows))
-	proc.Subscribe(l.watchAgentScreen)
+	// What the agent wrote before rcld subscribed is in the snapshot: an
+	// agent that draws its prompt at once and then waits would otherwise
+	// never have its screen read. l.mu holds back the output that follows
+	// until the snapshot is on the screen.
+	l.mu.Lock()
+	if snap, _ := proc.Subscribe(l.watchAgentScreen); len(snap) > 0 {
+		l.watchAgentScreenLocked(snap)
+	}
+	l.mu.Unlock()
 	if agents.HasTranscript(l.agent.ID) {
 		l.mu.Lock()
 		if l.transcript != "" {
@@ -145,25 +158,60 @@ func agentAsking(screen string) bool {
 func (l *live) watchAgentScreen(b []byte) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, _ = l.term.Write(b)
-	if st, ok := programStatus(b); ok {
-		l.osc = st
-	}
-	if l.menuCheck == nil {
-		l.menuCheck = time.AfterFunc(agentSettle, l.checkAgentScreen)
-	} else {
-		l.menuCheck.Reset(agentSettle)
-	}
+	l.watchAgentScreenLocked(b)
 }
 
-// checkAgentScreen reads the agent's state once its screen has settled:
-// the first time, it is ready for input.
+func (l *live) watchAgentScreenLocked(b []byte) {
+	_, _ = l.term.Write(b)
+	// The reports are noted as they come: by the time the screen is read,
+	// a turn's "working" may have long given way to "idle".
+	for _, st := range programStatuses(b) {
+		switch {
+		case st == "working":
+			l.sawWork = true
+		case st == "error" && l.osc != "error":
+			l.oscErr = true
+		}
+		l.osc = st
+	}
+	now := time.Now()
+	l.outAt = now
+	switch {
+	case l.menuCheck == nil:
+		l.settleSince = now
+		l.menuCheck = time.AfterFunc(agentSettle, l.checkAgentScreen)
+	case l.settleSince.IsZero():
+		l.settleSince = now
+		l.menuCheck.Reset(agentSettle)
+	case now.Sub(l.settleSince) < agentMaxSettle:
+		l.menuCheck.Reset(agentSettle)
+	}
+	// Past agentMaxSettle the timer is left to fire: the screen is read
+	// unsettled, and read again once it settles.
+}
+
+// checkAgentScreen reads the agent's state off its screen. Once it has
+// settled, the first time, the agent is ready for input. A read of a
+// screen still being drawn may only tell that the agent works (or, by its
+// report, waits for an approval): a half-drawn frame without its spinner
+// must not pass for the end of a turn.
 func (l *live) checkAgentScreen() {
 	l.mu.Lock()
+	settled := time.Since(l.outAt) >= agentSettle
+	if settled {
+		l.settleSince = time.Time{}
+	} else {
+		// More is coming, or came while this read waited for the lock:
+		// the screen is read again once it settles.
+		l.settleSince = time.Now()
+		l.menuCheck.Reset(agentSettle)
+	}
 	screen := l.term.String()
 	osc := l.osc
 	l.mu.Unlock()
-	l.markReady()
+	if settled {
+		l.markReady()
+	}
 	state := proto.StateIdle
 	switch {
 	case osc == "working":
@@ -176,7 +224,55 @@ func (l *live) checkAgentScreen() {
 	case agentAsking(screen):
 		state = proto.StateWaiting
 	}
+	l.mu.Lock()
+	errPending := l.oscErr
+	l.oscErr = false
+	if !settled && state != proto.StateWorking && osc != "blocked" {
+		// Nothing a half-drawn frame can be trusted with.
+		prev := l.state
+		l.mu.Unlock()
+		if errPending && agentAlert(prev, prev, true, false) != "" {
+			l.m.n.Alert(l.id, proto.AlertError, l.title(), "")
+		}
+		return
+	}
+	prev, sawWork := l.state, l.sawWork || state == proto.StateWorking
+	switch state {
+	case proto.StateWorking:
+		l.sawWork = true
+	case proto.StateIdle, proto.StateWaiting:
+		// What counts from here is work after this point: a turn
+		// approved and carried on with ends in a "done".
+		l.sawWork = false
+	}
+	l.mu.Unlock()
 	l.setState(state, false)
+	if kind := agentAlert(prev, state, errPending, sawWork); kind != "" {
+		l.m.n.Alert(l.id, kind, l.title(), "")
+	}
+}
+
+// agentAlert tells which alert, if any, an agent's change of state from
+// prev to next deserves: a turn done, an approval needed ("blocked"), or
+// an error the agent reported (errPending, not alerted yet). sawWork is
+// whether the agent showed it was working since it was last idle or
+// waiting: rcld marks it working as soon as a prompt is sent, and a
+// screen read before the agent reacts must not count as a finished turn,
+// while after an approval (given in the terminal, which rcld does not
+// see) the work that follows is what tells the turn went on. Nothing is
+// said while it starts up, rcld restarting included.
+func agentAlert(prev, next string, errPending, sawWork bool) string {
+	switch {
+	case prev == proto.StateStarting || prev == proto.StateExited || prev == "":
+		return ""
+	case errPending:
+		return proto.AlertError
+	case (prev == proto.StateWorking || prev == proto.StateWaiting) && next == proto.StateIdle && sawWork:
+		return proto.AlertDone
+	case prev == proto.StateWorking && next == proto.StateWaiting:
+		return proto.AlertPermission
+	}
+	return ""
 }
 
 // agentBusy tells, from its screen, whether an agent is in a turn: the
@@ -188,23 +284,28 @@ func agentBusy(screen string) bool {
 		strings.Contains(s, "to interrupt)") || strings.Contains(s, "esc to stop")
 }
 
-// programStatus reads the last OSC 7501 status report in b
+// programStatuses reads the OSC 7501 status reports in b, in order
 // ("ESC ] 7501 ; state=working : kind=… ST"), which Codex and others send.
-func programStatus(b []byte) (string, bool) {
-	i := bytes.LastIndex(b, []byte("\x1b]7501;"))
-	if i < 0 {
-		return "", false
-	}
-	rest := b[i+len("\x1b]7501;"):]
-	if j := bytes.IndexAny(rest, "\x07\x1b"); j >= 0 {
-		rest = rest[:j]
-	}
-	for _, f := range strings.Split(string(rest), ":") {
-		if v, ok := strings.CutPrefix(f, "state="); ok {
-			return v, true
+func programStatuses(b []byte) []string {
+	var out []string
+	const intro = "\x1b]7501;"
+	for {
+		i := bytes.Index(b, []byte(intro))
+		if i < 0 {
+			return out
+		}
+		b = b[i+len(intro):]
+		rest := b
+		if j := bytes.IndexAny(rest, "\x07\x1b"); j >= 0 {
+			rest = rest[:j]
+		}
+		for _, f := range strings.Split(string(rest), ":") {
+			if v, ok := strings.CutPrefix(f, "state="); ok {
+				out = append(out, v)
+				break
+			}
 		}
 	}
-	return "", false
 }
 
 // agentInput sends a prompt to an agent: pasted then submitted, or typed,

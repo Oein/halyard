@@ -345,6 +345,58 @@ func TestScratchSessionConversation(t *testing.T) {
 	}
 }
 
+// alertOf matches an alert push for session id, of kind.
+func alertOf(id, kind string, got *proto.Alert) func(client.Push) bool {
+	return func(p client.Push) bool {
+		if p.Event != proto.PushAlert {
+			return false
+		}
+		var a proto.Alert
+		_ = json.Unmarshal(p.Data, &a)
+		if a.SessionID != id || a.Kind != kind {
+			return false
+		}
+		*got = a
+		return true
+	}
+}
+
+// Every connected app hears of a finished turn or a question, whether it
+// follows that session or not.
+func TestAlerts(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("phone")
+	other, _ := e.pair("desk") // not subscribed
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+
+	var a proto.Alert
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hello\nworld"})
+	await(t, other, "the done alert", alertOf(s.ID, proto.AlertDone, &a))
+	if a.Title != "Fake session" || a.Detail != "echo: hello" || a.Time.IsZero() {
+		t.Fatalf("done alert %+v", a)
+	}
+
+	// The next turn's alert has its own reply, not the last one's.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "again"})
+	await(t, other, "the second done alert", alertOf(s.ID, proto.AlertDone, &a))
+	if a.Detail != "echo: again" {
+		t.Fatalf("second done alert %+v", a)
+	}
+
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "needs perm"})
+	await(t, other, "the permission alert", alertOf(s.ID, proto.AlertPermission, &a))
+	if a.Title != "Fake session" || a.Detail != "Bash: echo hi" {
+		t.Fatalf("permission alert %+v", a)
+	}
+	p := await(t, c, "permission request", func(p client.Push) bool { return p.Event == proto.PushPermission })
+	var req proto.PermissionRequest
+	_ = json.Unmarshal(p.Data, &req)
+	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: req.RequestID, Behavior: "allow"})
+	await(t, other, "the done alert after it", alertOf(s.ID, proto.AlertDone, &a))
+}
+
 func TestProjectSessionsAndHistory(t *testing.T) {
 	e := start(t)
 	c, _ := e.pair("laptop")
@@ -1345,7 +1397,13 @@ func TestOtherAgent(t *testing.T) {
 		t.Fatalf("agent %q", s.Agent)
 	}
 	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
-	await(t, c, "idle", stateIs(s.ID, proto.StateIdle))
+	isIdle := stateIs(s.ID, proto.StateIdle)
+	await(t, c, "idle", func(p client.Push) bool {
+		if p.Event == proto.PushAlert {
+			t.Errorf("an alert while starting up: %s", p.Data)
+		}
+		return isIdle(p)
+	})
 	call[struct{}](t, c, "terminal.attach", proto.TerminalAttachParams{ID: s.ID, Cols: 80, Rows: 24})
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hello"})
 	await(t, c, "working", stateIs(s.ID, proto.StateWorking))
@@ -1360,6 +1418,12 @@ func TestOtherAgent(t *testing.T) {
 		return strings.Contains(seen.String(), "done: hello")
 	})
 	await(t, c, "idle again", stateIs(s.ID, proto.StateIdle))
+	// The turn is over: the apps are told.
+	var a proto.Alert
+	await(t, c, "the done alert", alertOf(s.ID, proto.AlertDone, &a))
+	if a.Detail != "" {
+		t.Errorf("done alert %+v", a)
+	}
 
 	if _, err := callErr(c, "session.create", proto.SessionCreateParams{Agent: "goose"}); err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Fatalf("an agent not installed: %v", err)

@@ -86,7 +86,7 @@ func (l *live) checkMenu() {
 		l.setState(proto.StateWaiting, false)
 		l.m.n.Permission(req)
 		if old == "" {
-			l.m.n.Alert(l.id, menu.Title, "Claude Code is waiting for a choice.")
+			l.alertWorded(proto.AlertQuestion, firstLine(menu.Title, 180), menu.Title, "Claude Code is waiting for a choice.")
 		}
 	case old != "":
 		if prev == "" || prev == proto.StateWaiting || prev == proto.StateStarting {
