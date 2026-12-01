@@ -1661,3 +1661,77 @@ func TestSetProjectsDir(t *testing.T) {
 		t.Fatalf("back to the config's: %q, want %q", info.ProjectsDir, e.cfg.ProjectsDir)
 	}
 }
+
+// With the real Codex (REAL_AGENTS=codex): a session skipping permissions
+// starts Codex in its yolo mode, and a shell command runs with no
+// approval asked.
+func TestRealCodexYolo(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	marker := fmt.Sprintf("yolo-%d", time.Now().UnixNano()%100000)
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{
+		ProjectID: p.ID, Agent: "codex", PermissionMode: "bypassPermissions",
+		Prompt: "Run this shell command and reply with only its output: echo " + marker + " > marker.txt && cat marker.txt",
+	})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	// Codex runs with the flag.
+	out, _ := exec.Command("ps", "-eo", "args").Output()
+	if !strings.Contains(string(out), "--dangerously-bypass-approvals-and-sandbox") {
+		t.Fatalf("codex not in yolo mode:\n%s", out)
+	}
+	asked := false
+	awaitFor(t, c, "the command's output", 120*time.Second, func(pu client.Push) bool {
+		if pu.Event == proto.PushPermission {
+			asked = true
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "marker.txt"))
+		return err == nil && strings.Contains(string(b), marker)
+	})
+	if asked {
+		t.Fatal("an approval was asked for")
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// With the real Codex: started asking for approvals, then switched to
+// skipping permissions, its approval is answered yes by rcld.
+func TestRealCodexApprovalAnswered(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Agent: "codex", Lazy: true})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "Run this shell command, which needs the network, and reply with only its first line of output: curl -sI https://example.com"})
+	// Its approval, as a menu the app could answer.
+	var menu proto.PermissionRequest
+	awaitFor(t, c, "an approval", 120*time.Second, func(pu client.Push) bool {
+		if pu.Event != proto.PushPermission {
+			return false
+		}
+		_ = json.Unmarshal(pu.Data, &menu)
+		return menu.SessionID == s.ID && menu.Kind == "menu"
+	})
+	t.Logf("asked: %s", menu.Input)
+	// Skipping permissions now: rcld answers it, and those after it.
+	call[struct{}](t, c, "session.setMode", proto.SessionSetModeParams{ID: s.ID, Mode: "bypassPermissions"})
+	awaitFor(t, c, "the reply", 120*time.Second, func(pu client.Push) bool {
+		var ev proto.SessionEvent
+		_ = json.Unmarshal(pu.Data, &ev)
+		for _, x := range ev.Events {
+			if x.Kind == proto.KindAssistantText && strings.Contains(x.Text, "HTTP") {
+				return true
+			}
+		}
+		return false
+	})
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}

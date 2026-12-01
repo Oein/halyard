@@ -762,8 +762,18 @@ func (m *Manager) SetMode(id, mode string) error {
 		}
 		l.mu.Lock()
 		l.mode = mode
+		menu := l.screenMenuLocked()
 		l.mu.Unlock()
 		l.broadcast()
+		// Switched to skipping permissions while an approval waits: that
+		// one is answered yes at once too.
+		if mode == "bypassPermissions" && menu != nil && approvalMenu(menu) {
+			go func() {
+				if err := l.chooseMenu(menu.Options[0].Number, ""); err != nil {
+					log.Printf("session %s: approving: %v", id, err)
+				}
+			}()
+		}
 		return nil
 	}
 	// Not started yet: claude will start in this mode.
@@ -774,7 +784,10 @@ func (m *Manager) SetMode(id, mode string) error {
 	if err != nil {
 		return ErrNotFound
 	}
-	if s.Started {
+	// Claude Code started before takes its mode from the screen when it
+	// runs again; another agent takes it as flags, so a stopped one keeps
+	// it for its next start.
+	if s.Started && (s.Agent == "" || s.Agent == agents.Claude) {
 		return ErrStopped
 	}
 	if _, err := m.store.UpdateSession(id, func(x *store.Session) { x.PermissionMode = mode }); err != nil {
