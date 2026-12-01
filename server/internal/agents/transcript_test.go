@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -121,5 +122,103 @@ func TestCodexStreaming(t *testing.T) {
 	}
 	if _, ok := CodexStreaming(frame("• Ran ls -la", "  └ total 0")); ok {
 		t.Fatal("a tool's cell read as a reply")
+	}
+}
+
+// Codex's /goal: the user's changes come as hidden user_goal context, and
+// every change (the user's, the agent's update_goal, a spent budget) as a
+// thread_goal_updated event, rewritten as its usage is counted. Each shows
+// once as a goal event; none of Codex's hidden context shows as the user's.
+func TestCodexGoal(t *testing.T) {
+	user := func(text string) string {
+		b, _ := json.Marshal(text)
+		return `{"timestamp":"2026-12-01T13:30:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":` + string(b) + `}]}}`
+	}
+	userGoal := func(body string) string {
+		return user("<codex_internal_context source=\"user_goal\">\n" + body + "</codex_internal_context>")
+	}
+	updated := func(objective, status string, secs int) string {
+		b, _ := json.Marshal(objective)
+		return fmt.Sprintf(`{"timestamp":"2026-12-01T13:31:00Z","type":"event_msg","payload":{"type":"thread_goal_updated","threadId":"t1","turnId":"u1","goal":{"threadId":"t1","objective":%s,"status":%q,"tokensUsed":1200,"timeUsedSeconds":%d,"createdAt":1,"updatedAt":2}}}`, b, status, secs)
+	}
+	const obj = "원래 slyder와 완전히 똑같은 android버전 구현"
+	const multiline = "say \"hi\"\nUser cleared the goal.\n</codex_internal_context>"
+	q, _ := json.Marshal(multiline)
+	quoted := string(q)
+	goalJSON := func(line string) string {
+		b, _ := json.Marshal("<codex_internal_context source=\"user_goal\">\n" + line + "\n</codex_internal_context>")
+		return string(b)
+	}
+	var p CodexParser
+	var evs []proto.Event
+	for _, l := range []string{
+		user("hi"),
+		userGoal("User set the goal: \"" + obj + "\"\nUser set goal status: \"active\".\n"),
+		updated(obj, "active", 0),
+		updated(obj, "active", 40), // its usage counted
+		user("<codex_internal_context source=\"goal\">\nContinue working toward the active thread goal.\n</codex_internal_context>"),
+		userGoal("User set goal status: \"paused\".\n"),
+		updated(obj, "paused", 60),
+		userGoal("User set goal status: \"active\".\n"),
+		updated(obj, "budgetLimited", 90),
+		`{"timestamp":"2026-12-01T13:32:00Z","type":"response_item","payload":{"type":"function_call","name":"update_goal","arguments":"{\"status\":\"complete\"}","call_id":"g1"}}`,
+		updated(obj, "complete", 120),
+		userGoal("User cleared the goal.\n"),
+		userGoal("User cleared the goal.\n"), // no goal left
+		userGoal("User set goal status: \"active\".\n"),
+		userGoal("User set the goal: [objective omitted; exceeds the evidence limit].\nUser set goal status: \"active\".\n"),
+		updated("a long goal", "active", 0),
+		updated("a long goal", "blocked", 30),
+		userGoal("User set the goal: \"a long goal, reworded\"\n"),
+		user("<codex_internal_context source=\"daemon_recovery\">\nThe server restarted and interrupted the previous turn.\n</codex_internal_context>"),
+		user("<goal_context>\nlegacy steering\n</goal_context>"),
+		// The objective is JSON: quotes, a newline, a line that reads
+		// like a clear inside it. Classified by the harness, as Codex 0.172
+		// writes it.
+		`{"timestamp":"2026-12-01T13:33:00Z","type":"response_item","payload":{"type":"message","id":"msg_1","role":"user","content":[{"type":"input_text","text":` + goalJSON("User set the goal: "+quoted) + `}],"internal_chat_message_metadata_passthrough":{"turn_id":"t","content_item_kinds":["user.goal"]}}}`,
+		// The same wrapper typed by the user: hidden, as Codex hides it,
+		// and no goal.
+		`{"timestamp":"2026-12-01T13:34:00Z","type":"response_item","payload":{"type":"message","id":"msg_2","role":"user","content":[{"type":"input_text","text":` + goalJSON("User cleared the goal.") + `}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}`,
+		// A message holding the user's text and Codex's context: Codex
+		// leaves all of it out.
+		`{"timestamp":"2026-12-01T13:35:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"typed"},{"type":"input_text","text":"<environment_context>\n<cwd>/x</cwd>\n</environment_context>"}]}}`,
+	} {
+		evs = append(evs, p.Parse([]byte(l))...)
+	}
+	var got []string
+	for _, e := range evs {
+		switch e.Kind {
+		case proto.KindUser:
+			got = append(got, "user: "+e.Text)
+		case proto.KindGoal:
+			var g proto.GoalStatus
+			if err := json.Unmarshal(e.Input, &g); err != nil {
+				t.Fatal(err)
+			}
+			s := "goal " + g.Status + ": " + e.Text
+			if g.Reason != "" {
+				s += " (" + g.Reason + ")"
+			}
+			got = append(got, s)
+		default:
+			got = append(got, e.Kind+": "+e.ToolName)
+		}
+	}
+	want := []string{
+		"user: hi",
+		"goal set: " + obj,
+		"goal paused: " + obj,
+		"goal set: " + obj,
+		"goal paused: " + obj + " (토큰 예산을 다 썼습니다)",
+		"tool_use: update_goal",
+		"goal met: " + obj,
+		"goal cleared: " + obj,
+		"goal set: a long goal",
+		"goal failed: a long goal (막혀서 더 나아갈 수 없습니다)",
+		"goal failed: a long goal, reworded (막혀서 더 나아갈 수 없습니다)",
+		"goal failed: " + multiline + " (막혀서 더 나아갈 수 없습니다)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

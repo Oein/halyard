@@ -157,7 +157,18 @@ func (e *emitter) emit(out *[]proto.Event, ev proto.Event, uuid string, t time.T
 }
 
 // CodexParser reads Codex's rollout files.
-type CodexParser struct{ e emitter }
+type CodexParser struct {
+	e    emitter
+	goal codexGoal
+}
+
+// codexGoal is the thread's goal as the parser last told it: its
+// objective and the GoalStatus it was given.
+type codexGoal struct {
+	objective string
+	status    string
+	reason    string
+}
 
 type codexContent struct {
 	Type string `json:"type"`
@@ -178,8 +189,24 @@ func joinText(cs []codexContent) string {
 // environment, AGENTS.md) from what the user typed.
 func codexContext(text string) bool {
 	t := strings.TrimSpace(text)
-	for _, p := range []string{"<environment_context>", "<user_instructions>", "<skills_instructions>", "<permissions instructions>", "# AGENTS.md instructions", "<turn_aborted>", "<user_shell_command>"} {
+	for _, p := range []string{"<environment_context>", "<user_instructions>", "<skills_instructions>", "<permissions instructions>", "# AGENTS.md instructions", "<turn_aborted>", "<user_shell_command>",
+		// Codex's hidden context: the goal's steering ("goal"), the
+		// user's goal changes ("user_goal", read by codexUserGoal), a
+		// restart's continuation ("daemon_recovery") and the like.
+		"<codex_internal_context", "<goal_context>", "<subagent_notification>", "<realtime_delegation>"} {
 		if strings.HasPrefix(t, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// codexContextAny tells a user message holding any of Codex's context:
+// Codex leaves the whole message out of the conversation then
+// (is_contextual_user_message_content), whatever else it holds.
+func codexContextAny(cs []codexContent) bool {
+	for _, c := range cs {
+		if c.Text != "" && codexContext(c.Text) {
 			return true
 		}
 	}
@@ -292,7 +319,13 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 			Action    struct {
 				Command []string `json:"command"`
 			} `json:"action"`
-			Reason string `json:"reason"`
+			Reason string      `json:"reason"`
+			Goal   *codexTGoal `json:"goal"`
+			// What Codex's harness says each content entry is ("user.text",
+			// "user.goal", "environments.environment_context", …).
+			Meta struct {
+				Kinds []string `json:"content_item_kinds"`
+			} `json:"internal_chat_message_metadata_passthrough"`
 		} `json:"payload"`
 	}
 	if json.Unmarshal(raw, &l) != nil {
@@ -308,7 +341,11 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 			text := joinText(pl.Content)
 			switch {
 			case text == "":
-			case pl.Role == "user" && !codexContext(text):
+			case pl.Role == "user" && codexContextAny(pl.Content):
+				if g, ok := p.codexUserGoal(pl.Content, pl.Meta.Kinds); ok {
+					p.emitGoal(g, emit)
+				}
+			case pl.Role == "user":
 				emit(proto.Event{Kind: proto.KindUser, Text: text})
 			case pl.Role == "assistant":
 				emit(proto.Event{Kind: proto.KindAssistantText, Text: text, MsgID: pl.ID})
@@ -334,11 +371,142 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 			emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: pl.CallID, Text: text, IsError: isErr})
 		}
 	case "event_msg":
-		if pl.Type == "turn_aborted" {
+		switch pl.Type {
+		case "turn_aborted":
 			emit(proto.Event{Kind: proto.KindInterrupted, Text: "Interrupted"})
+		case "thread_goal_updated":
+			// The goal as it now is, whoever changed it: the user, the
+			// agent (create_goal, update_goal) or Codex (budget, usage).
+			// It is written again as its usage is counted.
+			if g := pl.Goal; g != nil && g.Objective != "" {
+				status, reason := codexGoalStatus(g.Status)
+				p.emitGoal(proto.Event{Kind: proto.KindGoal, Text: g.Objective, Input: goalInput(proto.GoalStatus{
+					Status: status, Reason: reason, DurationMs: g.TimeUsedSeconds * 1000,
+				})}, emit)
+			}
 		}
 	}
 	return out
+}
+
+// codexTGoal is a thread_goal_updated event's goal (Codex's ThreadGoal).
+type codexTGoal struct {
+	Objective       string `json:"objective"`
+	Status          string `json:"status"`
+	TimeUsedSeconds int64  `json:"timeUsedSeconds"`
+}
+
+func goalInput(g proto.GoalStatus) json.RawMessage {
+	b, _ := json.Marshal(g)
+	return b
+}
+
+// codexGoalStatus maps a Codex goal status (active, paused, blocked,
+// usageLimited, budgetLimited, complete) onto a GoalStatus, with why.
+func codexGoalStatus(s string) (status, reason string) {
+	switch strings.ToLower(strings.ReplaceAll(s, "_", "")) {
+	case "active", "":
+		return proto.GoalSet, ""
+	case "complete", "completed", "achieved":
+		return proto.GoalMet, ""
+	case "blocked":
+		return proto.GoalFailed, "막혀서 더 나아갈 수 없습니다"
+	case "paused":
+		return proto.GoalPaused, ""
+	case "budgetlimited":
+		return proto.GoalPaused, "토큰 예산을 다 썼습니다"
+	case "usagelimited":
+		return proto.GoalPaused, "사용 한도에 다다랐습니다"
+	}
+	return proto.GoalPaused, s
+}
+
+// emitGoal tells a goal event unless it says what the last one did: the
+// same goal comes both from the user's message and from Codex's event,
+// and again each time its usage is counted.
+func (p *CodexParser) emitGoal(ev proto.Event, emit func(proto.Event)) {
+	var in proto.GoalStatus
+	_ = json.Unmarshal(ev.Input, &in)
+	g := codexGoal{objective: ev.Text, status: in.Status, reason: in.Reason}
+	if in.Status == proto.GoalCleared {
+		if p.goal.objective == "" || p.goal.status == proto.GoalCleared {
+			return
+		}
+		ev.Text, g.objective = p.goal.objective, p.goal.objective
+	}
+	if g == p.goal {
+		return
+	}
+	p.goal = g
+	emit(ev)
+}
+
+// Codex records the user's goal changes (/goal) as hidden context:
+//
+//	<codex_internal_context source="user_goal">
+//	User set the goal: "the objective, as JSON"
+//	User set goal status: "active".
+//	</codex_internal_context>
+//
+// either line alone, an objective over 700 bytes as "User set the goal:
+// [objective omitted; exceeds the evidence limit].", or "User cleared the
+// goal.".
+var (
+	codexGoalSet        = regexp.MustCompile(`(?m)^User set the goal: (.*)$`)
+	codexGoalStatusLine = regexp.MustCompile(`(?m)^User set goal status: (".*")\.$`)
+	codexGoalClear      = regexp.MustCompile(`(?m)^User cleared the goal\.$`)
+)
+
+// codexUserGoal reads a user_goal message into a goal event; ok is false
+// for other context, and for what tells nothing to show (an objective
+// left out: Codex's thread_goal_updated has it).
+//
+// Like Codex (UserGoalUpdate::message_text), it is the message's only
+// entry, and when the harness classified it, it says "user.goal": text the
+// user typed in that form is no goal.
+func (p *CodexParser) codexUserGoal(cs []codexContent, kinds []string) (proto.Event, bool) {
+	if len(cs) != 1 {
+		return proto.Event{}, false
+	}
+	if len(kinds) > 0 && (len(kinds) != 1 || kinds[0] != "user.goal" && kinds[0] != "user.goal.omitted") {
+		return proto.Event{}, false
+	}
+	t := strings.TrimSpace(cs[0].Text)
+	if !strings.HasPrefix(t, `<codex_internal_context source="user_goal">`) {
+		return proto.Event{}, false
+	}
+	if codexGoalClear.MatchString(t) {
+		return proto.Event{Kind: proto.KindGoal, Input: goalInput(proto.GoalStatus{Status: proto.GoalCleared})}, true
+	}
+	objective, codex := "", ""
+	if m := codexGoalSet.FindStringSubmatch(t); m != nil {
+		// Codex writes the JSON string bare; a closing period is let be.
+		if json.Unmarshal([]byte(strings.TrimSuffix(m[1], ".")), &objective) != nil || objective == "" {
+			return proto.Event{}, false // omitted
+		}
+	}
+	if m := codexGoalStatusLine.FindStringSubmatch(t); m != nil {
+		_ = json.Unmarshal([]byte(m[1]), &codex)
+	}
+	var status, reason string
+	switch {
+	case codex != "":
+		status, reason = codexGoalStatus(codex)
+	case objective == "":
+		return proto.Event{}, false
+	case p.goal.objective != "" && p.goal.status != proto.GoalCleared && p.goal.status != proto.GoalMet:
+		// A new wording of the goal keeps its status.
+		status, reason = p.goal.status, p.goal.reason
+	default:
+		status = proto.GoalSet // a new goal starts active
+	}
+	if objective == "" {
+		if p.goal.objective == "" || p.goal.status == proto.GoalCleared {
+			return proto.Event{}, false // a status for a goal not known
+		}
+		objective = p.goal.objective
+	}
+	return proto.Event{Kind: proto.KindGoal, Text: objective, Input: goalInput(proto.GoalStatus{Status: status, Reason: reason})}, true
 }
 
 // AntigravityParser reads agy's transcript_full.jsonl: the user's

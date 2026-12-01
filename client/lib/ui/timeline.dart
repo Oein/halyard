@@ -197,6 +197,7 @@ List<TimelineItem> buildItems(
           'set' => (Icons.flag_outlined, '목표 설정'),
           'met' => (Icons.flag, '목표 달성'),
           'failed' => (Icons.error_outline, '목표를 이룰 수 없음'),
+          'paused' => (Icons.pause_circle_outline, '목표 일시 중지'),
           'cleared' => (Icons.outlined_flag, '목표 해제'),
           _ => (null, null),
         };

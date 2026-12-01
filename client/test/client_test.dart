@@ -88,6 +88,26 @@ void main() {
     expect(Goal.latest(const []), isNull);
   });
 
+  test('a paused (Codex) goal stops, and goes on as the same goal when it resumes', () {
+    var seq = 0;
+    TimelineEvent goal(String status, [String? reason]) => TimelineEvent(
+      seq: ++seq,
+      kind: EventKind.goal,
+      text: 'port to android',
+      time: DateTime(2026, 12, 1, 10, seq),
+      input: {'status': status, 'reason': ?reason},
+    );
+    final evs = [goal('set'), goal('paused', 'out of budget')];
+    var g = Goal.latest(evs)!;
+    expect((g.active, g.status, g.reason, g.endedAt), (false, 'paused', 'out of budget', DateTime(2026, 12, 1, 10, 2)));
+    expect(buildItems(evs, {}).map((i) => (i as NoteItem).text), [
+      '목표 설정: port to android',
+      '목표 일시 중지: port to android',
+    ]);
+    g = Goal.latest([...evs, goal('set')])!;
+    expect((g.active, g.status, g.reason, g.endedAt, g.setAt), (true, 'set', null, null, DateTime(2026, 12, 1, 10, 1)));
+  });
+
   group('PairLink', () {
     test('parses the link rcld prints', () {
       final key = base64Url.encode(List.filled(32, 7)).replaceAll('=', '');

@@ -144,7 +144,7 @@ type TaskNote struct {
 // /goal. After each turn Claude Code checks the condition and, until it is
 // met, keeps Claude working.
 type GoalStatus struct {
-	Status     string `json:"status"` // GoalSet, GoalChecked, GoalMet, GoalFailed, GoalCleared
+	Status     string `json:"status"` // GoalSet, GoalChecked, GoalMet, GoalFailed, GoalPaused, GoalCleared
 	Reason     string `json:"reason,omitempty"`
 	Iterations int    `json:"iterations,omitempty"`
 	DurationMs int64  `json:"durationMs,omitempty"`
@@ -156,6 +156,7 @@ const (
 	GoalChecked = "checked" // checked and not met yet; Claude keeps going
 	GoalMet     = "met"
 	GoalFailed  = "failed" // judged impossible
+	GoalPaused  = "paused" // stopped for now and may resume (Codex: paused, out of budget or usage)
 	GoalCleared = "cleared"
 )
 

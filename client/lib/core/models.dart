@@ -270,7 +270,8 @@ class Goal {
   final String condition;
   final DateTime? setAt;
 
-  /// set, checked (not met yet), met, failed (judged impossible), cleared.
+  /// set, checked (not met yet), met, failed (judged impossible), paused
+  /// (Codex: paused, out of budget or usage; it may resume), cleared.
   String status = 'set';
 
   /// Why the last check said it is (not) met.
@@ -286,7 +287,13 @@ class Goal {
     for (final e in events) {
       if (e.kind != EventKind.goal) continue;
       final status = e.input?['status'] as String? ?? 'checked';
-      if (status == 'set' || g == null || g.condition != e.text) g = Goal(e.text, e.time);
+      if (status == 'set' && g != null && g.condition == e.text && g.status == 'paused') {
+        // A paused (Codex) goal resumed: the same goal goes on.
+        g.reason = null;
+        g.endedAt = null;
+      } else if (status == 'set' || g == null || g.condition != e.text) {
+        g = Goal(e.text, e.time);
+      }
       g.status = status;
       if (status == 'checked') g.checks++;
       final reason = e.input?['reason'] as String?;

@@ -41,6 +41,7 @@ class GoalCard extends StatelessWidget {
     final (color, icon, label) = switch (g.status) {
       'met' => (p.green, Icons.flag, '달성'),
       'failed' => (p.red, Icons.error_outline, '이룰 수 없음'),
+      'paused' => (p.muted, Icons.pause_circle_outline, '일시 중지'),
       'cleared' => (p.muted, Icons.outlined_flag, '해제됨'),
       _ => (p.accent, Icons.flag_outlined, g.checks == 0 ? '진행 중' : '진행 중 · 확인 ${g.checks}회'),
     };
@@ -75,7 +76,11 @@ class GoalCard extends StatelessWidget {
             SelectableText(g.condition, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
           if (g.reason != null) ...[
             const SizedBox(height: 6),
-            Text(g.status == 'checked' ? '마지막 확인' : '판단', style: TextStyle(fontSize: 11, color: p.muted)),
+            Text(switch (g.status) {
+              'checked' => '마지막 확인',
+              'paused' => '사유',
+              _ => '판단',
+            }, style: TextStyle(fontSize: 11, color: p.muted)),
             if (clamp)
               ClampedText(g.reason!, maxLines: 4, style: TextStyle(fontSize: 12, color: p.muted))
             else
