@@ -150,8 +150,13 @@ double get controlHeight => isDesktop ? 28 : 40;
 double get smallControlHeight => isDesktop ? 22 : 32;
 
 /// A single-line list row: sidebar sessions, shell rows, shell tabs,
-/// inspector one-liners.
-double get rowHeight => isDesktop ? 26 : 36;
+/// inspector one-liners. On a phone tight enough to see a list at once,
+/// still a finger's height.
+double get rowHeight => isDesktop ? 26 : 32;
+
+/// A row that heads a group and holds its own buttons: the sidebar's
+/// project rows.
+double get groupRowHeight => isDesktop ? 28 : 34;
 
 /// Every popup menu item and menu-bar item.
 double get menuItemHeight => isDesktop ? 32 : kMinInteractiveDimension;

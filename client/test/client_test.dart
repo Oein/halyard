@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -1109,6 +1110,41 @@ void main() {
     expect(josa('Grok', '이', '가'), 'Grok이');
     expect(josa('클로드', '을', '를'), '클로드를');
     expect(josa('코덱스랑', '을', '를'), '코덱스랑을');
+  });
+
+  testWidgets("on a phone the input's buttons fit: the mode reads whole, ultracode inside the effort", (tester) async {
+    debugIsDesktop = false;
+    addTearDown(() => debugIsDesktop = null);
+    // An iPhone's width (a test before may have left a surface size set).
+    await tester.binding.setSurfaceSize(const Size(375, 812));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'ph', embedded: true),
+        ),
+      ),
+    );
+    conn
+        .controller('ph')
+        .updateInfo(
+          SessionInfo.fromJson({
+            'id': 'ph',
+            'state': 'working',
+            'permissionMode': 'bypassPermissions',
+            'ultracode': true,
+          }),
+        );
+    await tester.pump();
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    final mode = tester.renderObject<RenderParagraph>(find.text(PermissionMode.shortLabel('bypassPermissions')));
+    expect(mode.didExceedMaxLines, isFalse, reason: 'the mode reads whole, not cut');
+    expect(find.text('ultracode'), findsNothing, reason: 'no room for its chip');
+    expect(find.byIcon(Icons.auto_awesome), findsOneWidget, reason: 'shown inside the effort button');
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('scrolled up, a button takes the chat back to its latest message', (tester) async {

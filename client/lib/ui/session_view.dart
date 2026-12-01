@@ -1372,7 +1372,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     child: child,
   );
 
-  Widget _effortButton(BuildContext context, SessionInfo? info) {
+  /// [compact] (a phone): its icon only, with ✦ while ultracode is on (its
+  /// own chip has no room there).
+  Widget _effortButton(BuildContext context, SessionInfo? info, {bool compact = false}) {
     final p = Palette.of(context);
     final current = info?.effort ?? 'auto';
     final label = _efforts.where((e) => e.$1 == current).firstOrNull?.$2 ?? current;
@@ -1421,7 +1423,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         ],
         child: Container(
           height: controlHeight,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
           decoration: BoxDecoration(
             border: Border.all(color: enabled ? p.border : p.border.withValues(alpha: 0.5)),
             borderRadius: BorderRadius.circular(8),
@@ -1430,10 +1432,14 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(Icons.speed, size: 13, color: iconColor),
-              const SizedBox(width: 5),
-              Text(label, style: TextStyle(fontSize: 12, color: enabled ? null : p.idle)),
-              const SizedBox(width: 4),
-              Icon(Icons.expand_more, size: 14, color: iconColor),
+              if (!compact) ...[
+                const SizedBox(width: 5),
+                Text(label, style: TextStyle(fontSize: 12, color: enabled ? null : p.idle)),
+              ] else if (info?.ultracode ?? false) ...[
+                const SizedBox(width: 3),
+                Icon(Icons.auto_awesome, size: 11, color: p.accent),
+              ],
+              if (!compact) ...[const SizedBox(width: 4), Icon(Icons.expand_more, size: 14, color: iconColor)],
             ],
           ),
         ),
@@ -1486,7 +1492,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     );
   }
 
-  Widget _modeButton(BuildContext context, SessionInfo? info) {
+  Widget _modeButton(BuildContext context, SessionInfo? info, {bool compact = false}) {
     final p = Palette.of(context);
     final mode = info?.permissionMode;
     final bypass = mode == PermissionMode.bypass;
@@ -1521,7 +1527,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         ],
         child: Container(
           height: controlHeight,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
           decoration: BoxDecoration(
             border: Border.all(color: outline),
             borderRadius: BorderRadius.circular(8),
@@ -1535,7 +1541,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               else
                 Flexible(
                   child: Text(
-                    PermissionMode.label(mode),
+                    compact ? PermissionMode.shortLabel(mode) : PermissionMode.label(mode),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1549,8 +1555,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-              const SizedBox(width: 4),
-              Icon(Icons.expand_more, size: 14, color: enabled ? p.muted : p.idle),
+              // A phone has no room for the chevron; the button still opens.
+              if (!compact) ...[
+                const SizedBox(width: 4),
+                Icon(Icons.expand_more, size: 14, color: enabled ? p.muted : p.idle),
+              ],
             ],
           ),
         ),
@@ -1718,7 +1727,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                       onPressed: _slash,
                                       child: Text('/명령', style: mono(context, color: p.muted)),
                                     )
-                                  else
+                                  // A phone keeps the room for the mode: typing / lists
+                                  // the commands as the button does.
+                                  else if (w >= 420)
                                     IconBtn(icon: Icons.keyboard_command_key, tooltip: '슬래시 명령', onPressed: _slash),
                                   const SizedBox(width: 6),
                                   Expanded(
@@ -1727,10 +1738,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Flexible(child: _modeButton(context, info)),
+                                          Flexible(child: _modeButton(context, info, compact: w < 440)),
                                           const SizedBox(width: 6),
-                                          _effortButton(context, info),
-                                          if ((info?.claude ?? true) && ctl.running) ...[
+                                          // A phone's row has no room for every label: the
+                                          // effort's goes, and ultracode shows inside it.
+                                          _effortButton(context, info, compact: w < 440),
+                                          if ((info?.claude ?? true) && ctl.running && w >= 440) ...[
                                             const SizedBox(width: 6),
                                             _ultracodeButton(context, info, label: w >= 560),
                                           ],

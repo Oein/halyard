@@ -953,6 +953,16 @@ abstract final class PermissionMode {
     _ => '기본값',
   };
 
+  /// [label] in a few letters, for a phone's input row.
+  static String shortLabel(String? mode) => switch (mode) {
+    ask => '묻기',
+    acceptEdits => '편집 허용',
+    plan => '계획',
+    auto => '자동',
+    bypass => '건너뛰기',
+    _ => '기본',
+  };
+
   static String describe(String mode) => switch (mode) {
     ask => '편집과 명령마다 허용을 묻습니다',
     acceptEdits => '파일 편집은 묻지 않고, 명령은 묻습니다',

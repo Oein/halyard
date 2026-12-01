@@ -392,7 +392,7 @@ class _SidebarState extends State<Sidebar> {
                           SliverPersistentHeader(
                             pinned: true,
                             delegate: _PinnedRow(
-                              height: controlHeight,
+                              height: groupRowHeight,
                               color: p.panel,
                               child: _ProjectRow(
                                 conn: conn,
@@ -763,7 +763,7 @@ class _ProjectRow extends StatelessWidget {
     final working = sessions.where((s) => s.state == SessionState.working || s.state == SessionState.starting).length;
     return HoverTile(
       chevron: false,
-      height: controlHeight,
+      height: groupRowHeight,
       padding: const EdgeInsets.only(left: rowInset),
       onTap: () => onToggle(!open),
       onSecondaryTapUp: (d) => _showMenu(context, d.globalPosition),
