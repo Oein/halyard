@@ -57,8 +57,12 @@ func codexCollabTool(name, args string) (string, json.RawMessage, bool) {
 		TaskName string `json:"task_name"`
 		Message  string `json:"message"`
 		Target   string `json:"target"`
+		ID       string `json:"id"` // multi_agent_v1's
 	}
 	_ = json.Unmarshal([]byte(args), &a)
+	if a.Target == "" {
+		a.Target = a.ID
+	}
 	enc := func(v any) json.RawMessage {
 		b, _ := json.Marshal(v)
 		return b
@@ -74,13 +78,13 @@ func codexCollabTool(name, args string) (string, json.RawMessage, bool) {
 		return "AgentWait", json.RawMessage(`{}`), true
 	case "list_agents":
 		return "AgentList", json.RawMessage(`{}`), true
-	case "send_message", "followup_task":
+	case "send_message", "followup_task", "send_input", "resume_agent":
 		to := a.Target
 		if to == "" {
 			to = a.TaskName
 		}
 		return "AgentMessage", enc(map[string]string{"to": to}), true
-	case "interrupt_agent":
+	case "interrupt_agent", "close_agent":
 		return "AgentStop", enc(map[string]string{"to": a.Target}), true
 	}
 	return "", nil, false
@@ -89,7 +93,8 @@ func codexCollabTool(name, args string) (string, json.RawMessage, bool) {
 // codexIsCollab tells a collaboration tool by its name and namespace.
 func codexIsCollab(raw []byte, name string) bool {
 	switch name {
-	case "spawn_agent", "wait_agent", "list_agents", "send_message", "followup_task", "interrupt_agent":
+	case "spawn_agent", "wait_agent", "list_agents", "send_message", "followup_task", "interrupt_agent",
+		"send_input", "close_agent", "resume_agent": // multi_agent_v1's
 	default:
 		return false
 	}
@@ -99,7 +104,7 @@ func codexIsCollab(raw []byte, name string) bool {
 		} `json:"payload"`
 	}
 	_ = json.Unmarshal(raw, &l)
-	return l.Payload.Namespace == "" || l.Payload.Namespace == "collaboration"
+	return l.Payload.Namespace == "" || l.Payload.Namespace == "collaboration" || l.Payload.Namespace == "multi_agent_v1"
 }
 
 // codexAgentMessage reads an agent_message's text: its type
@@ -399,6 +404,10 @@ func (ch *codexChild) add(evs []proto.Event) {
 		case proto.KindToolUse:
 			ch.tools++
 			ch.activity = codexActivity(e)
+		case proto.KindToolResult:
+			if bytes.Contains(e.Input, []byte(`"codexItems"`)) {
+				ch.tools-- // a script's row, hidden behind its items' rows
+			}
 		case proto.KindAssistantText:
 			if t := strings.TrimSpace(e.Text); t != "" {
 				ch.activity = runes(firstOf(t), 80)

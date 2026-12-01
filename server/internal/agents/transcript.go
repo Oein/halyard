@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"html"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -168,16 +169,26 @@ type CodexParser struct {
 	// among them; in others rcld reads patches from their calls.
 	historyMode string
 	// exec is the tool call waiting for its output, callIDs the calls
-	// seen, cmds the command each shell call shows.
+	// seen, cmds the command each shell call shows, stdin the session
+	// each write_stdin reaches, silent the calls whose output is not shown.
 	exec    *codexExec
 	callIDs map[string]bool
 	cmds    map[string]string
+	stdin   map[string]string
+	silent  map[string]bool
 	// cells are the scripts left running in the background, by cell id;
 	// waits the cell each wait call waits on.
 	cells map[string]*codexCellRec
 	waits map[string]string
-	// patches are the files each patch call changes, for its output.
-	patches map[string][]PatchFile
+	// multis are the calls shown as several rows (a script's tool calls,
+	// a patch's files) still waiting for results (codex_script.go).
+	multis []*codexMulti
+	// sessions are the commands left running in unified exec sessions,
+	// by session id; sessionCmd every session's command, ended those that
+	// ended.
+	sessions   map[string]*codexSession
+	sessionCmd map[string]string
+	ended      map[string]bool
 	// compacted: a compaction's summary was told, which its
 	// ContextCompaction item would only repeat.
 	compacted bool
@@ -239,24 +250,97 @@ func joinText(cs []codexContent) string {
 	return strings.Join(b, "\n")
 }
 
-// codexContext tells the context Codex sends as user messages (the
-// environment, AGENTS.md) from what the user typed.
+// codexContextMarkers are the context Codex sends as user messages (the
+// environment, AGENTS.md, a skill, a hook's prompt…), by how each starts
+// and, when it says, ends: CONTEXTUAL_USER_FRAGMENT_MATCHERS in codex-rs
+// 0.172 (core/src/context/contextual_user_message.rs), and older ones.
+var codexContextMarkers = []struct{ start, end string }{
+	{"<environment_context>", ""},
+	{"<user_instructions>", ""},
+	{"# AGENTS.md instructions", ""},
+	{"<skills_instructions>", ""},
+	{"<permissions instructions>", ""},
+	{"<turn_aborted>", ""},
+	{"<user_shell_command>", ""},
+	// A review's findings, handed back to the model (its
+	// ExitedReviewMode item shows them).
+	{"<user_action>", ""},
+	// Codex's hidden context: the goal's steering ("goal"), the user's
+	// goal changes ("user_goal", read by codexUserGoal), a restart's
+	// continuation ("daemon_recovery") and the like.
+	{"<codex_internal_context", ""},
+	{"<goal_context>", ""},
+	{"<subagent_notification>", ""},
+	{"<realtime_delegation>", ""},
+	{"<agent_message_board_notification>", ""},
+	{"<recommended_plugins>", ""},
+	// A skill the user picked ($name): shown as the Skill it loads.
+	{"<skill>", "</skill>"},
+	// A hook's prompt: shown as a note (codexHookPrompt).
+	{"<hook_prompt", "</hook_prompt>"},
+	// Warnings older Codex put in the user's place.
+	{"Warning: apply_patch was requested via ", ""},
+	{"Warning: Your account was flagged for potentially high-risk cyber activity", ""},
+	{"Warning: The maximum number of unified exec processes you can keep open is", ""},
+}
+
+// codexExternalContext is a hook's additional context
+// (<external_KEY>…</external_KEY>).
+var codexExternalContext = regexp.MustCompile(`(?s)^<external_([^>\s]+)>.*</external_([^>\s]+)>$`)
+
+// codexContext tells the context Codex sends as user messages from what
+// the user typed.
 func codexContext(text string) bool {
 	t := strings.TrimSpace(text)
-	for _, p := range []string{"<environment_context>", "<user_instructions>", "<skills_instructions>", "<permissions instructions>", "# AGENTS.md instructions", "<turn_aborted>", "<user_shell_command>",
-		// A review's findings, handed back to the model (its
-		// ExitedReviewMode item shows them).
-		"<user_action>",
-		// Codex's hidden context: the goal's steering ("goal"), the
-		// user's goal changes ("user_goal", read by codexUserGoal), a
-		// restart's continuation ("daemon_recovery") and the like.
-		"<codex_internal_context", "<goal_context>", "<subagent_notification>", "<realtime_delegation>"} {
-		if strings.HasPrefix(t, p) {
+	for _, m := range codexContextMarkers {
+		if strings.HasPrefix(t, m.start) && (m.end == "" || strings.HasSuffix(t, m.end)) {
 			return true
 		}
 	}
+	if m := codexExternalContext.FindStringSubmatch(t); m != nil && m[1] == m[2] {
+		return true
+	}
 	return false
 }
+
+// A skill's instructions (<skill>\n<name>…</name>\n<path>…</path>…) and a
+// hook's prompt (<hook_prompt hook_run_id="…">text</hook_prompt>).
+var (
+	codexSkillName  = regexp.MustCompile(`<name>([^<]*)</name>`)
+	codexSkillPath  = regexp.MustCompile(`<path>([^<]*)</path>`)
+	codexHookPrompt = regexp.MustCompile(`(?s)^<hook_prompt\b[^>]*>(.*)</hook_prompt>$`)
+)
+
+// codexContextShown tells what of a context message the app shows: the
+// skill it loads (as Claude Code's Skill tool), a hook's prompt (a note).
+func (p *CodexParser) codexContextShown(cs []codexContent, emit func(proto.Event)) {
+	for _, c := range cs {
+		t := strings.TrimSpace(c.Text)
+		switch {
+		case strings.HasPrefix(t, "<skill>") && strings.HasSuffix(t, "</skill>"):
+			in := newOrdered()
+			if m := codexSkillName.FindStringSubmatch(t); m != nil {
+				in.add("skill", html.UnescapeString(strings.TrimSpace(m[1])))
+			}
+			if m := codexSkillPath.FindStringSubmatch(t); m != nil {
+				in.add("path", html.UnescapeString(strings.TrimSpace(m[1])))
+			}
+			id := fmt.Sprintf("skill%d", p.e.seq+1)
+			emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: id, ToolName: "Skill", Input: in.json()})
+			emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: id})
+		default:
+			if m := codexHookPrompt.FindStringSubmatch(t); m != nil {
+				if text := strings.TrimSpace(html.UnescapeString(m[1])); text != "" {
+					emit(proto.Event{Kind: proto.KindTask, Text: "훅이 이어서 요청했습니다: " + text})
+				}
+			}
+		}
+	}
+}
+
+// codexCitation is a memory citation Codex hides in its reply
+// (<oai-mem-citation>…</oai-mem-citation>, utils/stream-parser).
+var codexCitation = regexp.MustCompile(`(?s)<oai-mem-citation>.*?</oai-mem-citation>`)
 
 // codexContextAny tells a user message holding any of Codex's context:
 // Codex leaves the whole message out of the conversation then
@@ -326,38 +410,6 @@ func toString(v any) string {
 	return string(b)
 }
 
-// codexOutput reads a tool's output: a string, or parts of text, the
-// last of which may be exec's JSON ({"exit_code", "output"}).
-func codexOutput(raw json.RawMessage) (string, bool) {
-	var s string
-	if json.Unmarshal(raw, &s) != nil {
-		var parts []codexContent
-		if json.Unmarshal(raw, &parts) != nil {
-			return string(raw), false
-		}
-		s = joinText(parts)
-		for i := len(parts) - 1; i >= 0; i-- {
-			var r struct {
-				ExitCode *int   `json:"exit_code"`
-				Output   string `json:"output"`
-			}
-			if json.Unmarshal([]byte(parts[i].Text), &r) == nil && r.ExitCode != nil {
-				return r.Output, *r.ExitCode != 0
-			}
-		}
-	}
-	var r struct {
-		Output   string `json:"output"`
-		Metadata struct {
-			ExitCode *int `json:"exit_code"`
-		} `json:"metadata"`
-	}
-	if json.Unmarshal([]byte(s), &r) == nil && r.Metadata.ExitCode != nil {
-		return r.Output, *r.Metadata.ExitCode != 0
-	}
-	return s, false
-}
-
 // codexStateLine picks out, cheaply, the lines that may be state records.
 var codexStateLine = regexp.MustCompile(`"(turn_context|thread_settings_applied|token_count|task_started|task_complete|turn_aborted)"`)
 
@@ -402,6 +454,7 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 			Content   []codexContent  `json:"content"`
 			Summary   []codexContent  `json:"summary"`
 			Name      string          `json:"name"`
+			Namespace string          `json:"namespace"`
 			Arguments string          `json:"arguments"`
 			Input     string          `json:"input"`
 			CallID    string          `json:"call_id"`
@@ -441,6 +494,7 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 				if g, ok := p.codexUserGoal(pl.Content, pl.Meta.Kinds); ok {
 					p.emitGoal(g, emit)
 				}
+				p.codexContextShown(pl.Content, func(ev proto.Event) { p.e.emit(&out, ev, "", l.Timestamp) })
 			case pl.Role == "user":
 				p.emitUser(text, images(pl.Content), emit)
 			case pl.Role == "assistant" && p.reviewed:
@@ -448,9 +502,15 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 				// item told just before.
 				p.reviewed = false
 			case pl.Role == "assistant":
-				// Plan mode's plan comes in tags.
+				// Plan mode's plan comes in tags; memory citations are
+				// hidden.
 				text = codexProposedPlan.ReplaceAllString(text, "$1")
-				emit(proto.Event{Kind: proto.KindAssistantText, Text: text, MsgID: pl.ID})
+				if strings.Contains(text, "<oai-mem-citation>") {
+					text = strings.TrimSpace(codexCitation.ReplaceAllString(text, ""))
+				}
+				if text != "" {
+					emit(proto.Event{Kind: proto.KindAssistantText, Text: text, MsgID: pl.ID})
+				}
 			}
 		case "reasoning":
 			if t := joinText(pl.Summary); t != "" {
@@ -465,6 +525,14 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 			if pl.Type == "local_shell_call" {
 				b, _ := json.Marshal(map[string]any{"command": pl.Action.Command})
 				name, input = "local_shell", string(b)
+			}
+			if ns := strings.TrimRight(pl.Namespace, "_"); ns != "" && ns != "functions" && !codexIsCollab(raw, name) &&
+				!strings.HasPrefix(name, ns+"_") {
+				// A namespace's tool, as exec scripts name it (codex-rs
+				// joins them so): mcp__docs__search, clock__sleep,
+				// web__run; a name holding its namespace already
+				// (mcp__codex_apps__gmail_get_recent_emails) is whole.
+				name = ns + "__" + strings.TrimLeft(name, "_")
 			}
 			if pl.Type == "function_call" && codexIsCollab(raw, name) {
 				tool, in, _ := codexCollabTool(name, input)
@@ -493,8 +561,8 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 				} `json:"payload"`
 			}
 			_ = json.Unmarshal(raw, &ws)
-			p.e.emit(&out, proto.Event{Kind: proto.KindToolUse, ToolUseID: id, ToolName: "WebSearch",
-				Input: rawJSON(map[string]string{"query": ws.Payload.Action.query("")})}, "", l.Timestamp)
+			tool, in := ws.Payload.Action.tool("", nil)
+			p.e.emit(&out, proto.Event{Kind: proto.KindToolUse, ToolUseID: id, ToolName: tool, Input: in}, "", l.Timestamp)
 			p.e.emit(&out, proto.Event{Kind: proto.KindToolResult, ToolUseID: id}, "", l.Timestamp)
 		case "function_call_output", "custom_tool_call_output":
 			if p.spawns[pl.CallID] {
@@ -505,8 +573,8 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 				}
 			}
 			delete(p.open, pl.CallID)
-			text, isErr := codexOutput(pl.Output)
-			p.output(pl.CallID, text, isErr, &out, l.Timestamp)
+			p.seen("")
+			p.output(pl.CallID, readCodexOutput(pl.Output), &out, l.Timestamp)
 		case "agent_message":
 			p.parseAgentMessage(raw, emit)
 		}
@@ -753,16 +821,18 @@ func jsString(lit string) (string, bool) {
 // running with cell ID 6" and a later wait on that cell gets the rest.
 var codexCell = regexp.MustCompile(`^Script running with cell ID (\S+)`)
 
-// CodexTasks lists the scripts Codex left running in the background (its
-// exec cells), as the app lists Claude Code's background shells: running
-// from the exec that yielded, done when its command's item tells it ended
-// (a KindTask, codex_items.go) or a wait on the cell completes. Each
-// task's output, by its id, is the note's, else what the yield and the
-// waits printed.
+// CodexTasks lists what Codex left running in the background, as the app
+// lists Claude Code's background shells: its scripts (exec cells),
+// running from the exec that yielded, done when its command's item tells
+// it ended (a KindTask, codex_items.go) or a wait on the cell completes;
+// and its commands left running in unified exec sessions, from the call
+// whose result says so ({"codexSession": id}) to the note of their end.
+// Each task's output, by its id, is the note's, else what the yield, the
+// waits and the polls printed.
 func CodexTasks(events []proto.Event) ([]proto.TaskInfo, map[string]string) {
 	uses := map[string]proto.Event{}
 	var tasks []proto.TaskInfo
-	byCell := map[string]int{}
+	byID := map[string]int{}
 	printed := map[string]string{}
 	final := map[string]string{}
 	end := func(i int, at time.Time, failed bool) {
@@ -776,6 +846,17 @@ func CodexTasks(events []proto.Event) ([]proto.TaskInfo, map[string]string) {
 			tasks[i].Status = "failed"
 		}
 	}
+	start := func(id string, use proto.Event, at time.Time) {
+		var in struct {
+			Command string `json:"command"`
+		}
+		_ = json.Unmarshal(use.Input, &in)
+		byID[id] = len(tasks)
+		tasks = append(tasks, proto.TaskInfo{
+			ID: id, Kind: "shell", Command: in.Command, ToolUseID: use.ToolUseID,
+			Running: true, StartedAt: at,
+		})
+	}
 	for _, e := range events {
 		switch e.Kind {
 		case proto.KindToolUse:
@@ -785,11 +866,10 @@ func CodexTasks(events []proto.Event) ([]proto.TaskInfo, map[string]string) {
 			if json.Unmarshal(e.Input, &n) != nil {
 				continue
 			}
-			cell, ok := strings.CutPrefix(n.TaskID, "cell ")
-			if !ok {
+			if !strings.HasPrefix(n.TaskID, "cell ") && !strings.HasPrefix(n.TaskID, "session ") {
 				continue
 			}
-			if i, seen := byCell[cell]; seen {
+			if i, seen := byID[n.TaskID]; seen {
 				end(i, e.Time, n.Status == "failed")
 				if n.Output != "" {
 					final[tasks[i].ID] = n.Output
@@ -800,41 +880,51 @@ func CodexTasks(events []proto.Event) ([]proto.TaskInfo, map[string]string) {
 			if !ok {
 				continue
 			}
-			if m := codexCell.FindStringSubmatch(e.Text); m != nil {
-				if use.ToolName == "wait" {
-					if i, seen := byCell[m[1]]; seen {
-						printed[tasks[i].ID] += cellOutput(e.Text)
-					}
-					continue // still running
+			var res struct {
+				Session string `json:"codexSession"`
+			}
+			_ = json.Unmarshal(e.Input, &res)
+			var in struct {
+				BashID string `json:"bash_id"`
+			}
+			_ = json.Unmarshal(use.Input, &in)
+			poll := use.ToolName == "BashOutput" || use.ToolName == "BashInput"
+			waited := ""
+			if poll && strings.HasPrefix(in.BashID, "cell ") {
+				waited = in.BashID
+			}
+			running := codexCell.FindStringSubmatch(e.Text)
+			switch {
+			case running != nil && waited != "":
+				if i, seen := byID[waited]; seen {
+					printed[tasks[i].ID] += cellOutput(e.Text)
 				}
-				var in struct {
-					Command string `json:"command"`
-				}
-				_ = json.Unmarshal(use.Input, &in)
-				if i, seen := byCell[m[1]]; seen {
+				continue // still running
+			case running != nil && poll:
+				continue // a poll left waiting: its session's, not a task
+			case running != nil:
+				id := "cell " + running[1]
+				if i, seen := byID[id]; seen {
 					tasks[i].Running = true
 					continue
 				}
-				byCell[m[1]] = len(tasks)
-				id := "cell " + m[1]
+				start(id, use, e.Time)
 				printed[id] = cellOutput(e.Text)
-				tasks = append(tasks, proto.TaskInfo{
-					ID: id, Kind: "shell", Command: in.Command, ToolUseID: use.ToolUseID,
-					Running: true, StartedAt: e.Time,
-				})
 				continue
+			case waited != "":
+				if i, seen := byID[waited]; seen {
+					if res.Session == "" {
+						printed[waited] += cellOutput(e.Text)
+					}
+					end(i, e.Time, e.IsError)
+				}
 			}
-			if use.ToolName != "wait" {
-				continue
-			}
-			var in struct {
-				Cell any `json:"cell_id"`
-			}
-			_ = json.Unmarshal(use.Input, &in)
-			cell := strings.TrimSpace(fmt.Sprint(in.Cell))
-			if i, ok := byCell[cell]; ok {
-				printed[tasks[i].ID] += cellOutput(e.Text)
-				end(i, e.Time, e.IsError)
+			if res.Session != "" {
+				id := "session " + res.Session
+				if _, seen := byID[id]; !seen {
+					start(id, use, e.Time)
+				}
+				printed[id] += strings.TrimSuffix(e.Text, runningNote(res.Session))
 			}
 		}
 	}

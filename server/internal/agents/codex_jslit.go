@@ -13,7 +13,17 @@ import (
 // JSON and the bytes of src it took; ok false for anything else (a
 // variable, a call, an expression).
 func jsLiteral(src string) (out json.RawMessage, n int, ok bool) {
-	p := jsParser{s: src}
+	return jsRead(jsParser{s: src})
+}
+
+// jsLiteralLoose reads like jsLiteral, but takes what is not a literal
+// inside an object or array (a variable, a call: {session_id: id}) as
+// null, so that the literal parts of an argument still read.
+func jsLiteralLoose(src string) (out json.RawMessage, n int, ok bool) {
+	return jsRead(jsParser{s: src, loose: true})
+}
+
+func jsRead(p jsParser) (out json.RawMessage, n int, ok bool) {
 	v, ok := p.value(0)
 	if !ok {
 		return nil, 0, false
@@ -26,8 +36,51 @@ func jsLiteral(src string) (out json.RawMessage, n int, ok bool) {
 }
 
 type jsParser struct {
-	s string
-	i int
+	s     string
+	i     int
+	loose bool
+}
+
+// skip passes over the expression at p.i, up to a ',' or the closer at
+// its depth (left unread); false when the text ends first.
+func (p *jsParser) skip(closer byte) bool {
+	depth := 0
+	for p.i < len(p.s) {
+		switch c := p.s[p.i]; c {
+		case '"', '\'', '`':
+			q := c
+			for p.i++; p.i < len(p.s) && p.s[p.i] != q; p.i++ {
+				if p.s[p.i] == '\\' {
+					p.i++
+				}
+			}
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return c == closer
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				return true
+			}
+		}
+		p.i++
+	}
+	return false
+}
+
+// member reads an object's or array's value; loose, what is no literal
+// is skipped as null.
+func (p *jsParser) member(depth int, closer byte) (any, bool) {
+	start := p.i
+	v, ok := p.value(depth + 1)
+	if ok || !p.loose {
+		return v, ok
+	}
+	p.i = start
+	return nil, p.skip(closer)
 }
 
 func (p *jsParser) space() {
@@ -160,11 +213,18 @@ func (p *jsParser) object(depth int) (any, bool) {
 			}
 		}
 		p.space()
+		if p.loose && p.i < len(p.s) && (p.s[p.i] == ',' || p.s[p.i] == '}') {
+			out[key] = nil // shorthand {plan}: a variable
+			if p.s[p.i] == ',' {
+				p.i++
+			}
+			continue
+		}
 		if p.i >= len(p.s) || p.s[p.i] != ':' {
 			return nil, false // shorthand {plan}: a variable
 		}
 		p.i++
-		v, ok := p.value(depth + 1)
+		v, ok := p.member(depth, '}')
 		if !ok {
 			return nil, false
 		}
@@ -190,7 +250,7 @@ func (p *jsParser) array(depth int) (any, bool) {
 			p.i++
 			return out, true
 		}
-		v, ok := p.value(depth + 1)
+		v, ok := p.member(depth, ']')
 		if !ok {
 			return nil, false
 		}

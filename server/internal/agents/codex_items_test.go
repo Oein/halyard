@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -65,33 +66,40 @@ func TestCodexItemsRun(t *testing.T) {
 	if n := strings.Count(fmtRows(evs), "cat a.txt m.txt"); n != 1 {
 		t.Fatalf("the matched command shows %d times", n)
 	}
-	// The patch: the exec hidden behind its three files.
-	exec := tools[1]
-	if exec.ToolName != "exec" || string(results[exec.ToolUseID].Input) != `{"codexItems":3}` {
-		t.Fatalf("patch exec: %s / %s", row(exec), row(results[exec.ToolUseID]))
+	// The patch: a row for each file from its call, each hidden behind
+	// its item's (the item's diff has its context).
+	for i := 1; i <= 3; i++ {
+		if r := results[tools[i].ToolUseID]; string(r.Input) != `{"codexItems":1}` || !strings.HasSuffix(tools[i].ToolUseID, fmt.Sprintf("#%d", i-1)) {
+			t.Fatalf("patch row %d: %s / %s", i, row(tools[i]), row(r))
+		}
 	}
-	a, m, del := inputOf(tools[2]), inputOf(tools[3]), inputOf(tools[4])
-	if tools[2].ToolName != "ApplyPatch" || a["file_path"] != "/w/a.txt" || a["diff"] != "@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n" || a["move_path"] != nil {
-		t.Fatalf("a.txt: %s", row(tools[2]))
+	if tools[1].ToolName != "ApplyPatch" || inputOf(tools[1])["file_path"] != "a.txt" || tools[3].ToolName != "ApplyPatch" || inputOf(tools[3])["delete"] != true {
+		t.Fatalf("patch rows: %s %s", row(tools[1]), row(tools[3]))
+	}
+	a, m, del := inputOf(tools[4]), inputOf(tools[5]), inputOf(tools[6])
+	if tools[4].ToolName != "ApplyPatch" || a["file_path"] != "/w/a.txt" || a["diff"] != "@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n" || a["move_path"] != nil {
+		t.Fatalf("a.txt: %s", row(tools[4]))
 	}
 	if m["file_path"] != "/w/m.txt" || m["move_path"] != "/w/n.txt" {
-		t.Fatalf("m.txt: %s", row(tools[3]))
+		t.Fatalf("m.txt: %s", row(tools[5]))
 	}
-	if tools[4].ToolName != "ApplyPatch" || del["delete"] != true || del["content"] != "gone\nbye\n" {
-		t.Fatalf("old.txt: %s", row(tools[4]))
+	if tools[6].ToolName != "ApplyPatch" || del["delete"] != true || del["content"] != "gone\nbye\n" {
+		t.Fatalf("old.txt: %s", row(tools[6]))
 	}
-	if r := results[tools[2].ToolUseID]; r.IsError || r.Text != "" || !strings.HasSuffix(tools[2].ToolUseID, "#0") {
-		t.Fatalf("file result: %s %s", tools[2].ToolUseID, row(r))
+	if r := results[tools[4].ToolUseID]; r.IsError || r.Text != "" || !strings.HasSuffix(tools[4].ToolUseID, "#0") {
+		t.Fatalf("file result: %s %s", tools[4].ToolUseID, row(r))
 	}
 	if st := p.State(); st.LinesAdded != 2 || st.LinesRemoved != 4 {
 		t.Fatalf("lines +%d -%d", st.LinesAdded, st.LinesRemoved)
 	}
-	// Two commands in one script: a row each, the exec hidden.
-	if tools[5].ToolName != "Bash" || string(results[tools[5].ToolUseID].Input) != `{"codexItems":2}` {
-		t.Fatalf("two-command exec: %s / %s", row(tools[5]), row(results[tools[5].ToolUseID]))
+	// Two commands in one script: a row each from the script, each hidden
+	// behind its item's as it ends (second first: they ran at once).
+	if inputOf(tools[7])["command"] != "echo first" || inputOf(tools[8])["command"] != "echo second" ||
+		string(results[tools[7].ToolUseID].Input) != `{"codexItems":1}` || string(results[tools[8].ToolUseID].Input) != `{"codexItems":1}` {
+		t.Fatalf("two-command exec: %s / %s", row(tools[7]), row(tools[8]))
 	}
-	if inputOf(tools[6])["command"] != "echo second" || results[tools[6].ToolUseID].Text != "second\n" || inputOf(tools[7])["command"] != "echo first" {
-		t.Fatalf("items: %s %s", row(tools[6]), row(tools[7]))
+	if inputOf(tools[9])["command"] != "echo second" || results[tools[9].ToolUseID].Text != "second\n" || inputOf(tools[10])["command"] != "echo first" {
+		t.Fatalf("items: %s %s", row(tools[9]), row(tools[10]))
 	}
 	// The cell: running, its command ended (a task note), the wait.
 	var note proto.Event
@@ -102,7 +110,7 @@ func TestCodexItemsRun(t *testing.T) {
 	}
 	var n proto.TaskNote
 	_ = json.Unmarshal(note.Input, &n)
-	if note.Text != "백그라운드 작업이 끝났습니다: sleep 8; echo slept" || n.TaskID != "cell 4" || n.Status != "completed" || n.Output != "slept\n" || note.ToolUseID != tools[8].ToolUseID {
+	if note.Text != "백그라운드 작업이 끝났습니다: sleep 8; echo slept" || n.TaskID != "cell 4" || n.Status != "completed" || n.Output != "slept\n" || note.ToolUseID != tools[11].ToolUseID {
 		t.Fatalf("cell note: %s", row(note))
 	}
 	tasks, out := CodexTasks(evs)
@@ -127,7 +135,8 @@ func TestCodexItemsMixed(t *testing.T) {
 	got := fmtRows(evs)
 	for _, want := range []string{
 		`tool_use Write {"content":"bye\n","file_path":"/w/b.txt"}`,
-		"tool_result {\"codexItems\":1} | Script completed",
+		// The patch's row from its call, hidden behind its item's.
+		"tool_use Write {\"content\":\"bye\\n\",\"file_path\":\"b.txt\"}\ntool_result {\"codexItems\":1}\ntool_use Write",
 		"compact",
 		"shell | echo hi-there",
 		"shell_output | hi-there\n",
@@ -224,7 +233,8 @@ func TestCodexLegacyPatch(t *testing.T) {
 		"tool_result | Success. Updated the following files:\nA new.txt\nM b.txt\nD old.txt\n",
 		"tool_result | Success. Updated the following files:\nA new.txt\nM b.txt\nD old.txt\n",
 		`tool_use Write {"content":"see\n","file_path":"c.txt"}`,
-		"tool_result | Script completed\nWall time 0.1 seconds\nOutput:\n{}",
+		// What the script printed, without Codex's status line.
+		"tool_result | {}",
 	}, "\n")
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
@@ -293,9 +303,19 @@ func TestCodexCellsNewFormat(t *testing.T) {
 	if len(done) != 1 || done[0].Running || done[0].Status != "completed" || done[0].EndedAt.IsZero() || out["cell g4:1"] != "step 1\nstep 2\nstep 3\n" || done[0].Summary != "step 3" {
 		t.Fatalf("done %+v %q", done, out)
 	}
-	// The wait's own result does not show the command again.
-	if strings.Count(fmtRows(evs), "make build") != 2 { // the exec's row, the note
+	// The wait's own result does not show the command again (its row
+	// names the cell's command, as BashOutput its shell's).
+	var rows []string
+	for _, r := range strings.Split(fmtRows(evs), "\n") {
+		if !strings.HasPrefix(r, "tool_use BashOutput ") {
+			rows = append(rows, r)
+		}
+	}
+	if strings.Count(strings.Join(rows, "\n"), "make build") != 2 { // the exec's row, the note
 		t.Fatalf("rows:\n%s", fmtRows(evs))
+	}
+	if !strings.Contains(fmtRows(evs), `tool_use BashOutput {"command":"make build","bash_id":"cell g4:1"}`) {
+		t.Fatalf("wait:\n%s", fmtRows(evs))
 	}
 }
 

@@ -29,6 +29,8 @@ type codexExec struct {
 	shown   string
 	items   int
 	matched bool
+	// multi: the call shows as a row for each of its tool calls.
+	multi *codexMulti
 }
 
 // codexCellRec is a script Codex left running in the background (an exec
@@ -38,6 +40,11 @@ type codexCellRec struct {
 	callID  string
 	command string
 	output  string
+	// label is what its waits show it running; session the unified exec
+	// session its write_stdin reaches; multi its rows still waiting.
+	label   string
+	session string
+	multi   *codexMulti
 }
 
 // codexItem is an item_completed's item: the fields of all the kinds
@@ -49,6 +56,7 @@ type codexItem struct {
 
 	// CommandExecution
 	Command          []string `json:"command"`
+	ProcessID        string   `json:"process_id"`
 	Source           string   `json:"source"`
 	Status           string   `json:"status"`
 	AggregatedOutput *string  `json:"aggregated_output"`
@@ -96,6 +104,36 @@ type codexSearchAction struct {
 	Query   *string  `json:"query"`
 	Queries []string `json:"queries"`
 	URL     string   `json:"url"`
+	Pattern string   `json:"pattern"`
+}
+
+// tool is the app's tool for a web search's action: a page opened (or
+// searched in) as WebFetch, else WebSearch; fallback is the item's query,
+// hits what it found.
+func (a codexSearchAction) tool(fallback string, hits []codexSearchHit) (string, json.RawMessage) {
+	page := a.URL
+	switch a.Type {
+	case "openPage", "open_page", "findInPage", "find_in_page":
+	case "other":
+		if fallback == "" && len(hits) > 0 {
+			page = hits[0].URL // a link followed: the page it opened
+		}
+	default:
+		page = ""
+	}
+	if page != "" {
+		in := newOrdered()
+		in.add("url", page)
+		if a.Pattern != "" {
+			in.add("prompt", "찾기: "+a.Pattern)
+		}
+		return "WebFetch", in.json()
+	}
+	q := a.query(fallback)
+	if q == "" && len(hits) > 0 {
+		q = hits[0].URL
+	}
+	return "WebSearch", rawJSON(map[string]string{"query": q})
 }
 
 // query is what was searched for: the queries, or the one query, or the
@@ -161,14 +199,16 @@ func (p *CodexParser) parseItem(raw []byte, at time.Time, out *[]proto.Event) {
 	}
 	it := l.Payload.Item
 	emit := func(ev proto.Event) { p.e.emit(out, ev, "", at) }
-	// pair tells a tool and its result, counted for the call it ran in.
-	pair := func(id, name string, in json.RawMessage, text string, isErr bool) {
+	// pair tells a tool and its result, counted for the call it ran in;
+	// the script's row waiting for it (of key, and path) is hidden.
+	pair := func(key, path, id, name string, in json.RawMessage, text string, isErr bool) {
 		if p.seen(id) {
 			// A call of its own (an MCP or dynamic tool, view_image, a
 			// hosted search outside code mode) has the item's id: its
 			// row, from the call and its output, stands for it.
 			return
 		}
+		p.hideSub(key, path, emit)
 		emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: id, ToolName: name, Input: in})
 		emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: id, Text: text, IsError: isErr})
 		if p.exec != nil {
@@ -177,6 +217,7 @@ func (p *CodexParser) parseItem(raw []byte, at time.Time, out *[]proto.Event) {
 	}
 	switch it.Type {
 	case "CommandExecution":
+		p.seen("")
 		p.commandItem(it, emit, pair)
 	case "FileChange":
 		paths := make([]string, 0, len(it.Changes))
@@ -203,7 +244,7 @@ func (p *CodexParser) parseItem(raw []byte, at time.Time, out *[]proto.Event) {
 		}
 		for i, f := range files {
 			name, in := f.tool()
-			pair(fmt.Sprintf("%s#%d", it.ID, i), name, in, text, !ok)
+			pair(keyFile, f.Path, fmt.Sprintf("%s#%d", it.ID, i), name, in, text, !ok)
 		}
 		if ok {
 			p.countLines(files)
@@ -216,7 +257,8 @@ func (p *CodexParser) parseItem(raw []byte, at time.Time, out *[]proto.Event) {
 		if it.Status == "failed" {
 			isErr = true
 		}
-		pair(it.ID, "mcp__"+it.Server+"__"+it.Tool, argsOrEmpty(it.Arguments), text, isErr)
+		name := "mcp__" + it.Server + "__" + it.Tool
+		pair(toolKey(name), "", it.ID, name, argsOrEmpty(it.Arguments), text, isErr)
 	case "DynamicToolCall":
 		name := it.Tool
 		if it.Namespace != "" {
@@ -226,20 +268,17 @@ func (p *CodexParser) parseItem(raw []byte, at time.Time, out *[]proto.Event) {
 		if e := errorMessage(it.Error); e != "" && text == "" {
 			text = e
 		}
-		pair(it.ID, name, argsOrEmpty(it.Arguments), text, it.Success != nil && !*it.Success)
+		pair(toolKey(name), "", it.ID, name, argsOrEmpty(it.Arguments), text, it.Success != nil && !*it.Success)
 	case "Extension", "WebSearch":
 		if it.Type == "Extension" && it.Kind != "web.search" {
 			return
 		}
-		q := it.Action.query(it.Query)
-		if q == "" && len(it.Results) > 0 {
-			q = it.Results[0].URL // an "other" action: what it looked at
-		}
-		pair(it.ID, "WebSearch", rawJSON(map[string]string{"query": q}), searchHits(it.Results), false)
+		tool, in := it.Action.tool(it.Query, it.Results)
+		pair(keyWeb, "", it.ID, tool, in, searchHits(it.Results), false)
 	case "ImageView":
-		pair(it.ID, "Read", rawJSON(map[string]string{"file_path": filePath(it.Path)}), "", false)
+		pair(keyImage, "", it.ID, "Read", rawJSON(map[string]string{"file_path": filePath(it.Path)}), "", false)
 	case "ImageGeneration":
-		pair(it.ID, "ImageGeneration", rawJSON(map[string]string{"prompt": it.RevisedPrompt, "path": it.SavedPath}), "", it.Status == "failed")
+		pair(keyGen, "", it.ID, "ImageGeneration", rawJSON(map[string]string{"prompt": it.RevisedPrompt, "path": it.SavedPath}), "", it.Status == "failed")
 	case "EnteredReviewMode":
 		emit(proto.Event{Kind: proto.KindTask, Text: "리뷰 시작: " + it.Hint})
 	case "ExitedReviewMode":
@@ -261,7 +300,7 @@ func (p *CodexParser) parseItem(raw []byte, at time.Time, out *[]proto.Event) {
 }
 
 // commandItem reads a CommandExecution.
-func (p *CodexParser) commandItem(it codexItem, emit func(proto.Event), pair func(string, string, json.RawMessage, string, bool)) {
+func (p *CodexParser) commandItem(it codexItem, emit func(proto.Event), pair func(string, string, string, string, json.RawMessage, string, bool)) {
 	cmd := itemCommand(it.Command)
 	output := ""
 	if it.AggregatedOutput != nil {
@@ -276,6 +315,23 @@ func (p *CodexParser) commandItem(it codexItem, emit func(proto.Event), pair fun
 			text += fmt.Sprintf("\n(exit %d)", *it.ExitCode)
 		}
 		emit(proto.Event{Kind: proto.KindShellOutput, Text: text, IsError: failed})
+		return
+	}
+	if pid := it.ProcessID; pid != "" {
+		// Its session (if write_stdin reaches it later) runs this; it
+		// ended, whatever said it would run on.
+		p.sessionCmd[pid] = cmd
+		defer func() { p.ended[pid] = true }()
+	}
+	if pid := it.ProcessID; pid != "" && (p.sessions[pid] != nil || p.ended[pid]) {
+		// A command left running in a session ended: its note (a
+		// background task's end), unless write_stdin saw it end before.
+		if n, ok := p.endSession(pid, it.ExitCode, output); ok {
+			if failed && it.ExitCode == nil {
+				n.IsError = true
+			}
+			emit(n)
+		}
 		return
 	}
 	for id, c := range p.cells {
@@ -306,7 +362,7 @@ func (p *CodexParser) commandItem(it codexItem, emit func(proto.Event), pair fun
 	if it.Status == "declined" && text == "" {
 		text = "거부됨"
 	}
-	pair(it.ID, "Bash", rawJSON(map[string]string{"command": cmd}), text, failed)
+	pair(keyBash+cmd, "", it.ID, "Bash", rawJSON(map[string]string{"command": cmd}), text, failed)
 }
 
 // tail is the last n bytes of s, from a line's start when it cuts.
@@ -557,38 +613,22 @@ func ParsePatch(text string) []PatchFile {
 	return files
 }
 
-// Exec scripts call tools.apply_patch("…") and tools.update_plan({…}).
-var (
-	jsApplyPatch = regexp.MustCompile("tools\\.apply_patch\\(\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|`(?:[^`\\\\]|\\\\.)*`|'(?:[^'\\\\]|\\\\.)*')")
-	jsUpdatePlan = regexp.MustCompile(`tools\.update_plan\(`)
-)
-
-// patchText is the patch a call applies: apply_patch's input, or what an
-// exec script hands tools.apply_patch; "" for none.
+// patchText is the patch apply_patch's call holds: its freeform input, or
+// the input of its JSON arguments; "" for none.
 func patchText(name, input string) string {
-	switch name {
-	case "apply_patch":
-		var args map[string]any
-		if json.Unmarshal([]byte(input), &args) == nil {
-			for _, k := range []string{"input", "patch"} {
-				if s, ok := args[k].(string); ok {
-					return s
-				}
-			}
-			return ""
-		}
-		return input
-	case "exec":
-		if execCmd.MatchString(input) {
-			return ""
-		}
-		if m := jsApplyPatch.FindStringSubmatch(input); m != nil {
-			if s, ok := jsString(m[1]); ok {
+	if name != "apply_patch" {
+		return ""
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(input), &args) == nil {
+		for _, k := range []string{"input", "patch"} {
+			if s, ok := args[k].(string); ok {
 				return s
 			}
 		}
+		return ""
 	}
-	return ""
+	return input
 }
 
 // codexPlan maps update_plan's arguments onto TodoWrite's input.
@@ -633,8 +673,9 @@ var codexProposedPlan = regexp.MustCompile(`(?s)<proposed_plan>\s*(.*?)\s*</prop
 // was already.
 func (p *CodexParser) seen(id string) bool {
 	if p.callIDs == nil {
-		p.callIDs, p.cmds = map[string]bool{}, map[string]string{}
-		p.cells, p.waits, p.patches = map[string]*codexCellRec{}, map[string]string{}, map[string][]PatchFile{}
+		p.callIDs, p.cmds, p.stdin, p.silent = map[string]bool{}, map[string]string{}, map[string]string{}, map[string]bool{}
+		p.cells, p.waits = map[string]*codexCellRec{}, map[string]string{}
+		p.sessions, p.sessionCmd, p.ended = map[string]*codexSession{}, map[string]string{}, map[string]bool{}
 	}
 	if id == "" {
 		return false
@@ -644,108 +685,200 @@ func (p *CodexParser) seen(id string) bool {
 	return was
 }
 
-// call tells a tool call (not a subagent's): a plan as TodoWrite, a
-// patch outside the items as its files, anything else as codexTool maps
-// it. It is the call waiting for its output from then on.
+// call tells a tool call (not a subagent's) as mapTool maps it (a script
+// calling several tools, or a patch, as a row each: multiCall). It is the
+// call waiting for its output from then on.
 func (p *CodexParser) call(callID, name, input string, emit func(proto.Event)) {
 	p.seen(callID)
-	if name == "update_plan" {
+	switch name {
+	case "update_plan":
 		if in, ok := codexPlan(input); ok {
 			emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: callID, ToolName: "TodoWrite", Input: in})
 			return
 		}
-	}
-	if p.historyMode != "paginated" {
-		// No FileChange items: the patch's files from its text.
-		if files := ParsePatch(patchText(name, input)); len(files) > 0 {
-			p.patches[callID] = files
-			for i, f := range files {
-				tool, in := f.tool()
-				emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: fmt.Sprintf("%s#%d", callID, i), ToolName: tool, Input: in})
-			}
+	case "send_message_to_user_async":
+		// What Codex says to the user while it works: its words, as a
+		// reply's (its output says only that it was sent).
+		var a struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal([]byte(input), &a) == nil && strings.TrimSpace(a.Message) != "" {
+			emit(proto.Event{Kind: proto.KindAssistantText, Text: a.Message, MsgID: callID})
+			p.silent[callID] = true
 			return
 		}
-	}
-	tool, in := codexTool(name, input)
-	if name == "exec" && tool == "exec" {
-		// Its argument, a JavaScript object (keys bare as often as not).
-		if loc := jsUpdatePlan.FindStringIndex(input); loc != nil {
-			if args, _, ok := jsLiteral(input[loc[1]:]); ok {
-				if plan, ok := codexPlan(string(args)); ok {
-					tool, in = "TodoWrite", plan
-				}
-			}
-		}
-	}
-	emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: callID, ToolName: tool, Input: in})
-	if name == "wait" {
-		// A wait's items are its cell's: no row of its own stands for them.
+	case "wait":
+		// More of a script left running (a cell): its output, as Claude
+		// Code's BashOutput reads a background shell's.
 		var w struct {
 			Cell any `json:"cell_id"`
 		}
-		if json.Unmarshal([]byte(input), &w) == nil && w.Cell != nil {
-			p.waits[callID] = strings.TrimSpace(fmt.Sprint(w.Cell))
+		_ = json.Unmarshal([]byte(input), &w)
+		cell := ""
+		if w.Cell != nil {
+			cell = strings.TrimSpace(fmt.Sprint(w.Cell))
+		}
+		in := newOrdered()
+		if c := p.cells[cell]; c != nil && c.label != "" {
+			in.add("command", c.label)
+		}
+		in.add("bash_id", "cell "+cell)
+		emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: callID, ToolName: "BashOutput", Input: in.json()})
+		if cell != "" {
+			p.waits[callID] = cell
 		}
 		return
 	}
-	shown := ""
-	if tool == "Bash" {
+	var calls []codexScriptCall
+	if name == "exec" {
+		calls = scriptCalls(input)
+	}
+	if p.multiCall(callID, name, input, calls, emit) {
+		return
+	}
+	var mt codexMapped
+	switch {
+	case name != "exec":
+		args := json.RawMessage(input)
+		var obj map[string]any
+		if json.Unmarshal(args, &obj) != nil {
+			mt = p.mapTool(name, nil, input, true)
+		} else {
+			mt = p.mapTool(name, args, "", false)
+		}
+	case len(calls) == 0:
+		if in, ok := codexToolSearch(input); ok {
+			mt = codexMapped{tool: "ToolSearch", in: in}
+		} else {
+			// Nothing in it reads as a tool: the script itself.
+			mt.tool, mt.in = codexTool(name, input)
+		}
+	default:
+		c := calls[0]
+		mt = p.mapTool(c.name, c.args, c.str, c.hasStr)
+		if mt.tool == "Bash" && mt.cmd == "" {
+			// A command not written as a literal: what the pattern
+			// finds of it, else the script.
+			mt = codexMapped{}
+			mt.tool, mt.in = codexTool(name, input)
+		}
+	}
+	if mt.tool == "Bash" && mt.cmd == "" {
 		var c struct {
 			Command string `json:"command"`
 		}
-		_ = json.Unmarshal(in, &c)
-		shown = c.Command
-		p.cmds[callID] = shown
+		_ = json.Unmarshal(mt.in, &c)
+		mt.cmd = c.Command
 	}
-	p.exec = &codexExec{callID: callID, shown: shown}
+	emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: callID, ToolName: mt.tool, Input: mt.in})
+	if mt.tool == "Bash" {
+		p.cmds[callID] = mt.cmd
+	}
+	if mt.session != "" {
+		p.stdin[callID] = mt.session
+	}
+	p.exec = &codexExec{callID: callID, shown: mt.cmd}
 }
 
-// output tells a call's output: a patch's on each of its files, a script
-// left running a background cell, a wait's more of its cell's output;
-// an exec whose items stand for it says how many there are
-// ({"codexItems": n}), for the app to show them instead.
-func (p *CodexParser) output(callID, text string, isErr bool, out *[]proto.Event, at time.Time) {
+// output tells a call's output: a row each to a script's several calls, a
+// script left running a background cell, a wait's more of its cell's
+// output, a command left running a session; an exec whose items stand
+// for it says how many there are ({"codexItems": n}), for the app to show
+// them instead.
+func (p *CodexParser) output(callID string, o codexOut, out *[]proto.Event, at time.Time) {
 	emit := func(ev proto.Event) { p.e.emit(out, ev, "", at) }
-	if files, ok := p.patches[callID]; ok {
-		delete(p.patches, callID)
-		for i := range files {
-			emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: fmt.Sprintf("%s#%d", callID, i), Text: text, IsError: isErr})
-		}
-		if !isErr {
-			p.countLines(files)
-		}
-		if p.exec != nil && p.exec.callID == callID {
-			p.exec = nil
-		}
+	if p.silent[callID] {
+		delete(p.silent, callID)
 		return
 	}
-	ev := proto.Event{Kind: proto.KindToolResult, ToolUseID: callID, Text: text, IsError: isErr}
-	command := p.cmds[callID]
+	if p.exec != nil && p.exec.callID == callID && p.exec.multi != nil {
+		p.exec = nil
+	}
+	cell := ""
+	if m := codexCell.FindStringSubmatch(o.text); m != nil {
+		cell = m[1]
+	}
+	if m := p.multiFor(callID); m != nil {
+		if cell == "" {
+			p.finish(m, o, emit)
+			return
+		}
+		// Left running: a row waiting takes the yield (the cell's task
+		// starts from it), and goes on waiting with the others: its item
+		// hides it still, else the wait that ends the script gives it
+		// its part.
+		rec := &codexCellRec{multi: m, output: cellOutput(o.text), label: m.label()}
+		if s := m.yieldTaker(); s != nil {
+			rec.callID = s.id
+			emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: s.id, Text: o.text, IsError: o.isErr})
+		}
+		p.cells[cell] = rec
+		return
+	}
+	ev := proto.Event{Kind: proto.KindToolResult, ToolUseID: callID, Text: o.text, IsError: o.isErr}
+	command, session := p.cmds[callID], p.stdin[callID]
+	matched, shown := false, command
 	if e := p.exec; e != nil && e.callID == callID {
 		if e.items > 0 && !e.matched {
 			ev.Input = rawJSON(map[string]int{"codexItems": e.items})
 		}
+		matched = e.matched
 		if e.matched {
 			command = "" // its command ended already: what runs on is another
 		}
 		p.exec = nil
 	}
-	if m := codexCell.FindStringSubmatch(text); m != nil {
-		if cell, ok := p.waits[callID]; ok {
-			if c := p.cells[cell]; c != nil {
-				c.output += cellOutput(text)
-			}
-		} else if p.cells != nil {
-			p.cells[m[1]] = &codexCellRec{callID: callID, command: command, output: cellOutput(text)}
+	var after []proto.Event
+	if waited, ok := p.waits[callID]; ok {
+		c := p.cells[waited]
+		switch {
+		case c == nil:
+		case cell != "":
+			c.output += cellOutput(o.text)
+		case c.multi != nil:
+			// The script ended: its rows waiting take their parts.
+			p.finish(c.multi, o, emit)
+		case o.run != nil:
+			after = p.applyRun(&ev, c.callID, c.command, c.session, o.run)
 		}
-	} else if cell, ok := p.waits[callID]; ok {
-		// The script ended: its command's item, if it had one, came
-		// before. A later run of the same command is a new one.
-		delete(p.cells, cell)
+		if cell == "" {
+			// The script ended: its command's item, if it had one, came
+			// before. A later run of the same command is a new one.
+			delete(p.cells, waited)
+		}
+	} else if cell != "" {
+		p.cells[cell] = &codexCellRec{callID: callID, command: command, output: cellOutput(o.text), label: firstNonEmpty(shown, p.sessionCmd[session]), session: session}
+	} else if o.run != nil && !matched {
+		after = p.applyRun(&ev, callID, command, session, o.run)
 	}
 	delete(p.waits, callID)
 	delete(p.cmds, callID)
+	delete(p.stdin, callID)
 	emit(ev)
+	for _, a := range after {
+		emit(a)
+	}
+}
+
+func firstNonEmpty(xs ...string) string {
+	for _, x := range xs {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+// label is what a script calling several tools runs, for its waits: its
+// commands, else its tools.
+func (m *codexMulti) label() string {
+	var b []string
+	for _, s := range m.subs {
+		if s.cmd != "" {
+			b = append(b, firstOf(s.cmd))
+		}
+	}
+	return strings.Join(b, " · ")
 }
 
 // CodexConfigHas tells whether Codex's config.toml sets key.
