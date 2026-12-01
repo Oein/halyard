@@ -710,6 +710,16 @@ func (l *live) permission(ctx context.Context, p hooks.Payload) []byte {
 		kind = "question"
 	}
 	l.mu.Lock()
+	bypass := p.PermissionMode == "bypassPermissions" || (p.PermissionMode == "" && l.mode == "bypassPermissions")
+	l.mu.Unlock()
+	if bypass && kind == "tool" {
+		// Skipping permissions, Claude Code still asks about some tools (a
+		// command it thinks risky, a path outside the folder); the user
+		// chose not to be asked, so the answer is yes. A question is still
+		// theirs to answer.
+		return hooks.Decision("allow", "", nil, nil)
+	}
+	l.mu.Lock()
 	req := proto.PermissionRequest{
 		SessionID: l.id, RequestID: randHex(8), Kind: kind, ToolName: p.ToolName,
 		ToolUseID: l.preTool[toolKey(p.ToolName, p.ToolInput)], Input: p.ToolInput,
