@@ -3,10 +3,12 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"strconv"
 	"strings"
 	"time"
 
+	"remotecl/server/internal/agents"
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/proto"
 )
@@ -28,9 +30,13 @@ func (l *live) checkMenu() {
 	if c, r := l.term.Size(); c != cols || r != rows {
 		l.term.Resize(cols, rows)
 	}
-	if l.state == proto.StateWorking && !l.cutShort && claude.InterruptedAtPrompt(l.term.String()) {
+	screen := l.term.String()
+	if l.state == proto.StateWorking && !l.cutShort && claude.InterruptedAtPrompt(screen) {
 		l.cutShort = true
 		go l.interruptedOnScreen()
+	}
+	if l.state == proto.StateWorking && l.idleCheck == nil && l.turnGoneLocked(screen) {
+		l.idleCheck = time.AfterFunc(idleOnScreenAfter, l.confirmTurnGone)
 	}
 	menu := l.screenMenuLocked()
 	if l.rewinding {
@@ -154,4 +160,37 @@ func (l *live) chooseMenu(n int, text string) error {
 		}
 	}
 	return errors.New("could not reach the option")
+}
+
+// idleOnScreenAfter is how long the screen must show no turn, with nothing
+// else happening, before a session left "working" goes idle.
+const idleOnScreenAfter = 4 * time.Second
+
+// turnGoneLocked: the state says working, but Claude Code's screen shows
+// its prompt with no turn under way. A turn always shows its spinner line
+// with "esc to interrupt"; a prompt sent and then dropped before any reply
+// (cancelled, or put back in the input) leaves no Stop hook and no
+// "Interrupted" line, and the session stayed "working" for good.
+func (l *live) turnGoneLocked(screen string) bool {
+	if len(l.pending) > 0 || l.rewinding || l.btw != nil || l.cutShort {
+		return false
+	}
+	if l.agent.ID != "" && l.agent.ID != agents.Claude {
+		return false // other agents' states come from their own screens (agent.go)
+	}
+	return claude.PromptShown(screen) && !agentBusy(screen) && !claude.TurnShown(screen)
+}
+
+// confirmTurnGone goes idle if the screen still shows no turn and nothing
+// (output read from the transcript, a hook) has happened meanwhile.
+func (l *live) confirmTurnGone() {
+	l.mu.Lock()
+	l.idleCheck = nil
+	gone := l.state == proto.StateWorking && l.turnGoneLocked(l.term.String()) &&
+		time.Since(l.activeAt) >= idleOnScreenAfter
+	l.mu.Unlock()
+	if gone {
+		log.Printf("session %s: no turn on screen while working; idle", l.id)
+		l.setState(proto.StateIdle, false)
+	}
 }

@@ -1,6 +1,9 @@
 package claude
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // interruptedLine is what Claude Code prints under a turn cut short by Esc.
 const interruptedLine = "Interrupted · What should Claude do instead?"
@@ -34,6 +37,33 @@ func InterruptedAtPrompt(screen string) bool {
 			if strings.HasPrefix(t, mark) {
 				return false
 			}
+		}
+	}
+	return false
+}
+
+// PromptShown: Claude Code's input box is on screen (its "❯" line), so it
+// is not in another view (a menu, the transcript, a dialog).
+func PromptShown(screen string) bool {
+	for _, line := range strings.Split(screen, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "❯") {
+			return true
+		}
+	}
+	return false
+}
+
+// spinnerLine is Claude Code's line for a turn under way: a spinner glyph
+// and a verb going on ("✻ Cogitating… (12s · esc to interrupt)"); a done
+// turn's reads "✻ Cogitated for 2m 3s", with no "…".
+var spinnerLine = regexp.MustCompile(`^[✻✶✳✢✽·*⏺]\s+\S+…`)
+
+// TurnShown: a turn's spinner line is on screen, even cut short by a
+// narrow terminal before its "esc to interrupt".
+func TurnShown(screen string) bool {
+	for _, line := range strings.Split(screen, "\n") {
+		if spinnerLine.MatchString(strings.TrimSpace(line)) {
+			return true
 		}
 	}
 	return false

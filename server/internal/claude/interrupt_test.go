@@ -23,3 +23,9 @@ func TestInterruptedAtPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptShown(t *testing.T) {
+	if !PromptShown("✻ done\n────\n❯ hello\n────") || PromptShown("Loading…\nTip: something") {
+		t.Fatal("prompt box")
+	}
+}

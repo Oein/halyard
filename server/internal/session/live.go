@@ -56,11 +56,12 @@ type live struct {
 	// term draws the TUI as a terminal would, to read menus off it.
 	term      vt10x.Terminal
 	menuCheck *time.Timer
-	menuKey   string // the menu on screen, "" for none
-	cutShort  bool   // an Esc-interrupted turn on screen is being handled
-	menuReq   string // its request id
-	menuPrev  string // the state before it appeared
-	mode      string // live permission mode, from the footer or hooks
+	menuKey   string      // the menu on screen, "" for none
+	cutShort  bool        // an Esc-interrupted turn on screen is being handled
+	idleCheck *time.Timer // the screen shows no turn while the state says working (menu.go)
+	menuReq   string      // its request id
+	menuPrev  string      // the state before it appeared
+	mode      string      // live permission mode, from the footer or hooks
 	btw       *btwWait
 	agents    []proto.AgentInfo
 	tasks     []proto.TaskInfo
