@@ -79,12 +79,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   late final _input = TextEditingController(text: _drafts[widget.sessionId] ?? '');
   final _focus = FocusNode();
   final _scroll = ScrollController();
-  final List<(String id, String name)> _attachments = [];
+
+  /// Files up for the next message, and those going up: the session's
+  /// (they outlive this view, so another tab and back keeps them).
+  List<(String id, String name)> get _attachments => ctl.attachments;
 
   /// Uploads in flight; a message sent meanwhile waits for them.
-  final Set<Future<void>> _inFlight = {};
-  bool get _uploading => _inFlight.isNotEmpty;
-  bool _uploadFailed = false;
+  bool get _uploading => ctl.uploading;
   bool _sending = false;
   bool _switchingMode = false;
   double _terminalHeight = 320;
@@ -224,6 +225,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   /// arrives; send once the field has stopped changing, or the last
   /// characters are lost.
   void _sendWhenSettled([int waited = 0]) {
+    if (_uploading) return; // the input waits for the files (see _composer)
     final before = _input.text;
     Timer(const Duration(milliseconds: 40), () {
       if (!mounted) return;
@@ -234,7 +236,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   Future<void> _send([String? text]) async {
     final t = (text ?? _input.text).trimRight();
-    if ((t.isEmpty && _attachments.isEmpty && !_uploading) || _sending) return;
+    // Files still going up: the input is read-only and Send off meanwhile.
+    if ((t.isEmpty && _attachments.isEmpty) || _sending || _uploading) return;
     // The message has left the input: what is typed from now on is the
     // next one, not more of this one.
     final typed = text == null;
@@ -242,24 +245,6 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       _sending = true;
       if (typed) _input.clear();
     });
-    // Files still going up belong with this message: wait for them, and
-    // send nothing if one fails, rather than the text without it.
-    if (_uploading) {
-      _uploadFailed = false;
-      while (_inFlight.isNotEmpty) {
-        await Future.wait([..._inFlight]);
-      }
-      if (!mounted) {
-        if (typed) _restore(t);
-        return;
-      }
-      if (_uploadFailed) {
-        setState(() => _sending = false);
-        if (typed) _restore(t);
-        showToast(context, '첨부 파일을 올리지 못해 메시지를 보내지 않았습니다');
-        return;
-      }
-    }
     final sent = [..._attachments];
     if (t.isEmpty && sent.isEmpty) {
       setState(() => _sending = false);
@@ -274,7 +259,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     if (ok == true) _maybeShowTerminal(t);
     setState(() {
       _sending = false;
-      if (ok == true && typed) _attachments.removeWhere(sent.contains);
+      if (ok == true && typed) ctl.removeAttachments(sent);
     });
   }
 
@@ -377,27 +362,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   }
 
   Future<void> _upload(List<UploadSource> files) async {
-    final run = _uploadAll(files);
-    setState(() => _inFlight.add(run));
-    try {
-      await run;
-    } finally {
-      _inFlight.remove(run);
-      if (mounted) setState(() {});
-    }
-  }
-
-  Future<void> _uploadAll(List<UploadSource> files) async {
-    for (final (i, f) in files.indexed) {
-      if (!mounted) break;
-      final label = files.length > 1 ? '${f.name} 올리는 중 (${i + 1}/${files.length})' : '${f.name} 올리는 중';
-      final id = await guard(context, () => withProgressToast(context, label, (p) => ctl.upload(f, progress: p)));
-      if (id != null) {
-        if (mounted) setState(() => _attachments.add((id, f.name)));
-      } else {
-        _uploadFailed = true;
-      }
-    }
+    final errors = await ctl.addUploads(files);
+    if (errors.isNotEmpty && mounted) await showError(context, errors.first);
   }
 
   /// Types [paths] into the message at the cursor, as "@" mentions.
@@ -464,11 +430,16 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   /// Shows, filters or hides the suggestions for what is typed.
   void _updateSlash() {
+    // Esc closes the list for what is typed; once that text is gone (the
+    // input emptied, or typed past), a / opens it again. Kept, a / typed
+    // after an Esc'd one showed nothing.
+    final dismissed = _slashDismissed;
+    if (dismissed != null && !_input.text.startsWith(dismissed)) _slashDismissed = null;
     if (_updateAt()) return;
     _at = null;
     final m = _slashQuery.firstMatch(_input.text);
     if (m == null || !_focus.hasFocus || _slashDismissed == _input.text) {
-      if (_slashPortal.isShowing) _slashPortal.hide();
+      _hideSlash();
       return;
     }
     if (_commands.isEmpty) {
@@ -496,15 +467,20 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     final matches = [...starts, ...contains, ...described];
     // Typed out in full with nothing more to pick: get out of the way.
     if (matches.isEmpty || (matches.length == 1 && matches.first.name.toLowerCase() == q)) {
-      if (_slashPortal.isShowing) _slashPortal.hide();
+      _hideSlash();
       return;
     }
     setState(() {
       _matches = matches;
       _slashIndex = 0;
+      if (!_slashPortal.isShowing) _slashPortal.show();
     });
     if (_slashScroll.hasClients) _slashScroll.jumpTo(0);
-    if (!_slashPortal.isShowing) _slashPortal.show();
+  }
+
+  /// Takes the list away, rebuilding so it goes this frame.
+  void _hideSlash() {
+    if (_slashPortal.isShowing) setState(_slashPortal.hide);
   }
 
   /// Suggests files for an "@" being typed before the cursor. Returns
@@ -1615,25 +1591,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                   FileChip(
                                     name: a.$2,
                                     load: () => ctl.download(a.$1),
-                                    onDeleted: () => setState(() => _attachments.remove(a)),
+                                    onDeleted: () => ctl.removeAttachment(a),
                                   ),
-                                if (_uploading)
-                                  Padding(
-                                    padding: const EdgeInsets.all(8),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Spinner(size: 14),
-                                        if (_sending) ...[
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            '올리기가 끝나면 보냅니다',
-                                            style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
+                                for (final (i, job) in ctl.uploads.indexed)
+                                  _UploadChip(job: job, first: i == 0, onCancel: ctl.cancelUploads),
                               ],
                             ),
                           // No Tab on a phone: the suggestion is a chip to tap.
@@ -1654,6 +1615,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                           TextField(
                             controller: _input,
                             focusNode: _focus,
+                            // While files go up the message waits for them: read-
+                            // only, so nothing is typed or sent that would leave
+                            // without them.
+                            readOnly: _uploading,
                             minLines: compact ? 1 : 2,
                             // Past this many lines the input scrolls instead of
                             // growing: on a phone, as many as fit in about a
@@ -1676,7 +1641,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               ],
                             ),
                             decoration: InputDecoration(
-                              hintText: busy
+                              hintText: _uploading
+                                  ? '파일을 올리는 중… 다 올라가면 입력할 수 있습니다'
+                                  : busy
                                   ? '${josa(_agentShort, '이', '가')} 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다'
                                   : _suggestion != null
                                   ? (isDesktop ? '$_suggestion   ⇥ Tab' : _suggestion)
@@ -1761,13 +1728,17 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                     const SizedBox(width: 6),
                                   ],
                                   Tooltip(
-                                    message: isDesktop ? '보내기 (⏎)' : '보내기',
+                                    message: _uploading
+                                        ? '파일을 올리는 중입니다'
+                                        : isDesktop
+                                        ? '보내기 (⏎)'
+                                        : '보내기',
                                     child: FilledButton(
-                                      onPressed: _sending ? null : _send,
+                                      onPressed: _sending || _uploading ? null : _send,
                                       style: _rowButton(
                                         FilledButton.styleFrom(minimumSize: Size(controlHeight + 12, 0)),
                                       ),
-                                      child: _sending
+                                      child: _sending || _uploading
                                           ? const Spinner(size: 14)
                                           : const Icon(Icons.send_rounded, size: 18, semanticLabel: '보내기'),
                                     ),
@@ -1898,7 +1869,11 @@ class _SlashList extends StatelessWidget {
                   ),
                 ),
               ] else
-                Flexible(
+                // The name and hint as wide as they are (up to a point), the
+                // description the rest: as Flexibles they left their unused
+                // share after the row, and its marks did not line up at the end.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 240),
                   child: Text(
                     '/${c.name}',
                     maxLines: 1,
@@ -1908,7 +1883,8 @@ class _SlashList extends StatelessWidget {
                 ),
               if (c.hint.isNotEmpty) ...[
                 const SizedBox(width: 6),
-                Flexible(
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 160),
                   child: Text(
                     c.hint,
                     maxLines: 1,
@@ -2369,6 +2345,59 @@ class _ToLatestState extends State<_ToLatest> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A file going up for the next message: its name and progress, and a
+/// button that cancels what is still going up.
+class _UploadChip extends StatelessWidget {
+  const _UploadChip({required this.job, required this.first, required this.onCancel});
+  final UploadJob job;
+  final bool first;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      height: 32,
+      padding: const EdgeInsets.only(left: 10, right: 2),
+      decoration: BoxDecoration(
+        color: p.panel2,
+        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ValueListenableBuilder(
+            valueListenable: job.progress,
+            builder: (context, v, _) => SizedBox.square(
+              dimension: 14,
+              child: first
+                  ? CircularProgressIndicator(value: v, strokeWidth: 2, color: p.accent, backgroundColor: p.border)
+                  : Icon(Icons.schedule, size: 14, color: p.muted),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 200),
+            child: Text(job.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+          ),
+          if (first)
+            ValueListenableBuilder(
+              valueListenable: job.progress,
+              builder: (context, v, _) => v == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Text('${(v * 100).floor()}%', style: TextStyle(fontSize: 11.5, color: p.muted)),
+                    ),
+            ),
+          IconBtn(icon: Icons.close, tooltip: '올리기 취소', size: 14, onPressed: onCancel),
+        ],
       ),
     );
   }

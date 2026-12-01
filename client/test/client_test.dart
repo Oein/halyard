@@ -845,12 +845,14 @@ void main() {
     await tester.runAsync(() => dir.delete(recursive: true));
   });
 
-  testWidgets('a message sent while a file goes up waits for it, and carries it', (tester) async {
+  testWidgets('while a file goes up the input waits, keeps it across tabs, can cancel it, then sends it', (
+    tester,
+  ) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('up')))!;
     final file = File('${dir.path}/shot.png');
     await tester.runAsync(() => file.writeAsBytes([1, 2, 3]));
-    final upload = Completer<Map<String, dynamic>>();
+    var upload = Completer<Map<String, dynamic>>();
     final inputs = <Map>[];
     final conn = _FnConn(key, (method, params) {
       switch (method) {
@@ -863,44 +865,72 @@ void main() {
       return method.endsWith('.list') || method == 'session.events' ? const [] : {};
     });
     await tester.binding.setSurfaceSize(const Size(1200, 900));
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildTheme(Brightness.dark),
-        home: Scaffold(
-          body: SessionView(conn: conn, sessionId: 's'),
-        ),
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Widget view(Key k) => MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: Scaffold(
+        body: SessionView(key: k, conn: conn, sessionId: 's'),
       ),
     );
+    await tester.pumpWidget(view(const ValueKey(1)));
     await tester.pump();
-    Future<void> platform(String method, Object args) => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      'desktop_drop',
-      const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
-      (_) {},
-    );
-    await platform('entered', [300.0, 300.0]);
-    await platform('updated', [310.0, 300.0]);
-    await platform('performOperation', [file.path]);
-    await tester.pump();
-    await tester.enterText(find.byType(TextField).last, 'look at this');
-    await tester.testTextInput.receiveAction(TextInputAction.newline);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(inputs, isEmpty, reason: 'sent before the image was up');
-    expect(find.text('올리기가 끝나면 보냅니다'), findsOneWidget);
-    // It has left the input; this is the next message, not more of it.
-    final field = find.byType(TextField).last;
-    expect(tester.widget<TextField>(field).controller!.text, '');
-    await tester.enterText(field, 'next one');
+    Future<void> drop() async {
+      Future<void> platform(String method, Object args) => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'desktop_drop',
+        const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+        (_) {},
+      );
+      await platform('entered', [300.0, 300.0]);
+      await platform('updated', [310.0, 300.0]);
+      await platform('performOperation', [file.path]);
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+    }
 
+    await drop();
+    TextField field() => tester.widget<TextField>(find.byType(TextField).last);
+    expect(find.text('shot.png'), findsOneWidget, reason: 'going up');
+    expect(field().readOnly, isTrue, reason: 'nothing typed or sent meanwhile');
+    expect(find.text('파일을 올리는 중… 다 올라가면 입력할 수 있습니다'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(inputs, isEmpty);
+
+    // Another tab and back: the view is built anew, the upload is still there.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(view(const ValueKey(2)));
+    await tester.pump();
+    expect(find.byTooltip('올리기 취소'), findsOneWidget);
+
+    // Cancelled: gone, the input open again; the piece in flight is dropped.
+    await tester.tap(find.byTooltip('올리기 취소'));
+    await tester.pump();
+    expect(find.byTooltip('올리기 취소'), findsNothing);
+    expect(field().readOnly, isFalse);
+    upload.complete({'id': 'x', 'path': '/u/x'});
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+    expect(find.text('shot.png'), findsNothing, reason: 'not attached after a cancel');
+
+    // Up in full: attached, and it goes with the next message.
+    upload = Completer<Map<String, dynamic>>();
+    await drop();
     upload.complete({'id': 'ab12-shot.png', 'path': '/u/ab12-shot.png'});
-    for (var i = 0; i < 40 && inputs.isEmpty; i++) {
+    for (var i = 0; i < 20 && field().readOnly; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(field().readOnly, isFalse);
+    await tester.enterText(find.byType(TextField).last, 'look at this');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    for (var i = 0; i < 20 && inputs.isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(inputs.single['text'], 'look at this');
     expect(inputs.single['attachments'], ['ab12-shot.png']);
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(tester.widget<TextField>(field).controller!.text, 'next one');
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() => dir.delete(recursive: true));

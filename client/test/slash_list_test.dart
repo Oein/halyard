@@ -1,0 +1,81 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_cl/core/models.dart';
+import 'package:remote_cl/core/noise.dart';
+import 'package:remote_cl/data/storage.dart';
+import 'package:remote_cl/state/server_conn.dart';
+import 'package:remote_cl/ui/session_view.dart';
+import 'package:remote_cl/ui/theme.dart';
+
+import 'dart:typed_data';
+
+class _Conn extends ServerConn {
+  _Conn(DhKeyPair key)
+    : super(
+        profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
+        identity: key,
+        deviceName: 't',
+        onProfileChanged: () async {},
+      );
+  @override
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async {
+    if (method == 'session.commands') {
+      return [
+        {'name': 'model', 'description': '모델을 보거나 바꿉니다', 'terminal': true},
+        {'name': 'compact', 'description': '대화를 줄입니다'},
+      ];
+    }
+    return method.endsWith('.list') ? const [] : <String, dynamic>{};
+  }
+}
+
+void main() {
+  testWidgets('the / list: opens at once, goes when the / does, again after an Esc, marks at the right', (
+    tester,
+  ) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _Conn(key);
+    await tester.binding.setSurfaceSize(const Size(1000, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 's', embedded: true),
+        ),
+      ),
+    );
+    conn.controller('s').updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle'}));
+    await tester.pump();
+    final field = find.byType(TextField).last;
+    await tester.tap(field);
+    await tester.pump();
+    await tester.enterText(field, '/');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('/model'), findsOneWidget);
+    // The terminal mark at the row's right end, whatever the name's length.
+    final mark = tester.getRect(find.byTooltip('결과가 터미널에 표시됩니다'));
+    final row = tester.getRect(find.ancestor(of: find.text('/model'), matching: find.byType(Row)).first);
+    expect(row.right - mark.right, lessThan(20));
+
+    await tester.enterText(field, '');
+    await tester.pump();
+    expect(find.text('/model'), findsNothing);
+
+    // Esc closes it; emptied and typed again, it opens.
+    await tester.enterText(field, '/');
+    await tester.pump();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('/model'), findsNothing);
+    await tester.enterText(field, '');
+    await tester.pump();
+    await tester.enterText(field, '/');
+    await tester.pump();
+    expect(find.text('/model'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+}

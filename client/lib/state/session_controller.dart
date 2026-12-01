@@ -11,7 +11,73 @@ import '../core/models.dart';
 import '../core/transfer.dart';
 import 'server_conn.dart';
 
+/// One file going up for the next message, as the input shows it.
+class UploadJob {
+  UploadJob(this.source);
+  final UploadSource source;
+  String get name => source.name;
+
+  /// How much is up, 0 to 1; null before the first piece.
+  final progress = ValueNotifier<double?>(null);
+  bool cancelled = false;
+}
+
+class UploadCancelled implements Exception {
+  const UploadCancelled();
+  @override
+  String toString() => '올리기를 취소했습니다';
+}
+
 class SessionController extends ChangeNotifier {
+  /// Files up for the next message, as (upload id, name), and those still
+  /// going up, oldest first. Kept here rather than in the view, so going
+  /// to another tab and back finds them, and the uploads go on.
+  final List<(String id, String name)> attachments = [];
+  final List<UploadJob> uploads = [];
+  bool get uploading => uploads.isNotEmpty;
+
+  /// Sends [files] up one after another, each becoming an attachment.
+  /// Returns the errors of those that failed (not those cancelled).
+  Future<List<Object>> addUploads(List<UploadSource> files) async {
+    final jobs = [for (final f in files) UploadJob(f)];
+    uploads.addAll(jobs);
+    notifyListeners();
+    final errors = <Object>[];
+    for (final job in jobs) {
+      if (job.cancelled) continue;
+      try {
+        final id = await upload(job.source, progress: (p) => job.progress.value = p, cancelled: () => job.cancelled);
+        if (!job.cancelled) attachments.add((id, job.name));
+      } on UploadCancelled {
+        // as asked
+      } catch (e) {
+        errors.add(e);
+      } finally {
+        uploads.remove(job);
+        notifyListeners();
+      }
+    }
+    return errors;
+  }
+
+  /// Stops every file still going up (the one under way after its piece).
+  void cancelUploads() {
+    for (final j in uploads) {
+      j.cancelled = true;
+    }
+    uploads.removeWhere((j) => j.cancelled);
+    notifyListeners();
+  }
+
+  void removeAttachment((String, String) a) => removeAttachments([a]);
+
+  /// Those sent with a message.
+  void removeAttachments(Iterable<(String, String)> sent) {
+    final gone = sent.toSet();
+    attachments.removeWhere(gone.contains);
+    notifyListeners();
+  }
+
   SessionController(this._server, this.id, this.info);
 
   final ServerConn _server;
@@ -299,9 +365,10 @@ class SessionController extends ChangeNotifier {
   }();
 
   /// Attaches [src] to the session in pieces and returns its upload id.
-  Future<String> upload(UploadSource src, {void Function(double done)? progress}) async {
+  Future<String> upload(UploadSource src, {void Function(double done)? progress, bool Function()? cancelled}) async {
     String? upId;
     await sendPieces(src, (piece, offset, last) async {
+      if (cancelled?.call() ?? false) throw const UploadCancelled();
       final r = await _server.call('upload.put', {
         'sessionId': id,
         'name': src.name,
