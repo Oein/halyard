@@ -222,3 +222,44 @@ func TestCodexGoal(t *testing.T) {
 		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestCodexPendingNotTheReply(t *testing.T) {
+	screen := strings.Join([]string{
+		"• I'll run the tests now and then report.",
+		"",
+		"• Running go test ./...",
+		"",
+		"• Messages to be submitted after next tool call (press esc to interrupt and send immediately)",
+		"  ↳ 계속",
+		"  ↳ and also check",
+		"    the client",
+		"",
+		"• Working (12s • esc to interrupt)",
+		"",
+		"› ",
+	}, "\n")
+	if text, ok := CodexStreaming(screen); ok && strings.Contains(text, "Messages to be submitted") {
+		t.Fatalf("pending block taken for the reply: %q", text)
+	}
+	got := CodexPending(screen)
+	if len(got) != 2 || got[0] != "계속" || got[1] != "and also check\nthe client" {
+		t.Fatalf("pending = %q", got)
+	}
+	if CodexPending("• hello\n\n› ") != nil {
+		t.Fatal("no block, no pending")
+	}
+}
+
+func TestCodexWrappedStatusNotTheReply(t *testing.T) {
+	screen := strings.Join([]string{
+		"• Ran sed -n '28,62p' app/src/main/Foo.java",
+		"",
+		"• Compacting context (5s • esc to interrupt) · 2 background terminals running · /ps to view ·",
+		"  /stop to close",
+		"",
+		"› ",
+	}, "\n")
+	if text, ok := CodexStreaming(screen); ok {
+		t.Fatalf("status taken for the reply: %q", text)
+	}
+}

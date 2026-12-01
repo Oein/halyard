@@ -91,6 +91,7 @@ type live struct {
 	activeLen   int
 	activeLeaf  string
 	streaming   claude.Streaming
+	held        []string // Codex's held messages, off its screen
 	streamTimer *time.Timer
 	streamSeen  time.Time // when the reply streaming was last read off the screen
 	workEnded   time.Time
@@ -1165,6 +1166,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 		info.Shell = &sh
 	}
 	info.Streaming, info.StreamingCut = l.streaming.Text, l.streaming.Cut
+	info.Held = l.held
 	info.Ports = l.portsLocked()
 	if l.state == proto.StateIdle {
 		info.Suggestion = l.suggestion

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -69,6 +70,15 @@ func (l *live) checkStream() {
 	}
 	changed := next != l.streaming
 	l.streaming = next
+	if l.agent.ID == "codex" {
+		var held []string
+		if l.state == proto.StateWorking {
+			held = agents.CodexPending(l.term.String())
+		}
+		if !slices.Equal(held, l.held) {
+			l.held, changed = held, true
+		}
+	}
 	l.mu.Unlock()
 	if changed {
 		l.broadcastNow()

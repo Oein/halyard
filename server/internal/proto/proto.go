@@ -266,6 +266,9 @@ type SessionInfo struct {
 	// on the terminal.
 	Streaming    string `json:"streaming,omitempty"`
 	StreamingCut bool   `json:"streamingCut,omitempty"`
+	// Held are the messages Codex holds for its turn's next tool call
+	// (typed while it works); Esc interrupts and sends them at once.
+	Held []string `json:"held,omitempty"`
 	// Suggestion is the next prompt Claude Code suggests (drawn dim in its
 	// input box) while Claude is idle; Tab takes it in Claude Code.
 	Suggestion string `json:"suggestion,omitempty"`

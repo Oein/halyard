@@ -871,6 +871,50 @@ var codexToolCell = regexp.MustCompile(`^(Ran|Running|Explored|Exploring|Edited|
 // after the first indented by two. ok is false when the last thing drawn
 // is not a reply (a tool's cell, the "Working" line, a prompt). Codex
 // writes a reply to its rollout only once it is whole.
+// codexPendingHead starts the block Codex shows above its input box for
+// the messages typed during a turn: it hands them over after the turn's
+// next tool call (Esc interrupts and sends them at once).
+const codexPendingHead = "Messages to be submitted after next tool call"
+
+// CodexPending lists the messages Codex holds for its turn's next tool
+// call, off its screen: each "↳ " line starts one, lines indented under it
+// continue it.
+func CodexPending(screen string) []string {
+	lines := strings.Split(screen, "\n")
+	box := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if t := strings.TrimRight(lines[i], " "); strings.HasPrefix(t, "› ") || t == "›" {
+			box = i
+			break
+		}
+	}
+	head := -1
+	for i := box - 1; i >= 0 && i >= box-40; i-- {
+		if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(lines[i], "•")), codexPendingHead) {
+			head = i
+			break
+		}
+	}
+	if head < 0 {
+		return nil
+	}
+	var out []string
+	for _, l := range lines[head+1 : box] {
+		t := strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(t, "↳"):
+			out = append(out, strings.TrimSpace(strings.TrimPrefix(t, "↳")))
+		case t == "" || len(out) == 0:
+			if t == "" && len(out) > 0 {
+				return out // the block ends at a blank line
+			}
+		default:
+			out[len(out)-1] += "\n" + t
+		}
+	}
+	return out
+}
+
 func CodexStreaming(screen string) (string, bool) {
 	lines := strings.Split(screen, "\n")
 	for i := range lines {
@@ -887,28 +931,41 @@ func CodexStreaming(screen string) (string, bool) {
 		return "", false
 	}
 	// Up from the box: past blank and status lines to the cell's last
-	// line, then to the line that starts it.
+	// line, then to the line that starts it. The messages typed during the
+	// turn, waiting for its next tool call, sit in a block of their own
+	// right above the box: passed over, they are not the reply.
 	end := box - 1
-	for end >= 0 {
-		t := strings.TrimSpace(lines[end])
-		if t == "" || strings.HasPrefix(t, "⚠") || strings.HasPrefix(t, "Worked for") || strings.Contains(t, "esc to interrupt") {
-			end--
-			continue
+	var start int
+	var first string
+	for {
+		for end >= 0 {
+			t := strings.TrimSpace(lines[end])
+			if t == "" || strings.HasPrefix(t, "⚠") || strings.HasPrefix(t, "Worked for") || strings.Contains(t, "esc to interrupt") {
+				end--
+				continue
+			}
+			break
 		}
-		break
-	}
-	start := end
-	for start >= 0 && !strings.HasPrefix(lines[start], "• ") {
-		l := lines[start]
-		if l != "" && !strings.HasPrefix(l, "  ") {
-			return "", false // a prompt, a banner: no cell
+		start = end
+		for start >= 0 && !strings.HasPrefix(lines[start], "• ") {
+			l := lines[start]
+			if l != "" && !strings.HasPrefix(l, "  ") {
+				return "", false // a prompt, a banner: no cell
+			}
+			start--
 		}
-		start--
+		if start < 0 {
+			return "", false
+		}
+		first = strings.TrimPrefix(lines[start], "• ")
+		// The status line ("Compacting context (5s • esc to interrupt) ·
+		// 2 background terminals running · …") wraps on a narrow screen:
+		// its second line got past the check above, but it is no reply.
+		if !strings.HasPrefix(first, codexPendingHead) && !strings.Contains(first, "esc to interrupt") {
+			break
+		}
+		end = start - 1
 	}
-	if start < 0 {
-		return "", false
-	}
-	first := strings.TrimPrefix(lines[start], "• ")
 	if codexToolCell.MatchString(first) {
 		return "", false
 	}
