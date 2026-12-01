@@ -344,7 +344,8 @@ void main() {
       final end = off + (4 << 20) < all.length ? off + (4 << 20) : all.length;
       return {'data': base64Encode(all.sublist(off, end)), 'size': all.length};
     });
-    final data = Uint8List.fromList(List.generate((9 << 20) + 5, (i) => i % 251));
+    // Two pieces and a bit: three calls.
+    final data = Uint8List.fromList(List.generate(transferPiece * 2 + 5, (i) => i % 251));
     await conn.writeFile('/p/a.bin', UploadSource.bytes('a.bin', data));
     expect(calls, 3);
     final back = await conn.readFile('/p/a.bin');
@@ -432,7 +433,7 @@ void main() {
   test('an attachment goes up in pieces, streamed from disk', () async {
     final dir = await Directory.systemTemp.createTemp('up');
     final file = File('${dir.path}/big.bin');
-    final data = Uint8List.fromList(List.generate((8 << 20) + 7, (i) => i % 253));
+    final data = Uint8List.fromList(List.generate(transferPiece * 2 + 7, (i) => i % 253));
     await file.writeAsBytes(data);
     final stored = BytesBuilder();
     final sent = <Map>[];
@@ -450,8 +451,8 @@ void main() {
     expect(stored.toBytes(), data);
     expect(sent, [
       {'sessionId': 's', 'name': 'big.bin', 'more': true},
-      {'sessionId': 's', 'name': 'big.bin', 'id': 'ab12-big.bin', 'offset': 4 << 20, 'more': true},
-      {'sessionId': 's', 'name': 'big.bin', 'id': 'ab12-big.bin', 'offset': 8 << 20},
+      {'sessionId': 's', 'name': 'big.bin', 'id': 'ab12-big.bin', 'offset': transferPiece, 'more': true},
+      {'sessionId': 's', 'name': 'big.bin', 'id': 'ab12-big.bin', 'offset': transferPiece * 2},
     ]);
     expect(steps.last, 1);
     await dir.delete(recursive: true);

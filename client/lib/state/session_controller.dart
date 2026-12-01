@@ -373,8 +373,8 @@ class SessionController extends ChangeNotifier {
       final r = await _server.call('upload.put', {
         'sessionId': id,
         'name': src.name,
-        // Off the UI isolate: a piece's base64 is a few megabytes of work.
-        'data': await Isolate.run(() => base64Encode(piece)),
+        // A big piece's base64 off the UI isolate: a megabyte of work.
+        'data': piece.length >= 256 << 10 ? await Isolate.run(() => base64Encode(piece)) : base64Encode(piece),
         'id': ?upId,
         if (offset > 0) 'offset': offset,
         if (!last) 'more': true,
