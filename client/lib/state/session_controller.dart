@@ -2,6 +2,7 @@
 // and terminal.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -372,7 +373,8 @@ class SessionController extends ChangeNotifier {
       final r = await _server.call('upload.put', {
         'sessionId': id,
         'name': src.name,
-        'data': base64Encode(piece),
+        // Off the UI isolate: a piece's base64 is a few megabytes of work.
+        'data': await Isolate.run(() => base64Encode(piece)),
         'id': ?upId,
         if (offset > 0) 'offset': offset,
         if (!last) 'more': true,

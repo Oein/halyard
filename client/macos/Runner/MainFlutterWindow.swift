@@ -52,6 +52,16 @@ class MainFlutterWindow: NSWindow {
         self?.placeTrafficLights()
       }
     }
+    // Hidden to the menu bar, the app leaves the Dock (an accessory app,
+    // tray.dart). Shown again by any way at all (a notification, Finder,
+    // the menu bar item), it comes back to the Dock with its menus: an
+    // accessory app's window gets no menu bar and is left out of Cmd+Tab.
+    center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: self, queue: .main) { _ in
+      if NSApp.activationPolicy() != .regular {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+      }
+    }
     DispatchQueue.main.async { [weak self] in self?.placeTrafficLights() }
 
     // Flutter builds the menu bar anew as the app's menus change: each

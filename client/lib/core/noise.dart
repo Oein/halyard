@@ -2,6 +2,7 @@
 // dials the server. Mirrors server/internal/secure (flynn/noise).
 // Spec: https://noiseprotocol.org/noise.html
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
@@ -69,6 +70,20 @@ Future<List<Uint8List>> _hkdf(List<int> ck, List<int> ikm, int outputs) async {
 }
 
 /// ChaChaPoly nonce: 32 zero bits, then the counter as 64-bit little endian.
+Future<List<Uint8List>> _encryptFrom(Uint8List key, int n, List<Uint8List> plaintexts) async {
+  final aead = Chacha20.poly1305Aead();
+  final secret = SecretKey(key);
+  final out = <Uint8List>[];
+  for (final p in plaintexts) {
+    final box = await aead.encrypt(p, secretKey: secret, nonce: _nonce(n++));
+    final ct = Uint8List(box.cipherText.length + box.mac.bytes.length)
+      ..setRange(0, box.cipherText.length, box.cipherText)
+      ..setRange(box.cipherText.length, box.cipherText.length + box.mac.bytes.length, box.mac.bytes);
+    out.add(ct);
+  }
+  return out;
+}
+
 Uint8List _nonce(int n) {
   final b = ByteData(12);
   b.setUint32(4, n & 0xffffffff, Endian.little);
@@ -90,6 +105,17 @@ class CipherState {
     final box = await _aead.encrypt(plaintext, secretKey: SecretKey(k), nonce: _nonce(_n), aad: ad);
     _n++;
     return Uint8List.fromList([...box.cipherText, ...box.mac.bytes]);
+  }
+
+  /// Encrypts [plaintexts] in order, as that many [encrypt] calls would,
+  /// on another isolate: a large message's frames (an upload's) took the
+  /// UI isolate long enough to stall the app.
+  Future<List<Uint8List>> encryptAll(List<Uint8List> plaintexts) async {
+    final k = _key;
+    if (k == null) return plaintexts;
+    final start = _n;
+    _n += plaintexts.length;
+    return Isolate.run(() => _encryptFrom(k, start, plaintexts));
   }
 
   Future<Uint8List> decrypt(List<int> ciphertext, {List<int> ad = const []}) async {

@@ -110,6 +110,9 @@ class PluginNotifications extends Notifications {
   static Future<void> _toFront() async {
     if (kIsWeb || !(Platform.isMacOS || Platform.isWindows)) return;
     try {
+      // As the menu bar item opens it: back in the Dock too, when it was
+      // hidden there (tray.dart).
+      if (Platform.isMacOS) await windowManager.setSkipTaskbar(false);
       await windowManager.show();
       await windowManager.focus();
     } catch (_) {

@@ -21,7 +21,7 @@ class UploadSource {
 }
 
 /// The most one piece of an upload or download carries.
-const transferPiece = 4 << 20;
+const transferPiece = 1 << 20;
 
 /// Cuts [src] into pieces of [size] bytes (the last may be shorter, and an
 /// empty stream gives one empty piece).

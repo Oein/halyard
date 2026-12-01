@@ -13,6 +13,9 @@ import 'noise.dart';
 
 const protocolVersion = 1;
 const _maxChunk = 60000;
+
+/// Messages this long are encrypted off the UI isolate.
+const _bigMessage = 256 << 10;
 const _flagFinal = 0;
 const _flagMore = 1;
 
@@ -192,6 +195,25 @@ class RclConnection {
 
   Future<void> _sendMessage(List<int> msg) {
     final next = _sendChain.then((_) async {
+      if (msg.length >= _bigMessage) {
+        // Its frames encrypted together on another isolate, in order: the
+        // chain keeps any other message from taking nonces between them.
+        final frames = <Uint8List>[];
+        for (var off = 0; off < msg.length || frames.isEmpty; off += _maxChunk) {
+          final n = (msg.length - off).clamp(0, _maxChunk);
+          final last = off + n >= msg.length;
+          frames.add(
+            Uint8List(n + 1)
+              ..[0] = last ? _flagFinal : _flagMore
+              ..setRange(1, n + 1, msg, off),
+          );
+          if (last) break;
+        }
+        for (final ct in await _send.encryptAll(frames)) {
+          _ws.sink.add(ct);
+        }
+        return;
+      }
       var off = 0;
       while (true) {
         final n = (msg.length - off).clamp(0, _maxChunk);
