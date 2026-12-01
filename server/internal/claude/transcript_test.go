@@ -297,3 +297,39 @@ func TestParseUltracodeCommand(t *testing.T) {
 		t.Fatalf("real run: %v", seen)
 	}
 }
+
+// Queued messages leave the queue however Claude Code takes them: a
+// dequeue or remove, all at once back to the input (popAll), or sent
+// along with the next prompt with no record of it.
+func TestQueueLeaves(t *testing.T) {
+	var p Parser
+	kinds := func(lines ...string) []string {
+		var out []string
+		for _, l := range lines {
+			for _, e := range p.Parse([]byte(l)) {
+				if e.Kind == proto.KindQueued || e.Kind == proto.KindUnqueued {
+					out = append(out, e.Kind+":"+e.Text)
+				}
+			}
+		}
+		return out
+	}
+	got := kinds(
+		`{"type":"queue-operation","operation":"enqueue","content":"also do the mobile UI on PC"}`,
+		`{"type":"user","message":{"role":"user","content":"look at this screenshot\n\nalso do the mobile UI on PC"}}`,
+	)
+	if strings.Join(got, "|") != "queued:also do the mobile UI on PC|unqueued:also do the mobile UI on PC" {
+		t.Fatalf("sent along with a prompt: %v", got)
+	}
+	got = kinds(
+		`{"type":"queue-operation","operation":"enqueue","content":"first"}`,
+		`{"type":"queue-operation","operation":"enqueue","content":"second"}`,
+		`{"type":"queue-operation","operation":"popAll","content":"first\nsecond"}`,
+	)
+	if strings.Join(got, "|") != "queued:first|queued:second|unqueued:first|unqueued:second" {
+		t.Fatalf("popAll: %v", got)
+	}
+	if len(p.queue) != 0 {
+		t.Fatalf("left %v", p.queue)
+	}
+}

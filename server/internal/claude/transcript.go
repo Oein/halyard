@@ -369,6 +369,14 @@ func (p *Parser) parseQueue(l line, emit func(proto.Event)) {
 		if shown {
 			emit(proto.Event{Kind: proto.KindQueued, Text: text})
 		}
+	case "popAll":
+		// Every queued message back in the input (Esc, or the up arrow).
+		for _, q := range p.queue {
+			if q.shown {
+				emit(proto.Event{Kind: proto.KindUnqueued, Text: q.text})
+			}
+		}
+		p.queue = nil
 	case "dequeue", "remove":
 		i := 0
 		if l.Operation == "remove" {
@@ -382,6 +390,24 @@ func (p *Parser) parseQueue(l line, emit func(proto.Event)) {
 		if q.shown {
 			emit(proto.Event{Kind: proto.KindUnqueued, Text: q.text})
 		}
+	}
+}
+
+// absorbQueued takes out of the queue what a prompt carries: Claude Code
+// can send queued messages along with the next prompt, recording neither
+// a dequeue nor a remove, and they stayed "queued" in the app for good.
+func (p *Parser) absorbQueued(prompt string, emit func(proto.Event)) {
+	for i := 0; i < len(p.queue); {
+		q := p.queue[i]
+		t := strings.TrimSpace(q.text)
+		if t != "" && strings.Contains(prompt, t) {
+			p.queue = slices.Delete(p.queue, i, i+1)
+			if q.shown {
+				emit(proto.Event{Kind: proto.KindUnqueued, Text: q.text})
+			}
+			continue
+		}
+		i++
 	}
 }
 
@@ -448,6 +474,7 @@ func (p *Parser) parseUserText(l line, s string, images int, emit func(proto.Eve
 	default:
 		if strings.TrimSpace(s) != "" || images > 0 {
 			emit(proto.Event{Kind: proto.KindUser, Text: s, Images: images})
+			p.absorbQueued(s, emit)
 		}
 	}
 }
