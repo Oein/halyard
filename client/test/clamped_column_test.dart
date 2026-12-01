@@ -109,4 +109,31 @@ void main() {
     expect(find.text('27개 더 보기'), findsOneWidget);
     expect(tester.getTopLeft(find.text('row 0')).dy, greaterThanOrEqualTo(0));
   });
+
+  testWidgets('the faded row still takes a tap', (tester) async {
+    var tapped = -1;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ClampedColumn(
+              id: 'tap-faded',
+              visible: 2,
+              children: [
+                for (var i = 0; i < 6; i++)
+                  InkWell(
+                    onTap: () => tapped = i,
+                    child: SizedBox(height: 40, child: Text('row $i')),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.descendant(of: find.byType(ShaderMask), matching: find.text('row 2')), findsOneWidget);
+    await tester.tap(find.text('row 2'));
+    expect(tapped, 2);
+  });
 }

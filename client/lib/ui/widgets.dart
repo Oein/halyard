@@ -1112,7 +1112,8 @@ class _ClampedColumnState extends State<ClampedColumn> {
             ? [...rows, MoreButton(label: '접기', up: true, onTap: toggle)]
             : [
                 ...rows.take(widget.visible),
-                IgnorePointer(
+                // Faded, but still a row: it hovers and opens like the others.
+                RepaintBoundary(
                   child: ShaderMask(
                     blendMode: BlendMode.dstIn,
                     shaderCallback: (r) => const LinearGradient(
