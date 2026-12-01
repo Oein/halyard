@@ -1111,6 +1111,40 @@ void main() {
     expect(josa('코덱스랑', '을', '를'), '코덱스랑을');
   });
 
+  testWidgets('scrolled up, a button takes the chat back to its latest message', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.binding.setSurfaceSize(const Size(900, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'sc', embedded: true),
+        ),
+      ),
+    );
+    final ctl = conn.controller('sc');
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'sc', 'state': 'idle'}));
+    ctl.addEvents([
+      for (var i = 1; i <= 60; i++) TimelineEvent(seq: i, kind: EventKind.assistantText, text: 'Reply number $i.'),
+    ]);
+    await tester.pump();
+    final button = find.byTooltip('맨 아래로');
+    double opacity() =>
+        tester.widget<AnimatedOpacity>(find.ancestor(of: button, matching: find.byType(AnimatedOpacity))).opacity;
+    expect(opacity(), 0, reason: 'at the latest: hidden');
+    await tester.drag(find.text('Reply number 60.'), const Offset(0, 600));
+    await tester.pumpAndSettle();
+    expect(opacity(), 1);
+    expect(find.text('Reply number 60.'), findsNothing);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Reply number 60.'), findsOneWidget);
+    expect(opacity(), 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('the input shows whether ultracode is on, and a click turns it', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final calls = <(String, Object?)>[];

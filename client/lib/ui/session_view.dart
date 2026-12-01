@@ -1234,7 +1234,17 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         body: ctl.error,
       );
     }
-    return StickyFold(padding: compact ? 12 : 24, child: _list(items, compact));
+    return Stack(
+      children: [
+        StickyFold(padding: compact ? 12 : 24, child: _list(items, compact)),
+        // Scrolled up away from the latest: a button back down to it.
+        Positioned(
+          right: compact ? 12 : 20,
+          bottom: 12,
+          child: _ToLatest(controller: _scroll),
+        ),
+      ],
+    );
   }
 
   Widget _list(List<TimelineItem> items, bool compact) => TimelineList(
@@ -2301,6 +2311,73 @@ class AgentPicker extends StatelessWidget {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown once the chat is scrolled up from its latest message: a tap
+/// takes it back down. (The list is reversed: the latest is at 0.)
+class _ToLatest extends StatefulWidget {
+  const _ToLatest({required this.controller});
+  final ScrollController controller;
+
+  @override
+  State<_ToLatest> createState() => _ToLatestState();
+}
+
+class _ToLatestState extends State<_ToLatest> {
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_check);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_check);
+    super.dispose();
+  }
+
+  void _check() {
+    final c = widget.controller;
+    final shown = c.hasClients && c.offset > 240;
+    if (shown != _shown) setState(() => _shown = shown);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return IgnorePointer(
+      ignoring: !_shown,
+      child: AnimatedOpacity(
+        opacity: _shown ? 1 : 0,
+        duration: const Duration(milliseconds: 150),
+        child: AnimatedScale(
+          scale: _shown ? 1 : 0.85,
+          duration: const Duration(milliseconds: 150),
+          curve: Curves.easeOut,
+          child: Tooltip(
+            message: '맨 아래로',
+            child: Material(
+              color: p.panel2,
+              elevation: 4,
+              shadowColor: Colors.black54,
+              shape: CircleBorder(side: BorderSide(color: p.border)),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => widget.controller.animateTo(
+                  0,
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                ),
+                child: SizedBox.square(dimension: 36, child: Icon(Icons.arrow_downward, size: 18, color: p.text)),
+              ),
+            ),
+          ),
         ),
       ),
     );
