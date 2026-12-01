@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 
 import '../app.dart';
 import '../core/models.dart';
+import '../platform/reveal.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
 import 'agent_icon.dart';
@@ -208,10 +209,18 @@ class _SidebarState extends State<Sidebar> {
         menuItem('resume', '재개'),
       menuItem('archive', s.archived ? '보관 해제' : '보관'),
       const PopupMenuDivider(),
+      if (s.cwd.isNotEmpty && widget.conn.profile.local && fileManagerName != null)
+        menuItem('reveal', '$fileManagerName에서 열기'),
+      if (s.cwd.isNotEmpty) menuItem('copyPath', '경로 복사'),
+      const PopupMenuDivider(),
       menuItem('delete', '삭제…', color: Palette.of(context).red),
     ]);
     if (!mounted || v == null) return;
     switch (v) {
+      case 'reveal':
+        await openInFileManager(context, s.cwd);
+      case 'copyPath':
+        await copyPath(context, s.cwd);
       case 'open':
         widget.onOpen(s.id);
       case 'rename':
@@ -697,6 +706,10 @@ class _ProjectRow extends StatelessWidget {
 
   Future<void> _menu(BuildContext context, String v) async {
     switch (v) {
+      case 'reveal':
+        await openInFileManager(context, project.path);
+      case 'copyPath':
+        await copyPath(context, project.path);
       case 'shell':
         await openProjectShell(context, conn, project);
       case 'files':
@@ -742,6 +755,8 @@ class _ProjectRow extends StatelessWidget {
       menuItem('new', '새 세션…', checked: false),
       menuItem('files', '파일 보기…', checked: false),
       menuItem('shell', '터미널 열기', checked: false),
+      if (conn.profile.local && fileManagerName != null) menuItem('reveal', '$fileManagerName에서 열기', checked: false),
+      menuItem('copyPath', '경로 복사', checked: false),
       menuItem('history', '지난 Claude Code 세션…', checked: false),
       if (project.git) menuItem('worktree', '새 세션은 항상 workspace로', checked: project.alwaysWorktree),
       menuItem('rename', '이름 바꾸기…', checked: false),
@@ -845,4 +860,16 @@ class _PinnedRow extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(_PinnedRow old) => true;
+}
+
+/// Opens [path], a folder of the local server's, in the file manager.
+Future<void> openInFileManager(BuildContext context, String path) async {
+  final ok = await revealFolder(path);
+  if (!ok && context.mounted) showToast(context, '폴더를 찾을 수 없습니다: $path');
+}
+
+/// Copies [path] and says so.
+Future<void> copyPath(BuildContext context, String path) async {
+  await Clipboard.setData(ClipboardData(text: path));
+  if (context.mounted) showToast(context, '경로를 복사했습니다');
 }
