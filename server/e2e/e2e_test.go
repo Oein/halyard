@@ -1594,3 +1594,41 @@ func TestModeFromScreen(t *testing.T) {
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "realfooter"})
 	await(t, c, "default, from the screen", mode("default"))
 }
+
+// With the real Claude Code (REAL_CLAUDE=1, signed in, run outside a
+// Claude Code session or with its CLAUDE_CODE_* variables unset):
+// turning ultracode on and off shows in the session's info at once.
+func TestRealUltracode(t *testing.T) {
+	if os.Getenv("REAL_CLAUDE") == "" {
+		t.Skip("set REAL_CLAUDE=1 to run Claude Code for real")
+	}
+	real, err := exec.LookPath("claude")
+	if err != nil {
+		t.Skip("no claude on PATH")
+	}
+	e := start(t)
+	// The real one, with the owner's sign-in.
+	e.cfg.ClaudePath = real
+	t.Setenv("FAKE_CLAUDE", "")
+	os.Unsetenv("CLAUDE_CONFIG_DIR")
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID})
+	awaitFor(t, c, "idle", 60*time.Second, stateIs(s.ID, proto.StateIdle))
+	ultracode := func(on bool) func(client.Push) bool {
+		return func(p client.Push) bool {
+			var i proto.SessionInfo
+			_ = json.Unmarshal(p.Data, &i)
+			return p.Event == proto.PushSessionState && i.ID == s.ID && i.Ultracode == on
+		}
+	}
+	if call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}).Ultracode {
+		t.Fatal("on at the start")
+	}
+	call[proto.SessionInfo](t, c, "session.setEffort", proto.SessionSetEffortParams{ID: s.ID, Effort: "ultracode on"})
+	awaitFor(t, c, "ultracode on", 30*time.Second, ultracode(true))
+	call[proto.SessionInfo](t, c, "session.setEffort", proto.SessionSetEffortParams{ID: s.ID, Effort: "ultracode off"})
+	awaitFor(t, c, "ultracode off", 30*time.Second, ultracode(false))
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}

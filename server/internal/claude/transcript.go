@@ -166,6 +166,8 @@ var (
 	commandName   = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>`)
 	commandArgs   = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
 	commandStdout = regexp.MustCompile(`(?s)<local-command-stdout>(.*?)</local-command-stdout>`)
+	// /effort's answer: "Ultracode on (this session only): …", "Ultracode off. …".
+	ultracodeSaid = regexp.MustCompile(`^Ultracode (on|off)\b`)
 	bashInput     = regexp.MustCompile(`(?s)^\s*<bash-input>(.*?)</bash-input>`)
 	bashStdout    = regexp.MustCompile(`(?s)<bash-stdout>(.*?)</bash-stdout>`)
 	bashStderr    = regexp.MustCompile(`(?s)<bash-stderr>(.*?)</bash-stderr>`)
@@ -397,6 +399,11 @@ func (p *Parser) parseUserText(l line, s string, images int, emit func(proto.Eve
 		out := strings.TrimSpace(ansi.ReplaceAllString(commandStdout.FindStringSubmatch(s)[1], ""))
 		if out != "" {
 			emit(proto.Event{Kind: proto.KindCommandOutput, Text: cut(out, maxResultText)})
+		}
+		// /effort ultracode on|off says so at once; the transcript's
+		// ultra_effort_enter/exit only comes with the next turn.
+		if m := ultracodeSaid.FindStringSubmatch(out); m != nil {
+			emit(proto.Event{Kind: proto.KindUltracode, Text: strings.ToLower(m[1])})
 		}
 	case taskNote.MatchString(s):
 		// Claude Code telling Claude that a background command, monitor or

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"remotecl/server/internal/proto"
@@ -255,5 +256,44 @@ func TestParseUltracode(t *testing.T) {
 		if len(evs) != 1 || evs[0].Kind != proto.KindUltracode || evs[0].Text != c.want || evs[0].Time.IsZero() {
 			t.Fatalf("%s: %+v", c.want, evs)
 		}
+	}
+}
+
+// /effort ultracode on|off, as Claude Code records it: the command's
+// answer, with no ultra_effort attachment until the next turn.
+func TestParseUltracodeCommand(t *testing.T) {
+	var p Parser
+	for _, c := range []struct{ out, want string }{
+		{"Ultracode on (this session only): dynamic workflows on every task. Effort stays high.", "on"},
+		{"Ultracode off. Effort stays high.", "off"},
+	} {
+		line := `{"type":"user","timestamp":"2026-12-01T06:35:37.477Z","message":{"role":"user","content":"<local-command-stdout>` + c.out + `</local-command-stdout>"}}`
+		var kinds []string
+		var got string
+		for _, e := range p.Parse([]byte(line)) {
+			kinds = append(kinds, e.Kind)
+			if e.Kind == proto.KindUltracode {
+				got = e.Text
+			}
+		}
+		if got != c.want {
+			t.Fatalf("%q: %v, ultracode %q", c.out, kinds, got)
+		}
+	}
+	// The transcript from a real run parses to on, then off.
+	var seen []string
+	for _, l := range []string{
+		`{"type":"user","timestamp":"2026-12-01T06:35:37.477Z","message":{"role":"user","content":"<command-name>/effort</command-name>\n            <command-message>effort</command-message>\n            <command-args>ultracode on</command-args>"}}`,
+		`{"type":"user","timestamp":"2026-12-01T06:35:37.477Z","message":{"role":"user","content":"<local-command-stdout>Ultracode on (this session only): dynamic workflows on every task. Effort stays high.</local-command-stdout>"}}`,
+		`{"type":"user","timestamp":"2026-12-01T06:35:44.546Z","message":{"role":"user","content":"<local-command-stdout>Ultracode off. Effort stays high.</local-command-stdout>"}}`,
+	} {
+		for _, e := range p.Parse([]byte(l)) {
+			if e.Kind == proto.KindUltracode {
+				seen = append(seen, e.Text)
+			}
+		}
+	}
+	if strings.Join(seen, ",") != "on,off" {
+		t.Fatalf("real run: %v", seen)
 	}
 }
