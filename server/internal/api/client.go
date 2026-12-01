@@ -248,6 +248,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.SetEffort(p.ID, p.Effort)
+	case "session.setModel":
+		p, err := decode[proto.SessionSetModelParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.SetModel(p.ID, p.Model, p.Effort)
 	case "session.setAgent":
 		p, err := decode[proto.SessionSetAgentParams](req.Params)
 		if err != nil {

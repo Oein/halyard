@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../state/server_conn.dart';
+import 'agent_icon.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Claude Code sessions recorded in a project, including ones started on
-/// the server directly, so they can be continued from the app.
+/// Claude Code sessions and Codex threads recorded in a project, including
+/// ones started on the server directly, so they can be continued from the
+/// app.
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key, required this.conn, required this.project});
   final ServerConn conn;
@@ -23,7 +25,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _open(HistoryEntry h) async {
     final r = await guard(
       context,
-      () => widget.conn.call('session.import', {'projectId': widget.project.id, 'claudeSessionId': h.claudeSessionId}),
+      () => widget.conn.call('session.import', {
+        'projectId': widget.project.id,
+        'claudeSessionId': h.claudeSessionId,
+        if (h.agent != null) 'agent': h.agent,
+      }),
     );
     if (r == null || !mounted) return;
     // A session in the archive comes out of it: rcld does that on import,
@@ -54,7 +60,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           final list = snap.data;
           if (list == null) return const Center(child: CircularProgressIndicator());
           if (list.isEmpty) {
-            return const EmptyState(icon: Icons.history, title: '이 폴더에서 실행한 Claude Code 세션이 없습니다');
+            return const EmptyState(icon: Icons.history, title: '이 폴더에서 실행한 Claude Code나 Codex 세션이 없습니다');
           }
           return ListView.separated(
             itemCount: list.length,
@@ -62,6 +68,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             itemBuilder: (context, i) {
               final h = list[i];
               return ListTile(
+                leading: AgentIcon(h.agent, size: 18),
                 title: Text(
                   h.title.isNotEmpty ? h.title : (h.firstPrompt ?? h.claudeSessionId),
                   maxLines: 1,

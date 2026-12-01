@@ -76,11 +76,11 @@ func TestCodexExecAndCells(t *testing.T) {
 	if evs[0].ToolName != "Bash" || json.Unmarshal(evs[0].Input, &in) != nil || in.Command != "gradle assembleDebug\nls build" {
 		t.Fatalf("exec: %+v", evs[0])
 	}
-	running := CodexTasks(evs[:2])
+	running, _ := CodexTasks(evs[:2])
 	if len(running) != 1 || !running[0].Running || running[0].ID != "cell 6" || running[0].Command != "gradle assembleDebug\nls build" {
 		t.Fatalf("running: %+v", running)
 	}
-	done := CodexTasks(evs)
+	done, _ := CodexTasks(evs)
 	if len(done) != 1 || done[0].Running || done[0].Status != "completed" || done[0].EndedAt.IsZero() {
 		t.Fatalf("done: %+v", done)
 	}

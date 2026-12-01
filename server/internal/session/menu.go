@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strconv"
 	"strings"
@@ -41,8 +42,10 @@ func (l *live) checkMenu() {
 		l.idleCheck = time.AfterFunc(idleOnScreenAfter, l.confirmTurnGone)
 	}
 	menu := l.screenMenuLocked()
-	if l.rewinding {
-		menu = nil // rcld is going through the rewind screens itself
+	if l.rewinding || l.driving {
+		// rcld is going through the rewind screens itself, or typing a
+		// command into the agent (codexdrive.go).
+		menu = nil
 	}
 	if menu != nil {
 		// Hook requests and the trust dialog are answered their own way.
@@ -107,7 +110,7 @@ func (l *live) checkMenu() {
 		l.setState(proto.StateWaiting, false)
 		l.m.n.Permission(req)
 		if old == "" {
-			l.alertWorded(proto.AlertQuestion, firstLine(menu.Title, 180), menu.Title, "Claude Code is waiting for a choice.")
+			l.alertWorded(proto.AlertQuestion, firstLine(menu.Title, 180), menu.Title, fmt.Sprintf("%s is waiting for a choice.", l.agentName()))
 		}
 	case old != "":
 		if prev == "" || prev == proto.StateWaiting || prev == proto.StateStarting {
@@ -122,6 +125,7 @@ func (l *live) checkMenu() {
 // something else entirely. An option that takes text gets text typed in
 // first.
 func (l *live) chooseMenu(n int, text string) error {
+	tty := l.ttyIO()
 	for steps := 0; steps < 40; steps++ {
 		l.mu.Lock()
 		m := l.screenMenuLocked()
@@ -143,16 +147,16 @@ func (l *live) chooseMenu(n int, text string) error {
 		}
 		switch {
 		case m.Selected == n && text != "":
-			if err := l.proc.Write([]byte("\x1b[200~" + strings.ReplaceAll(text, "\r\n", "\n") + "\x1b[201~")); err != nil {
+			if err := tty.Write([]byte("\x1b[200~" + strings.ReplaceAll(text, "\r\n", "\n") + "\x1b[201~")); err != nil {
 				return err
 			}
 			time.Sleep(150 * time.Millisecond)
-			return l.proc.Key("enter")
+			return tty.Key("enter")
 		case m.Selected == n:
-			return l.proc.Key("enter")
+			return tty.Key("enter")
 		case m.Selected == 0 && n <= 9 && text == "":
 			// No cursor drawn: the number picks the option.
-			return l.proc.Write([]byte(strconv.Itoa(n)))
+			return tty.Write([]byte(strconv.Itoa(n)))
 		case m.Selected == 0:
 			return errors.New("cannot tell which option is selected")
 		}
@@ -160,7 +164,7 @@ func (l *live) chooseMenu(n int, text string) error {
 		if n < m.Selected {
 			key = "up"
 		}
-		if err := l.proc.Key(key); err != nil {
+		if err := tty.Key(key); err != nil {
 			return err
 		}
 		// Wait for the cursor to move before the next step.

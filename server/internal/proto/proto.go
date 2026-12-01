@@ -138,6 +138,9 @@ type TaskNote struct {
 	Status     string `json:"status,omitempty"` // completed, failed, killed; "" for a monitor event
 	Event      string `json:"event,omitempty"`  // a monitor's output line
 	OutputFile string `json:"outputFile,omitempty"`
+	// Output is what the task printed, when the note tells it (Codex's
+	// background scripts, which have no output file).
+	Output string `json:"output,omitempty"`
 }
 
 // GoalStatus is a KindGoal event's Input: what happened to the session's
@@ -266,6 +269,22 @@ type SessionInfo struct {
 	// Suggestion is the next prompt Claude Code suggests (drawn dim in its
 	// input box) while Claude is idle; Tab takes it in Claude Code.
 	Suggestion string `json:"suggestion,omitempty"`
+	// Models are the models the session's agent can switch to
+	// (session.setModel), for agents that list theirs (Codex).
+	Models []ModelChoice `json:"models,omitempty"`
+	// Efforts are the effort levels the agent's model takes, "auto"
+	// first; empty: the app's own list.
+	Efforts []string `json:"efforts,omitempty"`
+}
+
+// ModelChoice is a model an agent can switch to, with the effort levels
+// it takes.
+type ModelChoice struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Description   string   `json:"description,omitempty"`
+	Efforts       []string `json:"efforts,omitempty"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
 }
 
 type RunningShell struct {
@@ -586,6 +605,15 @@ type SessionSetEffortParams struct {
 	Effort string `json:"effort"`
 }
 
+// SessionSetModelParams switches a session's model, and its effort level
+// with it when given: at once in a running Codex or Claude Code, else for
+// its next start.
+type SessionSetModelParams struct {
+	ID     string `json:"id"`
+	Model  string `json:"model"`
+	Effort string `json:"effort,omitempty"`
+}
+
 // SessionSetAgentParams picks the agent of a session not started yet.
 type SessionSetAgentParams struct {
 	ID    string `json:"id"`
@@ -606,6 +634,8 @@ type SlashCommand struct {
 	Source string `json:"source,omitempty"`
 	// Terminal: the answer is an interactive screen shown only in the TUI.
 	Terminal bool `json:"terminal,omitempty"`
+	// IdleOnly: the agent refuses it while it works (Codex's /compact).
+	IdleOnly bool `json:"idleOnly,omitempty"`
 }
 
 type SessionSetModeParams struct {
@@ -705,7 +735,8 @@ type GitHubRepoPage struct {
 // outside rcld (found with session.history) so it can be resumed here.
 type SessionImportParams struct {
 	ProjectID       string `json:"projectId"`
-	ClaudeSessionID string `json:"claudeSessionId"`
+	ClaudeSessionID string `json:"claudeSessionId"` // a Codex thread's id, for Agent "codex"
+	Agent           string `json:"agent,omitempty"` // "" is Claude Code
 }
 
 type HistoryEntry struct {
@@ -718,6 +749,10 @@ type HistoryEntry struct {
 	// that session is in the archive.
 	Known    bool `json:"known"`
 	Archived bool `json:"archived,omitempty"`
+	// Agent is the agent that ran it ("" for Claude Code; "codex", whose
+	// thread id ClaudeSessionID is then), Path its transcript.
+	Agent string `json:"agent,omitempty"`
+	Path  string `json:"path,omitempty"`
 }
 
 type SessionRenameParams struct {

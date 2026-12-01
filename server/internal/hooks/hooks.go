@@ -3,7 +3,9 @@
 // Each session gets its own settings file, passed with claude --settings,
 // whose hooks run "rcld hook <Event>". That command forwards the hook's
 // payload over rcld's unix socket and prints the daemon's answer, which
-// for PermissionRequest is the user's decision from a client.
+// for PermissionRequest is the user's decision from a client. Codex,
+// whose hooks take the same payloads, gets some of them as config
+// overrides (CodexHookArgs).
 package hooks
 
 import (
@@ -57,13 +59,9 @@ func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration,
 		return "", err
 	}
 	q := shellQuote(self)
-	tail := ""
-	if link.Socket != "" {
-		tail = " " + shellQuote(link.Socket) + " " + shellQuote(link.Session) + " " + shellQuote(link.Token)
-	}
 	hooks := map[string]any{}
 	for _, ev := range Events {
-		h := map[string]any{"type": "command", "command": q + " hook " + ev + tail}
+		h := map[string]any{"type": "command", "command": HookCommand(self, ev, link)}
 		if ev == "PermissionRequest" {
 			// Long enough for the user to pick up their phone.
 			h["timeout"] = int((permissionTimeout + 30*time.Second).Seconds())
@@ -81,7 +79,7 @@ func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration,
 		// confirmation dialog cannot be answered from there.
 		"skipDangerousModePermissionPrompt": true,
 		"hooks":                             hooks,
-		"statusLine":                        map[string]any{"type": "command", "command": q + " statusline" + tail, "padding": 0},
+		"statusLine":                        map[string]any{"type": "command", "command": q + " statusline" + linkArgs(link), "padding": 0},
 	}
 	// rcld's own MCP tools (rcld mcp) only reach the user's app.
 	allow := []string{"mcp__halyard__share_port", "mcp__halyard__unshare_port", "mcp__halyard__list_shared_ports"}
@@ -93,6 +91,88 @@ func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration,
 	b, _ := json.MarshalIndent(settings, "", "  ")
 	path := filepath.Join(dir, "settings.json")
 	return path, config.WriteFileAtomic(path, b, 0o600)
+}
+
+// HookCommand is the shell command that runs "rcld hook <event>" for the
+// session link names.
+func HookCommand(self, event string, link Link) string {
+	return shellQuote(self) + " hook " + event + linkArgs(link)
+}
+
+// linkArgs are link's parts as a command's last arguments, quoted.
+func linkArgs(link Link) string {
+	if link.Socket == "" {
+		return ""
+	}
+	return " " + shellQuote(link.Socket) + " " + shellQuote(link.Session) + " " + shellQuote(link.Token)
+}
+
+// CodexEvents are the hooks rcld gives Codex. Its turns' start and end
+// come from its rollout (session/codexstate.go), so Stop and
+// UserPromptSubmit would only tell them twice.
+var CodexEvents = []string{"SessionStart", "PreToolUse", "PermissionRequest"}
+
+// CodexHookArgs are the flags that give Codex (0.172 or later) rcld's
+// hooks for this run only, as config overrides: Codex takes Claude Code's
+// hook payloads and answers. Hooks from flags are not trusted until the
+// user reviews them in /hooks; the bypass flag runs them at once. It also
+// runs the user's own hooks from ~/.codex/hooks.json that they never
+// trusted.
+func CodexHookArgs(self string, link Link, permissionTimeout time.Duration) []string {
+	args := []string{"--dangerously-bypass-hook-trust"}
+	for _, ev := range CodexEvents {
+		timeout := 10
+		if ev == "PermissionRequest" {
+			timeout = int((permissionTimeout + 30*time.Second).Seconds())
+		}
+		matcher := ""
+		if toolEvents[ev] {
+			matcher = `matcher="*",`
+		}
+		args = append(args, "-c", fmt.Sprintf(`hooks.%s=[{%shooks=[{type="command",command=%s,timeout=%d}]}]`,
+			ev, matcher, tomlString(HookCommand(self, ev, link)), timeout))
+	}
+	return args
+}
+
+// CodexMCPArgs are the flags that give Codex rcld's MCP server for this
+// run, as WriteMCPConfig gives it to Claude Code. Its tools only reach
+// the user's app: Codex runs them without asking
+// (default_tools_approval_mode "approve", McpServerConfig in
+// codex-rs/config/src/mcp_types.rs).
+func CodexMCPArgs(self string, link Link) []string {
+	return []string{
+		"-c", "mcp_servers.halyard.command=" + tomlString(self),
+		"-c", "mcp_servers.halyard.args=[" + strings.Join([]string{tomlString("mcp"), tomlString(link.Socket), tomlString(link.Session), tomlString(link.Token)}, ",") + "]",
+		"-c", `mcp_servers.halyard.default_tools_approval_mode="approve"`,
+	}
+}
+
+// tomlString is s as a TOML basic string. A literal one cannot hold the
+// single quotes shell quoting puts in a command.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func shellQuote(s string) string {

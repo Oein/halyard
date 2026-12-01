@@ -1,11 +1,13 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"remotecl/server/internal/proto"
 )
@@ -331,5 +333,33 @@ func TestQueueLeaves(t *testing.T) {
 	}
 	if len(p.queue) != 0 {
 		t.Fatalf("left %v", p.queue)
+	}
+}
+
+// stateParser yields no events and says its state changed on every line.
+type stateParser struct{ lines int }
+
+func (p *stateParser) Parse([]byte) []proto.Event { p.lines++; return nil }
+func (p *stateParser) TakeChanged() bool          { return p.lines > 0 }
+
+// A parser keeping state aside has fn called for lines that tell no event.
+func TestTailWithStateOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "r.jsonl")
+	if err := os.WriteFile(path, []byte("{\"type\":\"token_count\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	called := make(chan int, 4)
+	go func() {
+		_ = TailWith(ctx, path, &stateParser{}, func(evs []proto.Event) { called <- len(evs) })
+	}()
+	select {
+	case n := <-called:
+		if n != 0 {
+			t.Fatalf("%d events", n)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("fn not called for a state-only line")
 	}
 }

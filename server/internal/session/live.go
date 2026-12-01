@@ -65,6 +65,9 @@ type live struct {
 	btw       *btwWait
 	agents    []proto.AgentInfo
 	tasks     []proto.TaskInfo
+	// taskOut is each Codex background script's output, by task id
+	// (Codex writes no output file).
+	taskOut   map[string]string
 	workflows []proto.WorkflowRun
 	artifacts []proto.ArtifactInfo
 	shell     *proto.RunningShell
@@ -93,6 +96,24 @@ type live struct {
 	workEnded   time.Time
 	startedAt   time.Time // agents left unfinished before this belong to an earlier run
 	ultracode   bool      // Claude Code's ultracode, as this run turned it
+	// Codex's thread state, from its rollout (codexstate.go); codexWake is
+	// closed and replaced on each change of it, for codexDrive to wait on.
+	codex     agents.CodexState
+	codexWake chan struct{}
+	driving   bool // rcld types a command into the agent itself (codexdrive.go)
+	// codexModeWant is the mode codexSetMode is switching Codex to: what
+	// the state read back meanwhile is shown as, where Codex tells
+	// "default" and "acceptEdits" apart no more than by it.
+	codexModeWant string
+	// codexTurns: Codex's rollout has told a turn's start or end in this
+	// run, and tells them from then on (codexstate.go): the screen no
+	// longer tells a turn done. codexEnded are the turns whose end was
+	// told.
+	codexTurns bool
+	codexEnded map[string]bool
+	codexHooks bool      // Codex runs rcld's hooks (codexhooks.go)
+	errAlertAt time.Time // when Codex's last error was alerted (codexErrorAlert)
+	tty        ttyIO     // what keys go to: the process, or a test's fake
 
 	stateTimer *time.Timer
 	lastState  time.Time
@@ -106,6 +127,9 @@ type pending struct {
 	// over. Claude Code does not always drop the hook when that happens.
 	settled chan struct{}
 	done    bool
+	// turnOver: settled because the turn ended (codexTurnEdge); the
+	// session is idle, not back at work.
+	turnOver bool
 }
 
 // settleLocked closes the hook requests answered in the terminal: those
@@ -264,15 +288,38 @@ func (l *live) startTailLocked() {
 	if l.agent.ID != "" {
 		parser = agents.NewParser(l.agent.ID)
 	}
+	fn := func(evs []proto.Event) { l.onEvents(ctx, evs) }
+	if cp, ok := parser.(*agents.CodexParser); ok {
+		// Its state comes with or without events; the tail's goroutine
+		// is the only one reading the parser.
+		fn = func(evs []proto.Event) {
+			l.applyCodexState(ctx, cp.State())
+			if len(evs) > 0 {
+				l.onEvents(ctx, evs)
+			}
+		}
+	}
+	codex := l.agent.ID == "codex"
 	go func() {
 		defer close(done)
-		if err := claude.TailWith(ctx, path, parser, func(evs []proto.Event) { l.onEvents(ctx, evs) }); err != nil {
+		// A Codex rewind's segment goes on from the history before it.
+		var prefix []byte
+		if codex {
+			var err error
+			if prefix, err = agents.CodexPrefix(path); err != nil {
+				log.Printf("session %s: %v", l.id, err)
+			}
+		}
+		if err := claude.TailWithPrefix(ctx, prefix, path, parser, fn); err != nil {
 			log.Printf("session %s: tail %s: %v", l.id, path, err)
 		}
 	}()
 }
 
 func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
+	if len(evs) == 0 {
+		return
+	}
 	l.mu.Lock()
 	if ctx.Err() != nil {
 		// A tail that was replaced; its events belong to the old transcript.
@@ -341,13 +388,7 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 		l.checkStream()
 	}
 	if title != "" {
-		if _, err := l.m.store.UpdateSession(l.id, func(s *store.Session) {
-			if !s.TitleSet {
-				s.Title = title
-			}
-		}); err == nil {
-			l.broadcast()
-		}
+		l.setTitle(title)
 	} else if t := promptTitle(prompt); t != "" {
 		// Claude Code gives no ai-title in some folders (scratch ones among
 		// them), so the first message names the session until it does.
@@ -387,7 +428,7 @@ func (l *live) updateTasksLocked(evs []proto.Event) bool {
 	if l.agent.ID == "codex" {
 		// Codex's background scripts (its exec cells); they have no output
 		// file of Claude Code's to read.
-		tasks = agents.CodexTasks(l.events)
+		tasks, l.taskOut = agents.CodexTasks(l.events)
 		for i := range tasks {
 			if tasks[i].Running && tasks[i].StartedAt.Before(l.startedAt) {
 				tasks[i].Running = false
@@ -539,6 +580,9 @@ func (l *live) markReady() {
 }
 
 func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json.RawMessage) []byte {
+	if l.agent.ID == "codex" {
+		return l.codexHook(ctx, event, p)
+	}
 	switch event {
 	case "SessionStart":
 		l.mu.Lock()
@@ -586,12 +630,7 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 		_, _ = l.m.store.UpdateSession(l.id, func(s *store.Session) { s.LastActiveAt = time.Now() })
 		l.setState(proto.StateWorking, true)
 	case "PreToolUse":
-		l.mu.Lock()
-		if len(l.preTool) > 256 {
-			l.preTool = map[string]string{}
-		}
-		l.preTool[toolKey(p.ToolName, p.ToolInput)] = p.ToolUseID
-		l.mu.Unlock()
+		l.notePreTool(p)
 	case "PermissionRequest":
 		return l.permission(ctx, p)
 	case "PreCompact":
@@ -649,8 +688,13 @@ func (l *live) alertDone(reply string, seen int) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	// Claude's turn is over, but agents or workflows it started go on (and
-	// Claude takes the turn again when they end): not finished yet.
+	l.alertReply(reply)
+}
+
+// alertReply tells the apps a turn is over with reply, its first line.
+func (l *live) alertReply(reply string) {
+	// The agent's turn is over, but agents or workflows it started go on
+	// (and it takes the turn again when they end): not finished yet.
 	kind := proto.AlertDone
 	l.mu.Lock()
 	for _, a := range l.agents {
@@ -702,6 +746,14 @@ func (l *live) title() string {
 	if s, err := l.m.store.Session(l.id); err == nil {
 		return s.Title
 	}
+	return l.agentName()
+}
+
+// agentName is the name of the agent the session runs.
+func (l *live) agentName() string {
+	if l.agent.ID != "" && l.agent.ID != agents.Claude && l.agent.Name != "" {
+		return l.agent.Name
+	}
 	return "Claude Code"
 }
 
@@ -711,6 +763,33 @@ func toolKey(name string, input json.RawMessage) string {
 		return name + string(input)
 	}
 	return name + b.String()
+}
+
+// notePreTool keeps a PreToolUse hook's tool call id, for the permission
+// request that may follow for the same call.
+func (l *live) notePreTool(p hooks.Payload) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.preTool) > 256 {
+		l.preTool = map[string]string{}
+	}
+	l.preTool[toolKey(p.ToolName, p.ToolInput)] = p.ToolUseID
+}
+
+// preToolIDLocked is the id of the call a permission request is about,
+// from its PreToolUse hook: the same input, or the same without the
+// description Codex adds to its request ("May I run …?").
+func (l *live) preToolIDLocked(name string, input json.RawMessage) string {
+	if id := l.preTool[toolKey(name, input)]; id != "" {
+		return id
+	}
+	var in map[string]json.RawMessage
+	if json.Unmarshal(input, &in) != nil || in["description"] == nil {
+		return ""
+	}
+	delete(in, "description")
+	b, _ := json.Marshal(in)
+	return l.preTool[toolKey(name, b)]
 }
 
 func (l *live) permission(ctx context.Context, p hooks.Payload) []byte {
@@ -725,6 +804,11 @@ func (l *live) permission(ctx context.Context, p hooks.Payload) []byte {
 	}
 	l.mu.Lock()
 	bypass := p.PermissionMode == "bypassPermissions" || (p.PermissionMode == "" && l.mode == "bypassPermissions")
+	if l.agent.ID == "codex" {
+		// Codex tells only "default" or "bypassPermissions"; the mode it
+		// is in is read back from its rollout (l.mode).
+		bypass = l.mode == "bypassPermissions"
+	}
 	l.mu.Unlock()
 	if bypass && kind == "tool" {
 		// Skipping permissions, Claude Code still asks about some tools (a
@@ -736,7 +820,7 @@ func (l *live) permission(ctx context.Context, p hooks.Payload) []byte {
 	l.mu.Lock()
 	req := proto.PermissionRequest{
 		SessionID: l.id, RequestID: randHex(8), Kind: kind, ToolName: p.ToolName,
-		ToolUseID: l.preTool[toolKey(p.ToolName, p.ToolInput)], Input: p.ToolInput,
+		ToolUseID: l.preToolIDLocked(p.ToolName, p.ToolInput), Input: p.ToolInput,
 		Suggestions: p.Suggestions, CreatedAt: time.Now(),
 	}
 	pend := l.addPendingLocked(req)
@@ -771,7 +855,7 @@ func (l *live) permission(ctx context.Context, p hooks.Payload) []byte {
 	l.mu.Lock()
 	l.removePendingLocked(req.RequestID)
 	left := len(l.pending)
-	waiting := l.state == proto.StateWaiting
+	waiting := l.state == proto.StateWaiting && !pend.turnOver
 	l.mu.Unlock()
 	switch {
 	case behavior == "answered":
@@ -904,14 +988,7 @@ func (l *live) input(text string) error {
 	if q, ok := isBtw(text); ok {
 		l.startBtw(q)
 	}
-	if cmd, ok := strings.CutPrefix(strings.TrimSpace(text), "!"); ok && strings.TrimSpace(cmd) != "" {
-		// Claude Code writes a "!" command to the transcript only once it
-		// ends; until then the app shows it from here.
-		sh := &proto.RunningShell{Command: strings.TrimSpace(cmd), StartedAt: time.Now()}
-		l.mu.Lock()
-		l.shell = sh
-		l.mu.Unlock()
-		l.broadcast()
+	if sh := l.startShell(text); sh != nil {
 		go l.watchShell(sh)
 	}
 	if err := l.proc.SendText(text); err != nil {
@@ -926,6 +1003,22 @@ func (l *live) input(text string) error {
 		go l.checkSubmitted(submits)
 	}
 	return nil
+}
+
+// startShell shows a "!" command as running, nil for other text: Claude
+// Code and Codex write one to the transcript only once it ends (onEvents
+// clears it then).
+func (l *live) startShell(text string) *proto.RunningShell {
+	cmd, ok := strings.CutPrefix(strings.TrimSpace(text), "!")
+	if !ok || strings.TrimSpace(cmd) == "" {
+		return nil
+	}
+	sh := &proto.RunningShell{Command: strings.TrimSpace(cmd), StartedAt: time.Now()}
+	l.mu.Lock()
+	l.shell = sh
+	l.mu.Unlock()
+	l.broadcast()
+	return sh
 }
 
 var errWaitingAnswer = errors.New("Claude is waiting for an answer on screen; answer it first")
@@ -957,6 +1050,19 @@ func (l *live) setStatus(raw json.RawMessage) {
 	l.status = append(json.RawMessage(nil), raw...)
 	l.mu.Unlock()
 	l.m.claudeStatusUsage(raw)
+	l.broadcastSoon()
+}
+
+// setAgentStatus keeps a status rcld made up for another agent (Codex's,
+// from its rollout), as setStatus keeps Claude Code's statusline payload.
+func (l *live) setAgentStatus(raw json.RawMessage) {
+	l.mu.Lock()
+	if bytes.Equal(l.status, raw) {
+		l.mu.Unlock()
+		return
+	}
+	l.status = append(json.RawMessage(nil), raw...)
+	l.mu.Unlock()
 	l.broadcastSoon()
 }
 
@@ -1038,6 +1144,14 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 		info.LastSeq = active[len(active)-1].Seq
 	}
 	info.Status = l.status
+	if l.agent.ID == "codex" && l.codex.Model != "" {
+		info.Model = l.codex.Model
+		info.Effort = l.codex.Effort
+		if info.Effort == "" {
+			info.Effort = "auto"
+		}
+		info.Efforts = codexEfforts(l.codex.Model)
+	}
 	info.ExitError = l.exitErr
 	for _, id := range l.order {
 		info.Pending = append(info.Pending, l.pending[id].req)

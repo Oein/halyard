@@ -699,6 +699,42 @@ void main() {
     expect(ctl.events.map((e) => e.text), ['c']);
   });
 
+  test('a Codex rewind after its rollout was found replaces the timeline', () async {
+    // Subscribed before Codex wrote its rollout: no transcript yet.
+    var transcript = '';
+    var events = <Map<String, dynamic>>[];
+    var subscribes = 0;
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      subscribes++;
+      final since = (params as Map)['sinceSeq'] as int;
+      return {
+        'session': {'id': 's', 'state': 'idle', 'agent': 'codex', 'transcriptId': transcript},
+        'events': events.where((e) => (e['seq'] as int) > since).toList(),
+      };
+    });
+    final ctl = SessionController(conn, 's', null);
+    await ctl.resync();
+    expect(subscribes, 1);
+
+    // The rollout is found: its events stream in from 1, no refetch.
+    transcript = 'rollout-a.jsonl';
+    ctl.updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle', 'agent': 'codex', 'transcriptId': transcript}));
+    ctl.addEvents([ev(1, EventKind.user, text: 'one'), ev(2, EventKind.user, text: 'two')]);
+    await pumpEventQueue();
+    expect(subscribes, 1);
+    expect(ctl.events.map((e) => e.text), ['one', 'two']);
+
+    // Rewound: Codex goes on in a segment, numbered from 1 again.
+    transcript = 'rollout-b.jsonl';
+    events = [
+      {'seq': 1, 'kind': 'user', 'text': 'one'},
+      {'seq': 2, 'kind': 'user', 'text': 'three'},
+    ];
+    ctl.updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle', 'agent': 'codex', 'transcriptId': transcript}));
+    await pumpEventQueue();
+    expect(ctl.events.map((e) => e.text), ['one', 'three']);
+  });
+
   testWidgets('a wait with nothing to answer in the app points at the terminal', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     {

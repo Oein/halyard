@@ -40,8 +40,9 @@ func TranscriptPath(id, session string) string {
 	}
 	switch id {
 	case "codex":
-		m, _ := filepath.Glob(filepath.Join(homeDir("CODEX_HOME", ".codex"), "sessions", "*", "*", "*", "rollout-*-"+session+".jsonl"))
-		if len(m) > 0 {
+		// The thread's newest file: a rewind goes on in a segment of its
+		// own (codex_meta.go).
+		if m := codexThreadFiles(session); len(m) > 0 {
 			return m[len(m)-1]
 		}
 	case "antigravity":
@@ -72,8 +73,11 @@ func FindNew(id, cwd string, since time.Time) (session, path string) {
 			if err != nil || fi.ModTime().Before(since) {
 				continue
 			}
-			if sid, scwd := codexMeta(p); sid != "" && filepath.Clean(scwd) == filepath.Clean(cwd) {
-				return sid, p
+			// The thread the user began: not a subagent's (in the same
+			// folder, with an id of its own), nor a rewind's segment.
+			m, ok := ReadCodexMeta(p)
+			if ok && m.ID != "" && !m.Subagent && m.HistoryBase == nil && filepath.Clean(m.Cwd) == filepath.Clean(cwd) {
+				return m.ID, p
 			}
 		}
 	case "antigravity":
@@ -111,25 +115,6 @@ func firstLine(path string) []byte {
 	return ln
 }
 
-func codexMeta(path string) (id, cwd string) {
-	var l struct {
-		Type    string `json:"type"`
-		Payload struct {
-			ID        string `json:"id"`
-			SessionID string `json:"session_id"`
-			Cwd       string `json:"cwd"`
-		} `json:"payload"`
-	}
-	if json.Unmarshal(firstLine(path), &l) != nil || l.Type != "session_meta" {
-		return "", ""
-	}
-	id = l.Payload.ID
-	if id == "" {
-		id = l.Payload.SessionID
-	}
-	return id, l.Payload.Cwd
-}
-
 func agyUserStarted(path string) bool {
 	var l struct {
 		Source string `json:"source"`
@@ -160,6 +145,45 @@ func (e *emitter) emit(out *[]proto.Event, ev proto.Event, uuid string, t time.T
 type CodexParser struct {
 	e    emitter
 	goal codexGoal
+	// The thread's state (codex_state.go), and whether it changed since
+	// TakeChanged was last called.
+	state   CodexState
+	changed bool
+	// MinOrdinal skips the lines before it: a subagent's rollout starts
+	// with a copy of its parent's history (CodexMeta.HistoryStart).
+	MinOrdinal int64
+	// self is the thread's agent path (a subagent's, "" for the root),
+	// from its first session_meta.
+	self     string
+	metaSeen bool
+	// users are the prompts told, for a rollback (codex_agents.go).
+	users []codexTurn
+	// spawns are the spawn_agent calls, open those whose agent has not
+	// answered yet, agentCall each agent's call by its path.
+	spawns    map[string]bool
+	open      map[string]bool
+	agentCall map[string]string
+	// historyMode is the rollout's session_meta.history_mode: in a
+	// "paginated" one Codex writes every item (codex_items.go), patches
+	// among them; in others rcld reads patches from their calls.
+	historyMode string
+	// exec is the tool call waiting for its output, callIDs the calls
+	// seen, cmds the command each shell call shows.
+	exec    *codexExec
+	callIDs map[string]bool
+	cmds    map[string]string
+	// cells are the scripts left running in the background, by cell id;
+	// waits the cell each wait call waits on.
+	cells map[string]*codexCellRec
+	waits map[string]string
+	// patches are the files each patch call changes, for its output.
+	patches map[string][]PatchFile
+	// compacted: a compaction's summary was told, which its
+	// ContextCompaction item would only repeat.
+	compacted bool
+	// reviewed: a review's findings were told (ExitedReviewMode), which
+	// the assistant message after it says again.
+	reviewed bool
 }
 
 // codexGoal is the thread's goal as the parser last told it: its
@@ -171,8 +195,38 @@ type codexGoal struct {
 }
 
 type codexContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	ImageURL string `json:"image_url"`
+}
+
+// withoutImageLabels drops the labels Codex puts around a picture the
+// user attached ("<image name=[Image #1] path=…>" … "</image>",
+// codex-rs/protocol/src/models.rs).
+func withoutImageLabels(cs []codexContent) []codexContent {
+	if images(cs) == 0 {
+		return cs
+	}
+	out := make([]codexContent, 0, len(cs))
+	for _, c := range cs {
+		t := c.Text
+		if c.Type == "input_text" && (t == "<image>" || t == "</image>" || strings.HasPrefix(t, "<image name=") && strings.HasSuffix(t, ">")) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// images counts the pictures among a message's parts.
+func images(cs []codexContent) int {
+	n := 0
+	for _, c := range cs {
+		if c.Type == "input_image" {
+			n++
+		}
+	}
+	return n
 }
 
 func joinText(cs []codexContent) string {
@@ -190,6 +244,9 @@ func joinText(cs []codexContent) string {
 func codexContext(text string) bool {
 	t := strings.TrimSpace(text)
 	for _, p := range []string{"<environment_context>", "<user_instructions>", "<skills_instructions>", "<permissions instructions>", "# AGENTS.md instructions", "<turn_aborted>", "<user_shell_command>",
+		// A review's findings, handed back to the model (its
+		// ExitedReviewMode item shows them).
+		"<user_action>",
 		// Codex's hidden context: the goal's steering ("goal"), the
 		// user's goal changes ("user_goal", read by codexUserGoal), a
 		// restart's continuation ("daemon_recovery") and the like.
@@ -301,7 +358,40 @@ func codexOutput(raw json.RawMessage) (string, bool) {
 	return s, false
 }
 
+// codexStateLine picks out, cheaply, the lines that may be state records.
+var codexStateLine = regexp.MustCompile(`"(turn_context|thread_settings_applied|token_count|task_started|task_complete|turn_aborted)"`)
+
 func (p *CodexParser) Parse(raw []byte) []proto.Event {
+	if p.readSelf(raw) {
+		return nil
+	}
+	if p.MinOrdinal > 0 {
+		if n, ok := lineOrdinal(raw); ok && n < p.MinOrdinal {
+			return nil
+		}
+	}
+	// The thread's state first: its records do not fit the struct below
+	// (turn_context's summary is a string).
+	var head struct {
+		Type      string    `json:"type"`
+		Timestamp time.Time `json:"timestamp"`
+		Payload   struct {
+			Type string `json:"type"`
+		} `json:"payload"`
+	}
+	if codexStateLine.Match(raw) && json.Unmarshal(raw, &head) == nil {
+		switch pt := head.Payload.Type; {
+		case head.Type == "turn_context":
+			p.parseState(head.Type, raw, head.Timestamp)
+			return nil
+		case head.Type == "event_msg" && (pt == "thread_settings_applied" || pt == "token_count" || pt == "task_started" || pt == "task_complete"):
+			p.parseState(pt, raw, head.Timestamp)
+			return nil
+		case head.Type == "event_msg" && pt == "turn_aborted":
+			// Its end, then what the timeline shows of it (below).
+			p.parseState(pt, raw, head.Timestamp)
+		}
+	}
 	var l struct {
 		Type      string    `json:"type"`
 		Timestamp time.Time `json:"timestamp"`
@@ -338,16 +428,28 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 	case "response_item":
 		switch pl.Type {
 		case "message":
-			text := joinText(pl.Content)
+			content := pl.Content
+			if pl.Role == "user" {
+				content = withoutImageLabels(content)
+			}
+			text := joinText(content)
 			switch {
+			case pl.Role == "user" && text == "" && images(pl.Content) > 0:
+				p.emitUser("", images(pl.Content), emit)
 			case text == "":
 			case pl.Role == "user" && codexContextAny(pl.Content):
 				if g, ok := p.codexUserGoal(pl.Content, pl.Meta.Kinds); ok {
 					p.emitGoal(g, emit)
 				}
 			case pl.Role == "user":
-				emit(proto.Event{Kind: proto.KindUser, Text: text})
+				p.emitUser(text, images(pl.Content), emit)
+			case pl.Role == "assistant" && p.reviewed:
+				// The review's findings as text, which its ExitedReviewMode
+				// item told just before.
+				p.reviewed = false
 			case pl.Role == "assistant":
+				// Plan mode's plan comes in tags.
+				text = codexProposedPlan.ReplaceAllString(text, "$1")
 				emit(proto.Event{Kind: proto.KindAssistantText, Text: text, MsgID: pl.ID})
 			}
 		case "reasoning":
@@ -364,16 +466,88 @@ func (p *CodexParser) Parse(raw []byte) []proto.Event {
 				b, _ := json.Marshal(map[string]any{"command": pl.Action.Command})
 				name, input = "local_shell", string(b)
 			}
-			tool, in := codexTool(name, input)
-			emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: pl.CallID, ToolName: tool, Input: in})
+			if pl.Type == "function_call" && codexIsCollab(raw, name) {
+				tool, in, _ := codexCollabTool(name, input)
+				if tool == "Agent" {
+					p.noteSpawn(pl.CallID)
+				}
+				emit(proto.Event{Kind: proto.KindToolUse, ToolUseID: pl.CallID, ToolName: tool, Input: in})
+				break
+			}
+			p.call(pl.CallID, name, input, emit)
+		case "web_search_call":
+			// Older rollouts' hosted search: no results are kept.
+			id := pl.ID
+			if id == "" {
+				id = pl.CallID
+			}
+			if id == "" {
+				id = fmt.Sprintf("ws%d", p.e.seq+1)
+			}
+			if p.seen(id) {
+				break // its WebSearch item, written just before, told it
+			}
+			var ws struct {
+				Payload struct {
+					Action codexSearchAction `json:"action"`
+				} `json:"payload"`
+			}
+			_ = json.Unmarshal(raw, &ws)
+			p.e.emit(&out, proto.Event{Kind: proto.KindToolUse, ToolUseID: id, ToolName: "WebSearch",
+				Input: rawJSON(map[string]string{"query": ws.Payload.Action.query("")})}, "", l.Timestamp)
+			p.e.emit(&out, proto.Event{Kind: proto.KindToolResult, ToolUseID: id}, "", l.Timestamp)
 		case "function_call_output", "custom_tool_call_output":
+			if p.spawns[pl.CallID] {
+				// The agent started: its call runs until it answers.
+				if path := spawned(pl.Output); path != "" {
+					p.agentCall[path] = pl.CallID
+					break
+				}
+			}
+			delete(p.open, pl.CallID)
 			text, isErr := codexOutput(pl.Output)
-			emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: pl.CallID, Text: text, IsError: isErr})
+			p.output(pl.CallID, text, isErr, &out, l.Timestamp)
+		case "agent_message":
+			p.parseAgentMessage(raw, emit)
+		}
+	case "compacted":
+		// What compaction kept; its replacement_history (the whole
+		// conversation, again) is not read.
+		var c struct {
+			Payload struct {
+				Message            string          `json:"message"`
+				ReplacementHistory json.RawMessage `json:"replacement_history"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.Payload.Message) != "" {
+			p.e.emit(&out, proto.Event{Kind: proto.KindCompact}, "", l.Timestamp)
+			p.e.emit(&out, proto.Event{Kind: proto.KindSummary, Text: c.Payload.Message}, "", l.Timestamp)
+			p.compacted = true
 		}
 	case "event_msg":
 		switch pl.Type {
+		case "item_completed":
+			p.parseItem(raw, l.Timestamp, &out)
+			p.parseSubAgentActivity(raw, true, l.Timestamp, emit)
+		case "sub_agent_activity":
+			p.parseSubAgentActivity(raw, false, l.Timestamp, emit)
+		case "thread_rolled_back":
+			var rb struct {
+				Payload struct {
+					NumTurns int `json:"num_turns"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal(raw, &rb) == nil {
+				p.rollBack(rb.Payload.NumTurns)
+			}
 		case "turn_aborted":
-			emit(proto.Event{Kind: proto.KindInterrupted, Text: "Interrupted"})
+			switch pl.Reason {
+			case "budget_limited":
+				emit(proto.Event{Kind: proto.KindTask, Text: "토큰 예산에 도달해 멈췄습니다"})
+			case "replaced", "review_ended":
+			default:
+				emit(proto.Event{Kind: proto.KindInterrupted, Text: "Interrupted"})
+			}
 		case "thread_goal_updated":
 			// The goal as it now is, whoever changed it: the user, the
 			// agent (create_goal, update_goal) or Codex (budget, usage).
@@ -577,19 +751,50 @@ func jsString(lit string) (string, bool) {
 
 // Codex runs a long script in the background: exec answers "Script
 // running with cell ID 6" and a later wait on that cell gets the rest.
-var codexCell = regexp.MustCompile(`^Script running with cell ID (\d+)`)
+var codexCell = regexp.MustCompile(`^Script running with cell ID (\S+)`)
 
 // CodexTasks lists the scripts Codex left running in the background (its
 // exec cells), as the app lists Claude Code's background shells: running
-// from the exec that yielded, done when a wait on the cell completes.
-func CodexTasks(events []proto.Event) []proto.TaskInfo {
+// from the exec that yielded, done when its command's item tells it ended
+// (a KindTask, codex_items.go) or a wait on the cell completes. Each
+// task's output, by its id, is the note's, else what the yield and the
+// waits printed.
+func CodexTasks(events []proto.Event) ([]proto.TaskInfo, map[string]string) {
 	uses := map[string]proto.Event{}
 	var tasks []proto.TaskInfo
 	byCell := map[string]int{}
+	printed := map[string]string{}
+	final := map[string]string{}
+	end := func(i int, at time.Time, failed bool) {
+		if !tasks[i].Running {
+			return
+		}
+		tasks[i].Running = false
+		tasks[i].EndedAt = at
+		tasks[i].Status = "completed"
+		if failed {
+			tasks[i].Status = "failed"
+		}
+	}
 	for _, e := range events {
 		switch e.Kind {
 		case proto.KindToolUse:
 			uses[e.ToolUseID] = e
+		case proto.KindTask:
+			var n proto.TaskNote
+			if json.Unmarshal(e.Input, &n) != nil {
+				continue
+			}
+			cell, ok := strings.CutPrefix(n.TaskID, "cell ")
+			if !ok {
+				continue
+			}
+			if i, seen := byCell[cell]; seen {
+				end(i, e.Time, n.Status == "failed")
+				if n.Output != "" {
+					final[tasks[i].ID] = n.Output
+				}
+			}
 		case proto.KindToolResult:
 			use, ok := uses[e.ToolUseID]
 			if !ok {
@@ -597,6 +802,9 @@ func CodexTasks(events []proto.Event) []proto.TaskInfo {
 			}
 			if m := codexCell.FindStringSubmatch(e.Text); m != nil {
 				if use.ToolName == "wait" {
+					if i, seen := byCell[m[1]]; seen {
+						printed[tasks[i].ID] += cellOutput(e.Text)
+					}
 					continue // still running
 				}
 				var in struct {
@@ -608,8 +816,10 @@ func CodexTasks(events []proto.Event) []proto.TaskInfo {
 					continue
 				}
 				byCell[m[1]] = len(tasks)
+				id := "cell " + m[1]
+				printed[id] = cellOutput(e.Text)
 				tasks = append(tasks, proto.TaskInfo{
-					ID: "cell " + m[1], Kind: "shell", Command: in.Command, ToolUseID: use.ToolUseID,
+					ID: id, Kind: "shell", Command: in.Command, ToolUseID: use.ToolUseID,
 					Running: true, StartedAt: e.Time,
 				})
 				continue
@@ -622,17 +832,34 @@ func CodexTasks(events []proto.Event) []proto.TaskInfo {
 			}
 			_ = json.Unmarshal(use.Input, &in)
 			cell := strings.TrimSpace(fmt.Sprint(in.Cell))
-			if i, ok := byCell[cell]; ok && tasks[i].Running {
-				tasks[i].Running = false
-				tasks[i].EndedAt = e.Time
-				tasks[i].Status = "completed"
-				if e.IsError {
-					tasks[i].Status = "failed"
-				}
+			if i, ok := byCell[cell]; ok {
+				printed[tasks[i].ID] += cellOutput(e.Text)
+				end(i, e.Time, e.IsError)
 			}
 		}
 	}
-	return tasks
+	out := map[string]string{}
+	for i := range tasks {
+		id := tasks[i].ID
+		text := printed[id]
+		if f, ok := final[id]; ok {
+			text = f
+		}
+		out[id] = text
+		tasks[i].Summary = lastLine(text)
+	}
+	return tasks, out
+}
+
+// lastLine is s's last line that is not blank.
+func lastLine(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if t := strings.TrimSpace(lines[i]); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // codexToolCell: the first words of Codex's cells for tools and its

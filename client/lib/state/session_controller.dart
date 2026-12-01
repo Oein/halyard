@@ -256,7 +256,16 @@ class SessionController extends ChangeNotifier {
   void updateInfo(SessionInfo s) {
     // /clear (or a resume) moved the session to a new transcript, numbered
     // from 1 again: the live events would all look like duplicates.
-    if (!_syncing && _transcriptId.isNotEmpty && s.transcriptId != _transcriptId) unawaited(resync());
+    if (!_syncing && s.transcriptId != _transcriptId) {
+      if (_transcriptId.isNotEmpty || events.isNotEmpty) {
+        unawaited(resync());
+      } else {
+        // An agent's transcript found after the app subscribed (Codex's
+        // rollout): its events come from the start anyway. Kept, so that
+        // the next switch (a Codex rewind's segment) fetches it again.
+        _transcriptId = s.transcriptId;
+      }
+    }
     final was = info;
     info = s;
     _pending
@@ -300,14 +309,21 @@ class SessionController extends ChangeNotifier {
     if (attachments.isNotEmpty) 'attachments': attachments,
   }, const Duration(minutes: 2));
 
-  /// Turns the worktree on or off before the session starts.
   List<SlashCommand>? _commands;
+  String? _commandsFor;
+
+  /// What the slash commands depend on: the agent (each has its own) and,
+  /// for Codex, the model (its service tiers, /fast).
+  String get commandsKey => '${info?.agent ?? ''}|${info?.agent == 'codex' ? info?.model ?? '' : ''}';
 
   /// Slash commands for this session: Claude Code's own, then the
-  /// project's and the user's custom commands and skills.
+  /// project's and the user's custom commands and skills; Codex's own for
+  /// Codex.
   Future<List<SlashCommand>> commands() async {
-    if (_commands != null) return _commands!;
+    final key = commandsKey;
+    if (_commands != null && _commandsFor == key) return _commands!;
     final r = await _server.call('session.commands', {'id': id}) as List;
+    _commandsFor = key;
     return _commands = [for (final c in r) SlashCommand.fromJson(c as Map<String, dynamic>)];
   }
 
@@ -367,12 +383,13 @@ class SessionController extends ChangeNotifier {
 
   /// Attaches [src] to the session in pieces and returns its upload id.
   Future<String> upload(UploadSource src, {void Function(double done)? progress, bool Function()? cancelled}) async {
-    String? upId;
+    String? upId, name;
     await sendPieces(src, (piece, offset, last) async {
       if (cancelled?.call() ?? false) throw const UploadCancelled();
+      name ??= uploadName(src.name, piece);
       final r = await _server.call('upload.put', {
         'sessionId': id,
-        'name': src.name,
+        'name': name,
         // A big piece's base64 off the UI isolate: a megabyte of work.
         'data': piece.length >= 256 << 10 ? await Isolate.run(() => base64Encode(piece)) : base64Encode(piece),
         'id': ?upId,

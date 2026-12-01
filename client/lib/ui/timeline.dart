@@ -173,6 +173,9 @@ List<TimelineItem> buildItems(
       case EventKind.toolUse:
         final r = e.toolUseId == null ? null : results[e.toolUseId];
         if (e.toolUseId != null) shown.add(e.toolUseId!);
+        // A Codex script whose commands and patches show as rows of their
+        // own, just above: its row would only repeat them.
+        if ((r?.input?['codexItems'] as num? ?? 0) > 0) continue;
         out.add(ToolItem(e, r));
       case EventKind.toolResult:
         if (e.toolUseId == null || !shown.contains(e.toolUseId)) out.add(ToolItem(null, e));
@@ -1046,9 +1049,7 @@ class _ExpandableState extends State<_Expandable> with Foldable, AutomaticKeepAl
       return Container(
         key: trackFold(_open),
         margin: const EdgeInsets.symmetric(vertical: 2),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(8),
-        ),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(8)),
         // The border over the clipped content, or the content's corners
         // cut into its curve.
         foregroundDecoration: BoxDecoration(
@@ -1123,10 +1124,18 @@ String toolSummary(String? name, Map<String, dynamic>? input) {
     'Edit' ||
     'MultiEdit' ||
     'NotebookEdit' => shortPath(s('file_path').isNotEmpty ? s('file_path') : s('notebook_path')),
+    // Codex's patches: a file updated (perhaps moved) or deleted.
+    'ApplyPatch' => shortPath(s('file_path')) + (s('move_path').isNotEmpty ? ' → ${shortPath(s('move_path'))}' : ''),
+    'ImageGeneration' => s('prompt'),
     'Glob' || 'Grep' => '"${s('pattern')}"${s('path').isNotEmpty ? ' in ${shortPath(s('path'))}' : ''}',
     'WebFetch' => s('url'),
     'WebSearch' => s('query'),
     'Task' || 'Agent' => s('description'),
+    // Codex's subagent tools.
+    'AgentWait' => '서브에이전트를 기다립니다',
+    'AgentList' => '서브에이전트 목록',
+    'AgentMessage' => '→ ${s('to')}',
+    'AgentStop' => '${s('to')} 멈춤',
     'Workflow' => workflowName(i),
     'TodoWrite' => '${(i['todos'] as List?)?.length ?? 0}개 항목',
     'AskUserQuestion' => ((i['questions'] as List?)?.firstOrNull as Map?)?['question']?.toString() ?? '',
@@ -1154,7 +1163,27 @@ String shortPath(String p) {
   return (b.length - head - tail, a.length - head - tail);
 }
 
-/// Lines a tool call adds and removes, for Edit, MultiEdit and Write.
+/// The lines of a file's text; its last line's newline ends it, as git
+/// counts them.
+int _lines(String c) {
+  if (c.isEmpty) return 0;
+  return '\n'.allMatches(c.endsWith('\n') ? c.substring(0, c.length - 1) : c).length + 1;
+}
+
+/// Lines a unified diff adds and removes (its "+++" and "---" headers left
+/// out).
+(int, int) unifiedDiffCounts(String diff) {
+  var add = 0, del = 0;
+  for (final l in diff.split('\n')) {
+    if (l.startsWith('+++') || l.startsWith('---')) continue;
+    if (l.startsWith('+')) add++;
+    if (l.startsWith('-')) del++;
+  }
+  return (add, del);
+}
+
+/// Lines a tool call adds and removes, for Edit, MultiEdit and Write, and
+/// Codex's ApplyPatch.
 (int, int)? toolLineCounts(String? name, Map<String, dynamic>? input) {
   final i = input ?? const {};
   switch (name) {
@@ -1171,8 +1200,10 @@ String shortPath(String p) {
       }
       return (add, del);
     case 'Write':
-      final c = '${i['content'] ?? ''}';
-      return (c.isEmpty ? 0 : '\n'.allMatches(c).length + 1, 0);
+      return (_lines('${i['content'] ?? ''}'), 0);
+    case 'ApplyPatch':
+      if (i['delete'] == true) return (0, _lines('${i['content'] ?? ''}'));
+      return unifiedDiffCounts('${i['diff'] ?? ''}');
   }
   return null;
 }
@@ -1204,6 +1235,10 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
     if (u == null) return false;
     if (u.toolName == 'TodoWrite') return true;
     if (u.toolName == 'Edit') return ('${u.input?['old_string'] ?? ''}').split('\n').length <= 12;
+    if (u.toolName == 'ApplyPatch') {
+      final diff = '${u.input?['diff'] ?? ''}';
+      return u.input?['delete'] != true && diff.isNotEmpty && diff.trimRight().split('\n').length <= 12;
+    }
     return false;
   }
 
@@ -1356,9 +1391,7 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
     return Container(
       key: trackFold(_open),
       margin: const EdgeInsets.symmetric(vertical: 2),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
-      ),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(8)),
       // The border over the clipped content, or the content's corners
       // cut into its curve.
       foregroundDecoration: BoxDecoration(
@@ -1492,6 +1525,23 @@ class ToolInputView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [_Path(s('file_path')), _Code(s('content'), maxLines: 30)],
         );
+      case 'ApplyPatch':
+        if (input['delete'] == true) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Path(s('file_path'), note: '삭제'),
+              if (s('content').isNotEmpty) _Code(s('content'), maxLines: 30),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Path(s('file_path'), note: s('move_path').isNotEmpty ? '→ ${s('move_path')}' : null),
+            UnifiedDiffView(diff: s('diff')),
+          ],
+        );
       case 'Read':
         final from = input['offset'], count = input['limit'];
         return _Path(
@@ -1536,6 +1586,8 @@ class ToolInputView extends StatelessWidget {
           ],
         );
       case 'Task' || 'Agent':
+        // Codex keeps its subagents' tasks encrypted: no prompt to show.
+        if (s('prompt').isEmpty) return const SizedBox.shrink();
         return Text(s('prompt'), style: TextStyle(fontSize: 12, color: p.muted));
       case 'Workflow':
         final script = s('script');
@@ -1579,7 +1631,7 @@ class ToolInputView extends StatelessWidget {
 /// has been updated"): not worth showing under the diff.
 bool _routine(TimelineEvent? use, TimelineEvent result) =>
     !result.isError &&
-    const {'Edit', 'MultiEdit', 'Write', 'NotebookEdit'}.contains(use?.toolName) &&
+    const {'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'ApplyPatch'}.contains(use?.toolName) &&
     result.text.split('\n').length <= 2;
 
 /// A tool's input as labelled fields; empty ones are left out. A field in
@@ -1908,6 +1960,80 @@ class _DiffViewState extends State<DiffView> {
           scrollDirection: Axis.horizontal,
           child: ConstrainedBox(
             // Rows span the full width even when the text is short.
+            constraints: BoxConstraints(minWidth: box.maxWidth),
+            child: IntrinsicWidth(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (line, bg, fg) in shown)
+                    Container(
+                      color: bg,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(line, style: mono(context, color: fg)),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!long) return diff;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        diff,
+        SelectionContainer.disabled(
+          child: MoreButton(
+            start: true,
+            up: _all,
+            label: _all ? '접기' : '${rows.length}줄 모두 보기',
+            onTap: () => setState(() => _all = !_all),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A unified diff as it is written (Codex's patches): added lines on
+/// green, removed on red, the hunks' "@@" lines dimmed.
+class UnifiedDiffView extends StatefulWidget {
+  const UnifiedDiffView({super.key, required this.diff});
+  final String diff;
+
+  @override
+  State<UnifiedDiffView> createState() => _UnifiedDiffViewState();
+}
+
+class _UnifiedDiffViewState extends State<UnifiedDiffView> {
+  bool _all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final lines = widget.diff.endsWith('\n')
+        ? widget.diff.substring(0, widget.diff.length - 1).split('\n')
+        : widget.diff.split('\n');
+    final rows = <(String, Color?, Color)>[
+      for (final l in lines)
+        if (l.startsWith('@@'))
+          (l, null, p.muted)
+        else if (l.startsWith('+') && !l.startsWith('+++'))
+          (l, p.addBg, p.text)
+        else if (l.startsWith('-') && !l.startsWith('---'))
+          (l, p.delBg, p.text)
+        else
+          (l, null, p.muted),
+    ];
+    final long = rows.length > 60;
+    final shown = long && !_all ? rows.sublist(0, 60) : rows;
+    final diff = ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: box.maxWidth),
             child: IntrinsicWidth(
               child: Column(

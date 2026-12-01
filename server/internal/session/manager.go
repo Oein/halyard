@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -379,7 +380,7 @@ func baseInfo(s store.Session) proto.SessionInfo {
 	if s.Worktree != "" {
 		branch = "worktree-" + s.Worktree
 	}
-	return proto.SessionInfo{
+	info := proto.SessionInfo{
 		Worktree: s.Worktree, Branch: branch,
 		ID: s.ID, ProjectID: s.ProjectID, Scratch: s.Scratch(), Cwd: s.Cwd, Title: s.Title,
 		PermissionMode: s.PermissionMode, Model: s.Model, CreatedAt: s.CreatedAt,
@@ -388,12 +389,20 @@ func baseInfo(s store.Session) proto.SessionInfo {
 		Chat:        s.Agent == "" || s.Agent == agents.Claude || agents.HasTranscript(s.Agent),
 		IdleStopped: s.IdleStopped,
 	}
+	if s.Agent != "" && s.Agent != agents.Claude {
+		info.TranscriptID = transcriptID(s.AgentTranscript)
+	}
+	if s.Agent == "codex" {
+		info.Models = codexModelChoices()
+		info.Efforts = codexEfforts(s.Model)
+	}
+	return info
 }
 
 // lastSeq counts a stopped session's events, re-reading the transcript
 // only when it changed since the last count.
 func (m *Manager) lastSeq(s store.Session) int64 {
-	path, parser := transcriptOf(s)
+	path, _ := transcriptOf(s)
 	fi, err := os.Stat(path)
 	if err != nil {
 		return 0
@@ -404,7 +413,7 @@ func (m *Manager) lastSeq(s store.Session) int64 {
 	if ok && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
 		return c.lastSeq
 	}
-	evs, err := claude.ReadAllWith(path, parser())
+	evs, err := readTranscript(s)
 	if err != nil {
 		return c.lastSeq
 	}
@@ -496,6 +505,9 @@ func (m *Manager) Agent(id, agentID string) (proto.SessionAgentResult, error) {
 	if err != nil {
 		return proto.SessionAgentResult{}, ErrNotFound
 	}
+	if s.Agent == "codex" {
+		return m.codexAgent(s, agentID)
+	}
 	path := claude.FindTranscript(s.Cwd, s.ClaudeID)
 	if l := m.get(id); l != nil {
 		l.mu.Lock()
@@ -535,8 +547,7 @@ func (m *Manager) timeline(id string) ([]proto.Event, error) {
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	path, parser := transcriptOf(s)
-	evs, err := claude.ReadAllWith(path, parser())
+	evs, err := readTranscript(s)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -549,6 +560,12 @@ func (m *Manager) timeline(id string) ([]proto.Event, error) {
 func transcriptOf(s store.Session) (string, func() claude.LineParser) {
 	if s.Agent != "" && s.Agent != agents.Claude {
 		path := s.AgentTranscript
+		if s.Agent == "codex" {
+			// The thread's newest file: a rewind's segment, it may be.
+			if p := agents.TranscriptPath(s.Agent, s.AgentSession); p != "" {
+				path = p
+			}
+		}
 		if path == "" {
 			path = agents.TranscriptPath(s.Agent, s.AgentSession)
 		}
@@ -561,6 +578,17 @@ func transcriptOf(s store.Session) (string, func() claude.LineParser) {
 		}
 	}
 	return claude.FindTranscript(s.Cwd, s.ClaudeID), func() claude.LineParser { return &claude.Parser{} }
+}
+
+// readTranscript reads a stopped session's conversation: a Codex
+// thread's with the history its rewind's segment goes on from.
+func readTranscript(s store.Session) ([]proto.Event, error) {
+	path, parser := transcriptOf(s)
+	if s.Agent == "codex" {
+		evs, _, err := agents.ReadCodexAll(path)
+		return evs, err
+	}
+	return claude.ReadAllWith(path, parser())
 }
 
 // noLines reads nothing: the agents whose transcripts rcld cannot read.
@@ -750,6 +778,9 @@ func (m *Manager) SetMode(id, mode string) error {
 	if l != nil && (l.agent.ID == "" || l.agent.ID == agents.Claude) {
 		return l.setMode(mode)
 	}
+	if l != nil && l.agent.ID == "codex" {
+		return l.codexSetModeAnswering(mode)
+	}
 	if l != nil {
 		// Another agent takes its mode as flags when it starts: kept for
 		// the next start; skipping permissions also answers its approvals
@@ -803,7 +834,21 @@ func (m *Manager) Commands(id string) ([]proto.SlashCommand, error) {
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	return claude.Commands(s.Cwd), nil
+	switch s.Agent {
+	case "", agents.Claude:
+		return claude.Commands(s.Cwd), nil
+	case "codex":
+		model := s.Model
+		var follows bool
+		if l := m.get(id); l != nil {
+			model, _ = l.codexCurrent(s.Model)
+			follows = l.codexHooks
+		} else {
+			follows = agents.CodexHasHooks() // as its next start will
+		}
+		return agents.CodexCommands(s.Cwd, model, follows), nil
+	}
+	return []proto.SlashCommand{}, nil
 }
 
 // SetWorktree turns the worktree on or off for a session not started yet.
@@ -987,8 +1032,15 @@ func (m *Manager) History(projectID string) ([]proto.HistoryEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	known := map[string]bool{} // by Claude session id: whether archived
+	known := map[string]bool{}      // by Claude session id: whether archived
+	knownCodex := map[string]bool{} // by Codex thread id
 	for _, s := range m.store.Sessions() {
+		if s.Agent == "codex" {
+			if s.AgentSession != "" {
+				knownCodex[s.AgentSession] = s.Archived
+			}
+			continue
+		}
 		known[s.ClaudeID] = s.Archived
 	}
 	out := make([]proto.HistoryEntry, 0, len(sums))
@@ -999,6 +1051,20 @@ func (m *Manager) History(projectID string) ([]proto.HistoryEntry, error) {
 			ModifiedAt: s.ModTime, Size: s.Size, Known: ok, Archived: archived,
 		})
 	}
+	// Codex's threads begun in the folder too.
+	for _, c := range agents.CodexHistory(proj.Path) {
+		archived, ok := knownCodex[c.ID]
+		title := c.Title
+		if title == "" && c.FirstPrompt != "" {
+			title = firstLine(c.FirstPrompt, 60)
+		}
+		out = append(out, proto.HistoryEntry{
+			ClaudeSessionID: c.ID, Title: title, FirstPrompt: c.FirstPrompt,
+			ModifiedAt: c.ModTime, Size: c.Size, Known: ok, Archived: archived,
+			Agent: "codex", Path: c.Path,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ModifiedAt.After(out[j].ModifiedAt) })
 	return out, nil
 }
 
@@ -1010,6 +1076,9 @@ func (m *Manager) Import(p proto.SessionImportParams) (proto.SessionInfo, error)
 	}
 	if _, err := uuid.Parse(p.ClaudeSessionID); err != nil {
 		return proto.SessionInfo{}, errors.New("invalid session id")
+	}
+	if p.Agent == "codex" {
+		return m.importCodex(proj, p.ClaudeSessionID)
 	}
 	for _, s := range m.store.Sessions() {
 		if s.ClaudeID == p.ClaudeSessionID {
@@ -1031,6 +1100,54 @@ func (m *Manager) Import(p proto.SessionImportParams) (proto.SessionInfo, error)
 	}
 	s := store.Session{
 		ID: uuid.NewString(), ClaudeID: p.ClaudeSessionID, ProjectID: proj.ID, Cwd: proj.Path,
+		Title: title, CreatedAt: fi.ModTime(), LastActiveAt: fi.ModTime(), Started: true,
+	}
+	if err := m.store.PutSession(s); err != nil {
+		return proto.SessionInfo{}, err
+	}
+	return m.notifyState(s.ID)
+}
+
+// importCodex adopts Codex's thread id, begun in project proj's folder.
+func (m *Manager) importCodex(proj store.Project, id string) (proto.SessionInfo, error) {
+	for _, s := range m.store.Sessions() {
+		if s.Agent == "codex" && s.AgentSession == id {
+			if s.Archived {
+				return m.Archive(s.ID, false)
+			}
+			return m.Info(s.ID)
+		}
+	}
+	path := agents.TranscriptPath("codex", id)
+	if path == "" {
+		return proto.SessionInfo{}, errors.New("Codex 대화를 찾지 못했습니다")
+	}
+	// One begun in the project's folder, as History lists them.
+	meta, ok := agents.ReadCodexMeta(path)
+	if !ok || meta.Subagent || filepath.Clean(meta.Cwd) != filepath.Clean(proj.Path) {
+		return proto.SessionInfo{}, errors.New("Codex 대화를 찾지 못했습니다")
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return proto.SessionInfo{}, fmt.Errorf("transcript: %w", err)
+	}
+	title := agents.CodexThreadName(id)
+	if title == "" {
+		evs, _, _ := agents.ReadCodexAll(path)
+		for _, e := range evs {
+			if e.Kind == proto.KindUser {
+				title = firstLine(e.Text, 60)
+				break
+			}
+		}
+	}
+	if title == "" {
+		title = "Imported session"
+	}
+	sid := uuid.NewString()
+	s := store.Session{
+		ID: sid, ClaudeID: sid, ProjectID: proj.ID, Cwd: proj.Path, Agent: "codex",
+		AgentSession: id, AgentTranscript: path,
 		Title: title, CreatedAt: fi.ModTime(), LastActiveAt: fi.ModTime(), Started: true,
 	}
 	if err := m.store.PutSession(s); err != nil {
@@ -1090,11 +1207,24 @@ func (m *Manager) TaskOutput(sessionID, taskID string) (proto.TaskOutputResult, 
 			task = &t
 		}
 	}
+	codex, text := l.agent.ID == "codex", l.taskOut[taskID]
 	l.mu.Unlock()
 	if task == nil {
 		return proto.TaskOutputResult{}, ErrNotFound
 	}
 	res := proto.TaskOutputResult{Task: *task}
+	if codex {
+		// Codex's background scripts: their output from the rollout.
+		res.Size = int64(len(text))
+		if len(text) > 64<<10 {
+			text, res.Truncated = text[len(text)-64<<10:], true
+			if i := strings.IndexByte(text, '\n'); i >= 0 {
+				text = text[i+1:]
+			}
+		}
+		res.Text = strings.ToValidUTF8(text, "")
+		return res, nil
+	}
 	var err error
 	res.Text, res.Size, res.Truncated, err = readTail(task.OutputFile, 64<<10)
 	return res, err

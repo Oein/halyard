@@ -27,6 +27,10 @@ const (
 // out: the character itself is in the cell before.
 func (g Glyph) WideTail() bool { return g.Mode&attrWideTail != 0 }
 
+// Reverse tells a cell drawn in reverse video (remote-cl patch): Codex
+// marks the prompt its transcript browser has chosen so.
+func (g Glyph) Reverse() bool { return g.Mode&attrReverse != 0 }
+
 const (
 	cursorDefault = 1 << iota
 	cursorWrapNext

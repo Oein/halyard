@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../state/session_controller.dart';
+import 'agent_icon.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
@@ -389,6 +390,17 @@ String suggestionLabel(Map<String, dynamic> s) {
   return '허용하고 기억하기';
 }
 
+/// What the agent said of the tool call it asks about, shown above it:
+/// Codex's reason for asking ("Do you want to allow this curl command to
+/// access example.com?"), Claude Code's description of a command. Null
+/// when there is none.
+String? permissionSubtitle(PermissionRequest r) {
+  final d = r.input?['description'];
+  if (d is! String) return null;
+  final t = d.trim();
+  return t.isEmpty ? null : t;
+}
+
 class _ToolPermission extends StatefulWidget {
   const _ToolPermission({required this.ctl, required this.req, required this.compact});
   final SessionController ctl;
@@ -441,6 +453,10 @@ class _ToolPermissionState extends State<_ToolPermission> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _title(context, Icons.lock_outline, title, widget.ctl.info?.title),
+        if (permissionSubtitle(r) case final sub?) ...[
+          const SizedBox(height: 6),
+          Text(sub, style: TextStyle(fontSize: 13, color: p.muted)),
+        ],
         const SizedBox(height: 8),
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 240),
@@ -457,7 +473,9 @@ class _ToolPermissionState extends State<_ToolPermission> {
           TextField(
             controller: _reason,
             autofocus: true,
-            decoration: const InputDecoration(hintText: 'Claude에게 이유나 대신 할 일을 알려주세요 (선택)'),
+            decoration: InputDecoration(
+              hintText: '${agentName(widget.ctl.server, widget.ctl.info?.agent, short: true)}에게 이유나 대신 할 일을 알려주세요 (선택)',
+            ),
             onSubmitted: (v) => _respond('deny', message: v),
           ),
           const SizedBox(height: 8),

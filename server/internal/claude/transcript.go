@@ -591,8 +591,32 @@ func Tail(ctx context.Context, path string, fn func([]proto.Event)) error {
 	return TailWith(ctx, path, &Parser{}, fn)
 }
 
-// TailWith follows a transcript as Tail does, parsing it with p.
+// TailWith follows a transcript as Tail does, parsing it with p. When p
+// has TakeChanged, fn is also called, with no events, after lines that
+// changed only the state p keeps.
 func TailWith(ctx context.Context, path string, p LineParser, fn func([]proto.Event)) error {
+	return TailWithPrefix(ctx, nil, path, p, fn)
+}
+
+// TailWithPrefix is TailWith with prefix's lines read first, as if path
+// began with them (one call of fn for them all): the history a Codex
+// rewind's segment goes on from.
+func TailWithPrefix(ctx context.Context, prefix []byte, path string, p LineParser, fn func([]proto.Event)) error {
+	if len(prefix) > 0 {
+		var evs []proto.Event
+		for _, ln := range bytes.Split(prefix, []byte("\n")) {
+			if len(bytes.TrimSpace(ln)) > 0 {
+				evs = append(evs, p.Parse(ln)...)
+			}
+		}
+		changed := false
+		if sp, ok := p.(interface{ TakeChanged() bool }); ok {
+			changed = sp.TakeChanged()
+		}
+		if len(evs) > 0 || changed {
+			fn(evs)
+		}
+	}
 	var f *os.File
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
@@ -632,7 +656,13 @@ func TailWith(ctx context.Context, path string, p LineParser, fn func([]proto.Ev
 			if len(partial) == 0 {
 				partial = nil
 			}
-			if len(evs) > 0 {
+			// A parser that keeps state aside (Codex's settings, its
+			// context) has fn called for a change of it alone too.
+			changed := false
+			if sp, ok := p.(interface{ TakeChanged() bool }); ok {
+				changed = sp.TakeChanged()
+			}
+			if len(evs) > 0 || changed {
 				fn(evs)
 			}
 			continue

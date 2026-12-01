@@ -3,10 +3,12 @@ package session
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"remotecl/server/internal/agents"
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/proto"
 )
@@ -28,11 +30,31 @@ func (l *live) activeLocked() []proto.Event {
 // viewLocked names the conversation shown: the transcript's id, and how
 // much of it was rewound away, so a client refetches when that grows.
 func (l *live) viewLocked() string {
+	id := l.claudeID
+	if l.agent.ID != "" && l.agent.ID != agents.Claude {
+		// Another agent's file: a new one (Codex's rewind) is another
+		// conversation to fetch.
+		id = transcriptID(l.transcript)
+	}
 	hidden := len(l.events) - len(l.activeLocked())
 	if hidden == 0 {
-		return l.claudeID
+		return id
 	}
-	return l.claudeID + "#" + strconv.Itoa(hidden)
+	return id + "#" + strconv.Itoa(hidden)
+}
+
+// transcriptID names an agent's transcript file for the apps: Codex's
+// rollout by its name, agy's by its conversation's folder (its files are
+// all named alike).
+func transcriptID(path string) string {
+	if path == "" {
+		return ""
+	}
+	if filepath.Base(path) == "transcript_full.jsonl" {
+		// …/brain/<conversation>/.system_generated/logs/transcript_full.jsonl
+		return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+	}
+	return filepath.Base(path)
 }
 
 var errBusy = errors.New("Claude is working; wait for it to finish, or stop it, before rewinding")
@@ -232,6 +254,13 @@ func (m *Manager) Rewind(id, uuid, restore string) (string, error) {
 	l := m.get(id)
 	if l == nil {
 		return "", ErrStopped
+	}
+	switch l.agent.ID {
+	case "", agents.Claude:
+	case "codex":
+		return l.codexRewind(uuid, restore)
+	default:
+		return "", errors.New("이 에이전트는 되감기를 지원하지 않습니다")
 	}
 	return l.rewind(uuid, restore)
 }

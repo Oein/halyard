@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"remotecl/server/internal/agents"
 	"remotecl/server/internal/api"
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/client"
@@ -1711,14 +1713,15 @@ func TestRealCodexApprovalAnswered(t *testing.T) {
 	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Agent: "codex", Lazy: true})
 	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "Run this shell command, which needs the network, and reply with only its first line of output: curl -sI https://example.com"})
-	// Its approval, as a menu the app could answer.
+	// Its approval, as a request the app could answer: from its
+	// PermissionRequest hook, or (an older Codex) a menu.
 	var menu proto.PermissionRequest
 	awaitFor(t, c, "an approval", 120*time.Second, func(pu client.Push) bool {
 		if pu.Event != proto.PushPermission {
 			return false
 		}
 		_ = json.Unmarshal(pu.Data, &menu)
-		return menu.SessionID == s.ID && menu.Kind == "menu"
+		return menu.SessionID == s.ID && (menu.Kind == "menu" || menu.Kind == "tool")
 	})
 	t.Logf("asked: %s", menu.Input)
 	// Skipping permissions now: rcld answers it, and those after it.
@@ -1733,5 +1736,653 @@ func TestRealCodexApprovalAnswered(t *testing.T) {
 		}
 		return false
 	})
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// pollInfo asks for a session's info until ok holds of it.
+func pollInfo(t *testing.T, c *client.Client, id, what string, d time.Duration, ok func(proto.SessionInfo) bool) proto.SessionInfo {
+	t.Helper()
+	for end := time.Now().Add(d); ; time.Sleep(300 * time.Millisecond) {
+		info := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: id})
+		if ok(info) {
+			return info
+		}
+		if time.Now().After(end) {
+			t.Fatalf("timed out waiting for %s: state %s model %q effort %q status %s", what, info.State, info.Model, info.Effort, info.Status)
+		}
+	}
+}
+
+// statusModel is the model's display name in a session's status.
+func statusModel(info proto.SessionInfo) string {
+	var st struct {
+		Model struct {
+			DisplayName string `json:"display_name"`
+		} `json:"model"`
+	}
+	_ = json.Unmarshal(info.Status, &st)
+	return st.Model.DisplayName
+}
+
+// With the real Codex: its effort and model switch from the app while it
+// runs, before its first turn (confirmed off its footer, as it has no
+// rollout yet) and after (confirmed by the rollout's settings).
+func TestRealCodexEffortSwitch(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Agent: "codex"})
+	info := pollInfo(t, c, s.ID, "Codex to show its model", 90*time.Second, func(i proto.SessionInfo) bool {
+		return i.State == proto.StateIdle && i.Model != ""
+	})
+	if len(info.Models) == 0 || len(info.Efforts) < 2 || info.Efforts[0] != "auto" {
+		t.Fatalf("models %v efforts %v", info.Models, info.Efforts)
+	}
+	m, ok := agents.FindCodexModel(info.Model)
+	if !ok {
+		t.Fatalf("model %q not in Codex's cache", info.Model)
+	}
+	target := "high"
+	if m.DefaultEffort == "high" {
+		target = "medium"
+	}
+	got := call[proto.SessionInfo](t, c, "session.setEffort", proto.SessionSetEffortParams{ID: s.ID, Effort: target})
+	if got.Effort != target || statusModel(got) != m.DisplayName {
+		t.Fatalf("after setEffort %s: effort %q, model %q (status %s)", target, got.Effort, statusModel(got), got.Status)
+	}
+	// A turn starts the rollout, which tells the effort and the context.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "Reply with just: ok"})
+	info = pollInfo(t, c, s.ID, "the rollout's context", 120*time.Second, func(i proto.SessionInfo) bool {
+		return i.State == proto.StateIdle && strings.Contains(string(i.Status), `"current_tokens"`)
+	})
+	if info.Effort != target {
+		t.Fatalf("effort from the rollout %q, want %s", info.Effort, target)
+	}
+	got = call[proto.SessionInfo](t, c, "session.setEffort", proto.SessionSetEffortParams{ID: s.ID, Effort: "xhigh"})
+	if got.Effort != "xhigh" {
+		t.Fatalf("after setEffort xhigh: %q", got.Effort)
+	}
+	// Back to the model's default: Codex names it, the session keeps auto.
+	got = call[proto.SessionInfo](t, c, "session.setEffort", proto.SessionSetEffortParams{ID: s.ID, Effort: "auto"})
+	if got.Effort != m.DefaultEffort && got.Effort != "auto" {
+		t.Fatalf("after setEffort auto: %q, default %s", got.Effort, m.DefaultEffort)
+	}
+	// The model it has, at the effort it has: nothing to switch, at once.
+	t0 := time.Now()
+	call[proto.SessionInfo](t, c, "session.setModel", proto.SessionSetModelParams{ID: s.ID, Model: info.Model})
+	if d := time.Since(t0); d > 2*time.Second {
+		t.Fatalf("setModel to the same model took %v", d)
+	}
+	// Another model listed, at its default effort.
+	var other proto.ModelChoice
+	for _, x := range info.Models {
+		if x.ID != info.Model {
+			other = x
+			break
+		}
+	}
+	if other.ID != "" {
+		got = call[proto.SessionInfo](t, c, "session.setModel", proto.SessionSetModelParams{ID: s.ID, Model: other.ID, Effort: "auto"})
+		if got.Model != other.ID || statusModel(got) != other.Name {
+			t.Fatalf("after setModel %s: model %q status %s", other.ID, got.Model, got.Status)
+		}
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// codexRolloutSettings is the last thread_settings_applied of the Codex
+// rollout kept for a conversation in cwd: its permission profile, approval
+// reviewer and policy.
+func codexRolloutSettings(t *testing.T, cwd string) (profile, reviewer, policy string) {
+	t.Helper()
+	home := os.Getenv("CODEX_HOME")
+	if home == "" {
+		h, _ := os.UserHomeDir()
+		home = filepath.Join(h, ".codex")
+	}
+	var newest string
+	var newestAt time.Time
+	_ = filepath.WalkDir(filepath.Join(home, "sessions"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil || time.Since(fi.ModTime()) > time.Hour || !fi.ModTime().After(newestAt) {
+			return nil
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		var meta struct {
+			Payload struct {
+				Cwd string `json:"cwd"`
+			} `json:"payload"`
+		}
+		line, _ := bufio.NewReaderSize(f, 1<<20).ReadBytes('\n')
+		if json.Unmarshal(line, &meta) == nil && meta.Payload.Cwd == cwd {
+			newest, newestAt = p, fi.ModTime()
+		}
+		return nil
+	})
+	if newest == "" {
+		t.Fatalf("no Codex rollout for %s", cwd)
+	}
+	b, err := os.ReadFile(newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if !strings.Contains(line, `"thread_settings_applied"`) {
+			continue
+		}
+		var r struct {
+			Payload struct {
+				Type     string `json:"type"`
+				Settings struct {
+					Policy   json.RawMessage `json:"approval_policy"`
+					Reviewer string          `json:"approvals_reviewer"`
+					Profile  struct {
+						ID string `json:"id"`
+					} `json:"active_permission_profile"`
+				} `json:"thread_settings"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal([]byte(line), &r) == nil && r.Payload.Type == "thread_settings_applied" {
+			profile, reviewer = r.Payload.Settings.Profile.ID, r.Payload.Settings.Reviewer
+			policy = strings.Trim(string(r.Payload.Settings.Policy), `"`)
+		}
+	}
+	return profile, reviewer, policy
+}
+
+// With the real Codex: its permission mode switches from the app while it
+// runs (its /permissions), before its first turn (confirmed off its
+// screen) and after (by the rollout's settings), full access's
+// confirmation answered by rcld.
+func TestRealCodexPermissionSwitch(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Agent: "codex", PermissionMode: "default"})
+	pollInfo(t, c, s.ID, "Codex to start", 90*time.Second, func(i proto.SessionInfo) bool {
+		return i.State == proto.StateIdle && i.Model != ""
+	})
+	setMode := func(mode string) {
+		t.Helper()
+		t0 := time.Now()
+		call[struct{}](t, c, "session.setMode", proto.SessionSetModeParams{ID: s.ID, Mode: mode})
+		info := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID})
+		if info.PermissionMode != mode {
+			t.Fatalf("after setMode %s: %q", mode, info.PermissionMode)
+		}
+		t.Logf("setMode %s: %v", mode, time.Since(t0))
+	}
+	// No rollout yet: the screen confirms.
+	setMode("auto")
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "Reply with just: ok"})
+	pollInfo(t, c, s.ID, "the turn", 120*time.Second, func(i proto.SessionInfo) bool {
+		return i.State == proto.StateIdle && strings.Contains(string(i.Status), `"current_tokens"`)
+	})
+	if info := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}); info.PermissionMode != "auto" {
+		t.Fatalf("read back after the turn: %q", info.PermissionMode)
+	}
+	if prof, rev, _ := codexRolloutSettings(t, dir); prof != ":workspace" || rev != "auto_review" {
+		t.Fatalf("auto: rollout %s %s", prof, rev)
+	}
+	setMode("bypassPermissions")
+	if prof, _, pol := codexRolloutSettings(t, dir); prof != ":danger-full-access" || pol != "never" {
+		t.Fatalf("bypass: rollout %s %s", prof, pol)
+	}
+	setMode("plan")
+	if prof, rev, _ := codexRolloutSettings(t, dir); prof != ":read-only" || rev != "user" {
+		t.Fatalf("plan: rollout %s %s", prof, rev)
+	}
+	setMode("acceptEdits")
+	if prof, rev, _ := codexRolloutSettings(t, dir); prof != ":workspace" || rev != "user" {
+		t.Fatalf("acceptEdits: rollout %s %s", prof, rev)
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// With the real Codex: subagents it spawns are listed while they run and
+// end not running; each one's own conversation can be read.
+func TestRealCodexSubagents(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{
+		ProjectID: p.ID, Agent: "codex", PermissionMode: "bypassPermissions",
+		Prompt: "spawn two subagents: one runs wc -l a.txt, one runs ls",
+	})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	info := pollInfo(t, c, s.ID, "two subagents done", 300*time.Second, func(i proto.SessionInfo) bool {
+		if len(i.Agents) != 2 || i.State != proto.StateIdle {
+			return false
+		}
+		for _, a := range i.Agents {
+			if a.Running {
+				return false
+			}
+		}
+		return true
+	})
+	evs := call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID, Limit: 2000})
+	calls := map[string]bool{}
+	for _, x := range evs {
+		if x.Kind == proto.KindToolUse && x.ToolName == "Agent" {
+			calls[x.ToolUseID] = true
+		}
+	}
+	for _, a := range info.Agents {
+		if a.ToolUseID == "" || !calls[a.ToolUseID] {
+			t.Fatalf("agent %+v has no Agent call in %v", a, calls)
+		}
+		r := call[proto.SessionAgentResult](t, c, "session.agent", proto.SessionAgentParams{ID: s.ID, AgentID: a.ID})
+		bash := false
+		for _, x := range r.Events {
+			bash = bash || x.Kind == proto.KindToolUse && x.ToolName == "Bash"
+		}
+		if !bash || r.Agent.Running {
+			t.Fatalf("agent %s (%s): bash %v, running %v, %d events", a.ID, a.Description, bash, r.Agent.Running, len(r.Events))
+		}
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// TestRealCodexRewind rewinds a real Codex from the app: the prompt comes
+// back, Codex's input box is left empty, and the conversation goes on in
+// the segment Codex writes, which the app is told to fetch again.
+func TestRealCodexRewind(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: t.TempDir()})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{
+		ProjectID: p.ID, Agent: "codex", PermissionMode: "bypassPermissions",
+		Prompt: "Reply with just the word: one",
+	})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	prompts := func() (users []proto.Event, replies int) {
+		for _, x := range call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID, Limit: 2000}) {
+			switch x.Kind {
+			case proto.KindUser:
+				users = append(users, x)
+			case proto.KindAssistantText:
+				replies++
+			}
+		}
+		return users, replies
+	}
+	answered := func(n int) func(proto.SessionInfo) bool {
+		return func(i proto.SessionInfo) bool {
+			if i.State != proto.StateIdle {
+				return false
+			}
+			u, r := prompts()
+			return len(u) == n && r >= n
+		}
+	}
+	pollInfo(t, c, s.ID, "the first reply", 180*time.Second, answered(1))
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "Reply with just the word: two"})
+	before := pollInfo(t, c, s.ID, "the second reply", 180*time.Second, answered(2))
+	users, _ := prompts()
+	time.Sleep(time.Second) // Codex's screen settled
+	r := call[proto.SessionRewindResult](t, c, "session.rewind", proto.SessionRewindParams{ID: s.ID, UUID: users[1].UUID, Restore: "Restore conversation"})
+	if r.Text != "Reply with just the word: two" {
+		t.Fatalf("rewound to %q", r.Text)
+	}
+	pollInfo(t, c, s.ID, "the segment followed", 30*time.Second, func(i proto.SessionInfo) bool {
+		u, _ := prompts()
+		return i.TranscriptID != before.TranscriptID && len(u) == 1
+	})
+	// The input box was emptied: the next prompt is sent alone.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "Reply with just the word: three"})
+	pollInfo(t, c, s.ID, "the reply after the rewind", 180*time.Second, answered(2))
+	users, _ = prompts()
+	if users[0].Text != "Reply with just the word: one" || users[1].Text != "Reply with just the word: three" {
+		t.Fatalf("prompts %q, %q", users[0].Text, users[1].Text)
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// codexReply waits for Codex's reply containing want.
+func codexReply(t *testing.T, c *client.Client, id, want string, d time.Duration) {
+	t.Helper()
+	awaitFor(t, c, "a reply with "+want, d, func(pu client.Push) bool {
+		var ev proto.SessionEvent
+		_ = json.Unmarshal(pu.Data, &ev)
+		for _, x := range ev.Events {
+			if ev.SessionID == id && x.Kind == proto.KindAssistantText && strings.Contains(x.Text, want) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// With the real Codex (0.172 or later): its approval is asked by its
+// PermissionRequest hook, before it draws one, as a tool request with
+// Codex's reason for asking; allowed from the app, the command runs, and
+// the turn's end is alerted with its reply.
+func TestRealCodexHookApproval(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Agent: "codex", PermissionMode: "default", Lazy: true})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "Run this shell command, which needs the network, and reply with only its first line of output: curl -sI https://example.com"})
+	var req proto.PermissionRequest
+	awaitFor(t, c, "the approval", 120*time.Second, func(pu client.Push) bool {
+		if pu.Event != proto.PushPermission {
+			return false
+		}
+		_ = json.Unmarshal(pu.Data, &req)
+		if req.SessionID == s.ID && req.Kind == "menu" {
+			t.Fatalf("asked by a menu, not the hook: %s", req.Input)
+		}
+		return req.SessionID == s.ID && req.Kind == "tool"
+	})
+	var in struct{ Command, Description string }
+	_ = json.Unmarshal(req.Input, &in)
+	t.Logf("asked: %s (%s), call %s", in.Command, in.Description, req.ToolUseID)
+	if req.ToolName != "Bash" || !strings.Contains(in.Command, "curl") || in.Description == "" {
+		t.Fatalf("request %+v", req)
+	}
+	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: req.RequestID, Behavior: "allow"})
+	var alert proto.Alert
+	awaitFor(t, c, "the turn's end", 120*time.Second, func(pu client.Push) bool {
+		if pu.Event != proto.PushAlert {
+			return false
+		}
+		_ = json.Unmarshal(pu.Data, &alert)
+		return alert.SessionID == s.ID && (alert.Kind == proto.AlertDone || alert.Kind == proto.AlertError)
+	})
+	if alert.Kind != proto.AlertDone || !strings.Contains(alert.Detail, "HTTP") {
+		t.Fatalf("alert %+v", alert)
+	}
+	if info := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}); info.State != proto.StateIdle || len(info.Pending) != 0 {
+		t.Fatalf("state %s pending %d", info.State, len(info.Pending))
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// With the real Codex: /new starts another thread, which the session
+// follows (Codex's SessionStart hook), and shows.
+func TestRealCodexNewThreadFollowed(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Agent: "codex", PermissionMode: "bypassPermissions", Prompt: "Reply with just the word alpha."})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	codexReply(t, c, s.ID, "alpha", 120*time.Second)
+	first := pollInfo(t, c, s.ID, "the first thread", 30*time.Second, func(i proto.SessionInfo) bool {
+		st, err := e.st.Session(s.ID)
+		return err == nil && st.AgentSession != "" && i.State == proto.StateIdle
+	})
+	st1, _ := e.st.Session(s.ID)
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "/new"})
+	time.Sleep(3 * time.Second)
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "Reply with just the word bravo."})
+	codexReply(t, c, s.ID, "bravo", 120*time.Second)
+	pollInfo(t, c, s.ID, "the new thread", 30*time.Second, func(i proto.SessionInfo) bool {
+		st, err := e.st.Session(s.ID)
+		return err == nil && st.AgentSession != st1.AgentSession && i.TranscriptID != first.TranscriptID
+	})
+	st2, _ := e.st.Session(s.ID)
+	t.Logf("thread %s -> %s (%s)", st1.AgentSession, st2.AgentSession, st2.AgentTranscript)
+	// The timeline is the new thread's: its prompt, not the first one's.
+	evs := call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID, Limit: 2000})
+	var users []string
+	for _, x := range evs {
+		if x.Kind == proto.KindUser {
+			users = append(users, x.Text)
+		}
+	}
+	if len(users) != 1 || !strings.Contains(users[0], "bravo") {
+		t.Fatalf("prompts %q", users)
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// With the real Codex: a session in a worktree has Codex work there, not
+// in the project's own checkout.
+func TestRealCodexWorktree(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	yes := true
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{
+		ProjectID: p.ID, Agent: "codex", PermissionMode: "bypassPermissions", Worktree: &yes, WorktreeName: "wtree",
+		Prompt: "Create a file named marker.txt containing the word inside, in the current directory, then reply with just: done",
+	})
+	if s.Worktree != "wtree" || s.Branch != "worktree-wtree" {
+		t.Fatalf("worktree %q branch %q", s.Worktree, s.Branch)
+	}
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	wt := filepath.Join(dir, ".claude", "worktrees", "wtree")
+	awaitFor(t, c, "the file in the worktree", 180*time.Second, func(client.Push) bool {
+		_, err := os.Stat(filepath.Join(wt, "marker.txt"))
+		return err == nil
+	})
+	if _, err := os.Stat(filepath.Join(dir, "marker.txt")); err == nil {
+		t.Fatal("written in the project's checkout")
+	}
+	st, _ := e.st.Session(s.ID)
+	if st.WorktreePath != wt || st.Cwd != wt {
+		t.Fatalf("stored worktree %q cwd %q", st.WorktreePath, st.Cwd)
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// With the real Codex: rcld's MCP server is Codex's too, its tools run
+// without asking, and a port Codex shares shows in the session.
+func TestRealCodexSharePort(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{
+		ProjectID: p.ID, Agent: "codex", PermissionMode: "default",
+		Prompt: fmt.Sprintf("Call the halyard share_port tool with port %d and label \"test server\", then reply with just: shared", port),
+	})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	awaitFor(t, c, "the shared port", 120*time.Second, func(pu client.Push) bool {
+		if pu.Event == proto.PushPermission {
+			t.Fatalf("asked: %s", pu.Data)
+		}
+		var i proto.SessionInfo
+		_ = json.Unmarshal(pu.Data, &i)
+		return pu.Event == proto.PushSessionState && i.ID == s.ID && len(i.Ports) == 1 && i.Ports[0].Port == port
+	})
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// With the real Codex: after one turn the session tells Codex's model and
+// its context window (from the rollout), a plan Codex makes (update_plan)
+// comes into the chat as a TodoWrite with its steps, and its slash
+// commands are listed.
+func TestRealCodexTurnInfo(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	// Codex 0.172 offers its update_plan tool only when its config asks
+	// for it: the project's own config, which a trusted project's is.
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".codex", "config.toml"), []byte("[tools.update_plan]\nenabled = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{
+		ProjectID: p.ID, Agent: "codex", PermissionMode: "bypassPermissions",
+		Prompt: `Call your update_plan tool once with two steps: "alpha" completed and "beta" in_progress. Then reply with just: ok`,
+	})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	info := pollInfo(t, c, s.ID, "the turn's context", 180*time.Second, func(i proto.SessionInfo) bool {
+		return i.State == proto.StateIdle && strings.Contains(string(i.Status), `"current_tokens"`)
+	})
+	var st struct {
+		Model struct {
+			ID   string `json:"id"`
+			Name string `json:"display_name"`
+		} `json:"model"`
+		Context struct {
+			Used    float64 `json:"used_percentage"`
+			Size    int64   `json:"context_window_size"`
+			Current int64   `json:"current_tokens"`
+		} `json:"context_window"`
+	}
+	if err := json.Unmarshal(info.Status, &st); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("model %q (%s), context %d/%d %.1f%%", info.Model, st.Model.Name, st.Context.Current, st.Context.Size, st.Context.Used)
+	if info.Model == "" || st.Model.ID != info.Model || st.Model.Name == "" {
+		t.Fatalf("model %q, status %s", info.Model, info.Status)
+	}
+	if st.Context.Size <= 0 || st.Context.Current <= 0 || st.Context.Current > st.Context.Size || st.Context.Used <= 0 {
+		t.Fatalf("context %s", info.Status)
+	}
+	// The plan, as the app reads todos.
+	var todos []struct{ Content, Status string }
+	for _, x := range call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID, Limit: 2000}) {
+		if x.Kind == proto.KindToolUse && x.ToolName == "TodoWrite" {
+			var in struct {
+				Todos []struct{ Content, Status string }
+			}
+			_ = json.Unmarshal(x.Input, &in)
+			todos = in.Todos
+		}
+	}
+	if len(todos) != 2 || todos[0].Content != "alpha" || todos[0].Status != "completed" || todos[1].Content != "beta" || todos[1].Status != "in_progress" {
+		t.Fatalf("todos %+v", todos)
+	}
+	// Its slash commands, those that switch settings among them.
+	cmds := call[[]proto.SlashCommand](t, c, "session.commands", proto.IDParams{ID: s.ID})
+	names := map[string]bool{}
+	for _, x := range cmds {
+		names[x.Name] = true
+	}
+	for _, want := range []string{"model", "permissions", "compact", "status", "goal"} {
+		if !names[want] {
+			t.Fatalf("no /%s in %d commands", want, len(cmds))
+		}
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// With the real Codex: its permissions switch from the app while a turn
+// runs, to read-only and to full access, the session's mode following;
+// the turn goes on, and the rollout ends with the last one.
+func TestRealCodexPermissionSwitchMidTurn(t *testing.T) {
+	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
+		t.Skip("set REAL_AGENTS=codex to run Codex for real")
+	}
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := t.TempDir()
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{
+		ProjectID: p.ID, Agent: "codex", PermissionMode: "acceptEdits",
+		Prompt: "Run this shell command and reply with only its output: sleep 40; echo slept",
+	})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	// The command running.
+	pollInfo(t, c, s.ID, "the command under way", 120*time.Second, func(i proto.SessionInfo) bool {
+		if i.State != proto.StateWorking {
+			return false
+		}
+		for _, x := range call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID, Limit: 2000}) {
+			var in struct{ Command string }
+			_ = json.Unmarshal(x.Input, &in)
+			if x.Kind == proto.KindToolUse && strings.Contains(in.Command, "sleep 40") {
+				return true
+			}
+		}
+		return false
+	})
+	pushed := ""
+	setMode := func(mode string) {
+		t.Helper()
+		t0 := time.Now()
+		call[struct{}](t, c, "session.setMode", proto.SessionSetModeParams{ID: s.ID, Mode: mode})
+		info := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID})
+		if info.PermissionMode != mode || info.State != proto.StateWorking {
+			t.Fatalf("after setMode %s: mode %q state %s", mode, info.PermissionMode, info.State)
+		}
+		awaitFor(t, c, "the mode pushed", 5*time.Second, func(pu client.Push) bool {
+			var i proto.SessionInfo
+			_ = json.Unmarshal(pu.Data, &i)
+			if pu.Event == proto.PushSessionState && i.ID == s.ID {
+				pushed = i.PermissionMode
+			}
+			return pushed == mode
+		})
+		t.Logf("setMode %s mid-turn: %v", mode, time.Since(t0))
+	}
+	setMode("plan")
+	if prof, _, _ := codexRolloutSettings(t, dir); prof != ":read-only" {
+		t.Fatalf("plan: rollout %s", prof)
+	}
+	setMode("bypassPermissions")
+	if prof, _, pol := codexRolloutSettings(t, dir); prof != ":danger-full-access" || pol != "never" {
+		t.Fatalf("bypass: rollout %s %s", prof, pol)
+	}
+	codexReply(t, c, s.ID, "slept", 120*time.Second)
+	info := pollInfo(t, c, s.ID, "the turn's end", 60*time.Second, func(i proto.SessionInfo) bool { return i.State == proto.StateIdle })
+	if info.PermissionMode != "bypassPermissions" {
+		t.Fatalf("after the turn: %q", info.PermissionMode)
+	}
 	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
 }

@@ -23,7 +23,7 @@ class _Conn extends ServerConn {
     if (method == 'session.commands') {
       return [
         {'name': 'model', 'description': '모델을 보거나 바꿉니다', 'terminal': true},
-        {'name': 'compact', 'description': '대화를 줄입니다'},
+        {'name': 'compact', 'description': '대화를 줄입니다', 'idleOnly': true},
       ];
     }
     return method.endsWith('.list') ? const [] : <String, dynamic>{};
@@ -76,6 +76,49 @@ void main() {
     await tester.enterText(field, '/');
     await tester.pump();
     expect(find.text('/model'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the / list dims what the agent refuses while it works', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _Conn(key);
+    await tester.binding.setSurfaceSize(const Size(1000, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 's', embedded: true),
+        ),
+      ),
+    );
+    conn.controller('s').updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle'}));
+    await tester.pump();
+    final field = find.byType(TextField).last;
+    await tester.tap(field);
+    await tester.pump();
+    conn.controller('s').updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'working'}));
+    await tester.pump();
+    await tester.enterText(field, '/');
+    await tester.pump();
+    await tester.pump();
+    double opacity(String name) =>
+        tester.widget<Opacity>(find.ancestor(of: find.text(name), matching: find.byType(Opacity)).first).opacity;
+    expect(find.text('작업 중에는 쓸 수 없습니다'), findsOneWidget);
+    expect(find.text('대화를 줄입니다'), findsNothing);
+    expect(opacity('/compact'), lessThan(1));
+    expect(opacity('/model'), 1);
+
+    // Idle: as any other.
+    conn.controller('s').updateInfo(SessionInfo.fromJson({'id': 's', 'state': 'idle'}));
+    await tester.enterText(field, '');
+    await tester.pump();
+    await tester.enterText(field, '/');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('작업 중에는 쓸 수 없습니다'), findsNothing);
+    expect(find.text('대화를 줄입니다'), findsOneWidget);
+    expect(opacity('/compact'), 1);
     await tester.pumpWidget(const SizedBox());
   });
 }

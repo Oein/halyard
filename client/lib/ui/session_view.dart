@@ -84,6 +84,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   /// (they outlive this view, so another tab and back keeps them).
   List<(String id, String name)> get _attachments => ctl.attachments;
 
+  /// The attachments' own scroll, when there are more than fit.
+  final _chips = ScrollController();
+
   /// Uploads in flight; a message sent meanwhile waits for them.
   bool get _uploading => ctl.uploading;
   bool _sending = false;
@@ -96,6 +99,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   final _slashLink = LayerLink();
   final _slashScroll = ScrollController();
   List<SlashCommand> _commands = const [];
+  String? _commandsFor; // ctl.commandsKey they were fetched for
   List<SlashCommand> _matches = const [];
   int _slashIndex = 0;
   String? _slashDismissed;
@@ -218,6 +222,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     _focus.dispose();
     _slashScroll.dispose();
     _scroll.dispose();
+    _chips.dispose();
     super.dispose();
   }
 
@@ -299,6 +304,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   /// Code; the prompt comes back to the input to change and send again.
   Future<void> _rewind(TimelineEvent prompt) async {
     final p = Palette.of(context);
+    // Codex takes back only the conversation; files stay as they are.
+    final codex = ctl.info?.agent == 'codex';
     final restore = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
@@ -319,7 +326,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               const Text('이 메시지와 그 뒤의 대화가 사라지고, 메시지는 입력창으로 돌아옵니다.'),
               const SizedBox(height: 6),
               Text(
-                '코드는 Claude가 이 메시지 뒤에 파일 편집 도구로 바꾼 것만 되돌립니다. Bash로 바꾼 파일은 그대로이고, 그 사이 직접 고친 내용도 덮어씁니다.',
+                codex
+                    ? 'Codex는 대화만 되돌립니다. 그 사이 바뀐 파일은 그대로입니다.'
+                    : '코드는 Claude가 이 메시지 뒤에 파일 편집 도구로 바꾼 것만 되돌립니다. Bash로 바꾼 파일은 그대로이고, 그 사이 직접 고친 내용도 덮어씁니다.',
                 style: TextStyle(fontSize: 12, color: p.muted),
               ),
             ],
@@ -327,13 +336,21 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-          TextButton(onPressed: () => Navigator.pop(context, 'Restore code'), child: const Text('코드만')),
-          OutlinedButton(onPressed: () => Navigator.pop(context, 'Restore conversation'), child: const Text('대화만')),
-          FilledButton(
-            autofocus: true, // Enter presses it
-            onPressed: () => Navigator.pop(context, 'Restore code and conversation'),
-            child: const Text('대화와 코드'),
-          ),
+          if (codex)
+            FilledButton(
+              autofocus: true, // Enter presses it
+              onPressed: () => Navigator.pop(context, 'Restore conversation'),
+              child: const Text('대화 되돌리기'),
+            )
+          else ...[
+            TextButton(onPressed: () => Navigator.pop(context, 'Restore code'), child: const Text('코드만')),
+            OutlinedButton(onPressed: () => Navigator.pop(context, 'Restore conversation'), child: const Text('대화만')),
+            FilledButton(
+              autofocus: true, // Enter presses it
+              onPressed: () => Navigator.pop(context, 'Restore code and conversation'),
+              child: const Text('대화와 코드'),
+            ),
+          ],
         ],
       ),
     );
@@ -464,13 +481,21 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       _hideSlash();
       return;
     }
-    if (_commands.isEmpty) {
+    // Fetched again for another agent (a new session's picker) or model.
+    final key = ctl.commandsKey;
+    if (_commands.isEmpty || _commandsFor != key) {
       ctl.commands().then((c) {
-        if (!mounted || c.isEmpty) return;
+        if (!mounted) return;
+        _commandsFor = key;
+        final had = _commands.isNotEmpty;
         _commands = c;
-        _updateSlash();
+        if (c.isNotEmpty) {
+          _updateSlash();
+        } else if (had) {
+          _hideSlash();
+        }
       }, onError: (_) {});
-      return;
+      if (_commands.isEmpty) return;
     }
     final q = m.group(1)!.toLowerCase();
     final starts = <SlashCommand>[], contains = <SlashCommand>[], described = <SlashCommand>[];
@@ -635,6 +660,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               child: _SlashList(
                 files: _at != null,
                 commands: _matches,
+                busy: ctl.info?.state == SessionState.working,
                 selected: _slashIndex.clamp(0, _matches.length - 1),
                 controller: _slashScroll,
                 onHover: (i) => setState(() => _slashIndex = i),
@@ -676,9 +702,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       return true;
     });
     if (mounted) setState(() => _switchingMode = false);
-    // Codex and Antigravity take their mode as flags when they start.
+    // Claude Code and Codex switch at once (Codex with its /permissions,
+    // which can take a few seconds); the others take their mode as flags
+    // when they start.
     final info = ctl.info;
-    if (ok == true && mounted && info != null && !info.claude && ctl.running) {
+    if (ok == true && mounted && info != null && !info.claude && info.agent != 'codex' && ctl.running) {
       showToast(
         context,
         mode == PermissionMode.bypass
@@ -810,7 +838,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                           child: PortScope(
                             conn: widget.conn,
                             child: ChatActions(
-                              onRewind: info != null && info.running && info.state == SessionState.idle
+                              // Claude Code's rewind, and Codex's; other agents have none rcld drives.
+                              onRewind:
+                                  info != null &&
+                                      info.running &&
+                                      info.state == SessionState.idle &&
+                                      (info.claude || info.agent == 'codex')
                                   ? _rewind
                                   : null,
                               onSendNow: info?.state == SessionState.working
@@ -983,7 +1016,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          RepaintBoundary(child: _composer(context, info, compact)),
+          // Keyed: the progress bar coming and going above it took its
+          // place, and the input was built anew, leaving the / list's
+          // portal controller detached (no list while Claude worked).
+          RepaintBoundary(key: const ValueKey('composer'), child: _composer(context, info, compact)),
         ],
       ],
     );
@@ -1177,9 +1213,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                   onTap: () => showTasks(context, ctl),
                 ),
               ],
-              if (info?.modelName != null && w >= 760) ...[
+              if ((info?.modelName ?? info?.model) != null && w >= 760) ...[
                 const SizedBox(width: 6),
-                Pill(info!.modelName!, color: p.muted, background: p.panel2, bold: false),
+                Pill(info!.modelName ?? info.model!, color: p.muted, background: p.panel2, bold: false),
               ],
               const SizedBox(width: 8),
               if (info != null && !info.claude && info.chat) ...[
@@ -1362,16 +1398,6 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     ),
   );
 
-  /// The effort levels, and what each is for.
-  static const _efforts = [
-    ('auto', '자동', '모델이 알아서 정합니다'),
-    ('low', '낮음', '빠르게, 간단한 일에'),
-    ('medium', '보통', ''),
-    ('high', '높음', '더 깊이 생각합니다'),
-    ('xhigh', '매우 높음', ''),
-    ('max', '최대', '가장 깊이, 가장 느리게'),
-  ];
-
   /// A popup button's ink clipped to its 8px box, so its hover and press
   /// show (a PopupMenuButton with a custom child has no Material of its own).
   /// A [fill] goes on the Material, under the ink, not on the child above it.
@@ -1388,27 +1414,52 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   Widget _effortButton(BuildContext context, SessionInfo? info, {bool compact = false}) {
     final p = Palette.of(context);
     final current = info?.effort ?? 'auto';
-    final label = _efforts.where((e) => e.$1 == current).firstOrNull?.$2 ?? current;
+    final items = effortItems(info?.efforts);
+    final label = effortLabels[current]?.$1 ?? current;
     final claude = info?.claude ?? true;
+    final models = info?.models ?? const <ModelChoice>[];
     final enabled = info != null && (ctl.running || ctl.fresh);
     final iconColor = enabled ? p.muted : p.idle;
     return _menuInk(
       PopupMenuButton<String>(
         popUpAnimationStyle: AnimationStyle.noAnimation,
-        tooltip: 'Effort: 모델이 얼마나 깊이 생각할지',
+        tooltip: models.isEmpty ? 'Effort: 모델이 얼마나 깊이 생각할지' : '모델과 effort',
         enabled: enabled,
-        onSelected: (e) => guard(
-          context,
-          () => widget.conn.call('session.setEffort', {
-            'id': widget.sessionId,
-            // The ultracode row turns it the other way.
-            'effort': e == 'ultracode' ? ((info?.ultracode ?? false) ? 'ultracode off' : 'ultracode on') : e,
-          }),
-        ),
+        onSelected: (e) => _setEffort(e, info),
         offset: const Offset(0, -8),
         position: PopupMenuPosition.over,
         itemBuilder: (context) => [
-          for (final (id, name, hint) in _efforts)
+          // The agent's models, where it lists them (Codex): a phone has no
+          // room for the header's model pill.
+          if (models.isNotEmpty) ...[
+            const PopupMenuItem(enabled: false, height: 28, child: Text('모델', style: TextStyle(fontSize: 11))),
+            for (final m in models)
+              PopupMenuItem(
+                value: 'model:${m.id}',
+                height: menuItemHeight,
+                child: Row(
+                  children: [
+                    m.id == info?.model ? Icon(Icons.check, size: 15, color: p.accent) : const SizedBox(width: 15),
+                    const SizedBox(width: 8),
+                    Text(m.name),
+                    if (m.description.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          m.description,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: p.muted),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            const PopupMenuDivider(),
+            const PopupMenuItem(enabled: false, height: 28, child: Text('Effort', style: TextStyle(fontSize: 11))),
+          ],
+          for (final (id, name, hint) in items)
             PopupMenuItem(
               value: id,
               height: menuItemHeight,
@@ -1484,6 +1535,30 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     );
   }
 
+  /// An effort level, the ultracode row, or a model (`model:<id>`) picked
+  /// in the effort popup.
+  Future<void> _setEffort(String e, SessionInfo? info) async {
+    final model = e.startsWith('model:') ? e.substring(6) : null;
+    final ok = await guard(context, () async {
+      if (model != null) {
+        await widget.conn.call('session.setModel', {'id': widget.sessionId, 'model': model});
+      } else {
+        await widget.conn.call('session.setEffort', {
+          'id': widget.sessionId,
+          // The ultracode row turns it the other way.
+          'effort': e == 'ultracode' ? ((info?.ultracode ?? false) ? 'ultracode off' : 'ultracode on') : e,
+        });
+      }
+      return true;
+    });
+    // Claude Code and Codex switch at once; the others take it at their
+    // next start.
+    final now = ctl.info;
+    if (ok == true && mounted && now != null && ctl.running && !now.claude && now.agent != 'codex') {
+      showToast(context, '다음에 ${josa(_agentShort, '을', '를')} 실행할 때부터 적용됩니다');
+    }
+  }
+
   Widget _modeButton(BuildContext context, SessionInfo? info, {bool compact = false}) {
     final p = Palette.of(context);
     final mode = info?.permissionMode;
@@ -1508,13 +1583,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             PopupMenuItem(
               value: m,
               height: menuItemHeight,
-              child: _ModeItem(mode: m, current: mode == m),
+              child: _ModeItem(mode: m, current: mode == m, codex: info?.agent == 'codex'),
             ),
           const PopupMenuDivider(),
           PopupMenuItem(
             value: PermissionMode.bypass,
             height: menuItemHeight,
-            child: _ModeItem(mode: PermissionMode.bypass, current: bypass, danger: true),
+            child: _ModeItem(mode: PermissionMode.bypass, current: bypass, danger: true, codex: info?.agent == 'codex'),
           ),
         ],
         child: Container(
@@ -1618,19 +1693,30 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (_attachments.isNotEmpty || _uploading)
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: [
-                                for (final a in _attachments)
-                                  FileChip(
-                                    name: a.$2,
-                                    load: () => ctl.download(a.$1),
-                                    onDeleted: () => ctl.removeAttachment(a),
+                            // Many files scroll in a few rows of their own
+                            // instead of pushing the input off the screen.
+                            ConstrainedBox(
+                              constraints: BoxConstraints(maxHeight: isDesktop ? 112 : 74),
+                              child: Scrollbar(
+                                controller: _chips,
+                                child: SingleChildScrollView(
+                                  controller: _chips,
+                                  child: Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final a in _attachments)
+                                        FileChip(
+                                          name: a.$2,
+                                          load: () => ctl.download(a.$1),
+                                          onDeleted: () => ctl.removeAttachment(a),
+                                        ),
+                                      for (final (i, job) in ctl.uploads.indexed)
+                                        _UploadChip(job: job, first: i == 0, onCancel: ctl.cancelUploads),
+                                    ],
                                   ),
-                                for (final (i, job) in ctl.uploads.indexed)
-                                  _UploadChip(job: job, first: i == 0, onCancel: ctl.cancelUploads),
-                              ],
+                                ),
+                              ),
                             ),
                           // No Tab on a phone: the suggestion is a chip to tap.
                           if (!isDesktop && !busy && _suggestion != null)
@@ -1800,6 +1886,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 class _SlashList extends StatelessWidget {
   const _SlashList({
     this.files = false,
+    this.busy = false,
     required this.commands,
     required this.selected,
     required this.controller,
@@ -1813,6 +1900,9 @@ class _SlashList extends StatelessWidget {
 
   /// File paths for an "@" mention rather than commands.
   final bool files;
+
+  /// The agent works: the commands it refuses meanwhile are dimmed.
+  final bool busy;
   final List<SlashCommand> commands;
   final int selected;
   final ScrollController controller;
@@ -1876,81 +1966,85 @@ class _SlashList extends StatelessWidget {
       'synced' => 'claude.ai',
       _ => null,
     };
+    final refused = busy && c.idleOnly && !files;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => onHover(i),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => onPick(c),
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: rowRadius),
-          child: Row(
-            children: [
-              if (files) ...[
-                Icon(
-                  c.name.endsWith('/') ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
-                  size: 14,
-                  color: on ? p.accent : p.muted,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    c.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mono(context, size: 13, color: on ? p.accent : p.text),
+        child: Opacity(
+          opacity: refused ? 0.45 : 1,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: rowRadius),
+            child: Row(
+              children: [
+                if (files) ...[
+                  Icon(
+                    c.name.endsWith('/') ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+                    size: 14,
+                    color: on ? p.accent : p.muted,
                   ),
-                ),
-              ] else
-                // The name and hint as wide as they are (up to a point), the
-                // description the rest: as Flexibles they left their unused
-                // share after the row, and its marks did not line up at the end.
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 240),
-                  child: Text(
-                    '/${c.name}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mono(context, size: 13, color: on ? p.accent : p.text),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      c.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, size: 13, color: on ? p.accent : p.text),
+                    ),
                   ),
-                ),
-              if (c.hint.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 160),
-                  child: Text(
-                    c.hint,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mono(context, size: 12, color: p.idle),
+                ] else
+                  // The name and hint as wide as they are (up to a point), the
+                  // description the rest: as Flexibles they left their unused
+                  // share after the row, and its marks did not line up at the end.
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 240),
+                    child: Text(
+                      '/${c.name}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, size: 13, color: on ? p.accent : p.text),
+                    ),
                   ),
-                ),
-              ],
-              if (!files) ...[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    c.description,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: p.muted),
+                if (c.hint.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 160),
+                    child: Text(
+                      c.hint,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, size: 12, color: p.idle),
+                    ),
                   ),
-                ),
+                ],
+                if (!files) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      refused ? '작업 중에는 쓸 수 없습니다' : c.description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.muted),
+                    ),
+                  ),
+                ],
+                if (c.terminal) ...[
+                  const SizedBox(width: 8),
+                  Tooltip(
+                    message: '결과가 터미널에 표시됩니다',
+                    child: Icon(Icons.terminal, size: 13, color: p.idle),
+                  ),
+                ],
+                if (source != null) ...[
+                  const SizedBox(width: 8),
+                  Pill(source, color: p.muted, background: p.panel, bold: false),
+                ],
               ],
-              if (c.terminal) ...[
-                const SizedBox(width: 8),
-                Tooltip(
-                  message: '결과가 터미널에 표시됩니다',
-                  child: Icon(Icons.terminal, size: 13, color: p.idle),
-                ),
-              ],
-              if (source != null) ...[
-                const SizedBox(width: 8),
-                Pill(source, color: p.muted, background: p.panel, bold: false),
-              ],
-            ],
+            ),
           ),
         ),
       ),
@@ -1959,10 +2053,21 @@ class _SlashList extends StatelessWidget {
 }
 
 class _ModeItem extends StatelessWidget {
-  const _ModeItem({required this.mode, required this.current, this.danger = false});
+  const _ModeItem({required this.mode, required this.current, this.danger = false, this.codex = false});
   final String mode;
   final bool current;
   final bool danger;
+
+  /// Codex's session: its own name for the mode is shown.
+  final bool codex;
+
+  /// Codex's permission profile for [mode], as its /permissions names it.
+  static String codexName(String mode) => switch (mode) {
+    PermissionMode.plan => '읽기 전용 (Read Only)',
+    PermissionMode.auto => '알아서 승인 (Approve for me)',
+    PermissionMode.bypass => '전체 권한 (Full Access)',
+    _ => '승인 요청 (Ask for approval)',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -1990,6 +2095,7 @@ class _ModeItem extends StatelessWidget {
                   style: TextStyle(fontWeight: FontWeight.w500, color: danger ? p.red : p.text),
                 ),
                 Text(PermissionMode.describe(mode), style: TextStyle(fontSize: 12, color: p.muted)),
+                if (codex) Text('Codex: ${codexName(mode)}', style: TextStyle(fontSize: 11, color: p.idle)),
               ],
             ),
           ),
@@ -2437,3 +2543,23 @@ class _UploadChip extends StatelessWidget {
     );
   }
 }
+
+/// The effort levels' names and what each is for.
+const effortLabels = {
+  'auto': ('자동', '모델이 알아서 정합니다'),
+  'low': ('낮음', '빠르게, 간단한 일에'),
+  'medium': ('보통', ''),
+  'high': ('높음', '더 깊이 생각합니다'),
+  'xhigh': ('매우 높음', ''),
+  'max': ('최대', '가장 깊이, 가장 느리게'),
+  'ultra': ('울트라', '가장 깊이, 일을 알아서 나눠 맡깁니다'),
+};
+
+/// The levels Claude Code takes, when the server lists none for the model.
+const _defaultEfforts = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/// The effort popup's rows (id, name, hint): the levels the server lists
+/// for the session's model ([SessionInfo.efforts]), else Claude Code's.
+List<(String, String, String)> effortItems(List<String>? efforts) => [
+  for (final id in efforts ?? _defaultEfforts) (id, effortLabels[id]?.$1 ?? id, effortLabels[id]?.$2 ?? ''),
+];

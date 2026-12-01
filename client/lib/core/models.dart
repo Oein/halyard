@@ -84,6 +84,8 @@ class SessionInfo {
     this.streaming,
     this.streamingCut = false,
     this.suggestion,
+    this.models = const [],
+    this.efforts,
   });
 
   final String id;
@@ -173,6 +175,13 @@ class SessionInfo {
   /// reply: the transcript has no trace of those.
   final Set<int> interrupts;
 
+  /// The models the session's agent can switch to (Codex's), for
+  /// session.setModel; empty when it lists none.
+  final List<ModelChoice> models;
+
+  /// The effort levels its model takes, 'auto' first; null: the app's own.
+  final List<String>? efforts;
+
   bool get bypass => permissionMode == 'bypassPermissions';
 
   /// Claude Code is running in this session.
@@ -227,6 +236,11 @@ class SessionInfo {
     streaming: j['streaming'] as String?,
     streamingCut: j['streamingCut'] as bool? ?? false,
     suggestion: (j['suggestion'] as String?)?.isEmpty ?? true ? null : j['suggestion'] as String,
+    models: [for (final m in (j['models'] as List? ?? const [])) ModelChoice.fromJson(m as Map<String, dynamic>)],
+    efforts: switch (j['efforts']) {
+      final List l when l.isNotEmpty => [for (final e in l) e as String],
+      _ => null,
+    },
   );
 
   /// Model name from the statusline, e.g. "Opus 5.5".
@@ -238,9 +252,41 @@ class SessionInfo {
   /// Context window size in tokens, from the statusline.
   int? get contextSize => ((status?['context_window'] as Map?)?['context_window_size'] as num?)?.toInt();
 
+  /// Tokens in the context window now, when the status tells them exactly
+  /// (Codex's); Claude Code's leaves them to be worked out from the percent.
+  int? get contextTokens => ((status?['context_window'] as Map?)?['current_tokens'] as num?)?.toInt();
+
   /// Lines added and removed in this session, from the statusline.
   int get linesAdded => ((status?['cost'] as Map?)?['total_lines_added'] as num?)?.toInt() ?? 0;
   int get linesRemoved => ((status?['cost'] as Map?)?['total_lines_removed'] as num?)?.toInt() ?? 0;
+}
+
+/// A model an agent can switch to, with the effort levels it takes.
+class ModelChoice {
+  const ModelChoice({
+    required this.id,
+    required this.name,
+    this.description = '',
+    this.efforts = const [],
+    this.defaultEffort,
+  });
+
+  final String id;
+  final String name;
+  final String description;
+  final List<String> efforts;
+  final String? defaultEffort;
+
+  factory ModelChoice.fromJson(Map<String, dynamic> j) => ModelChoice(
+    id: j['id'] as String,
+    name: switch (j['name']) {
+      final String n when n.isNotEmpty => n,
+      _ => j['id'] as String,
+    },
+    description: j['description'] as String? ?? '',
+    efforts: [for (final e in (j['efforts'] as List? ?? const [])) e as String],
+    defaultEffort: j['defaultEffort'] as String?,
+  );
 }
 
 abstract final class EventKind {
@@ -581,8 +627,18 @@ class HistoryEntry {
     this.modifiedAt,
     required this.known,
     this.archived = false,
+    this.agent,
+    this.path,
   });
+
+  /// Claude Code's session id, or the thread id of [agent]'s ("codex").
   final String claudeSessionId;
+
+  /// The agent that ran it; null for Claude Code.
+  final String? agent;
+
+  /// Its transcript on the server.
+  final String? path;
   final String title;
   final String? firstPrompt;
   final DateTime? modifiedAt;
@@ -598,6 +654,8 @@ class HistoryEntry {
     modifiedAt: _time(j['modifiedAt']),
     known: j['known'] as bool? ?? false,
     archived: j['archived'] as bool? ?? false,
+    agent: j['agent'] as String?,
+    path: j['path'] as String?,
   );
 }
 
@@ -913,7 +971,14 @@ class GitHubOwner {
 /// Claude Code's permission modes.
 /// A slash command offered when typing "/" in the composer.
 class SlashCommand {
-  const SlashCommand(this.name, this.description, {this.hint = '', this.source = '', this.terminal = false});
+  const SlashCommand(
+    this.name,
+    this.description, {
+    this.hint = '',
+    this.source = '',
+    this.terminal = false,
+    this.idleOnly = false,
+  });
 
   /// Without the slash.
   final String name;
@@ -929,6 +994,9 @@ class SlashCommand {
   /// Answers with a screen shown only in the terminal.
   final bool terminal;
 
+  /// The agent refuses it while it works (Codex's /compact).
+  final bool idleOnly;
+
   /// Needs arguments before it can run.
   bool get needsArgs => hint.startsWith('<');
 
@@ -938,6 +1006,7 @@ class SlashCommand {
     hint: j['hint'] as String? ?? '',
     source: j['source'] as String? ?? '',
     terminal: j['terminal'] as bool? ?? false,
+    idleOnly: j['idleOnly'] as bool? ?? false,
   );
 }
 

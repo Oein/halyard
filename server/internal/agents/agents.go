@@ -131,7 +131,10 @@ func (a Agent) lookPath() string {
 
 // ModeArgs are the flags that start agent id in the app's permission mode
 // (Claude Code's names: bypassPermissions, auto, acceptEdits, plan).
-// Codex skipping permissions is its "yolo" mode.
+// Codex skipping permissions is its "yolo" mode; acceptEdits is Codex's
+// default workspace profile (it asks before what the sandbox stops), plan
+// its read-only one. A running Codex switches with /permissions
+// (CodexProfileFor).
 func ModeArgs(id, mode string) []string {
 	switch id {
 	case "codex":

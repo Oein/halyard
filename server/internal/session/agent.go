@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,13 +15,16 @@ import (
 
 	"remotecl/server/internal/agents"
 	"remotecl/server/internal/claude"
+	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/proto"
 	"remotecl/server/internal/store"
 )
 
 // Sessions of agents other than Claude Code run the same way, in a PTY,
 // but without Claude Code's hooks and transcript: the app shows them as
-// their terminal, and rcld follows their state from the screen.
+// their terminal, and rcld follows their state from the screen. Codex
+// tells more: its rollout (agents.CodexParser) and, from 0.172, hooks of
+// Claude Code's kind (codexhooks.go).
 
 // launchAgent starts session s's agent (s.Agent is not Claude Code).
 func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
@@ -29,6 +35,22 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	path := a.Path()
 	if path == "" {
 		return fmt.Errorf("%s is not installed on the server", a.Name)
+	}
+	s, err := m.agentWorktree(s, firstPrompt)
+	if err != nil {
+		return err
+	}
+	dir := s.Cwd
+	if s.WorktreePath != "" {
+		dir = s.WorktreePath
+	}
+	// The live first: its token goes into the hooks' commands.
+	l := newLive(m, s, randHex(16))
+	l.agent = a
+	l.mode = s.PermissionMode
+	l.transcript = ""
+	if agents.HasTranscript(a.ID) && s.Started && s.AgentSession != "" {
+		l.transcript = agents.TranscriptPath(a.ID, s.AgentSession)
 	}
 	var args []string
 	switch {
@@ -42,18 +64,30 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	if s.Effort != "" && a.ID == "codex" {
 		args = append(args, "-c", "model_reasoning_effort="+s.Effort)
 	}
-	args = append(args, agents.ModeArgs(a.ID, s.PermissionMode)...)
-	if m.cfg.AutoTrust {
-		if err := agents.Trust(a.ID, s.Cwd); err != nil {
-			log.Printf("session %s: trusting %s for %s: %v", s.ID, s.Cwd, a.Name, err)
-		}
+	if s.Model != "" && a.ID == "codex" {
+		args = append(args, "-m", s.Model)
 	}
-	l := newLive(m, s, randHex(16))
-	l.agent = a
-	l.mode = s.PermissionMode
-	l.transcript = ""
-	if agents.HasTranscript(a.ID) && s.Started && s.AgentSession != "" {
-		l.transcript = agents.TranscriptPath(a.ID, s.AgentSession)
+	if a.ID == "codex" && !agents.CodexConfigHas("model_reasoning_summary") {
+		// Reasoning summaries, for the thinking rows (Codex's default
+		// writes none).
+		args = append(args, "-c", "model_reasoning_summary=auto")
+	}
+	if a.ID == "codex" && m.self != "" && m.cfg != nil {
+		link := hooks.Link{Socket: m.cfg.SocketPath(), Session: s.ID, Token: l.token}
+		if agents.CodexHasHooks() {
+			// Note: the flag that runs rcld's hooks untrusted runs the
+			// user's own untrusted ones (~/.codex/hooks.json) too.
+			l.codexHooks = true
+			args = append(args, hooks.CodexHookArgs(m.self, link, m.cfg.PermissionTimeout())...)
+		}
+		// rcld's own MCP tools (share_port), as Claude Code has them.
+		args = append(args, hooks.CodexMCPArgs(m.self, link)...)
+	}
+	args = append(args, agents.ModeArgs(a.ID, s.PermissionMode)...)
+	if m.cfg != nil && m.cfg.AutoTrust {
+		if err := agents.Trust(a.ID, dir); err != nil {
+			log.Printf("session %s: trusting %s for %s: %v", s.ID, dir, a.Name, err)
+		}
 	}
 	m.mu.Lock()
 	if m.lives[s.ID] != nil {
@@ -62,7 +96,7 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	}
 	m.lives[s.ID] = l
 	m.mu.Unlock()
-	proc, err := claude.Start(claude.Spec{Path: path, Args: args, Dir: s.Cwd})
+	proc, err := claude.Start(claude.Spec{Path: path, Args: args, Dir: dir})
 	if err != nil {
 		m.mu.Lock()
 		delete(m.lives, s.ID)
@@ -76,9 +110,118 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	}); err != nil {
 		log.Printf("session %s: %v", s.ID, err)
 	}
-	log.Printf("session %s: %s started (pid %d) in %s", s.ID, a.Name, proc.Pid(), s.Cwd)
+	log.Printf("session %s: %s started (pid %d) in %s", s.ID, a.Name, proc.Pid(), dir)
 	l.startAgent(proc, firstPrompt)
 	return nil
+}
+
+// agentWorktree gives session s, run by another agent than Claude Code,
+// the worktree it is to work in, laid out as claude -w lays out its own
+// (removeWorktree and Delete clean it up alike): named now if it was left
+// to the first prompt, made if not there yet. s comes back in it. A
+// worktree that cannot be made fails the start: the agent must not work
+// in the project's own checkout instead.
+func (m *Manager) agentWorktree(s store.Session, firstPrompt string) (store.Session, error) {
+	if s.WantWorktree && s.Worktree == "" && !s.Started {
+		title := ""
+		if s.TitleSet {
+			title = s.Title
+		}
+		s.Worktree = worktreeName("", title, firstPrompt, s.ID)
+		if _, err := m.store.UpdateSession(s.ID, func(x *store.Session) { x.Worktree = s.Worktree }); err != nil {
+			return s, err
+		}
+	}
+	if s.Worktree == "" {
+		return s, nil
+	}
+	if s.WorktreePath != "" {
+		if fi, err := os.Stat(s.WorktreePath); err == nil && fi.IsDir() {
+			return s, nil
+		}
+	}
+	project := s.Cwd
+	if s.ProjectID != "" {
+		if p, err := m.store.Project(s.ProjectID); err == nil && p.Path != "" {
+			project = p.Path
+		}
+	}
+	wt, err := ensureAgentWorktree(project, s.Worktree)
+	if err != nil {
+		return s, fmt.Errorf("worktree %s: %w", s.Worktree, err)
+	}
+	s.WorktreePath, s.Cwd = wt, wt
+	if _, err := m.store.UpdateSession(s.ID, func(x *store.Session) {
+		x.WorktreePath, x.Cwd = wt, wt
+	}); err != nil {
+		return s, err
+	}
+	return s, nil
+}
+
+// ensureAgentWorktree makes the worktree name of the git repository at
+// project, where claude -w makes its own: <project>/.claude/worktrees/
+// <name>, on branch worktree-<name> (a new one, or the one left from
+// before). One already there is used as it is.
+func ensureAgentWorktree(project, name string) (string, error) {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("invalid worktree name %q", name)
+	}
+	if fi, err := os.Stat(project); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("no project folder %s", project)
+	}
+	path := filepath.Join(project, ".claude", "worktrees", name)
+	git := func(args ...string) error {
+		out, err := exec.Command("git", append([]string{"-C", project}, args...)...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if fi, err := os.Stat(path); err == nil && fi.IsDir() && isWorktreeOf(project, path) {
+		return path, nil
+	} else if err != nil {
+		// Its folder deleted by hand, the worktree is still registered
+		// (git worktree add refuses the path then): forgotten first.
+		_ = git("worktree", "prune")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	branch := "worktree-" + name
+	err := git("worktree", "add", "-b", branch, path)
+	if err != nil && git("rev-parse", "--verify", "--quiet", "refs/heads/"+branch) == nil {
+		// The branch is left from an earlier worktree of the name.
+		err = git("worktree", "add", path, branch)
+	}
+	if err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// isWorktreeOf tells whether path is one of the worktrees of the git
+// repository at project.
+func isWorktreeOf(project, path string) bool {
+	out, err := exec.Command("git", "-C", project, "worktree", "list", "--porcelain").Output()
+	if err != nil {
+		return false
+	}
+	want := realPath(path)
+	for _, line := range strings.Split(string(out), "\n") {
+		if p, ok := strings.CutPrefix(line, "worktree "); ok && realPath(p) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// realPath is path with its symlinks resolved, where it can be.
+func realPath(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return filepath.Clean(path)
 }
 
 // agentSettle is how long an agent's screen stays still before rcld reads
@@ -92,6 +235,7 @@ const agentMaxSettle = 1500 * time.Millisecond
 
 func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 	l.proc = proc
+	l.tty = proc
 	cols, rows := proc.Size()
 	l.term = vt10x.New(vt10x.WithSize(cols, rows))
 	// What the agent wrote before rcld subscribed is in the snapshot: an
@@ -110,6 +254,9 @@ func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 		}
 		l.mu.Unlock()
 		go l.findAgentTranscript()
+	}
+	if l.agent.ID == "codex" {
+		go l.watchCodex()
 	}
 	l.broadcast()
 	go func() {
@@ -164,7 +311,9 @@ func (l *live) watchAgentScreen(b []byte) {
 }
 
 func (l *live) watchAgentScreenLocked(b []byte) {
-	_, _ = l.term.Write(b)
+	// Dim drawn as blink, as for Claude Code: Codex's empty input box shows
+	// its placeholder dim (agents.CodexComposerText).
+	_, _ = l.term.Write(l.dim.Rewrite(b))
 	// Codex's reply streams on its screen, as Claude Code's does.
 	if l.agent.ID == "codex" && l.streamTimer == nil {
 		l.streamTimer = time.AfterFunc(streamEvery, l.checkStream)
@@ -217,6 +366,9 @@ func (l *live) checkAgentScreen() {
 	l.mu.Unlock()
 	if settled {
 		l.markReady()
+		if l.agent.ID == "codex" {
+			l.codexFromFooter(screen)
+		}
 	}
 	state := proto.StateIdle
 	switch {
@@ -233,12 +385,20 @@ func (l *live) checkAgentScreen() {
 	l.mu.Lock()
 	errPending := l.oscErr
 	l.oscErr = false
+	codexTurns := l.codexTurns
+	if t := l.codex.Turn; codexTurns && t.Active && state == proto.StateIdle && !t.StartedAt.Before(l.startedAt.Add(-2*time.Second)) {
+		// Codex's rollout says its turn goes on: a screen read between
+		// two frames of its spinner is not its end, which the rollout
+		// tells (codexTurnEdge). A turn an earlier run left unfinished
+		// (a thread resumed with /resume) goes on no more.
+		state = proto.StateWorking
+	}
 	if !settled && state != proto.StateWorking && osc != "blocked" {
 		// Nothing a half-drawn frame can be trusted with.
 		prev := l.state
 		l.mu.Unlock()
 		if errPending && agentAlert(prev, prev, true, false) != "" {
-			l.m.n.Alert(l.id, proto.AlertError, l.title(), "")
+			l.agentErrorAlert(screen)
 		}
 		return
 	}
@@ -256,9 +416,30 @@ func (l *live) checkAgentScreen() {
 	}
 	l.mu.Unlock()
 	l.setState(state, false)
-	if kind := agentAlert(prev, state, errPending, sawWork); kind != "" {
+	kind := agentAlert(prev, state, errPending, sawWork)
+	switch {
+	case kind == proto.AlertDone && codexTurns:
+		// Codex's rollout tells its turns' ends, with their replies.
+	case kind == proto.AlertError:
+		l.agentErrorAlert(screen)
+	case kind != "":
+		if kind == proto.AlertDone && l.agentsRunning() {
+			// Its subagents go on: not finished yet.
+			kind = proto.AlertBackground
+		}
 		l.m.n.Alert(l.id, kind, l.title(), "")
 	}
+}
+
+// agentErrorAlert alerts an error the agent reported (OSC 7501's
+// state=error). Codex's names it on its screen; one its rollout told
+// too is alerted once (codexErrorAlert).
+func (l *live) agentErrorAlert(screen string) {
+	if l.agent.ID == "codex" {
+		l.codexErrorAlert(agents.CodexErrorLine(screen))
+		return
+	}
+	l.m.n.Alert(l.id, proto.AlertError, l.title(), "")
 }
 
 // agentAlert tells which alert, if any, an agent's change of state from
@@ -327,12 +508,39 @@ func (l *live) agentInput(text string) error {
 	if !l.agent.Paste {
 		return l.proc.SendText(text)
 	}
-	if err := l.proc.Write([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {
-		return err
+	// A prompt sent to a Codex in a turn steers that turn (Codex takes it
+	// in at once): it is not queued, as Claude Code's are, and Codex
+	// writes nothing of the kind (no KindQueued), so the apps never offer
+	// to send it at once.
+	if l.agent.ID == "codex" && strings.HasPrefix(text, "/") {
+		// Codex's command popup may take the first Enter.
+		if err := l.codexSubmitSlash(text); err != nil {
+			return err
+		}
+		l.setState(proto.StateWorking, false)
+		return nil
 	}
-	// Enter in the same write as the paste is dropped by some (Codex).
-	time.Sleep(200 * time.Millisecond)
-	if err := l.proc.Write([]byte("\r")); err != nil {
+	var sh *proto.RunningShell
+	if l.agent.ID == "codex" {
+		// Codex's "!" command, shown running until its item is written
+		// (it has no output file of Claude Code's for watchShell).
+		sh = l.startShell(text)
+	}
+	tty := l.ttyIO()
+	err := tty.Write([]byte("\x1b[200~" + text + "\x1b[201~"))
+	if err == nil {
+		// Enter in the same write as the paste is dropped by some (Codex).
+		time.Sleep(200 * time.Millisecond)
+		err = tty.Write([]byte("\r"))
+	}
+	if err != nil {
+		if sh != nil {
+			l.mu.Lock()
+			if l.shell == sh {
+				l.shell = nil
+			}
+			l.mu.Unlock()
+		}
 		return err
 	}
 	l.setState(proto.StateWorking, false)
@@ -366,11 +574,12 @@ func (m *Manager) SetAgent(id, agent string) (proto.SessionInfo, error) {
 	return m.notifyState(id)
 }
 
-var efforts = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true, "auto": true}
+var efforts = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true, "ultra": true, "auto": true}
 
 // SetEffort sets a session's effort level, for its next start and, in a
-// running Claude Code, at once (its /effort command). "ultracode on" and
-// "ultracode off" go to a running Claude Code only.
+// running Claude Code or Codex, at once (Claude Code's /effort, Codex's
+// /model --reasoning). "ultracode on" and "ultracode off" go to a running
+// Claude Code only.
 func (m *Manager) SetEffort(id, effort string) (proto.SessionInfo, error) {
 	s, err := m.store.Session(id)
 	if err != nil {
@@ -385,8 +594,26 @@ func (m *Manager) SetEffort(id, effort string) (proto.SessionInfo, error) {
 	if ultracode && (l == nil || !claudeCode) {
 		return proto.SessionInfo{}, errors.New("ultracode is for a running Claude Code session")
 	}
-	if l != nil && claudeCode {
+	if effort == "ultra" && claudeCode {
+		return proto.SessionInfo{}, fmt.Errorf("unknown effort %q", effort)
+	}
+	if s.Agent == "codex" && effort != "auto" {
+		// The levels the model takes, when Codex's cache tells.
+		model := s.Model
+		if l != nil {
+			model, _ = l.codexCurrent(s.Model)
+		}
+		if m, ok := agents.FindCodexModel(model); ok && !m.SupportsEffort(effort) {
+			return proto.SessionInfo{}, fmt.Errorf("%s는 effort %s를 지원하지 않습니다", m.DisplayName, effort)
+		}
+	}
+	switch {
+	case l != nil && claudeCode:
 		if err := l.input("/effort " + effort); err != nil {
+			return proto.SessionInfo{}, err
+		}
+	case l != nil && s.Agent == "codex":
+		if err := l.codexSetEffort(effort, s.Model); err != nil {
 			return proto.SessionInfo{}, err
 		}
 	}
@@ -398,6 +625,69 @@ func (m *Manager) SetEffort(id, effort string) (proto.SessionInfo, error) {
 		if _, err := m.store.UpdateSession(id, func(x *store.Session) { x.Effort = stored }); err != nil {
 			return proto.SessionInfo{}, err
 		}
+	}
+	return m.notifyState(id)
+}
+
+// SetModel switches a session's model, and its effort when given ("auto"
+// for the model's default): at once in a running Codex (/model) or Claude
+// Code (/model), else for its next start.
+func (m *Manager) SetModel(id, model, effort string) (proto.SessionInfo, error) {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	model = strings.TrimSpace(model)
+	if model == "" || strings.ContainsAny(model, " \t\r\n") {
+		return proto.SessionInfo{}, fmt.Errorf("invalid model %q", model)
+	}
+	if effort != "" && !efforts[effort] {
+		return proto.SessionInfo{}, fmt.Errorf("unknown effort %q", effort)
+	}
+	claudeCode := s.Agent == "" || s.Agent == agents.Claude
+	if effort == "ultra" && claudeCode {
+		return proto.SessionInfo{}, fmt.Errorf("unknown effort %q", effort)
+	}
+	if s.Agent == "codex" && len(agents.CodexModels()) > 0 {
+		if _, ok := agents.FindCodexModel(model); !ok {
+			return proto.SessionInfo{}, fmt.Errorf("Codex 모델 %s을(를) 알 수 없습니다", model)
+		}
+	}
+	stored := s.Effort
+	if effort != "" {
+		stored = effort
+		if stored == "auto" {
+			stored = ""
+		}
+	}
+	l := m.get(id)
+	switch {
+	case l == nil:
+		// A level the new model does not take would fail Codex's start.
+		if cm, ok := agents.FindCodexModel(model); ok && s.Agent == "codex" && stored != "" && !cm.SupportsEffort(stored) {
+			stored = ""
+		}
+	case s.Agent == "codex":
+		if stored, err = l.codexSetModel(model, effort, s.Model, s.Effort); err != nil {
+			return proto.SessionInfo{}, err
+		}
+	case claudeCode:
+		if err := l.input("/model " + model); err != nil {
+			return proto.SessionInfo{}, err
+		}
+		if effort != "" {
+			if err := l.input("/effort " + effort); err != nil {
+				return proto.SessionInfo{}, err
+			}
+		}
+	default:
+		return proto.SessionInfo{}, errors.New("이 에이전트는 실행 중에 모델을 바꿀 수 없습니다. 멈춘 뒤 바꾸세요")
+	}
+	if _, err := m.store.UpdateSession(id, func(x *store.Session) {
+		x.Model = model
+		x.Effort = stored
+	}); err != nil {
+		return proto.SessionInfo{}, err
 	}
 	return m.notifyState(id)
 }
@@ -425,6 +715,13 @@ func (l *live) findAgentTranscript() {
 			return
 		case <-tick.C:
 		}
+		// Found meanwhile some other way (Codex's SessionStart hook).
+		l.mu.Lock()
+		known := l.transcript != ""
+		l.mu.Unlock()
+		if known {
+			return
+		}
 		id, path := agents.FindNew(l.agent.ID, s.Cwd, since)
 		if path == "" {
 			continue
@@ -443,4 +740,16 @@ func (l *live) findAgentTranscript() {
 		l.broadcast()
 		return
 	}
+}
+
+// agentsRunning tells whether any of the session's subagents still runs.
+func (l *live) agentsRunning() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, a := range l.agents {
+		if a.Running {
+			return true
+		}
+	}
+	return false
 }

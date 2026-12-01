@@ -53,22 +53,84 @@ List<Map> latestTodos(List<TimelineEvent> events) {
   return const [];
 }
 
-class Inspector extends StatelessWidget {
+class Inspector extends StatefulWidget {
   const Inspector({super.key, required this.ctl, this.onTerminal, this.projectPath});
   final SessionController ctl;
   final VoidCallback? onTerminal;
   final String? projectPath;
 
   @override
+  State<Inspector> createState() => _InspectorState();
+}
+
+class _InspectorState extends State<Inspector> {
+  // What is worked out from the events, kept until they change: the info
+  // updates that come every 200 ms while a reply streams leave them alone.
+  SessionController? _of;
+  int _revision = -1;
+  List<Map> _todos = const [];
+  Goal? _goal;
+  List<FileChange> _files = const [];
+
+  // The changed files' rows, kept with what they were built from.
+  Object? _rowsFrom;
+  List<Widget> _fileRows = const [];
+
+  void _derive() {
+    final ctl = widget.ctl;
+    if (identical(ctl, _of) && ctl.revision == _revision) return;
+    _of = ctl;
+    _revision = ctl.revision;
+    _todos = latestTodos(ctl.events);
+    _goal = Goal.latest(ctl.events);
+    _files = fileChanges(ctl.events, ctl.results);
+  }
+
+  List<Widget> _rows(BuildContext context, String? base) {
+    final p = Palette.of(context);
+    final from = (_files, base, p);
+    if (from == _rowsFrom) return _fileRows;
+    _rowsFrom = from;
+    return _fileRows = [
+      for (final f in _files.reversed)
+        Tooltip(
+          message: f.path,
+          waitDuration: rowTooltipWait,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: rowInset, vertical: 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _relative(f.path, base),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context),
+                  ),
+                ),
+                if (f.added > 0) Text(' +${f.added}', style: mono(context, color: p.green)),
+                if (f.removed > 0) Text(' −${f.removed}', style: mono(context, color: p.red)),
+              ],
+            ),
+          ),
+        ),
+    ];
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final ctl = widget.ctl;
+    final onTerminal = widget.onTerminal;
+    final projectPath = widget.projectPath;
     return ListenableBuilder(
       listenable: ctl,
       builder: (context, _) {
+        _derive();
         final info = ctl.info;
-        final todos = latestTodos(ctl.events);
-        final goal = Goal.latest(ctl.events);
-        final files = fileChanges(ctl.events, ctl.results);
+        final todos = _todos;
+        final goal = _goal;
+        final files = _files;
         final pct = info?.contextPercent;
         final size = info?.contextSize;
         return Material(
@@ -98,7 +160,7 @@ class Inspector extends StatelessWidget {
                       child: Text(
                         size == null
                             ? '아직 정보 없음'
-                            : '${_tokens((pct ?? 0) / 100 * size)} / ${_tokens(size.toDouble())} 토큰',
+                            : '${_tokens(info?.contextTokens?.toDouble() ?? (pct ?? 0) / 100 * size)} / ${_tokens(size.toDouble())} 토큰',
                         style: TextStyle(fontSize: 12, color: p.muted),
                       ),
                     ),
@@ -106,12 +168,7 @@ class Inspector extends StatelessWidget {
                   ],
                 ),
               ),
-              if (todos.isNotEmpty) ...[
-                const SizedBox(height: 22),
-                const _Inset(SectionLabel('계획')),
-                const SizedBox(height: 6),
-                for (final t in todos) _Inset(TodoLine(t)),
-              ],
+              if (todos.isNotEmpty) ...[const SizedBox(height: 22), _Plan(todos)],
               if (info != null && info.workflows.isNotEmpty) ...[
                 const SizedBox(height: 22),
                 FoldSection(
@@ -156,34 +213,7 @@ class Inspector extends StatelessWidget {
                 title: '바뀐 파일 · ${files.length}',
                 children: [
                   if (files.isEmpty) _Inset(Text('아직 없음', style: TextStyle(fontSize: 12, color: p.muted))),
-                  ClampedColumn(
-                    id: 'files',
-                    visible: 7,
-                    children: [
-                      for (final f in files.reversed)
-                        Tooltip(
-                          message: f.path,
-                          waitDuration: rowTooltipWait,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: rowInset, vertical: 2),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _relative(f.path, info?.cwd ?? projectPath),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: mono(context),
-                                  ),
-                                ),
-                                if (f.added > 0) Text(' +${f.added}', style: mono(context, color: p.green)),
-                                if (f.removed > 0) Text(' −${f.removed}', style: mono(context, color: p.red)),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                  ClampedColumn(id: 'files', visible: 7, children: _rows(context, info?.cwd ?? projectPath)),
                 ],
               ),
               const SizedBox(height: 22),
@@ -274,6 +304,75 @@ class Inspector extends StatelessWidget {
   }
 }
 
+/// Claude's plan (the newest TodoWrite), folded like the other sections:
+/// a few steps from the one under way, the rest behind "더 보기", each
+/// held to two lines.
+class _Plan extends StatelessWidget {
+  const _Plan(this.todos);
+  final List<Map> todos;
+
+  @override
+  Widget build(BuildContext context) {
+    final done = todos.where((t) => t['status'] == 'completed').length;
+    // The window starts a step before the first one not done, so the step
+    // under way is in view; the done ones before it go behind the fold.
+    final current = todos.indexWhere((t) => t['status'] != 'completed');
+    final start = current <= 1 ? 0 : current - 1;
+    final ordered = [...todos.skip(start), ...todos.take(start)];
+    return FoldSection(
+      id: 'plan',
+      title: '계획 · $done/${todos.length}',
+      children: [
+        ClampedColumn(id: 'todos', visible: 6, children: [for (final t in ordered) _Inset(_TodoRow(t))]),
+      ],
+    );
+  }
+}
+
+/// A step of the plan in two lines at most; the whole of it on hover or a
+/// long press.
+class _TodoRow extends StatelessWidget {
+  const _TodoRow(this.todo);
+  final Map todo;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final status = todo['status'];
+    final (glyph, color) = switch (status) {
+      'completed' => ('✓', p.green),
+      'in_progress' => ('◐', p.accent),
+      _ => ('○', p.muted),
+    };
+    final text = '${todo['content'] ?? todo['activeForm'] ?? ''}';
+    final line = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 18,
+            child: Text(glyph, style: TextStyle(color: color)),
+          ),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: status == 'completed' ? p.muted : p.text,
+                decoration: status == 'completed' ? TextDecoration.lineThrough : null,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (text.length < 60) return line;
+    return Tooltip(message: text, waitDuration: rowTooltipWait, child: line);
+  }
+}
+
 /// Lines a plain (non-row) part of the inspector up with the rows and the
 /// fold headers, which sit [rowInset] in.
 class _Inset extends StatelessWidget {
@@ -312,7 +411,7 @@ class _Ports extends StatelessWidget {
         final count = shared.length + opened.length;
         Widget row({required int port, required String path, required String title, bool claude = false}) => HoverTile(
           chevron: false,
-          tooltip: '눌러서 앱에서 열기',
+          tooltip: '$title · 눌러서 앱에서 열기',
           onTap: () => _open(context, port, path),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: rowInset, vertical: 4),
@@ -353,14 +452,21 @@ class _Ports extends StatelessWidget {
           children: [
             if (count == 0)
               _Inset(Text('Claude가 공유하거나 직접 연 포트가 여기 나옵니다', style: TextStyle(fontSize: 12, color: p.muted))),
-            for (final s in shared)
-              row(
-                port: s.port,
-                path: s.path,
-                title: s.label.isEmpty ? 'Claude가 공유' : '${s.label} · Claude가 공유',
-                claude: true,
-              ),
-            for (final port in opened) row(port: port, path: '/', title: '직접 연 포트'),
+            // A few, the rest behind "더 보기" like the other sections.
+            ClampedColumn(
+              id: 'ports',
+              visible: 3,
+              children: [
+                for (final s in shared)
+                  row(
+                    port: s.port,
+                    path: s.path,
+                    title: s.label.isEmpty ? 'Claude가 공유' : '${s.label} · Claude가 공유',
+                    claude: true,
+                  ),
+                for (final port in opened) row(port: port, path: '/', title: '직접 연 포트'),
+              ],
+            ),
           ],
         );
       },
