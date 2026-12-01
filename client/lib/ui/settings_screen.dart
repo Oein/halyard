@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../data/storage.dart';
 import '../platform/notifications.dart';
 import '../state/app_state.dart';
+import '../platform/tray.dart';
 import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
@@ -98,6 +99,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const _Section('세션'),
           _Card(
             children: [
+              if (AppTray.supported)
+                SwitchListTile(
+                  title: Text(Platform.isMacOS ? '창을 닫아도 메뉴 막대에 남기' : '창을 닫아도 알림 영역에 남기'),
+                  subtitle: const Text('창을 닫으면 앱이 아이콘으로 남아 계속 돌고, 알림도 계속 옵니다. 아이콘 메뉴에서 다시 열거나 종료합니다.'),
+                  value: app.keepInTray,
+                  onChanged: app.setKeepInTray,
+                ),
               if (!kIsWeb && Platform.isMacOS)
                 SwitchListTile(
                   title: const Text('macOS 기본 전체 화면 사용'),

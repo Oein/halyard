@@ -84,6 +84,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     compactHeader = await storage.get('compactHeader') == 'true';
     nativeFullScreen = await storage.get('nativeFullScreen') != 'false';
+    keepInTray = await storage.get('keepInTray') != 'false';
     unawaited(_tellNativeFullScreen());
     lastAgent = await storage.get('lastAgent') ?? 'claude';
     try {
@@ -426,6 +427,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     lastAgent = id;
     notifyListeners();
     unawaited(_storage.set('lastAgent', id));
+  }
+
+  /// Desktop: closing the window leaves the app in the menu bar (the
+  /// notification area on Windows), running, rather than quitting it.
+  bool keepInTray = true;
+
+  void setKeepInTray(bool on) {
+    keepInTray = on;
+    notifyListeners();
+    unawaited(_storage.set('keepInTray', '$on'));
   }
 
   /// macOS: its own full screen (a Space of its own), the default; off,
