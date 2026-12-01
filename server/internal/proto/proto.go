@@ -423,6 +423,12 @@ type ServerInfo struct {
 	IdleStopMinutes int `json:"idleStopMinutes"`
 }
 
+// ServerSetProjectsDirParams sets ServerInfo.ProjectsDir: where clones and
+// new projects go (made if missing); empty goes back to the config's.
+type ServerSetProjectsDirParams struct {
+	Path string `json:"path"`
+}
+
 // ServerSetIdleStopParams sets ServerInfo.IdleStopMinutes.
 type ServerSetIdleStopParams struct {
 	Minutes int `json:"minutes"`

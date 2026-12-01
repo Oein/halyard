@@ -414,6 +414,13 @@ class ServerConn extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Where clones and new projects go on the server (made if missing);
+  /// empty goes back to its config's folder.
+  Future<void> setProjectsDir(String path) async {
+    info = ServerInfo.fromJson(await call('server.setProjectsDir', {'path': path}) as Map<String, dynamic>);
+    notifyListeners();
+  }
+
   /// Names the server for every device; an empty name means its hostname.
   Future<void> renameServer(String name) => call('server.rename', {'name': name});
 

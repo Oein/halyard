@@ -112,12 +112,23 @@ func (h *Hub) Rename(name string) error {
 	return nil
 }
 
+// projectsDir is the projects folder set from the app, else the config's.
+func (h *Hub) projectsDir() string {
+	if h.mgr != nil {
+		return h.mgr.ProjectsDir()
+	}
+	if d := h.Store.ProjectsDir(); d != "" {
+		return d
+	}
+	return h.ProjectsDir
+}
+
 func (h *Hub) info(c *client) proto.ServerInfo {
 	home, _ := os.UserHomeDir()
 	return proto.ServerInfo{
 		Version: h.Version, ProtocolVersion: proto.ProtocolVersion, Hostname: h.Name(),
 		PublicURL: h.PublicURL(), ClaudeVersion: h.ClaudeVersion, DeviceID: c.device.ID,
-		Home: home, ProjectsDir: h.ProjectsDir, PushEnabled: h.Push != nil && h.Push.Enabled(),
+		Home: home, ProjectsDir: h.projectsDir(), PushEnabled: h.Push != nil && h.Push.Enabled(),
 		IdleStopMinutes: h.Store.IdleStopMinutes(),
 	}
 }

@@ -1632,3 +1632,32 @@ func TestRealUltracode(t *testing.T) {
 	awaitFor(t, c, "ultracode off", 30*time.Second, ultracode(false))
 	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
 }
+
+// The projects folder set from the app: made if missing, shown to every
+// device, a file or a relative path refused, empty back to the config's.
+func TestSetProjectsDir(t *testing.T) {
+	e := start(t)
+	c, _ := e.pair("desk")
+	dir := filepath.Join(t.TempDir(), "work", "projects")
+	info := call[proto.ServerInfo](t, c, "server.setProjectsDir", proto.ServerSetProjectsDirParams{Path: dir})
+	if info.ProjectsDir != dir {
+		t.Fatalf("projects dir %q", info.ProjectsDir)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Fatalf("not made: %v", err)
+	}
+	if e.mgr.ProjectsDir() != dir {
+		t.Fatalf("manager uses %q", e.mgr.ProjectsDir())
+	}
+	file := filepath.Join(t.TempDir(), "f")
+	_ = os.WriteFile(file, nil, 0o600)
+	for _, bad := range []string{file, "relative/path"} {
+		if _, err := callErr(c, "server.setProjectsDir", proto.ServerSetProjectsDirParams{Path: bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	info = call[proto.ServerInfo](t, c, "server.setProjectsDir", proto.ServerSetProjectsDirParams{Path: ""})
+	if info.ProjectsDir != e.cfg.ProjectsDir {
+		t.Fatalf("back to the config's: %q, want %q", info.ProjectsDir, e.cfg.ProjectsDir)
+	}
+}

@@ -95,6 +95,9 @@ type state struct {
 	// IdleStopMinutes stops a session's Claude once it has been idle this
 	// long; 0 never does.
 	IdleStopMinutes int `json:"idleStopMinutes,omitempty"`
+	// ProjectsDir, set from the app, takes the place of the config's
+	// projectsDir: where clones and new projects go. Empty: the config's.
+	ProjectsDir string `json:"projectsDir,omitempty"`
 }
 
 type Store struct {
@@ -255,6 +258,20 @@ func (s *Store) SetIdleStopMinutes(n int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.st.IdleStopMinutes = n
+	return s.saveLocked()
+}
+
+// ProjectsDir is the projects folder set from the app; empty: none.
+func (s *Store) ProjectsDir() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.ProjectsDir
+}
+
+func (s *Store) SetProjectsDir(dir string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.ProjectsDir = dir
 	return s.saveLocked()
 }
 

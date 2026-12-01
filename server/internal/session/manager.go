@@ -862,7 +862,7 @@ func (m *Manager) Promote(p proto.SessionPromoteParams) (proto.SessionInfo, erro
 	}
 	dest := p.Path
 	if dest == "" {
-		dest = filepath.Join(m.cfg.ProjectsDir, name)
+		dest = filepath.Join(m.ProjectsDir(), name)
 	}
 	dest, err = filepath.Abs(expandHome(dest))
 	if err != nil {
@@ -909,6 +909,34 @@ func moveDir(src, dst string) error {
 		return fmt.Errorf("copy %s: %v: %s", src, err, out)
 	}
 	return os.RemoveAll(src)
+}
+
+// ProjectsDir is where clones and new projects go: the folder set from
+// the app, else the config's.
+func (m *Manager) ProjectsDir() string {
+	if d := m.store.ProjectsDir(); d != "" {
+		return d
+	}
+	return expandHome(m.cfg.ProjectsDir)
+}
+
+// SetProjectsDir sets the projects folder (made if missing); empty goes
+// back to the config's.
+func (m *Manager) SetProjectsDir(dir string) error {
+	dir = strings.TrimSpace(dir)
+	if dir != "" {
+		dir = filepath.Clean(expandHome(dir))
+		if !filepath.IsAbs(dir) {
+			return errors.New("give the folder as a full path (/… or ~/…)")
+		}
+		if st, err := os.Stat(dir); err == nil && !st.IsDir() {
+			return fmt.Errorf("%s is a file, not a folder", dir)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return m.store.SetProjectsDir(dir)
 }
 
 func expandHome(p string) string {

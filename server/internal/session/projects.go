@@ -124,7 +124,7 @@ func (m *Manager) CloneProject(ctx context.Context, p proto.ProjectCloneParams) 
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 		return proto.Project{}, errors.New("invalid project name")
 	}
-	dest := filepath.Join(expandHome(m.cfg.ProjectsDir), name)
+	dest := filepath.Join(m.ProjectsDir(), name)
 	if _, err := os.Stat(dest); err == nil {
 		return proto.Project{}, fmt.Errorf("%s already exists", dest)
 	}

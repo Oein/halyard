@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../state/server_conn.dart';
@@ -500,6 +501,27 @@ class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMix
   String? _error;
   bool _hidden = false;
 
+  /// The path being typed in place of the path bar, or null.
+  TextEditingController? _typing;
+
+  @override
+  void dispose() {
+    _typing?.dispose();
+    super.dispose();
+  }
+
+  void _startTyping() {
+    final c = TextEditingController(text: _listing?.path ?? '');
+    c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length);
+    setState(() => _typing = c);
+  }
+
+  void _stopTyping() {
+    final c = _typing;
+    setState(() => _typing = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) => c?.dispose());
+  }
+
   @override
   bool get wantKeepAlive => true;
 
@@ -554,8 +576,43 @@ class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMix
                 onPressed: l?.parent == null ? null : () => _go(l!.parent!),
               ),
               const SizedBox(width: 6),
+              // A click on the path types one instead; Enter goes there,
+              // Esc or a click elsewhere puts the path back.
               Expanded(
-                child: Text(l?.path ?? '', style: mono(context), overflow: TextOverflow.ellipsis),
+                child: _typing != null
+                    ? CallbackShortcuts(
+                        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stopTyping},
+                        child: TapRegion(
+                          onTapOutside: (_) => _stopTyping(),
+                          child: TextField(
+                            controller: _typing,
+                            autofocus: true,
+                            style: mono(context),
+                            decoration: const InputDecoration(isDense: true, hintText: '/path/to/folder 또는 ~/…'),
+                            onSubmitted: (v) async {
+                              final path = v.trim();
+                              if (path.isEmpty) return _stopTyping();
+                              await _go(path);
+                              if (mounted && _error == null) _stopTyping();
+                            },
+                          ),
+                        ),
+                      )
+                    : Tooltip(
+                        message: '눌러서 경로 입력',
+                        waitDuration: rowTooltipWait,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.text,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: l == null ? null : _startTyping,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Text(l?.path ?? '', style: mono(context), overflow: TextOverflow.ellipsis),
+                            ),
+                          ),
+                        ),
+                      ),
               ),
               IconBtn(
                 icon: _hidden ? Icons.visibility : Icons.visibility_off_outlined,

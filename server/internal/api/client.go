@@ -635,6 +635,17 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return h.info(c), nil
+	case "server.setProjectsDir":
+		p, err := decode[proto.ServerSetProjectsDirParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.SetProjectsDir(p.Path); err != nil {
+			return nil, err
+		}
+		// Every device shows the folder.
+		h.each(func(o *client) { o.push(proto.PushServerInfo, h.info(o)) })
+		return h.info(c), nil
 	case "server.rename":
 		p, err := decode[proto.ServerRenameParams](req.Params)
 		if err != nil {

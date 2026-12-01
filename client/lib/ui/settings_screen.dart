@@ -210,7 +210,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (info != null) ...[
                 _Row('rcld', info.version),
                 if (info.claudeVersion != null) _Row('Claude Code', info.claudeVersion!),
-                _Row('프로젝트 폴더', info.projectsDir, monospace: true),
+                _Row(
+                  '프로젝트 폴더',
+                  info.projectsDir,
+                  monospace: true,
+                  onEdit: () async {
+                    final v = await promptText(
+                      context,
+                      title: '프로젝트 폴더',
+                      initial: info.projectsDir,
+                      label: '서버의 폴더',
+                      hint: '~/projects · 비우면 설정 파일의 폴더',
+                      confirm: '바꾸기',
+                    );
+                    if (v != null && context.mounted) await guard(context, () => conn.setProjectsDir(v));
+                  },
+                ),
                 _Row('푸시 알림', info.pushEnabled ? '서버에서 켜짐' : '서버에 설정되지 않음'),
               ],
               _Row('서버 ID', conn.profile.serverId, selectable: true, monospace: true),
@@ -580,17 +595,20 @@ class _Card extends StatelessWidget {
 }
 
 class _Row extends StatelessWidget {
-  const _Row(this.k, this.v, {this.selectable = false, this.monospace = false});
+  const _Row(this.k, this.v, {this.selectable = false, this.monospace = false, this.onEdit});
   final String k;
   final String v;
   final bool selectable;
   final bool monospace;
 
+  /// A value that can be changed: the row opens an editor on a click.
+  final VoidCallback? onEdit;
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final style = monospace ? mono(context) : null;
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -602,9 +620,12 @@ class _Row extends StatelessWidget {
           Expanded(
             child: selectable ? SelectableText(v, style: style) : Text(v, style: style),
           ),
+          if (onEdit != null) Icon(Icons.edit_outlined, size: 14, color: p.muted),
         ],
       ),
     );
+    if (onEdit == null) return row;
+    return InkWell(onTap: onEdit, child: row);
   }
 }
 
