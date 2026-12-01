@@ -3,6 +3,7 @@ package session
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"remotecl/server/internal/agents"
 	"remotecl/server/internal/proto"
@@ -24,6 +25,9 @@ func TestAgentApprovalIsAMenu(t *testing.T) {
 	l.agent, _ = agents.Find("codex")
 	l.term = vt10x.New(vt10x.WithSize(100, 16))
 	l.state = proto.StateWorking
+	// The reply streaming off the screen is Claude Code's; no process here.
+	l.streamTimer = time.NewTimer(time.Hour)
+	l.streamTimer.Stop()
 	_, _ = l.term.Write([]byte("\x1b[2J\x1b[H" +
 		"  $ gh repo view Oein/slyder-android --json nameWithOwner\r\n\r\n" +
 		"› 1. Yes, proceed (y)\r\n" +
