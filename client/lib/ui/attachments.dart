@@ -80,7 +80,7 @@ class AttachmentStrip extends StatelessWidget {
       children: [
         for (final f in files)
           attachKind(f.name) == AttachKind.image
-              ? FileThumb(name: f.name, load: () => load(f.id))
+              ? FileThumb(name: f.name, cacheKey: 'attachment:${f.id}', load: () => load(f.id))
               : FileChip(name: f.name, load: () => load(f.id)),
       ],
     );
@@ -90,9 +90,47 @@ class AttachmentStrip extends StatelessWidget {
 /// An image as a thumbnail; tapping it opens the preview. The hover is a
 /// translucent wash over the image, which would hide ink drawn under it.
 class FileThumb extends StatefulWidget {
-  const FileThumb({super.key, required this.name, required this.load});
+  const FileThumb({super.key, required this.name, required this.load, this.cacheKey});
   final String name;
   final Future<Uint8List> Function() load;
+
+  /// Names the file across thumbnails ("attachment:<id>", "read:<path>"):
+  /// one built again (scrolled away and back, its row rebuilt) shows the
+  /// bytes already fetched, with no empty frame while they come again. An
+  /// image reloading under the pointer changed the row's height, which
+  /// moved the pointer out and in again, and it flickered on and on.
+  final String? cacheKey;
+
+  /// Fetched thumbnails by [cacheKey], the most recent last: the fetch,
+  /// and its bytes once they came (shown at once by the next thumbnail).
+  static final _cache = <String, ({Future<Uint8List> fetch, Uint8List? bytes})>{};
+  static const _cacheSize = 64;
+
+  static Future<Uint8List> _fetch(String? key, Future<Uint8List> Function() load) {
+    if (key == null) return load();
+    final hit = _cache.remove(key);
+    if (hit != null) {
+      _cache[key] = hit;
+      return hit.fetch;
+    }
+    final f = load();
+    _cache[key] = (fetch: f, bytes: null);
+    f.then(
+      (bytes) {
+        if (identical(_cache[key]?.fetch, f)) _cache[key] = (fetch: f, bytes: bytes);
+      },
+      // A failed fetch is not kept, so a later one tries again.
+      onError: (Object _) {
+        if (identical(_cache[key]?.fetch, f)) _cache.remove(key);
+      },
+    );
+    while (_cache.length > _cacheSize) {
+      _cache.remove(_cache.keys.first);
+    }
+    return f;
+  }
+
+  static Uint8List? _cached(String? key) => key == null ? null : _cache[key]?.bytes;
 
   @override
   State<FileThumb> createState() => _FileThumbState();
@@ -102,12 +140,14 @@ class _FileThumbState extends State<FileThumb> {
   bool _hover = false;
 
   // Kept across hover rebuilds, which would otherwise fetch it again.
-  late Future<Uint8List> _data = widget.load();
+  late Future<Uint8List> _data = FileThumb._fetch(widget.cacheKey, widget.load);
 
   @override
   void didUpdateWidget(FileThumb old) {
     super.didUpdateWidget(old);
-    if (old.name != widget.name) _data = widget.load();
+    if (old.name != widget.name || old.cacheKey != widget.cacheKey) {
+      _data = FileThumb._fetch(widget.cacheKey, widget.load);
+    }
   }
 
   @override
@@ -132,8 +172,9 @@ class _FileThumbState extends State<FileThumb> {
             clipBehavior: Clip.antiAlias,
             child: FutureBuilder(
               future: _data,
+              initialData: FileThumb._cached(widget.cacheKey),
               builder: (context, snap) => switch (snap) {
-                AsyncSnapshot(:final data?) => Image.memory(data, fit: BoxFit.contain),
+                AsyncSnapshot(:final data?) => Image.memory(data, fit: BoxFit.contain, gaplessPlayback: true),
                 AsyncSnapshot(hasError: true) => Icon(Icons.broken_image_outlined, color: p.muted),
                 _ => const SizedBox(width: 48, height: 48),
               },

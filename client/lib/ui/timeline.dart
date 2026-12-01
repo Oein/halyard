@@ -1409,7 +1409,7 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
                     Container(
                       alignment: Alignment.centerLeft,
                       padding: const EdgeInsets.only(top: 8),
-                      child: FileThumb(name: path.split('/').last, load: () => read(path)),
+                      child: FileThumb(name: path.split('/').last, cacheKey: 'read:$path', load: () => read(path)),
                     )
                   else if ((
                         ChatActions.of(context)?.workflowFor(use?.toolUseId),
