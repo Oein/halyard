@@ -74,6 +74,17 @@ class _HomeScreenState extends State<HomeScreen> {
       if (id == _alertReq) _hideAlert();
     });
     HardwareKeyboard.instance.addHandler(_onKey);
+    // Opened for another server (from the server menu, whose closing hands
+    // the focus back to where it was, gone with the old screen): the
+    // input takes it once the menu is out of the way.
+    if (isDesktop) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _focusRequest++);
+        });
+        WidgetsBinding.instance.scheduleFrame();
+      });
+    }
   }
 
   AppState? _app;

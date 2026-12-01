@@ -388,7 +388,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     var files = const <String>[];
     Uint8List? image;
     try {
-      files = await Pasteboard.files();
+      // A link copied from a browser comes back among the "files" too (an
+      // NSURL on macOS): only files on this computer go up, the rest pastes
+      // as text.
+      files = [
+        for (final f in await Pasteboard.files())
+          if (_localFile(f) case final path?) path,
+      ];
       if (files.isEmpty) image = await Pasteboard.image;
     } catch (_) {
       // Not every platform has these; text still pastes.
@@ -414,6 +420,22 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           selection: TextSelection.collapsed(offset: sel.start + text.length),
           composing: TextRange.empty,
         );
+  }
+
+  /// [f] as a path to an existing file on this computer, or null (a web
+  /// link, or nothing there).
+  static String? _localFile(String f) {
+    var path = f;
+    final uri = Uri.tryParse(f);
+    if (uri != null && uri.hasScheme && uri.scheme.length > 1) {
+      if (uri.scheme != 'file') return null;
+      path = uri.toFilePath();
+    }
+    try {
+      return File(path).existsSync() || Directory(path).existsSync() ? path : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// The "/" button: starts a command in an empty composer.

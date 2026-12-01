@@ -91,8 +91,11 @@ abstract final class LocalServer {
     final was = await _listenAddr();
     final fixed = await _writeConfig();
     if (await running()) {
-      if (!fixed) return;
-      // It runs with the old settings; start it again with the new ones.
+      // An rcld from before the app was updated keeps running (it outlives
+      // the app): one of another version is started again from this one.
+      final stale = await _staleVersion();
+      if (!fixed && !stale) return;
+      // It runs with the old settings, or is an older rcld: start it again.
       if (was != null) await _stop(was);
     }
     final log = [_root, 'rcld.log'].join(_sep);
@@ -121,6 +124,19 @@ abstract final class LocalServer {
       if (await running()) return;
     }
     throw LocalServerException('rcld가 시작되지 않았습니다. $log를 확인하세요.');
+  }
+
+  /// Whether the rcld running is not the one in this app: `rcld status`
+  /// names the running server's version, `rcld version` this binary's.
+  static Future<bool> _staleVersion() async {
+    try {
+      String version(Object out) => RegExp(r'rcld (\S+?)[,\s]').firstMatch('$out\n')?.group(1) ?? '';
+      final running = version((await _rcld(['status'])).stdout);
+      final mine = version((await _rcld(['version'])).stdout);
+      return running.isNotEmpty && mine.isNotEmpty && running != mine;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Timer? _watch;
