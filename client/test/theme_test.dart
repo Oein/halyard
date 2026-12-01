@@ -10,6 +10,7 @@ import 'package:remote_cl/state/app_state.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/home_screen.dart';
+import 'package:remote_cl/ui/inspector.dart';
 import 'package:remote_cl/ui/settings_screen.dart';
 import 'package:remote_cl/ui/split_layout.dart';
 import 'package:remote_cl/core/models.dart';
@@ -393,6 +394,41 @@ void main() {
     await tester.tap(find.byTooltip('헤더 자세히'));
     await tester.pump();
     expect(find.textContaining('/w/app'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the inspector shows, narrower, when the sidebar and it were made wide', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final app = (await tester.runAsync(() => AppState.forTest(AppStorage(_Mem()), key)))!;
+    final conn = _Conn(key);
+    conn.sessions['a'] = SessionInfo.fromJson({'id': 'a', 'state': 'idle', 'title': 'Fix the bug', 'cwd': '/w/app'});
+    conn.layout = PaneLayout()..open('a');
+    // Both made wide: 520 + 640 beside a 1300 window left no 620px for the
+    // session, and the inspector's button showed nothing.
+    app.setPaneWidths(sidebar: 520, inspector: 640);
+    await tester.binding.setSurfaceSize(const Size(1300, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      AppScope(
+        state: app,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: HomeScreen(conn: conn),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final inspector = find.byType(Inspector);
+    expect(inspector, findsOneWidget);
+    final w = tester.getSize(inspector).width;
+    expect(w, lessThan(640), reason: 'it gives way');
+    expect(w, greaterThanOrEqualTo(220));
+    expect(app.inspectorWidth, 640, reason: 'the width it was made is kept for a wider window');
+    // A wider window shows it at the width it was made.
+    await tester.binding.setSurfaceSize(const Size(1900, 800));
+    await tester.pump();
+    expect(tester.getSize(inspector).width, 640);
     await tester.pumpWidget(const SizedBox());
   });
 

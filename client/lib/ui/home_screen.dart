@@ -29,7 +29,13 @@ import 'theme.dart';
 import 'widgets.dart';
 
 const _wide = 840.0; // phones and tablets: sidebar beside the session from here
-const _minCenter = 620.0; // the session's least width beside the inspector
+// The session's least width beside the inspector, and the inspector's.
+// The inspector gives way (down to its least) before it is hidden, so its
+// button always shows it where there is any room; it used to need the
+// session's comfortable 620px beside its full width, and vanished when
+// the sidebar or the inspector had been made wide.
+const _minCenter = 380.0;
+const _minInspector = 220.0;
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.conn});
@@ -545,7 +551,12 @@ class _HomeScreenState extends State<HomeScreen> {
         _sidebarFolded = folded;
       });
     }
-    if (!folded) app.setPaneWidths(sidebar: x);
+    if (!folded) {
+      // With the inspector open, the sidebar stops where the inspector
+      // would be squeezed out.
+      final most = box.size.width - 5 - 5 - _minCenter - _minInspector;
+      app.setPaneWidths(sidebar: _inspector && _selected != null && x > most ? most : x);
+    }
   }
 
   void _endSidebarDrag(AppState app) {
@@ -967,9 +978,16 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
     final app = AppScope.of(context);
-    _roomForInspector =
-        MediaQuery.sizeOf(context).width - (_sidebar ? app.sidebarWidth + 5 : 0) >= app.inspectorWidth + _minCenter;
+    return LayoutBuilder(builder: (context, box) => _centerRow(context, app, sel, box.maxWidth));
+  }
+
+  /// The panes and, beside them, the inspector as wide as it was made, or
+  /// as wide as leaves the panes [_minCenter].
+  Widget _centerRow(BuildContext context, AppState app, String? sel, double width) {
+    final room = width - 5 - _minCenter; // 5: the resizer
+    _roomForInspector = room >= _minInspector;
     _showInspector = _inspector && _roomForInspector && sel != null;
+    final inspectorWidth = app.inspectorWidth.clamp(_minInspector, room < _minInspector ? _minInspector : room);
     final running = conn.sessions[sel]?.running ?? false;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -980,12 +998,13 @@ class _HomeScreenState extends State<HomeScreen> {
         // The inspector follows the focused pane.
         if (_showInspector) ...[
           PaneResizer(
-            onDrag: (dx) => app.setPaneWidths(inspector: app.inspectorWidth - dx),
+            // From the width it shows at, which may be less than it was made.
+            onDrag: (dx) => app.setPaneWidths(inspector: (inspectorWidth - dx).clamp(_minInspector, room)),
             onEnd: () => app.setPaneWidths(save: true),
             onReset: () => app.setPaneWidths(inspector: AppState.defaultInspectorWidth, save: true),
           ),
           SizedBox(
-            width: app.inspectorWidth,
+            width: inspectorWidth,
             child: RepaintBoundary(
               child: Inspector(
                 key: ValueKey('inspector-$sel'),
