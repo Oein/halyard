@@ -41,10 +41,10 @@ class ServerProfile {
   String? alias;
 
   /// The name shown: the alias if there is one; the local server is
-  /// "이 Mac" until its owner names it.
+  /// "이 Mac" ("이 PC" on Windows) until its owner names it.
   String get label {
     if (alias?.trim().isNotEmpty ?? false) return alias!.trim();
-    return local && (name.isEmpty || name == Platform.localHostname) ? '이 Mac' : name;
+    return local && (name.isEmpty || name == Platform.localHostname) ? (Platform.isWindows ? '이 PC' : '이 Mac') : name;
   }
 
   /// The server's own name when an alias stands in for it.

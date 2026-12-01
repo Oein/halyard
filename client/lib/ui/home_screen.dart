@@ -824,7 +824,7 @@ class _HomeScreenState extends State<HomeScreen> {
               },
               itemBuilder: (_) => [
                 if (LocalServer.supported) ...[
-                  server('local', conn.profile.local, item(app.localServer?.label ?? '이 Mac', '로컬')),
+                  server('local', conn.profile.local, item(app.localServer?.label ?? LocalServer.thisComputer, '로컬')),
                   if (app.remoteServers.isNotEmpty) const PopupMenuDivider(),
                 ],
                 for (final s in app.remoteServers)

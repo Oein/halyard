@@ -15,10 +15,13 @@ import 'widgets.dart';
 /// Adds a server by scanning the QR code from `rcld pair`, or pasting its
 /// rcl:// link.
 class PairScreen extends StatefulWidget {
-  const PairScreen({super.key, this.first = false});
+  const PairScreen({super.key, this.first = false, this.error});
 
   /// True when no server is paired yet: there is nowhere to go back to.
   final bool first;
+
+  /// Why it shows: starting this computer's rcld failed.
+  final String? error;
 
   @override
   State<PairScreen> createState() => _PairScreenState();
@@ -27,7 +30,7 @@ class PairScreen extends StatefulWidget {
 class _PairScreenState extends State<PairScreen> {
   final _link = TextEditingController();
   late final TextEditingController _name;
-  String? _error;
+  late String? _error = widget.error;
   bool _scanning = false;
   bool _busy = false;
 
@@ -100,17 +103,25 @@ class _PairScreenState extends State<PairScreen> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text('내 Linux 서버에서 실행 중인 Claude Code를 씁니다.', style: t.textTheme.bodyLarge),
+                Text(
+                  LocalServer.supported
+                      ? '${LocalServer.thisComputer}나 내 서버에서 실행하는 Claude Code를 씁니다.'
+                      : '내 서버에서 실행 중인 Claude Code를 씁니다.',
+                  style: t.textTheme.bodyLarge,
+                ),
                 const SizedBox(height: 24),
               ],
               if (LocalServer.supported && widget.first) ...[
                 FilledButton.tonalIcon(
                   onPressed: _busy ? null : _useLocal,
-                  icon: const Icon(Icons.laptop_mac, size: 18),
-                  label: const Text('이 Mac에서 실행'),
+                  icon: const Icon(Icons.computer, size: 18),
+                  label: Text('${LocalServer.thisComputer}에서 실행'),
                 ),
                 const SizedBox(height: 6),
-                Text('앱에 들어 있는 rcld를 이 Mac에서 띄워 바로 연결합니다. 앱을 닫아도 세션은 계속 돕니다.', style: t.textTheme.bodySmall),
+                Text(
+                  '앱에 들어 있는 rcld를 ${LocalServer.thisComputer}에서 띄워 바로 연결합니다. 앱을 닫아도 세션은 계속 돕니다.',
+                  style: t.textTheme.bodySmall,
+                ),
                 const SizedBox(height: 20),
                 Text('다른 서버에 연결', style: t.textTheme.titleSmall),
                 const SizedBox(height: 4),

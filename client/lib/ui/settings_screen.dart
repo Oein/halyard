@@ -187,7 +187,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ListTile(
                 title: const Text('다른 기기 연결'),
-                subtitle: Text(conn.profile.local ? '다른 기기에서 이 Mac의 Claude Code를 씁니다' : 'QR 코드나 링크로 다른 기기를 페어링합니다'),
+                subtitle: Text(
+                  conn.profile.local
+                      ? '다른 기기에서 ${LocalServer.thisComputer}의 Claude Code를 씁니다'
+                      : 'QR 코드나 링크로 다른 기기를 페어링합니다',
+                ),
                 trailing: const Icon(Icons.qr_code_2, size: 16),
                 enabled: conn.connected,
                 onTap: () async {
@@ -315,8 +319,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               if (LocalServer.supported && app.localServer == null)
                 ListTile(
-                  leading: const Icon(Icons.laptop_mac, size: 18),
-                  title: const Text('이 Mac에서 실행'),
+                  leading: const Icon(Icons.computer, size: 18),
+                  title: Text('${LocalServer.thisComputer}에서 실행'),
                   subtitle: const Text('앱에 들어 있는 rcld를 띄워 연결합니다'),
                   onTap: () async {
                     await guard(context, app.useLocal);

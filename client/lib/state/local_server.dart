@@ -1,5 +1,5 @@
-// The rcld bundled with the macOS app, run on this computer so the app
-// can use it like any paired server, without a tunnel.
+// The rcld bundled with the desktop apps (macOS, Windows), run on this
+// computer so the app can use it like any paired server, without a tunnel.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -9,32 +9,62 @@ import 'package:flutter/foundation.dart';
 import '../core/models.dart';
 
 abstract final class LocalServer {
-  static bool get supported => Platform.isMacOS;
+  static bool get supported => !kIsWeb && (Platform.isMacOS || Platform.isWindows);
 
-  static String get _home => Platform.environment['HOME'] ?? '';
-  static String get _root => [_home, 'Library', 'Application Support', 'remote-cl', 'rcld'].join('/');
+  static bool get _win => Platform.isWindows;
+  static String get _sep => _win ? r'\' : '/';
 
-  /// The rcld binary in the app bundle: `Contents/Resources/rcld-darwin-<arch>`.
+  /// What the app calls this computer: "이 Mac", "이 PC".
+  static String get thisComputer => _win ? '이 PC' : '이 Mac';
+
+  static String get _home => Platform.environment[_win ? 'USERPROFILE' : 'HOME'] ?? '';
+  static String get _root => _win
+      ? [
+          Platform.environment['LOCALAPPDATA'] ?? [_home, 'AppData', 'Local'].join(_sep),
+          'remote-cl',
+          'rcld',
+        ].join(_sep)
+      : [_home, 'Library', 'Application Support', 'remote-cl', 'rcld'].join('/');
+
+  /// The rcld binary in the app: `Contents/Resources/rcld-darwin-<arch>` in
+  /// the macOS bundle, `rcld.exe` beside Halyard.exe on Windows.
   static String get binary {
+    if (_win) return [File(Platform.resolvedExecutable).parent.path, 'rcld.exe'].join(_sep);
     final contents = File(Platform.resolvedExecutable).parent.parent.path;
     final arch = Platform.version.contains('arm64') ? 'arm64' : 'amd64';
     return [contents, 'Resources', 'rcld-darwin-$arch'].join('/');
   }
 
+  /// The environment's PATH variable as it is spelled (Windows: "Path").
+  static String get _pathKey => Platform.environment.keys.where((k) => k.toUpperCase() == 'PATH').firstOrNull ?? 'PATH';
+
   static Map<String, String> get _env {
-    // An app opened from Finder gets a bare PATH; claude, git and gh
-    // usually live in one of these.
-    final path = [
-      [_home, '.local', 'bin'].join('/'),
-      [_home, '.claude', 'local'].join('/'),
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-      Platform.environment['PATH'] ?? '/usr/bin:/bin:/usr/sbin:/sbin',
-    ].join(':');
+    final String path;
+    if (_win) {
+      // Where Claude Code's installer, npm and winget put claude, git, gh.
+      final appData = Platform.environment['APPDATA'] ?? '';
+      final local = Platform.environment['LOCALAPPDATA'] ?? '';
+      path = [
+        [_home, '.local', 'bin'].join(_sep),
+        if (appData.isNotEmpty) [appData, 'npm'].join(_sep),
+        if (local.isNotEmpty) [local, 'Microsoft', 'WinGet', 'Links'].join(_sep),
+        Platform.environment[_pathKey] ?? '',
+      ].join(';');
+    } else {
+      // An app opened from Finder gets a bare PATH; claude, git and gh
+      // usually live in one of these.
+      path = [
+        [_home, '.local', 'bin'].join('/'),
+        [_home, '.claude', 'local'].join('/'),
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+        Platform.environment['PATH'] ?? '/usr/bin:/bin:/usr/sbin:/sbin',
+      ].join(':');
+    }
     return {
-      'RCLD_CONFIG_DIR': [_root, 'config'].join('/'),
-      'RCLD_DATA_DIR': [_root, 'data'].join('/'),
-      'PATH': path,
+      'RCLD_CONFIG_DIR': [_root, 'config'].join(_sep),
+      'RCLD_DATA_DIR': [_root, 'data'].join(_sep),
+      _pathKey: path,
     };
   }
 
@@ -65,15 +95,27 @@ abstract final class LocalServer {
       // It runs with the old settings; start it again with the new ones.
       if (was != null) await _stop(was);
     }
-    final log = [_root, 'rcld.log'].join('/');
-    // A login shell picks up the PATH from the user's profile as well.
-    final shell = Platform.environment['SHELL'] ?? '/bin/zsh';
-    await Process.start(
-      shell,
-      ['-lc', r'exec "$0" serve >>"$1" 2>&1', binary, log],
-      environment: _env,
-      mode: ProcessStartMode.detached,
-    );
+    final log = [_root, 'rcld.log'].join(_sep);
+    if (_win) {
+      // Detached: no console window, and it outlives the app; it writes
+      // its log to the file it is given.
+      await Directory(_root).create(recursive: true);
+      await Process.start(
+        binary,
+        ['serve'],
+        environment: {..._env, 'RCLD_LOG_FILE': log},
+        mode: ProcessStartMode.detached,
+      );
+    } else {
+      // A login shell picks up the PATH from the user's profile as well.
+      final shell = Platform.environment['SHELL'] ?? '/bin/zsh';
+      await Process.start(
+        shell,
+        ['-lc', r'exec "$0" serve >>"$1" 2>&1', binary, log],
+        environment: _env,
+        mode: ProcessStartMode.detached,
+      );
+    }
     for (var i = 0; i < 40; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (await running()) return;
@@ -144,7 +186,7 @@ abstract final class LocalServer {
   /// rcld listening on every interface is reached on loopback from here.
   static String _dialable(String addr) => addr.startsWith('0.0.0.0:') ? '127.0.0.1:${addr.substring(8)}' : addr;
 
-  static File get _config => File([_root, 'config', 'config.json'].join('/'));
+  static File get _config => File([_root, 'config', 'config.json'].join(_sep));
 
   /// How other devices reach the local rcld, from its config: not at all
   /// (loopback, no tunnel), on this network (direct, on every interface),
@@ -163,7 +205,11 @@ abstract final class LocalServer {
   /// tunnel when it has none, so devices can follow the tunnel as it moves.
   static Future<void> setShare(LocalShare mode, {String? rendezvous}) async {
     if (mode == LocalShare.internet && cloudflared() == null) {
-      throw const LocalServerException('cloudflared가 필요합니다. 터미널에서 brew install cloudflared로 설치하세요.');
+      throw LocalServerException(
+        _win
+            ? 'cloudflared가 필요합니다. PowerShell에서 winget install Cloudflare.cloudflared로 설치하세요.'
+            : 'cloudflared가 필요합니다. 터미널에서 brew install cloudflared로 설치하세요.',
+      );
     }
     final was = await _listenAddr();
     if (!await _writeConfig(mode: mode, rendezvous: rendezvous)) return;
@@ -173,8 +219,8 @@ abstract final class LocalServer {
 
   /// cloudflared in one of the places rcld looks (its PATH, below).
   static String? cloudflared() {
-    for (final dir in _env['PATH']!.split(':')) {
-      final f = File([dir, 'cloudflared'].join('/'));
+    for (final dir in _env[_pathKey]!.split(_win ? ';' : ':')) {
+      final f = File([dir, _win ? 'cloudflared.exe' : 'cloudflared'].join(_sep));
       if (dir.isNotEmpty && f.existsSync()) return f.path;
     }
     return null;
@@ -236,7 +282,7 @@ abstract final class LocalServer {
         tunnel['mode'] = 'none';
       case LocalShare.network:
         final ip = await lanAddress();
-        if (ip == null) throw const LocalServerException('이 Mac이 네트워크에 연결되어 있지 않습니다.');
+        if (ip == null) throw LocalServerException('$thisComputer${_win ? '가' : '이'} 네트워크에 연결되어 있지 않습니다.');
         cfg['listenAddr'] = '0.0.0.0:$port';
         tunnel['mode'] = 'direct';
         tunnel['hostname'] = '$ip:$port';
@@ -260,6 +306,32 @@ abstract final class LocalServer {
   /// rcld (lsof shows the bundled binary as `rcld-darwin-<arch>`).
   static Future<void> _stop(String addr) async {
     final port = addr.substring(addr.lastIndexOf(':') + 1);
+    if (_win) {
+      await _stopWindows(port);
+    } else {
+      await _stopMac(port);
+    }
+    for (var i = 0; i < 40 && await running(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+  /// Windows: the process netstat shows listening on [port], if tasklist
+  /// names it rcld.exe.
+  static Future<void> _stopWindows(String port) async {
+    final r = await Process.run('netstat', ['-ano', '-p', 'TCP']);
+    for (final line in '${r.stdout}'.split('\n')) {
+      final f = line.trim().split(RegExp(r'\s+'));
+      // TCP  127.0.0.1:53211  0.0.0.0:0  LISTENING  1234
+      if (f.length < 5 || f[3] != 'LISTENING' || !f[1].endsWith(':$port')) continue;
+      final pid = int.tryParse(f[4]);
+      if (pid == null) continue;
+      final t = await Process.run('tasklist', ['/FI', 'PID eq $pid', '/FO', 'CSV', '/NH']);
+      if ('${t.stdout}'.toLowerCase().contains('rcld')) Process.killPid(pid);
+    }
+  }
+
+  static Future<void> _stopMac(String port) async {
     final r = await Process.run('/usr/sbin/lsof', ['-nP', '-iTCP:$port', '-sTCP:LISTEN', '-Fpc']);
     // Fields come one per line: p<pid>, then c<command>.
     String? pid;
@@ -268,9 +340,6 @@ abstract final class LocalServer {
       if (line.startsWith('c') && line.substring(1).startsWith('rcld') && pid != null) {
         Process.killPid(int.parse(pid));
       }
-    }
-    for (var i = 0; i < 40 && await running(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
     }
   }
 

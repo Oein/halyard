@@ -50,6 +50,13 @@ func serve(args []string) error {
 	if len(args) > 0 {
 		return fmt.Errorf("serve takes no arguments; edit %s instead", cfg.Path())
 	}
+	// The desktop apps start rcld detached, where Windows has no shell to
+	// send its log to a file: they name the file instead.
+	if path := os.Getenv("RCLD_LOG_FILE"); path != "" {
+		if f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			log.SetOutput(f)
+		}
+	}
 	if _, err := cfg.Claude(); err != nil {
 		return fmt.Errorf("claude not found in PATH (install Claude Code, or set claudePath in %s)", cfg.Path())
 	}

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'state/app_state.dart';
+import 'state/local_server.dart';
 import 'ui/desktop_chrome.dart';
 import 'ui/home_screen.dart';
 import 'ui/pair_screen.dart';
@@ -61,7 +62,51 @@ class _Root extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final conn = app.conn;
-    if (conn == null) return const PairScreen(first: true);
+    if (conn == null) {
+      // A desktop app opened for the first time starts on this computer's
+      // own rcld; pairing another server is for later, from the menu.
+      if (LocalServer.supported && app.servers.isEmpty) return const _StartLocal();
+      return const PairScreen(first: true);
+    }
     return HomeScreen(key: ValueKey(conn), conn: conn);
+  }
+}
+
+/// Starts the rcld bundled with the app and connects to it; the pairing
+/// screen, with what went wrong, if it cannot.
+class _StartLocal extends StatefulWidget {
+  const _StartLocal();
+
+  @override
+  State<_StartLocal> createState() => _StartLocalState();
+}
+
+class _StartLocalState extends State<_StartLocal> {
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    AppScope.read(context).useLocal().catchError((Object e) {
+      if (mounted) setState(() => _error = '$e');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) return PairScreen(first: true, error: _error);
+    final t = Theme.of(context);
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 16),
+            Text('${LocalServer.thisComputer}에서 rcld를 시작하는 중…', style: t.textTheme.bodyLarge),
+          ],
+        ),
+      ),
+    );
   }
 }

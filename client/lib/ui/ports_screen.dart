@@ -146,7 +146,7 @@ class _PortsScreenState extends State<PortsScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             children: [
               Text(
-                conn.profile.local ? '이 Mac에서 열린 서버를 엽니다.' : '서버의 포트를 이 기기로 가져와 엽니다. 연결은 앱과 서버 사이의 암호화된 연결을 그대로 씁니다.',
+                conn.profile.local ? '이 컴퓨터에서 열린 서버를 엽니다.' : '서버의 포트를 이 기기로 가져와 엽니다. 연결은 앱과 서버 사이의 암호화된 연결을 그대로 씁니다.',
                 style: TextStyle(fontSize: 12, color: p.muted),
               ),
               const SizedBox(height: 12),

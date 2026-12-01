@@ -154,7 +154,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
           Text('다른 기기에서 Halyard를 열고 서버 추가 → QR 코드 스캔을 누르거나, 아래 링크를 붙여 넣으세요.', style: t.textTheme.bodyMedium),
           if (_local) ...[
             const SizedBox(height: 16),
-            const SectionLabel('이 Mac에 접속하는 방법'),
+            SectionLabel('${LocalServer.thisComputer}에 접속하는 방법'),
             const SizedBox(height: 8),
             if (_share == null)
               const LinearProgressIndicator()
@@ -172,9 +172,9 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
             const SizedBox(height: 6),
             Text(switch (_share) {
               LocalShare.network =>
-                '같은 Wi-Fi나 네트워크의 기기가 이 Mac 주소로 바로 접속합니다. 다른 네트워크에서는 접속할 수 없고, Mac의 주소가 바뀌면 다시 페어링해야 합니다.',
+                '같은 Wi-Fi나 네트워크의 기기가 ${LocalServer.thisComputer} 주소로 바로 접속합니다. 다른 네트워크에서는 접속할 수 없고, 주소가 바뀌면 다시 페어링해야 합니다.',
               LocalShare.internet => 'cloudflared 터널로 어디서든 접속합니다. cloudflared가 설치되어 있어야 합니다.',
-              _ => '지금은 이 Mac에서만 접속할 수 있습니다. 다른 기기를 연결하려면 방법을 고르세요. rcld가 다시 시작되며 세션이 잠시 끊깁니다.',
+              _ => '지금은 ${LocalServer.thisComputer}에서만 접속할 수 있습니다. 다른 기기를 연결하려면 방법을 고르세요. rcld가 다시 시작되며 세션이 잠시 끊깁니다.',
             }, style: TextStyle(fontSize: 12, color: p.muted)),
           ],
           const SizedBox(height: 20),
