@@ -1183,7 +1183,7 @@ func (m *Manager) SaveUpload(p proto.UploadPutParams) (proto.UploadPutResult, er
 		if name == "" || name == "." || name == "/" || name == ".." {
 			name = "file"
 		}
-		id = randHex(4) + "-" + name
+		id = randHex(4) + "-" + uploadName(name, p.Data)
 	case id != filepath.Base(id) || strings.HasPrefix(id, ".") || p.Offset <= 0:
 		return proto.UploadPutResult{}, errors.New("invalid upload id")
 	}
@@ -1233,11 +1233,22 @@ func (m *Manager) uploadPath(sessionID, id string) (string, error) {
 	if id != filepath.Base(id) || id == "." || id == ".." {
 		return "", errors.New("invalid attachment id")
 	}
-	p := filepath.Join(m.cfg.UploadsDir(), sessionID, id)
-	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("attachment %s: %w", id, err)
+	dir := filepath.Join(m.cfg.UploadsDir(), sessionID)
+	p := filepath.Join(dir, id)
+	_, err := os.Stat(p)
+	if err == nil {
+		return p, nil
 	}
-	return p, nil
+	// Kept by an older rcld under its decomposed Hangul name.
+	if ents, rerr := os.ReadDir(dir); rerr == nil {
+		want := composeHangul(id)
+		for _, e := range ents {
+			if e.Name() != id && composeHangul(e.Name()) == want {
+				return filepath.Join(dir, e.Name()), nil
+			}
+		}
+	}
+	return "", fmt.Errorf("attachment %s: %w", id, err)
 }
 
 // Cleanup deletes scratch sessions idle for longer than the retention

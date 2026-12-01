@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
+import '../core/transfer.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -227,7 +228,8 @@ class _PreviewState extends State<_Preview> {
   /// Writes the file to a temporary folder, for players and other apps.
   Future<File> _temp(Uint8List data) async {
     final dir = await Directory.systemTemp.createTemp('rcl-');
-    final f = File('${dir.path}/${widget.name}');
+    // With the extension its content shows, so the other app knows it.
+    final f = File('${dir.path}/${uploadName(widget.name, data.length > 64 ? data.sublist(0, 64) : data)}');
     await f.writeAsBytes(data);
     return f;
   }
@@ -255,16 +257,60 @@ class _PreviewState extends State<_Preview> {
           if (snap.hasError) return EmptyState(icon: Icons.error_outline, title: '불러오지 못했습니다', body: '${snap.error}');
           final data = snap.data;
           if (data == null) return const Center(child: CircularProgressIndicator());
-          return switch (attachKind(widget.name)) {
-            AttachKind.image => InteractiveViewer(maxScale: 8, child: Center(child: Image.memory(data))),
-            AttachKind.video ||
-            AttachKind.audio => _Player(file: () => _temp(data), audio: attachKind(widget.name) == AttachKind.audio),
+          // The name's extension, or else what the content shows (a phone's
+          // photo can come with none).
+          final sniffed = sniffExtension(data.length > 64 ? data.sublist(0, 64) : data);
+          var kind = attachKind(widget.name);
+          if (kind == AttachKind.other && sniffed != null) kind = attachKind('x.$sniffed');
+          if (kind == AttachKind.other && (sniffed == 'pdf' || widget.name.toLowerCase().endsWith('.pdf'))) {
+            return _pdf(context, data);
+          }
+          return switch (kind) {
+            AttachKind.image => InteractiveViewer(
+              maxScale: 8,
+              child: Center(
+                child: Image.memory(
+                  data,
+                  errorBuilder: (context, _, _) => _cannot(context, data, '이 기기에서 열 수 없는 이미지 형식입니다'),
+                ),
+              ),
+            ),
+            AttachKind.video || AttachKind.audio => _Player(file: () => _temp(data), audio: kind == AttachKind.audio),
             AttachKind.other => _text(context, data),
           };
         },
       ),
     );
   }
+
+  /// What cannot be shown here, with a way to open it in another app.
+  Widget _cannot(BuildContext context, Uint8List data, String title) => EmptyState(
+    icon: Icons.insert_drive_file_outlined,
+    title: title,
+    body: formatSize(data.length),
+    action: _canOpenOutside
+        ? FilledButton.icon(
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: const Text('다른 앱으로 열기'),
+            onPressed: () => guard(context, _openOutside),
+          )
+        : null,
+  );
+
+  /// A PDF opens in the system's viewer (Preview, the browser), which
+  /// shows it better than a page here would.
+  Widget _pdf(BuildContext context, Uint8List data) => EmptyState(
+    icon: Icons.picture_as_pdf_outlined,
+    title: 'PDF 문서',
+    body: '${formatSize(data.length)}${_canOpenOutside ? '' : ' · 이 기기에서는 앱 안에서 볼 수 없습니다'}',
+    action: _canOpenOutside
+        ? FilledButton.icon(
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: Text(Platform.isMacOS ? '미리보기에서 열기' : '열기'),
+            onPressed: () => guard(context, _openOutside),
+          )
+        : null,
+  );
 
   Widget _text(BuildContext context, Uint8List data) {
     const limit = 512 << 10;
@@ -277,13 +323,7 @@ class _PreviewState extends State<_Preview> {
         text = null;
       }
     }
-    if (text == null) {
-      return EmptyState(
-        icon: Icons.insert_drive_file_outlined,
-        title: '미리 볼 수 없는 파일입니다',
-        body: '${formatSize(data.length)}${_canOpenOutside ? ' · 오른쪽 위 버튼으로 다른 앱에서 열 수 있습니다' : ''}',
-      );
-    }
+    if (text == null) return _cannot(context, data, '미리 볼 수 없는 파일입니다');
     return Scrollbar(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
