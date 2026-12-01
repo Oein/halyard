@@ -165,6 +165,10 @@ func (l *live) watchAgentScreen(b []byte) {
 
 func (l *live) watchAgentScreenLocked(b []byte) {
 	_, _ = l.term.Write(b)
+	// Codex's reply streams on its screen, as Claude Code's does.
+	if l.agent.ID == "codex" && l.streamTimer == nil {
+		l.streamTimer = time.AfterFunc(streamEvery, l.checkStream)
+	}
 	// The reports are noted as they come: by the time the screen is read,
 	// a turn's "working" may have long given way to "idle".
 	for _, st := range programStatuses(b) {

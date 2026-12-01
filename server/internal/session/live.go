@@ -384,7 +384,20 @@ func (l *live) updateTasksLocked(evs []proto.Event) bool {
 	artifactsChanged := !reflect.DeepEqual(artifacts, l.artifacts)
 	l.artifacts = artifacts
 	tasks := claude.Tasks(l.events)
+	if l.agent.ID == "codex" {
+		// Codex's background scripts (its exec cells); they have no output
+		// file of Claude Code's to read.
+		tasks = agents.CodexTasks(l.events)
+		for i := range tasks {
+			if tasks[i].Running && tasks[i].StartedAt.Before(l.startedAt) {
+				tasks[i].Running = false
+			}
+		}
+	}
 	for i := range tasks {
+		if l.agent.ID == "codex" {
+			break
+		}
 		t := &tasks[i]
 		if t.OutputFile == "" {
 			t.OutputFile = claude.TaskOutputPath(l.transcript, t.ID)

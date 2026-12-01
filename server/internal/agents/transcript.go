@@ -3,6 +3,7 @@ package agents
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -185,7 +186,9 @@ func codexContext(text string) bool {
 	return false
 }
 
-var execCmd = regexp.MustCompile(`exec_command\(\{\s*cmd\s*:\s*("(?:[^"\\]|\\.)*")`)
+// Codex's exec tool runs a script calling exec_command({cmd: …}), the
+// command in double quotes, backticks or single quotes.
+var execCmd = regexp.MustCompile("exec_command\\(\\{\\s*cmd\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|`(?:[^`\\\\]|\\\\.)*`|'(?:[^'\\\\]|\\\\.)*')")
 
 // codexTool maps a Codex tool call to the app's tool names: a shell
 // command shows as Bash does.
@@ -195,7 +198,7 @@ func codexTool(name string, input string) (string, json.RawMessage) {
 		return "Bash", b
 	}
 	if m := execCmd.FindStringSubmatch(input); m != nil {
-		if c, err := strconv.Unquote(m[1]); err == nil {
+		if c, ok := jsString(m[1]); ok {
 			return command(c)
 		}
 	}
@@ -371,4 +374,153 @@ func (p *AntigravityParser) Parse(raw []byte) []proto.Event {
 		p.e.emit(&out, proto.Event{Kind: proto.KindAssistantText, Text: l.Content, MsgID: id}, id, l.CreatedAt)
 	}
 	return out
+}
+
+// jsString reads a JavaScript string literal in "", ” or “ (a template
+// without substitutions), as Codex's exec scripts write commands.
+func jsString(lit string) (string, bool) {
+	if len(lit) < 2 {
+		return "", false
+	}
+	q, body := lit[0], lit[1:len(lit)-1]
+	if q == '"' {
+		s, err := strconv.Unquote(lit)
+		return s, err == nil
+	}
+	var b strings.Builder
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if c != '\\' || i+1 == len(body) {
+			b.WriteByte(c)
+			continue
+		}
+		i++
+		switch body[i] {
+		case 'n':
+			b.WriteByte('\n')
+		case 't':
+			b.WriteByte('\t')
+		default:
+			b.WriteByte(body[i]) // \` \' \\ \$ and the rest: the character
+		}
+	}
+	return b.String(), true
+}
+
+// Codex runs a long script in the background: exec answers "Script
+// running with cell ID 6" and a later wait on that cell gets the rest.
+var codexCell = regexp.MustCompile(`^Script running with cell ID (\d+)`)
+
+// CodexTasks lists the scripts Codex left running in the background (its
+// exec cells), as the app lists Claude Code's background shells: running
+// from the exec that yielded, done when a wait on the cell completes.
+func CodexTasks(events []proto.Event) []proto.TaskInfo {
+	uses := map[string]proto.Event{}
+	var tasks []proto.TaskInfo
+	byCell := map[string]int{}
+	for _, e := range events {
+		switch e.Kind {
+		case proto.KindToolUse:
+			uses[e.ToolUseID] = e
+		case proto.KindToolResult:
+			use, ok := uses[e.ToolUseID]
+			if !ok {
+				continue
+			}
+			if m := codexCell.FindStringSubmatch(e.Text); m != nil {
+				if use.ToolName == "wait" {
+					continue // still running
+				}
+				var in struct {
+					Command string `json:"command"`
+				}
+				_ = json.Unmarshal(use.Input, &in)
+				if i, seen := byCell[m[1]]; seen {
+					tasks[i].Running = true
+					continue
+				}
+				byCell[m[1]] = len(tasks)
+				tasks = append(tasks, proto.TaskInfo{
+					ID: "cell " + m[1], Kind: "shell", Command: in.Command, ToolUseID: use.ToolUseID,
+					Running: true, StartedAt: e.Time,
+				})
+				continue
+			}
+			if use.ToolName != "wait" {
+				continue
+			}
+			var in struct {
+				Cell any `json:"cell_id"`
+			}
+			_ = json.Unmarshal(use.Input, &in)
+			cell := strings.TrimSpace(fmt.Sprint(in.Cell))
+			if i, ok := byCell[cell]; ok && tasks[i].Running {
+				tasks[i].Running = false
+				tasks[i].EndedAt = e.Time
+				tasks[i].Status = "completed"
+				if e.IsError {
+					tasks[i].Status = "failed"
+				}
+			}
+		}
+	}
+	return tasks
+}
+
+// codexToolCell: the first words of Codex's cells for tools and its
+// status, which are not its reply.
+var codexToolCell = regexp.MustCompile(`^(Ran|Running|Explored|Exploring|Edited|Editing|Added|Deleted|Read|Reading|Search|Searched|Searching|Updated Plan|Waited|Waiting|Called|Calling|Working|Worked|Interrupted|Applied|Proposed)\b`)
+
+// CodexStreaming reads the reply Codex is writing off its screen: the
+// last "• " cell above its input box ("› …" at the bottom), its lines
+// after the first indented by two. ok is false when the last thing drawn
+// is not a reply (a tool's cell, the "Working" line, a prompt). Codex
+// writes a reply to its rollout only once it is whole.
+func CodexStreaming(screen string) (string, bool) {
+	lines := strings.Split(screen, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	box := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], "› ") || lines[i] == "›" {
+			box = i
+			break
+		}
+	}
+	if box < 0 {
+		return "", false
+	}
+	// Up from the box: past blank and status lines to the cell's last
+	// line, then to the line that starts it.
+	end := box - 1
+	for end >= 0 {
+		t := strings.TrimSpace(lines[end])
+		if t == "" || strings.HasPrefix(t, "⚠") || strings.HasPrefix(t, "Worked for") || strings.Contains(t, "esc to interrupt") {
+			end--
+			continue
+		}
+		break
+	}
+	start := end
+	for start >= 0 && !strings.HasPrefix(lines[start], "• ") {
+		l := lines[start]
+		if l != "" && !strings.HasPrefix(l, "  ") {
+			return "", false // a prompt, a banner: no cell
+		}
+		start--
+	}
+	if start < 0 {
+		return "", false
+	}
+	first := strings.TrimPrefix(lines[start], "• ")
+	if codexToolCell.MatchString(first) {
+		return "", false
+	}
+	out := []string{first}
+	for _, l := range lines[start+1 : end+1] {
+		out = append(out, strings.TrimPrefix(l, "  "))
+	}
+	text := strings.TrimSpace(strings.Join(out, "\n"))
+	return text, text != ""
 }

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"remotecl/server/internal/agents"
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/proto"
 )
@@ -24,16 +25,27 @@ const streamHold = 1500 * time.Millisecond
 // it on when it changed. Claude Code writes a reply to the transcript
 // only once it is whole; until then, the screen is the only place it is.
 func (l *live) checkStream() {
+	if l.proc == nil {
+		return
+	}
 	cols, rows := l.proc.Size()
 	l.mu.Lock()
 	l.streamTimer = nil
 	if c, r := l.term.Size(); c != cols || r != rows {
 		l.term.Resize(cols, rows)
 	}
+	parse := claude.ParseStreaming
+	if l.agent.ID == "codex" {
+		// Codex's reply, off its screen as Claude Code's is off its own.
+		parse = func(screen string, _ int) (claude.Streaming, bool) {
+			text, ok := agents.CodexStreaming(screen)
+			return claude.Streaming{Text: text}, ok
+		}
+	}
 	var next claude.Streaming
 	switch {
 	case l.state == proto.StateWorking:
-		s, ok := claude.ParseStreaming(l.term.String(), cols)
+		s, ok := parse(l.term.String(), cols)
 		held := l.streaming.Text != "" && time.Since(l.streamSeen) < streamHold && !claude.SettledIn(l.streaming, l.lastText)
 		switch {
 		case ok && claude.SettledIn(s, l.lastText):
