@@ -244,3 +244,16 @@ func TestParseGoal(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUltracode(t *testing.T) {
+	var p Parser
+	for _, c := range []struct{ line, want string }{
+		{`{"type":"attachment","attachment":{"type":"ultra_effort_enter","reminderType":"full"},"timestamp":"2026-11-30T13:39:44.442Z"}`, "on"},
+		{`{"type":"attachment","attachment":{"type":"ultra_effort_exit"},"timestamp":"2026-12-01T06:28:18.144Z"}`, "off"},
+	} {
+		evs := p.Parse([]byte(c.line))
+		if len(evs) != 1 || evs[0].Kind != proto.KindUltracode || evs[0].Text != c.want || evs[0].Time.IsZero() {
+			t.Fatalf("%s: %+v", c.want, evs)
+		}
+	}
+}

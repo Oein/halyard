@@ -75,6 +75,7 @@ class SessionInfo {
     this.ports = const [],
     this.agent,
     this.effort,
+    this.ultracode = false,
     this.chatView,
     this.idleStopped = false,
     this.shell,
@@ -127,6 +128,9 @@ class SessionInfo {
 
   /// The effort level asked for (low … max); null: the default.
   final String? effort;
+
+  /// Claude Code's ultracode is on in the running session.
+  final bool ultracode;
 
   /// What the server says of [chat]; null from servers before other agents.
   final bool? chatView;
@@ -212,6 +216,7 @@ class SessionInfo {
       final String e when e.isNotEmpty => e,
       _ => null,
     },
+    ultracode: j['ultracode'] as bool? ?? false,
     agent: switch (j['agent']) {
       final String a when a.isNotEmpty => a,
       _ => null,

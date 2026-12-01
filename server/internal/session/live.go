@@ -91,6 +91,7 @@ type live struct {
 	streamSeen  time.Time // when the reply streaming was last read off the screen
 	workEnded   time.Time
 	startedAt   time.Time // agents left unfinished before this belong to an earlier run
+	ultracode   bool      // Claude Code's ultracode, as this run turned it
 
 	stateTimer *time.Timer
 	lastState  time.Time
@@ -296,7 +297,7 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 	}
 	shellDone := false
 	title, prompt := "", ""
-	interrupted, settled := false, false
+	interrupted, settled, ultraChanged := false, false, false
 	for _, e := range evs {
 		switch e.Kind {
 		case proto.KindShell, proto.KindInterrupted:
@@ -320,10 +321,20 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 			}
 		case proto.KindInterrupted:
 			interrupted = true
+		case proto.KindUltracode:
+			// Only this run's: a Claude Code started again starts with it
+			// off, whatever the transcript it resumes says.
+			if !e.Time.Before(l.startedAt.Add(-2*time.Second)) && l.ultracode != (e.Text == "on") {
+				l.ultracode = e.Text == "on"
+				ultraChanged = true
+			}
 		}
 	}
 	l.mu.Unlock()
 	l.m.n.SessionEvents(l.id, evs)
+	if ultraChanged {
+		l.broadcast()
+	}
 	if settled {
 		// The reply streaming in is in the transcript now.
 		l.checkStream()
@@ -979,6 +990,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	info.State = l.state
+	info.Ultracode = l.ultracode
 	info.TranscriptID = l.viewLocked()
 	if l.mode != "" {
 		info.PermissionMode = l.mode

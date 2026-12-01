@@ -1404,8 +1404,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             ),
           if (claude && ctl.running) ...[
             const PopupMenuDivider(),
-            menuItem('ultracode on', 'ultracode 켜기', checked: false),
-            menuItem('ultracode off', 'ultracode 끄기', checked: false),
+            menuItem('ultracode on', 'ultracode 켜기', checked: info?.ultracode ?? false),
+            menuItem('ultracode off', 'ultracode 끄기', checked: !(info?.ultracode ?? false)),
           ],
         ],
         child: Container(
@@ -1424,6 +1424,51 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               const SizedBox(width: 4),
               Icon(Icons.expand_more, size: 14, color: iconColor),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Whether Claude Code's ultracode is on, at a glance; a click turns it
+  /// the other way (as the effort menu's two items do).
+  Widget _ultracodeButton(BuildContext context, SessionInfo? info, {required bool label}) {
+    final p = Palette.of(context);
+    final on = info?.ultracode ?? false;
+    final color = on ? p.accent : p.muted;
+    return Tooltip(
+      message: on ? 'ultracode 켜짐 · 눌러서 끄기' : 'ultracode 꺼짐 · 눌러서 켜기',
+      child: Material(
+        color: on ? p.accentSoft : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: on ? p.accentLine : p.border),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => guard(
+            context,
+            () => widget.conn.call('session.setEffort', {
+              'id': widget.sessionId,
+              'effort': on ? 'ultracode off' : 'ultracode on',
+            }),
+          ),
+          child: Container(
+            height: controlHeight,
+            padding: EdgeInsets.symmetric(horizontal: label ? 10 : 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(on ? Icons.auto_awesome : Icons.auto_awesome_outlined, size: 13, color: color),
+                if (label) ...[
+                  const SizedBox(width: 5),
+                  Text(
+                    on ? 'ultracode' : 'ultracode 꺼짐',
+                    style: TextStyle(fontSize: 12, color: color, fontWeight: on ? FontWeight.w600 : null),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1674,6 +1719,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                           Flexible(child: _modeButton(context, info)),
                                           const SizedBox(width: 6),
                                           _effortButton(context, info),
+                                          if ((info?.claude ?? true) && ctl.running) ...[
+                                            const SizedBox(width: 6),
+                                            _ultracodeButton(context, info, label: w >= 560),
+                                          ],
                                         ],
                                       ),
                                     ),

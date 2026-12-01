@@ -127,6 +127,7 @@ const (
 	KindShellOutput   = "shell_output"   // Text: its stdout and stderr
 	KindTask          = "task"           // Text: a background task finished or a monitor saw an event; ToolUseID, Input: TaskNote; IsError if it failed
 	KindGoal          = "goal"           // Text: the /goal condition; Input: GoalStatus
+	KindUltracode     = "ultracode"      // Text: "on" or "off", as Claude Code turned it
 )
 
 // TaskNote is a KindTask event's Input: Claude Code's notice about a
@@ -248,6 +249,8 @@ type SessionInfo struct {
 	Agent string `json:"agent,omitempty"`
 	// Effort is the effort level the session asked for; empty: default.
 	Effort string `json:"effort,omitempty"`
+	// Ultracode: Claude Code's ultracode is on in the running session.
+	Ultracode bool `json:"ultracode,omitempty"`
 	// Chat: its conversation can show as a chat (Claude Code's, and the
 	// agents whose transcripts rcld reads); otherwise only its terminal.
 	Chat bool `json:"chat,omitempty"`

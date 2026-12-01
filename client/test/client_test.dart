@@ -1111,6 +1111,45 @@ void main() {
     expect(josa('코덱스랑', '을', '를'), '코덱스랑을');
   });
 
+  testWidgets('the input shows whether ultracode is on, and a click turns it', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final calls = <(String, Object?)>[];
+    final conn = _FnConn(key, (method, params) {
+      calls.add((method, params));
+      return method.endsWith('.list') ? const [] : {};
+    });
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'uc', embedded: true),
+        ),
+      ),
+    );
+    final ctl = conn.controller('uc');
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'uc', 'state': 'idle', 'ultracode': true}));
+    // The turn on itself, as an event: nothing to draw in the chat.
+    ctl.addEvents([TimelineEvent(seq: 1, kind: 'ultracode', text: 'on')]);
+    await tester.pump();
+    expect(find.text('ultracode'), findsOneWidget);
+    expect(find.byTooltip('ultracode 켜짐 · 눌러서 끄기'), findsOneWidget);
+    expect(find.text('on'), findsNothing);
+    await tester.tap(find.text('ultracode'));
+    await tester.pump();
+    expect(calls.where((c) => c.$1 == 'session.setEffort').single.$2, {'id': 'uc', 'effort': 'ultracode off'});
+
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'uc', 'state': 'idle'}));
+    await tester.pump();
+    expect(find.text('ultracode 꺼짐'), findsOneWidget);
+    // Not running: no switch to turn.
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'uc', 'state': 'exited'}));
+    await tester.pump();
+    expect(find.textContaining('ultracode'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a Codex session says Codex is starting, not Claude Code', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});

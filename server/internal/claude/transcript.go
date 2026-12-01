@@ -260,6 +260,15 @@ func (p *Parser) Parse(raw []byte) []proto.Event {
 		if a != nil && a.Type == "goal_status" && a.Condition != "" {
 			emit(goalEvent(a))
 		}
+		// Ultracode turned on (by /effort ultracode on, or the keyword's
+		// standing opt-in) and off: Claude Code notes each in the transcript.
+		if a != nil && (a.Type == "ultra_effort_enter" || a.Type == "ultra_effort_exit") {
+			on := "off"
+			if a.Type == "ultra_effort_enter" {
+				on = "on"
+			}
+			emit(proto.Event{Kind: proto.KindUltracode, Text: on})
+		}
 	case "user":
 		var m message
 		if json.Unmarshal(l.Message, &m) != nil {
