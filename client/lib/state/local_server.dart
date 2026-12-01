@@ -165,9 +165,9 @@ abstract final class LocalServer {
 
   /// Whether something accepts connections on rcld's port; cheaper than
   /// running `rcld status` every few seconds.
-  static Future<bool> _listening() async {
+  static Future<bool> _listening([String? at]) async {
     try {
-      final addr = _dialable((await _listenAddr())!);
+      final addr = _dialable(at ?? (await _listenAddr())!);
       final i = addr.lastIndexOf(':');
       final s = await Socket.connect(
         addr.substring(0, i),
@@ -229,7 +229,12 @@ abstract final class LocalServer {
     }
     final was = await _listenAddr();
     if (!await _writeConfig(mode: mode, rendezvous: rendezvous)) return;
-    if (was != null && await running()) await _stop(was);
+    if (await running()) {
+      // Applied in place: sessions keep running and this app stays
+      // connected. An rcld from before reload is started again below.
+      if ((await _rcld(['reload'])).exitCode == 0) return;
+      if (was != null) await _stop(was);
+    }
     await ensureRunning();
   }
 
@@ -327,7 +332,9 @@ abstract final class LocalServer {
     } else {
       await _stopMac(port);
     }
-    for (var i = 0; i < 40 && await running(); i++) {
+    // Its control socket closes before its port does: the next rcld
+    // would find the port taken and quit.
+    for (var i = 0; i < 40 && (await running() || await _listening(addr)); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
   }

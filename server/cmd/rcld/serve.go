@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -26,7 +25,6 @@ import (
 	"remotecl/server/internal/secure"
 	"remotecl/server/internal/session"
 	"remotecl/server/internal/store"
-	"remotecl/server/internal/tunnel"
 )
 
 func runHook(event string, link []string) { hooks.RunHook(event, link...) }
@@ -106,48 +104,40 @@ func serve(args []string) error {
 		}
 	}()
 
-	ln, err := net.Listen("tcp", cfg.ListenAddr)
-	if err != nil {
+	srv := &http.Server{Handler: hub.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	nw := &network{ctx: ctx, stop: stop, cfg: cfg, srv: srv}
+	nw.onURL = func(u string) {
+		hub.SetPublicURL(u)
+		if cfg.Rendezvous.URL != "" {
+			go func() {
+				c, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				if err := rendezvous.Publish(c, cfg.Rendezvous.URL, hub.ServerID(), secure.RendezvousSecret(kp), u); err != nil {
+					log.Printf("rendezvous: %v", err)
+				} else {
+					log.Printf("rendezvous: published %s", u)
+				}
+			}()
+		}
+		if len(st.Devices()) == 0 {
+			fmt.Println()
+			fmt.Println("No devices are paired yet. Scan this with the remote-cl app:")
+			if p, err := hub.NewPairing(0, 1); err == nil {
+				printPairing(p)
+			}
+		}
+	}
+	if err := nw.listen(cfg.ListenAddr); err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: hub.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("http: %v", err)
-			stop()
-		}
-	}()
 	log.Printf("rcld %s listening on %s (server id %s, tunnel %s)", version, cfg.ListenAddr, hub.ServerID(), cfg.Tunnel.Mode)
 
 	go mgr.RunCleanup(ctx)
 	go mgr.RunJobs(ctx)
-	go func() {
-		err := tunnel.Run(ctx, cfg, func(u string) {
-			hub.SetPublicURL(u)
-			if cfg.Rendezvous.URL != "" {
-				go func() {
-					c, cancel := context.WithTimeout(ctx, 20*time.Second)
-					defer cancel()
-					if err := rendezvous.Publish(c, cfg.Rendezvous.URL, hub.ServerID(), secure.RendezvousSecret(kp), u); err != nil {
-						log.Printf("rendezvous: %v", err)
-					} else {
-						log.Printf("rendezvous: published %s", u)
-					}
-				}()
-			}
-			if len(st.Devices()) == 0 {
-				fmt.Println()
-				fmt.Println("No devices are paired yet. Scan this with the remote-cl app:")
-				if p, err := hub.NewPairing(0, 1); err == nil {
-					printPairing(p)
-				}
-			}
-		})
-		if err != nil {
-			log.Printf("tunnel: %v", err)
-			log.Printf("tunnel: clients can only reach %s", cfg.ListenAddr)
-		}
-	}()
+	nw.startTunnel()
+	nw.clearURL = func() { hub.SetPublicURL("") }
+	current = nw
+	reload = nw.reload
 
 	<-ctx.Done()
 	log.Printf("shutting down")
@@ -202,8 +192,17 @@ func control(ctx context.Context, req ipc.Request, cfg *config.Config, hub *api.
 		}
 		hub.DisconnectDevice(req.Arg)
 		return struct{}{}, nil
+	case ipc.OpReload:
+		if reload == nil {
+			return nil, errors.New("not ready yet")
+		}
+		return struct{}{}, reload()
 	case ipc.OpInfo:
-		s := statusInfo{Version: version, ServerID: hub.ServerID(), PublicURL: hub.PublicURL(), Listen: cfg.ListenAddr, Tunnel: cfg.Tunnel.Mode, Devices: len(hub.Store.Devices())}
+		listen, mode := cfg.ListenAddr, cfg.Tunnel.Mode
+		if n := current; n != nil {
+			listen, mode = n.addr()
+		}
+		s := statusInfo{Version: version, ServerID: hub.ServerID(), PublicURL: hub.PublicURL(), Listen: listen, Tunnel: mode, Devices: len(hub.Store.Devices())}
 		for _, x := range mgr.List(protoListAll) {
 			if x.State != "exited" {
 				s.Sessions = append(s.Sessions, struct{ ID, Title, State, Cwd string }{x.ID, x.Title, x.State, x.Cwd})

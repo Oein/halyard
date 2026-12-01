@@ -1047,6 +1047,11 @@ class _ExpandableState extends State<_Expandable> with Foldable, AutomaticKeepAl
         key: trackFold(_open),
         margin: const EdgeInsets.symmetric(vertical: 2),
         decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+        ),
+        // The border over the clipped content, or the content's corners
+        // cut into its curve.
+        foregroundDecoration: BoxDecoration(
           border: Border.all(color: p.border),
           borderRadius: BorderRadius.circular(8),
         ),
@@ -1352,6 +1357,11 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
       key: trackFold(_open),
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+      ),
+      // The border over the clipped content, or the content's corners
+      // cut into its curve.
+      foregroundDecoration: BoxDecoration(
         border: Border.all(color: failed ? p.red.withValues(alpha: 0.4) : p.border),
         borderRadius: BorderRadius.circular(8),
       ),

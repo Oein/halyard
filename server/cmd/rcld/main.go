@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"remotecl/server/internal/ipc"
 	"strings"
 )
 
@@ -18,6 +19,7 @@ Usage:
   rcld pair [-ttl 5m -uses 1 -link] show a QR code to pair new devices
   rcld devices [revoke ID]   list paired devices, or revoke one
   rcld status                show what the running server is doing
+  rcld reload                apply a changed listen address or tunnel, keeping sessions
   rcld doctor                check that everything rcld needs is in place
   rcld service install [--system]  install a systemd service (on Windows, a scheduled task)
   rcld install-cloudflared   download cloudflared into rcld's data directory
@@ -60,6 +62,9 @@ func main() {
 		err = devices(args)
 	case "status":
 		err = status()
+	case "reload":
+		// The desktop app, after changing how devices reach this rcld.
+		err = call(ipc.OpReload, "", nil)
 	case "doctor":
 		err = doctor()
 	case "service":

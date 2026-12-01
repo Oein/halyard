@@ -365,6 +365,11 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
           Expanded(
             child: Container(
               decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              // The border over the clipped content, or the content's corners
+              // cut into its curve.
+              foregroundDecoration: BoxDecoration(
                 border: Border.all(color: p.border),
                 borderRadius: BorderRadius.circular(10),
               ),
@@ -629,6 +634,11 @@ class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMix
           Expanded(
             child: Container(
               decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              // The border over the clipped content, or the content's corners
+              // cut into its curve.
+              foregroundDecoration: BoxDecoration(
                 border: Border.all(color: p.border),
                 borderRadius: BorderRadius.circular(10),
               ),

@@ -23,6 +23,7 @@ const (
 	OpDevices = "devices"
 	OpRevoke  = "revoke"
 	OpInfo    = "info"
+	OpReload  = "reload" // reread the config: listen address, tunnel, rendezvous
 	OpMCP     = "mcp" // a tool call to the session's MCP server: Event names the tool
 )
 
