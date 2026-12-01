@@ -747,8 +747,24 @@ func (m *Manager) removeWorktree(s store.Session) {
 // SetMode switches a running session's permission mode.
 func (m *Manager) SetMode(id, mode string) error {
 	l := m.get(id)
-	if l != nil {
+	if l != nil && (l.agent.ID == "" || l.agent.ID == agents.Claude) {
 		return l.setMode(mode)
+	}
+	if l != nil {
+		// Another agent takes its mode as flags when it starts: kept for
+		// the next start; skipping permissions also answers its approvals
+		// from now on (menu.go).
+		if !validModes[mode] {
+			return fmt.Errorf("unknown permission mode %q", mode)
+		}
+		if _, err := m.store.UpdateSession(id, func(x *store.Session) { x.PermissionMode = mode }); err != nil {
+			return err
+		}
+		l.mu.Lock()
+		l.mode = mode
+		l.mu.Unlock()
+		l.broadcast()
+		return nil
 	}
 	// Not started yet: claude will start in this mode.
 	if !validModes[mode] {

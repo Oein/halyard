@@ -42,6 +42,7 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	if s.Effort != "" && a.ID == "codex" {
 		args = append(args, "-c", "model_reasoning_effort="+s.Effort)
 	}
+	args = append(args, agents.ModeArgs(a.ID, s.PermissionMode)...)
 	if m.cfg.AutoTrust {
 		if err := agents.Trust(a.ID, s.Cwd); err != nil {
 			log.Printf("session %s: trusting %s for %s: %v", s.ID, s.Cwd, a.Name, err)
@@ -49,6 +50,7 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	}
 	l := newLive(m, s, randHex(16))
 	l.agent = a
+	l.mode = s.PermissionMode
 	l.transcript = ""
 	if agents.HasTranscript(a.ID) && s.Started && s.AgentSession != "" {
 		l.transcript = agents.TranscriptPath(a.ID, s.AgentSession)
@@ -237,6 +239,9 @@ func (l *live) checkAgentScreen() {
 		return
 	}
 	prev, sawWork := l.state, l.sawWork || state == proto.StateWorking
+	// A choice on the agent's screen (Codex's approval menu): a request the
+	// app can answer, as Claude Code's menus are (menu.go).
+	defer l.checkMenu()
 	switch state {
 	case proto.StateWorking:
 		l.sawWork = true

@@ -642,15 +642,28 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       final ok = await confirmAction(
         context,
         title: '권한 건너뛰기를 켤까요?',
-        body: 'Claude가 모든 도구를 묻지 않고 실행합니다. 이 서버의 파일을 지우거나 명령을 마음대로 실행할 수 있으니, 격리된 환경에서만 쓰세요.',
+        body: '${josa(_agentShort, '이', '가')} 모든 도구를 묻지 않고 실행합니다. 이 서버의 파일을 지우거나 명령을 마음대로 실행할 수 있으니, 격리된 환경에서만 쓰세요.',
         confirm: '켜기',
         destructive: true,
       );
       if (!ok || !mounted) return;
     }
     setState(() => _switchingMode = true);
-    await guard(context, () => ctl.setMode(mode));
+    final ok = await guard(context, () async {
+      await ctl.setMode(mode);
+      return true;
+    });
     if (mounted) setState(() => _switchingMode = false);
+    // Codex and Antigravity take their mode as flags when they start.
+    final info = ctl.info;
+    if (ok == true && mounted && info != null && !info.claude && ctl.running) {
+      showToast(
+        context,
+        mode == PermissionMode.bypass
+            ? '승인 요청은 지금부터 자동으로 허용하고, 다음 실행부터는 승인 없이 시작합니다'
+            : '다음에 ${josa(_agentShort, '을', '를')} 실행할 때부터 적용됩니다',
+      );
+    }
   }
 
   Future<void> _menu(String v) async {

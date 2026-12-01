@@ -25,10 +25,12 @@ func (l *live) screenMenuLocked() *claude.Menu {
 // checkMenu runs after the TUI draws: it opens a request for a menu that
 // appeared, and closes it once the menu is gone.
 func (l *live) checkMenu() {
-	cols, rows := l.proc.Size()
 	l.mu.Lock()
-	if c, r := l.term.Size(); c != cols || r != rows {
-		l.term.Resize(cols, rows)
+	if l.proc != nil {
+		cols, rows := l.proc.Size()
+		if c, r := l.term.Size(); c != cols || r != rows {
+			l.term.Resize(cols, rows)
+		}
 	}
 	screen := l.term.String()
 	if l.state == proto.StateWorking && !l.cutShort && claude.InterruptedAtPrompt(screen) {
@@ -75,6 +77,19 @@ func (l *live) checkMenu() {
 	}
 	l.menuKey, l.menuReq = key, ""
 	var req proto.PermissionRequest
+	if menu != nil && l.agent.ID != "" && l.agent.ID != agents.Claude && l.mode == "bypassPermissions" && approvalMenu(menu) {
+		// Skipping permissions, another agent's approval is answered yes
+		// (Codex's, before it was started in its yolo mode).
+		n := menu.Options[0].Number
+		l.menuKey = key
+		l.mu.Unlock()
+		go func() {
+			if err := l.chooseMenu(n, ""); err != nil {
+				log.Printf("session %s: approving: %v", l.id, err)
+			}
+		}()
+		return
+	}
 	if menu != nil {
 		in, _ := json.Marshal(menu)
 		req = proto.PermissionRequest{SessionID: l.id, RequestID: randHex(8), Kind: "menu", Input: in, CreatedAt: time.Now()}
@@ -193,4 +208,10 @@ func (l *live) confirmTurnGone() {
 		log.Printf("session %s: no turn on screen while working; idle", l.id)
 		l.setState(proto.StateIdle, false)
 	}
+}
+
+// approvalMenu: a menu asking to let a tool run, its first option a yes
+// ("Yes, proceed (y)").
+func approvalMenu(m *claude.Menu) bool {
+	return len(m.Options) > 1 && strings.HasPrefix(strings.ToLower(m.Options[0].Label), "yes")
 }

@@ -58,3 +58,21 @@ func TestTrust(t *testing.T) {
 		t.Fatalf("agy settings:\n%s", b)
 	}
 }
+
+func TestModeArgs(t *testing.T) {
+	for _, c := range []struct {
+		agent, mode, want string
+	}{
+		{"codex", "bypassPermissions", "--dangerously-bypass-approvals-and-sandbox"},
+		{"codex", "auto", "--approve-for-me"},
+		{"codex", "plan", "-s read-only"},
+		{"codex", "default", ""},
+		{"antigravity", "bypassPermissions", "--dangerously-skip-permissions"},
+		{"antigravity", "acceptEdits", "--mode accept-edits"},
+		{"claude", "bypassPermissions", ""},
+	} {
+		if got := strings.Join(ModeArgs(c.agent, c.mode), " "); got != c.want {
+			t.Errorf("%s %s: %q, want %q", c.agent, c.mode, got, c.want)
+		}
+	}
+}

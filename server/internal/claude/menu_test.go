@@ -2,6 +2,7 @@ package claude
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"remotecl/server/internal/vt10x"
@@ -101,5 +102,30 @@ func TestParseMenuExitPlan(t *testing.T) {
 	}
 	if m.Options[1].Label != "Yes, manually approve edits" || m.Options[0].Input || !m.Options[2].Input {
 		t.Fatalf("options %+v", m.Options)
+	}
+}
+
+// Codex's approval, as it draws it: lowercase key help, "›" for the cursor.
+func TestParseCodexApproval(t *testing.T) {
+	screen := strings.Join([]string{
+		"  Environment: local",
+		"",
+		"  Reason: GitHub에서 Oein/slyder-android 저장소가 이미 있는지 확인하도록 허용할까요?",
+		"",
+		"  $ gh repo view Oein/slyder-android --json nameWithOwner,visibility,defaultBranchRef",
+		"",
+		"",
+		"› 1. Yes, proceed (y)",
+		"  2. Yes, and don't ask again for commands that start with `gh repo view` (p)",
+		"  3. No, and tell Codex what to do differently (esc)",
+		"",
+		"  Press enter to confirm or esc to cancel",
+	}, "\n")
+	m := ParseMenu(screen)
+	if m == nil {
+		t.Fatal("not read as a menu")
+	}
+	if len(m.Options) != 3 || m.Selected != 1 || !strings.HasPrefix(m.Options[0].Label, "Yes, proceed") {
+		t.Fatalf("menu %+v", m)
 	}
 }

@@ -51,7 +51,9 @@ func ParseMenu(screen string) *Menu {
 	for i := len(lines) - 1; i >= 0 && i >= len(lines)-4; i-- {
 		l := lines[i]
 		// ExitPlanMode's approval shows "ctrl+g to edit in Vim · <plan file>".
-		if strings.Contains(l, "Esc to cancel") || strings.Contains(l, "ctrl+g to edit") || strings.Contains(l, "Esc to ") && (strings.Contains(l, "Enter to ") || strings.Contains(l, "to select") || strings.Contains(l, "to navigate")) {
+		// Codex writes its key help lowercase: "Press enter to confirm or esc to cancel".
+		lc := strings.ToLower(l)
+		if strings.Contains(lc, "esc to cancel") || strings.Contains(l, "ctrl+g to edit") || strings.Contains(lc, "esc to ") && (strings.Contains(lc, "enter to ") || strings.Contains(l, "to select") || strings.Contains(l, "to navigate")) {
 			footer = i
 			break
 		}
