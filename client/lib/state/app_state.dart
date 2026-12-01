@@ -264,8 +264,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       visible: VisibleSessions.contains(key),
     );
     if (!show) return;
-    final title = a.title.isNotEmpty ? a.title : _conns[serverId]?.sessions[a.sessionId]?.title ?? '';
-    unawaited(n.show(id: alertId(key), title: alertTitle(title), body: alertBody(a.kind, a.detail), payload: key));
+    final s = _conns[serverId]?.sessions[a.sessionId];
+    final title = a.title.isNotEmpty ? a.title : s?.title ?? '';
+    final body = alertBody(a.kind, a.detail, agents: s?.runningAgents ?? 0, workflows: s?.runningWorkflows ?? 0);
+    unawaited(n.show(id: alertId(key), title: alertTitle(title), body: body, payload: key));
   }
 
   /// A session to open, as (server id, session id), from a notification

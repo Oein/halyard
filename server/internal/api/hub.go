@@ -350,6 +350,11 @@ func pushBody(kind, detail string) string {
 			detail = "The turn ended with an error."
 		}
 		return "⚠️ " + detail
+	case proto.AlertBackground:
+		if detail == "" {
+			return "Replied; agents are still working."
+		}
+		return detail + " (agents still working)"
 	case proto.AlertQuestion:
 		return "❓ Claude has a question for you"
 	case proto.AlertPermission:

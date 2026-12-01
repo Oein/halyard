@@ -635,7 +635,22 @@ func (l *live) alertDone(reply string, seen int) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	l.m.n.Alert(l.id, proto.AlertDone, l.title(), firstLine(reply, 180))
+	// Claude's turn is over, but agents or workflows it started go on (and
+	// Claude takes the turn again when they end): not finished yet.
+	kind := proto.AlertDone
+	l.mu.Lock()
+	for _, a := range l.agents {
+		if a.Running {
+			kind = proto.AlertBackground
+		}
+	}
+	for _, w := range l.workflows {
+		if w.Running {
+			kind = proto.AlertBackground
+		}
+	}
+	l.mu.Unlock()
+	l.m.n.Alert(l.id, kind, l.title(), firstLine(reply, 180))
 }
 
 // alertWorded alerts the apps as Alert does, and words the push

@@ -1076,6 +1076,9 @@ enum AlertKind {
   /// A turn finished normally.
   done,
 
+  /// A turn finished, but subagents or workflows it started still run.
+  background,
+
   /// The agent asks the user something, or waits for a choice in a menu.
   question,
 

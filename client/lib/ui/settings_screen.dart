@@ -464,7 +464,7 @@ String? _summary(String category, AppState app, ServerConn conn) => switch (cate
         ? '이 기기에서는 지원하지 않음'
         : switch (AlertKind.values.where(app.notifyOn).length) {
             0 => '모두 꺼짐',
-            4 => '모두 켜짐',
+            final n when n == AlertKind.values.length => '모두 켜짐',
             final n => '$n개 켜짐',
           },
   '서버 목록' => '${app.servers.length}개',
@@ -477,6 +477,7 @@ class NotificationSettings extends StatelessWidget {
 
   static const kinds = [
     (AlertKind.done, '작업 완료', '에이전트가 한 차례 작업을 마쳤을 때'),
+    (AlertKind.background, '응답 완료 · 백그라운드 진행 중', '답은 끝났지만 서브에이전트나 워크플로가 아직 돌 때'),
     (AlertKind.question, '질문', '에이전트가 묻거나 선택을 기다릴 때'),
     (AlertKind.permission, '권한 요청', '도구 실행이나 폴더 신뢰를 허락받아야 할 때'),
     (AlertKind.error, '오류로 중단', '오류 때문에 작업이 멈췄을 때'),

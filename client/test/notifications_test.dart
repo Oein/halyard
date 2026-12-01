@@ -90,6 +90,13 @@ void main() {
     expect(alertBody(AlertKind.question, ''), '질문이 있습니다');
     expect(alertBody(AlertKind.permission, 'Bash: ls'), '권한 요청: Bash: ls');
     expect(alertBody(AlertKind.error, 'rate limited'), '오류로 작업이 멈췄습니다: rate limited');
+    // The turn is over but its agents go on: not finished yet.
+    expect(
+      alertBody(AlertKind.background, 'Started the review.', workflows: 2, agents: 1),
+      '응답 완료 · 워크플로 2개·에이전트 1개 진행 중: Started the review.',
+    );
+    expect(alertBody(AlertKind.background, ''), '응답 완료 · 백그라운드 진행 중');
+    expect(SessionAlert.fromJson({'sessionId': 's', 'kind': 'background'})?.kind, AlertKind.background);
   });
 
   test('visible sessions are counted while their views are up', () {

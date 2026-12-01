@@ -67,6 +67,7 @@ const (
 // Alert kinds: what a session wants the user to know about.
 const (
 	AlertDone       = "done"       // a turn finished normally
+	AlertBackground = "background" // a turn finished, its subagents or workflows still running
 	AlertQuestion   = "question"   // Claude asks something, or waits for a choice in a menu
 	AlertPermission = "permission" // a tool, or the folder, needs the user's approval
 	AlertError      = "error"      // the turn stopped because of an error

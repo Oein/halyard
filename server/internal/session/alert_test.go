@@ -272,3 +272,33 @@ func TestAlertDone(t *testing.T) {
 		t.Fatalf("read before the hook: %+v", got)
 	}
 }
+
+// A turn that ends with Claude's agents or workflows still running is not
+// finished: its alert says so.
+func TestAlertDoneWithBackground(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSession(store.Session{ID: "s1", Title: "Big job"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := &alertRecorder{}
+	l := &live{m: &Manager{store: st, n: rec}, id: "s1"}
+	l.workflows = []proto.WorkflowRun{{ID: "wf_1", Running: true}}
+	l.alertDone("Started the review.", 0)
+	if got := rec.last(t); got.kind != proto.AlertBackground || got.detail != "Started the review." {
+		t.Fatalf("with a workflow running: %+v", got)
+	}
+	l.workflows = []proto.WorkflowRun{{ID: "wf_1"}}
+	l.agents = []proto.AgentInfo{{ID: "a1", Running: true}}
+	l.alertDone("Waiting on the agent.", 0)
+	if got := rec.last(t); got.kind != proto.AlertBackground {
+		t.Fatalf("with an agent running: %+v", got)
+	}
+	l.agents = []proto.AgentInfo{{ID: "a1"}}
+	l.alertDone("All done.", 0)
+	if got := rec.last(t); got.kind != proto.AlertDone {
+		t.Fatalf("all finished: %+v", got)
+	}
+}

@@ -84,12 +84,15 @@ bool shouldNotify({required bool supported, required bool enabled, required bool
 /// The notification's title: the session's.
 String alertTitle(String title) => title.trim().isEmpty ? 'Halyard' : title.trim();
 
-/// The notification's text for [kind], with the server's [detail].
-String alertBody(AlertKind kind, String detail) {
+/// The notification's text for [kind], with the server's [detail]; for a
+/// turn that left work running, how many [agents] and [workflows] still go.
+String alertBody(AlertKind kind, String detail, {int agents = 0, int workflows = 0}) {
   final d = detail.trim();
   final more = d.isEmpty ? '' : ': $d';
+  final still = [if (workflows > 0) '워크플로 $workflows개', if (agents > 0) '에이전트 $agents개'].join('·');
   return switch (kind) {
     AlertKind.done => '작업 완료$more',
+    AlertKind.background => '응답 완료 · ${still.isEmpty ? '백그라운드' : still} 진행 중$more',
     AlertKind.question => '질문이 있습니다$more',
     AlertKind.permission => '권한 요청$more',
     AlertKind.error => '오류로 작업이 멈췄습니다$more',
