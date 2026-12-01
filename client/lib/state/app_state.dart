@@ -17,6 +17,8 @@ import 'package:xterm/xterm.dart' show TerminalTheme;
 
 import '../ui/themes.dart';
 import '../data/storage.dart';
+import '../platform/notifications.dart';
+import 'alerts.dart';
 import 'local_server.dart';
 import 'server_conn.dart';
 
@@ -44,6 +46,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final s = AppState._(storage, identity, servers, name, ThemeMode.dark);
     await s._loadPrefs();
     WidgetsBinding.instance.addObserver(s);
+    final life = WidgetsBinding.instance.lifecycleState;
+    s.foreground = life == null || life == AppLifecycleState.resumed;
     final last = await storage.get('lastServer');
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
     if (pick != null) s._open(pick);
@@ -75,6 +79,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     inspectorWidth = double.tryParse(await storage.get('inspectorWidth') ?? '') ?? defaultInspectorWidth;
     unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
     terminalDefault = await storage.get('terminalDefault') == 'true';
+    for (final k in AlertKind.values) {
+      if (await storage.get('notify.${k.name}') == 'false') _notifyOff.add(k);
+    }
     compactHeader = await storage.get('compactHeader') == 'true';
     nativeFullScreen = await storage.get('nativeFullScreen') != 'false';
     unawaited(_tellNativeFullScreen());
@@ -211,13 +218,70 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     // After a reboot the local rcld is gone; the connection keeps retrying
     // until it is back.
     if (p.local) unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local rcld: $e')));
-    return _conns[p.serverId] = ServerConn(
+    final c = _conns[p.serverId] = ServerConn(
       profile: p,
       identity: identity,
       deviceName: deviceName,
       pairCode: pairCode,
       onProfileChanged: _saveServers,
     )..start();
+    // Ends with the connection: its stream closes when it is disposed.
+    c.sessionAlerts.listen((a) => onSessionAlert(p.serverId, a));
+    return c;
+  }
+
+  // Notifications: which kinds of alerts the user wants (all, unless
+  // turned off in the settings).
+
+  final Set<AlertKind> _notifyOff = {};
+
+  bool notifyOn(AlertKind k) => !_notifyOff.contains(k);
+
+  void setNotify(AlertKind k, bool on) {
+    if (on) {
+      _notifyOff.remove(k);
+    } else {
+      _notifyOff.add(k);
+    }
+    notifyListeners();
+    unawaited(_storage.set('notify.${k.name}', '$on'));
+  }
+
+  /// Whether the app is in front: resumed, which on a desktop also means
+  /// its window has the focus.
+  bool foreground = true;
+
+  /// Shows server [serverId]'s [a] as a notification unless the user would
+  /// not want it, or is looking at the session already.
+  @visibleForTesting
+  void onSessionAlert(String serverId, SessionAlert a) {
+    final key = VisibleSessions.key(serverId, a.sessionId);
+    final n = Notifications.instance;
+    final show = shouldNotify(
+      supported: n.supported,
+      enabled: notifyOn(a.kind),
+      foreground: foreground,
+      visible: VisibleSessions.contains(key),
+    );
+    if (!show) return;
+    final title = a.title.isNotEmpty ? a.title : _conns[serverId]?.sessions[a.sessionId]?.title ?? '';
+    unawaited(n.show(id: alertId(key), title: alertTitle(title), body: alertBody(a.kind, a.detail), payload: key));
+  }
+
+  /// A session to open, as (server id, session id), from a notification
+  /// the user clicked; the home screen for that server takes it.
+  final openRequest = ValueNotifier<(String, String)?>(null);
+
+  /// Opens the session a notification's [payload] ("serverId|sessionId")
+  /// is about, switching to its server.
+  void openFromNotification(String payload) {
+    final i = payload.lastIndexOf('|');
+    if (i < 0) return;
+    final serverId = payload.substring(0, i), sessionId = payload.substring(i + 1);
+    final p = servers.where((s) => s.serverId == serverId).firstOrNull;
+    if (p == null || sessionId.isEmpty) return;
+    select(p);
+    openRequest.value = (serverId, sessionId);
   }
 
   /// Names [p] on this device only; empty takes the alias away.
@@ -466,6 +530,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
     for (final c in _conns.values) {
       c.focused = state == AppLifecycleState.resumed;
     }

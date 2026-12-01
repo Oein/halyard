@@ -3,6 +3,9 @@
     <!-- Pairing scans a QR code. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Sessions' alerts (a turn done, a question, a permission request, an
+         error) as notifications; asked for at runtime on Android 13+. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Servers on the same network are reached over plain ws:// (their
          traffic is encrypted end to end by the app either way). -->
     <application

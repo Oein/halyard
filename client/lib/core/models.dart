@@ -1064,3 +1064,48 @@ class ArtifactInfo {
     updatedAt: _time(j['updatedAt']),
   );
 }
+
+/// What a session wants the user to know about, as the server tells every
+/// connected device (the "alert" push).
+enum AlertKind {
+  /// A turn finished normally.
+  done,
+
+  /// The agent asks the user something, or waits for a choice in a menu.
+  question,
+
+  /// A tool wants permission, or the folder is not trusted yet.
+  permission,
+
+  /// The turn stopped because of an error.
+  error,
+}
+
+class SessionAlert {
+  SessionAlert({required this.sessionId, required this.kind, this.title = '', this.detail = '', this.time});
+
+  final String sessionId;
+  final AlertKind kind;
+
+  /// The session's title.
+  final String title;
+
+  /// The specifics, empty when there are none: the reply's first line, the
+  /// question, the tool asking, the error.
+  final String detail;
+  final DateTime? time;
+
+  /// Null for a kind this app does not know, from a newer server.
+  static SessionAlert? fromJson(Map<String, dynamic> j) {
+    final kind = AlertKind.values.where((k) => k.name == j['kind']).firstOrNull;
+    final id = j['sessionId'];
+    if (kind == null || id is! String || id.isEmpty) return null;
+    return SessionAlert(
+      sessionId: id,
+      kind: kind,
+      title: j['title'] as String? ?? '',
+      detail: j['detail'] as String? ?? '',
+      time: _time(j['time']),
+    );
+  }
+}

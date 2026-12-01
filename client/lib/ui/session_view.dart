@@ -9,6 +9,7 @@ import 'package:pasteboard/pasteboard.dart';
 import '../app.dart';
 import '../core/models.dart';
 import '../core/transfer.dart';
+import '../state/alerts.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
 import 'agents.dart';
@@ -746,88 +747,98 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: {SingleActivator(LogicalKeyboardKey.enter, meta: isMac, control: !isMac): _allowFirst},
-      child: ListenableBuilder(
-        listenable: Listenable.merge([ctl, widget.conn]),
-        builder: (context, _) {
-          final p = Palette.of(context);
-          final info = ctl.info ?? widget.conn.sessions[widget.sessionId];
-          if (ctl.removed) {
-            return const Scaffold(
-              body: EmptyState(icon: Icons.delete_outline, title: '삭제된 세션입니다'),
+    // Counted as on screen while it shows, so its alerts do not also pop
+    // up as notifications.
+    return OnScreenSession(
+      serverId: widget.conn.profile.serverId,
+      sessionId: widget.sessionId,
+      child: CallbackShortcuts(
+        bindings: {SingleActivator(LogicalKeyboardKey.enter, meta: isMac, control: !isMac): _allowFirst},
+        child: ListenableBuilder(
+          listenable: Listenable.merge([ctl, widget.conn]),
+          builder: (context, _) {
+            final p = Palette.of(context);
+            final info = ctl.info ?? widget.conn.sessions[widget.sessionId];
+            if (ctl.removed) {
+              return const Scaffold(
+                body: EmptyState(icon: Icons.delete_outline, title: '삭제된 세션입니다'),
+              );
+            }
+            final compact = MediaQuery.sizeOf(context).width < 600;
+            final term = _termView;
+            final items = withStreaming(
+              _timelineItems(info),
+              ctl.events.lastOrNull?.seq ?? 0,
+              info?.streaming,
+              cut: info?.streamingCut ?? false,
             );
-          }
-          final compact = MediaQuery.sizeOf(context).width < 600;
-          final term = _termView;
-          final items = withStreaming(
-            _timelineItems(info),
-            ctl.events.lastOrNull?.seq ?? 0,
-            info?.streaming,
-            cut: info?.streamingCut ?? false,
-          );
-          return Scaffold(
-            backgroundColor: p.bg,
-            appBar: widget.embedded ? null : _phoneBar(context, info),
-            body: Column(
-              children: [
-                if (widget.embedded) RepaintBoundary(child: _header(context, info)),
-                if (term)
-                  Expanded(child: _terminalView(context, info, compact))
-                else
-                  Expanded(
-                    child: FileDropZone(
-                      label: '놓으면 메시지에 첨부합니다',
-                      onFiles: _upload,
-                      // This Mac's own rcld reads the folder where it is.
-                      onFolders: widget.conn.profile.local ? _insertPaths : null,
-                      child: AttachmentScope(
-                        load: ctl.download,
-                        read: ctl.readPath,
-                        child: PortScope(
-                          conn: widget.conn,
-                          child: ChatActions(
-                            onRewind: info != null && info.running && info.state == SessionState.idle ? _rewind : null,
-                            onSendNow: info?.state == SessionState.working
-                                ? () async => guard(context, ctl.sendNow)
-                                : null,
-                            agents: info?.agents ?? const [],
-                            onOpenAgent: (a) => showAgent(context, ctl, a),
-                            workflows: info?.workflows ?? const [],
-                            onOpenWorkflow: (r) => showWorkflow(context, ctl, r.id),
-                            child: _conversation(context, items, info, compact),
+            return Scaffold(
+              backgroundColor: p.bg,
+              appBar: widget.embedded ? null : _phoneBar(context, info),
+              body: Column(
+                children: [
+                  if (widget.embedded) RepaintBoundary(child: _header(context, info)),
+                  if (term)
+                    Expanded(child: _terminalView(context, info, compact))
+                  else
+                    Expanded(
+                      child: FileDropZone(
+                        label: '놓으면 메시지에 첨부합니다',
+                        onFiles: _upload,
+                        // This Mac's own rcld reads the folder where it is.
+                        onFolders: widget.conn.profile.local ? _insertPaths : null,
+                        child: AttachmentScope(
+                          load: ctl.download,
+                          read: ctl.readPath,
+                          child: PortScope(
+                            conn: widget.conn,
+                            child: ChatActions(
+                              onRewind: info != null && info.running && info.state == SessionState.idle
+                                  ? _rewind
+                                  : null,
+                              onSendNow: info?.state == SessionState.working
+                                  ? () async => guard(context, ctl.sendNow)
+                                  : null,
+                              agents: info?.agents ?? const [],
+                              onOpenAgent: (a) => showAgent(context, ctl, a),
+                              workflows: info?.workflows ?? const [],
+                              onOpenWorkflow: (r) => showWorkflow(context, ctl, r.id),
+                              child: _conversation(context, items, info, compact),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                if (widget.shellOpen && info != null) ...[
-                  PaneResizer(
-                    axis: Axis.vertical,
-                    onDrag: (dy) => setState(
-                      () =>
-                          _terminalHeight = (_terminalHeight - dy).clamp(140, MediaQuery.sizeOf(context).height - 260),
+                  if (widget.shellOpen && info != null) ...[
+                    PaneResizer(
+                      axis: Axis.vertical,
+                      onDrag: (dy) => setState(
+                        () => _terminalHeight = (_terminalHeight - dy).clamp(
+                          140,
+                          MediaQuery.sizeOf(context).height - 260,
+                        ),
+                      ),
+                      onEnd: () {},
+                      onReset: () => setState(() => _terminalHeight = 320),
                     ),
-                    onEnd: () {},
-                    onReset: () => setState(() => _terminalHeight = 320),
-                  ),
-                  SizedBox(
-                    // At most half the view, so the conversation and its input keep
-                    // room in a small window.
-                    height: _terminalHeight.clamp(120.0, max(120.0, MediaQuery.sizeOf(context).height * 0.5)),
-                    child: _SessionShell(
-                      key: ValueKey('shell-${widget.sessionId}'),
-                      conn: widget.conn,
-                      sessionId: widget.sessionId,
-                      cwd: info.cwd,
-                      onClose: widget.onCloseShell,
+                    SizedBox(
+                      // At most half the view, so the conversation and its input keep
+                      // room in a small window.
+                      height: _terminalHeight.clamp(120.0, max(120.0, MediaQuery.sizeOf(context).height * 0.5)),
+                      child: _SessionShell(
+                        key: ValueKey('shell-${widget.sessionId}'),
+                        conn: widget.conn,
+                        sessionId: widget.sessionId,
+                        cwd: info.cwd,
+                        onClose: widget.onCloseShell,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
-            ),
-          );
-        },
+              ),
+            );
+          },
+        ),
       ),
     );
   }

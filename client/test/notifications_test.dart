@@ -1,0 +1,226 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_cl/app.dart';
+import 'package:remote_cl/core/models.dart';
+import 'package:remote_cl/core/noise.dart';
+import 'package:remote_cl/data/storage.dart';
+import 'package:remote_cl/platform/notifications.dart';
+import 'package:remote_cl/state/alerts.dart';
+import 'package:remote_cl/state/app_state.dart';
+import 'package:remote_cl/ui/settings_screen.dart';
+import 'package:remote_cl/ui/theme.dart';
+
+class _Mem implements KeyValueStore {
+  final data = <String, String>{};
+  @override
+  Future<String?> read(String key) async => data[key];
+  @override
+  Future<void> write(String key, String value) async => data[key] = value;
+  @override
+  Future<void> delete(String key) async => data.remove(key);
+}
+
+class _FakeNotifications extends Notifications {
+  _FakeNotifications({this.supported = true});
+
+  @override
+  final bool supported;
+  bool granted = true;
+  final shown = <({int id, String title, String body, String? payload})>[];
+  int asked = 0;
+
+  @override
+  Future<void> init({void Function(String payload)? onTap}) async {}
+
+  @override
+  Future<bool> requestPermission() async {
+    asked++;
+    return granted;
+  }
+
+  @override
+  Future<void> show({required int id, required String title, required String body, String? payload}) async =>
+      shown.add((id: id, title: title, body: body, payload: payload));
+}
+
+void main() {
+  late Notifications real;
+  setUp(() => real = Notifications.instance);
+  tearDown(() => Notifications.instance = real);
+
+  test('an alert push is read, and an unknown kind is dropped', () {
+    final a = SessionAlert.fromJson({
+      'sessionId': 's1',
+      'kind': 'permission',
+      'title': 'Fix the build',
+      'detail': 'Bash: go test ./...',
+      'time': '2026-12-01T10:00:00Z',
+    })!;
+    expect(a.sessionId, 's1');
+    expect(a.kind, AlertKind.permission);
+    expect(a.title, 'Fix the build');
+    expect(a.detail, 'Bash: go test ./...');
+    expect(a.time, DateTime.utc(2026, 12, 1, 10).toLocal());
+
+    final bare = SessionAlert.fromJson({'sessionId': 's2', 'kind': 'done', 'title': 'x'})!;
+    expect(bare.detail, '');
+    expect(bare.time, isNull);
+
+    expect(SessionAlert.fromJson({'sessionId': 's3', 'kind': 'celebration'}), isNull);
+    expect(SessionAlert.fromJson({'kind': 'done'}), isNull);
+  });
+
+  test('a notification shows unless turned off, unsupported, or the session is in view', () {
+    bool decide({bool supported = true, bool enabled = true, bool foreground = true, bool visible = true}) =>
+        shouldNotify(supported: supported, enabled: enabled, foreground: foreground, visible: visible);
+    expect(decide(), isFalse, reason: 'looking at it');
+    expect(decide(visible: false), isTrue, reason: 'another session on screen');
+    expect(decide(foreground: false), isTrue, reason: 'the app is in the background');
+    expect(decide(foreground: false, visible: false), isTrue);
+    expect(decide(foreground: false, enabled: false), isFalse, reason: 'turned off');
+    expect(decide(foreground: false, supported: false), isFalse, reason: 'iOS and the rest');
+  });
+
+  test('the text says what happened, in Korean', () {
+    expect(alertTitle(''), 'Halyard');
+    expect(alertTitle('Fix the build'), 'Fix the build');
+    expect(alertBody(AlertKind.done, ''), '작업 완료');
+    expect(alertBody(AlertKind.done, 'All tests pass.'), '작업 완료: All tests pass.');
+    expect(alertBody(AlertKind.question, 'Which one?'), '질문이 있습니다: Which one?');
+    expect(alertBody(AlertKind.question, ''), '질문이 있습니다');
+    expect(alertBody(AlertKind.permission, 'Bash: ls'), '권한 요청: Bash: ls');
+    expect(alertBody(AlertKind.error, 'rate limited'), '오류로 작업이 멈췄습니다: rate limited');
+  });
+
+  test('visible sessions are counted while their views are up', () {
+    final k = VisibleSessions.key('srv', 's1');
+    VisibleSessions.add(k);
+    VisibleSessions.add(k);
+    VisibleSessions.remove(k);
+    expect(VisibleSessions.contains(k), isTrue);
+    VisibleSessions.remove(k);
+    expect(VisibleSessions.contains(k), isFalse);
+  });
+
+  testWidgets('a session counts as on screen only while no page covers it', (tester) async {
+    final key = VisibleSessions.key('srv', 's1');
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: nav,
+        home: const OnScreenSession(serverId: 'srv', sessionId: 's1', child: Text('session')),
+      ),
+    );
+    expect(VisibleSessions.contains(key), isTrue);
+
+    // A full page over it (a preview, a shell): still mounted, not shown.
+    nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Text('preview')));
+    await tester.pumpAndSettle();
+    expect(find.text('session', skipOffstage: false), findsOneWidget);
+    expect(VisibleSessions.contains(key), isFalse);
+
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(VisibleSessions.contains(key), isTrue);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(VisibleSessions.contains(key), isFalse);
+  });
+
+  test('the app notifies by the kind turned on, the window and the view', () async {
+    final fake = Notifications.instance = _FakeNotifications();
+    final app = await AppState.forTest(AppStorage(_Mem()), await DhKeyPair.generate());
+    final key = VisibleSessions.key('srv', 's1');
+    final alert = SessionAlert(sessionId: 's1', kind: AlertKind.done, title: 'Fix it', detail: 'Done.');
+
+    app.foreground = false;
+    app.onSessionAlert('srv', alert);
+    expect(fake.shown.single.title, 'Fix it');
+    expect(fake.shown.single.body, '작업 완료: Done.');
+    expect(fake.shown.single.payload, 'srv|s1');
+
+    // In front with the session on screen: nothing.
+    app.foreground = true;
+    VisibleSessions.add(key);
+    addTearDown(() => VisibleSessions.remove(key));
+    app.onSessionAlert('srv', alert);
+    expect(fake.shown, hasLength(1));
+
+    // Another session on screen: shown.
+    app.onSessionAlert('srv', SessionAlert(sessionId: 's2', kind: AlertKind.question));
+    expect(fake.shown.last.body, '질문이 있습니다');
+    expect(fake.shown.last.title, 'Halyard');
+
+    app.setNotify(AlertKind.error, false);
+    app.onSessionAlert('srv', SessionAlert(sessionId: 's2', kind: AlertKind.error, detail: 'boom'));
+    expect(fake.shown, hasLength(2));
+  });
+
+  test('nothing is notified where notifications are not supported', () async {
+    final fake = Notifications.instance = _FakeNotifications(supported: false);
+    final app = await AppState.forTest(AppStorage(_Mem()), await DhKeyPair.generate());
+    app.foreground = false;
+    app.onSessionAlert('srv', SessionAlert(sessionId: 's1', kind: AlertKind.done));
+    expect(fake.shown, isEmpty);
+    expect(await fake.sendTest(), isFalse);
+  });
+
+  Future<AppState> pumpSettings(WidgetTester tester, _Mem kv) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final app = (await tester.runAsync(() => AppState.forTest(AppStorage(kv), key)))!;
+    await tester.binding.setSurfaceSize(const Size(900, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      AppScope(
+        state: app,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: const Scaffold(body: SingleChildScrollView(child: NotificationSettings())),
+        ),
+      ),
+    );
+    return app;
+  }
+
+  testWidgets('each kind is a switch, on by default, and is kept', (tester) async {
+    Notifications.instance = _FakeNotifications();
+    final kv = _Mem();
+    final app = await pumpSettings(tester, kv);
+    for (final label in ['작업 완료', '질문', '권한 요청', '오류로 중단']) {
+      expect(find.widgetWithText(SwitchListTile, label), findsOneWidget);
+    }
+    expect(tester.widgetList<SwitchListTile>(find.byType(SwitchListTile)).every((s) => s.value), isTrue);
+
+    await tester.tap(find.widgetWithText(SwitchListTile, '권한 요청'));
+    await tester.pump();
+    expect(app.notifyOn(AlertKind.permission), isFalse);
+    expect(tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, '권한 요청')).value, isFalse);
+
+    final again = (await tester.runAsync(() => AppState.forTest(AppStorage(kv), app.identity)))!;
+    expect(again.notifyOn(AlertKind.permission), isFalse);
+    expect(again.notifyOn(AlertKind.done), isTrue);
+  });
+
+  testWidgets('the test button shows a notification, or says permission is missing', (tester) async {
+    final fake = Notifications.instance = _FakeNotifications();
+    await pumpSettings(tester, _Mem());
+    await tester.tap(find.text('테스트 알림 보내기'));
+    await tester.pump();
+    expect(fake.asked, 1);
+    expect(fake.shown.single.title, 'Halyard');
+
+    fake.granted = false;
+    await tester.tap(find.text('테스트 알림 보내기'));
+    await tester.pump();
+    expect(fake.shown, hasLength(1));
+    expect(find.textContaining('알림 권한이 없습니다'), findsOneWidget);
+  });
+
+  testWidgets('where they are not supported, the section only says so', (tester) async {
+    Notifications.instance = _FakeNotifications(supported: false);
+    await pumpSettings(tester, _Mem());
+    expect(find.byType(SwitchListTile), findsNothing);
+    expect(find.text('테스트 알림 보내기'), findsNothing);
+    expect(find.textContaining('macOS, Android, Windows'), findsOneWidget);
+  });
+}

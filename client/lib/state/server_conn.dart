@@ -186,6 +186,11 @@ class ServerConn extends ChangeNotifier {
   final _alerts = StreamController<PermissionRequest>.broadcast();
   Stream<PermissionRequest> get alerts => _alerts.stream;
 
+  /// What the server says sessions want the user to know (a turn done, a
+  /// question, a permission request, an error), for the app to notify.
+  final _sessionAlerts = StreamController<SessionAlert>.broadcast();
+  Stream<SessionAlert> get sessionAlerts => _sessionAlerts.stream;
+
   /// Request ids as they are answered, here or anywhere else.
   final _resolved = StreamController<String>.broadcast();
   Stream<String> get resolved => _resolved.stream;
@@ -508,6 +513,9 @@ class ServerConn extends ChangeNotifier {
         ports.onData(m['stream'] as String, base64Decode(m['data'] as String? ?? ''));
       case 'port.closed':
         ports.onClosed((d as Map)['stream'] as String);
+      case 'alert':
+        final a = SessionAlert.fromJson(d as Map<String, dynamic>);
+        if (a != null) _sessionAlerts.add(a);
       case 'session.btw':
         final m = d as Map<String, dynamic>;
         _controllers[m['sessionId']]?.updateBtw(Btw.fromJson(m['btw'] as Map<String, dynamic>));
@@ -665,6 +673,7 @@ class ServerConn extends ChangeNotifier {
       c.dispose();
     }
     _alerts.close();
+    _sessionAlerts.close();
     _resolved.close();
     super.dispose();
   }

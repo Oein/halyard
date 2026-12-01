@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../core/models.dart';
 import '../data/storage.dart';
+import '../platform/notifications.dart';
 import '../state/app_state.dart';
 import '../state/local_server.dart';
 import '../state/server_conn.dart';
@@ -272,6 +273,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+      (Icons.notifications_outlined, '알림', () => [const NotificationSettings()]),
       if (isDesktop)
         (Icons.keyboard_outlined, '단축키', () => [const _Section('단축키'), KeybindingsSettings(commands: widget.commands)]),
       (
@@ -457,9 +459,83 @@ String? _summary(String category, AppState app, ServerConn conn) => switch (cate
   '터미널' => '${app.terminalPrefs.fontFamily} · ${app.terminalPrefs.fontSize.round()}pt',
   '이 서버' => conn.profile.label,
   '이 기기' => app.deviceName,
+  '알림' =>
+    !Notifications.instance.supported
+        ? '이 기기에서는 지원하지 않음'
+        : switch (AlertKind.values.where(app.notifyOn).length) {
+            0 => '모두 꺼짐',
+            4 => '모두 켜짐',
+            final n => '$n개 켜짐',
+          },
   '서버 목록' => '${app.servers.length}개',
   _ => null,
 };
+
+/// Which alerts become notifications, and a sample to see how they look.
+class NotificationSettings extends StatelessWidget {
+  const NotificationSettings({super.key});
+
+  static const kinds = [
+    (AlertKind.done, '작업 완료', '에이전트가 한 차례 작업을 마쳤을 때'),
+    (AlertKind.question, '질문', '에이전트가 묻거나 선택을 기다릴 때'),
+    (AlertKind.permission, '권한 요청', '도구 실행이나 폴더 신뢰를 허락받아야 할 때'),
+    (AlertKind.error, '오류로 중단', '오류 때문에 작업이 멈췄을 때'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final p = Palette.of(context);
+    final n = Notifications.instance;
+    if (!n.supported) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _Section('알림'),
+          Text('알림은 macOS, Android, Windows 앱에서 지원합니다.', style: TextStyle(fontSize: 12, color: p.muted)),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _Section('알림'),
+        _Card(
+          children: [
+            for (final (kind, title, subtitle) in kinds)
+              SwitchListTile(
+                title: Text(title),
+                subtitle: Text(subtitle),
+                value: app.notifyOn(kind),
+                onChanged: (on) => app.setNotify(kind, on),
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            '앱을 보고 있지 않거나 다른 세션을 보고 있을 때 알립니다. 알림을 누르면 그 세션이 열립니다.',
+            style: TextStyle(fontSize: 12, color: p.muted),
+          ),
+        ),
+        const _Section('테스트'),
+        _Card(
+          children: [
+            ListTile(
+              title: const Text('테스트 알림 보내기'),
+              subtitle: const Text('알림이 어떻게 보이는지 바로 띄워 봅니다'),
+              trailing: const Icon(Icons.send_outlined, size: 16),
+              onTap: () async {
+                if (await n.sendTest() || !context.mounted) return;
+                showToast(context, '알림 권한이 없습니다. 시스템 설정에서 Halyard의 알림을 허용해 주세요.');
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
 
 class _Section extends StatelessWidget {
   const _Section(this.text);

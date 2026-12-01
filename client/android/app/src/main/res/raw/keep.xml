@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Release builds shrink resources, and the notification icon is named
+     only in a string from Dart (lib/platform/notifications.dart), so the
+     shrinker would not see it used. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_halyard" />

@@ -44,6 +44,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? get _selected => _layout.focused.selected;
   List<String> get _tabs => _layout.tabs;
   String? _phoneOpen; // the session pushed full-screen on a phone
+  Route<void>? _phoneRoute; // and its page
   // Kept by the app and the connection rather than here, since this
   // screen goes away while another server is shown.
   bool get _inspector => AppScope.read(context).inspectorOpen;
@@ -69,8 +70,48 @@ class _HomeScreenState extends State<HomeScreen> {
     HardwareKeyboard.instance.addHandler(_onKey);
   }
 
+  AppState? _app;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_app != null) return;
+    // A notification clicked: its session opens here once this server's
+    // sessions are in.
+    _app = AppScope.read(context)..openRequest.addListener(_takeOpenRequest);
+    conn.addListener(_takeOpenRequest);
+    _takeOpenRequest();
+  }
+
+  void _takeOpenRequest() {
+    final app = _app, r = app?.openRequest.value;
+    if (app == null || r == null || !mounted) return;
+    final (serverId, id) = r;
+    if (serverId != conn.profile.serverId || !conn.sessions.containsKey(id)) return;
+    app.openRequest.value = null;
+    // After the frame: this can run while the connection notifies.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final open = _phoneRoute;
+      if (!_isWide && _phoneOpen == id && open != null) {
+        // Open already: only what is on top of it goes.
+        Navigator.of(context).popUntil((route) => route == open);
+        return;
+      }
+      // Back to the sessions from whatever was on top, then the session.
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      _open(id);
+    });
+    // Nothing may have changed on screen to bring that frame (the app in
+    // front, this server already chosen), and the click would wait for an
+    // unrelated repaint.
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   @override
   void dispose() {
+    _app?.openRequest.removeListener(_takeOpenRequest);
+    conn.removeListener(_takeOpenRequest);
     HardwareKeyboard.instance.removeHandler(_onKey);
     _alerts?.cancel();
     _resolved?.cancel();
@@ -337,13 +378,12 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() => _layout.open(id));
     } else {
       _phoneOpen = id;
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => SessionScreen(conn: conn, sessionId: id),
-        ),
-      ).whenComplete(() {
-        _phoneOpen = null;
+      final route = _phoneRoute = MaterialPageRoute<void>(
+        builder: (_) => SessionScreen(conn: conn, sessionId: id),
+      );
+      Navigator.push(context, route).whenComplete(() {
+        // Another session can be open by now (from a notification).
+        if (_phoneRoute == route) _phoneOpen = _phoneRoute = null;
         _discardIfFresh(id);
       });
     }
