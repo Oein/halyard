@@ -1386,8 +1386,14 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         popUpAnimationStyle: AnimationStyle.noAnimation,
         tooltip: 'Effort: 모델이 얼마나 깊이 생각할지',
         enabled: enabled,
-        onSelected: (e) =>
-            guard(context, () => widget.conn.call('session.setEffort', {'id': widget.sessionId, 'effort': e})),
+        onSelected: (e) => guard(
+          context,
+          () => widget.conn.call('session.setEffort', {
+            'id': widget.sessionId,
+            // The ultracode row turns it the other way.
+            'effort': e == 'ultracode' ? ((info?.ultracode ?? false) ? 'ultracode off' : 'ultracode on') : e,
+          }),
+        ),
         offset: const Offset(0, -8),
         position: PopupMenuPosition.over,
         itemBuilder: (context) => [
@@ -1415,11 +1421,26 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 ],
               ),
             ),
-          if (claude && ctl.running) ...[
-            const PopupMenuDivider(),
-            menuItem('ultracode on', 'ultracode 켜기', checked: info?.ultracode ?? false),
-            menuItem('ultracode off', 'ultracode 끄기', checked: !(info?.ultracode ?? false)),
-          ],
+          // Ultracode with the levels, one row that turns on and off.
+          if (claude && ctl.running)
+            PopupMenuItem(
+              value: 'ultracode',
+              height: menuItemHeight,
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome, size: 15, color: (info?.ultracode ?? false) ? p.accent : p.muted),
+                  const SizedBox(width: 8),
+                  const Text('ultracode'),
+                  const Spacer(),
+                  IgnorePointer(
+                    child: Transform.scale(
+                      scale: 0.7,
+                      child: Switch(value: info?.ultracode ?? false, onChanged: (_) {}),
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
         child: Container(
           height: controlHeight,
@@ -1435,57 +1456,17 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               if (!compact) ...[
                 const SizedBox(width: 5),
                 Text(label, style: TextStyle(fontSize: 12, color: enabled ? null : p.idle)),
-              ] else if (info?.ultracode ?? false) ...[
-                const SizedBox(width: 3),
-                Icon(Icons.auto_awesome, size: 11, color: p.accent),
+              ],
+              // Ultracode on shows here, wherever the effort does.
+              if (info?.ultracode ?? false) ...[
+                SizedBox(width: compact ? 3 : 5),
+                Tooltip(
+                  message: 'ultracode 켜짐',
+                  child: Icon(Icons.auto_awesome, size: 11, color: p.accent),
+                ),
               ],
               if (!compact) ...[const SizedBox(width: 4), Icon(Icons.expand_more, size: 14, color: iconColor)],
             ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Whether Claude Code's ultracode is on, at a glance; a click turns it
-  /// the other way (as the effort menu's two items do).
-  Widget _ultracodeButton(BuildContext context, SessionInfo? info, {required bool label}) {
-    final p = Palette.of(context);
-    final on = info?.ultracode ?? false;
-    final color = on ? p.accent : p.muted;
-    return Tooltip(
-      message: on ? 'ultracode 켜짐 · 눌러서 끄기' : 'ultracode 꺼짐 · 눌러서 켜기',
-      child: Material(
-        color: on ? p.accentSoft : Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: on ? p.accentLine : p.border),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: () => guard(
-            context,
-            () => widget.conn.call('session.setEffort', {
-              'id': widget.sessionId,
-              'effort': on ? 'ultracode off' : 'ultracode on',
-            }),
-          ),
-          child: Container(
-            height: controlHeight,
-            padding: EdgeInsets.symmetric(horizontal: label ? 10 : 7),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(on ? Icons.auto_awesome : Icons.auto_awesome_outlined, size: 13, color: color),
-                if (label) ...[
-                  const SizedBox(width: 5),
-                  Text(
-                    on ? 'ultracode' : 'ultracode 꺼짐',
-                    style: TextStyle(fontSize: 12, color: color, fontWeight: on ? FontWeight.w600 : null),
-                  ),
-                ],
-              ],
-            ),
           ),
         ),
       ),
@@ -1740,13 +1721,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                         children: [
                                           Flexible(child: _modeButton(context, info, compact: w < 440)),
                                           const SizedBox(width: 6),
-                                          // A phone's row has no room for every label: the
-                                          // effort's goes, and ultracode shows inside it.
+                                          // A phone's row has no room for the effort's label.
                                           _effortButton(context, info, compact: w < 440),
-                                          if ((info?.claude ?? true) && ctl.running && w >= 440) ...[
-                                            const SizedBox(width: 6),
-                                            _ultracodeButton(context, info, label: w >= 560),
-                                          ],
                                         ],
                                       ),
                                     ),

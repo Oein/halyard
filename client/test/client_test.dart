@@ -1142,8 +1142,7 @@ void main() {
     expect(tester.takeException(), isNull, reason: 'no overflow');
     final mode = tester.renderObject<RenderParagraph>(find.text(PermissionMode.shortLabel('bypassPermissions')));
     expect(mode.didExceedMaxLines, isFalse, reason: 'the mode reads whole, not cut');
-    expect(find.text('ultracode'), findsNothing, reason: 'no room for its chip');
-    expect(find.byIcon(Icons.auto_awesome), findsOneWidget, reason: 'shown inside the effort button');
+    expect(find.byTooltip('ultracode 켜짐'), findsOneWidget, reason: 'shown inside the effort button');
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -1181,7 +1180,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('the input shows whether ultracode is on, and a click turns it', (tester) async {
+  testWidgets('ultracode shows in the effort button, and turns in its menu', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final calls = <(String, Object?)>[];
     final conn = _FnConn(key, (method, params) {
@@ -1203,20 +1202,27 @@ void main() {
     // The turn on itself, as an event: nothing to draw in the chat.
     ctl.addEvents([TimelineEvent(seq: 1, kind: 'ultracode', text: 'on')]);
     await tester.pump();
-    expect(find.text('ultracode'), findsOneWidget);
-    expect(find.byTooltip('ultracode 켜짐 · 눌러서 끄기'), findsOneWidget);
     expect(find.text('on'), findsNothing);
+    // No chip of its own: a mark in the effort button.
+    expect(find.text('ultracode'), findsNothing);
+    expect(find.byTooltip('ultracode 켜짐'), findsOneWidget);
+    // Its menu: the levels, and one ultracode row with its switch.
+    await tester.tap(find.byTooltip('Effort: 모델이 얼마나 깊이 생각할지'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
     await tester.tap(find.text('ultracode'));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(calls.where((c) => c.$1 == 'session.setEffort').single.$2, {'id': 'uc', 'effort': 'ultracode off'});
 
     ctl.updateInfo(SessionInfo.fromJson({'id': 'uc', 'state': 'idle'}));
     await tester.pump();
-    expect(find.text('ultracode 꺼짐'), findsOneWidget);
-    // Not running: no switch to turn.
-    ctl.updateInfo(SessionInfo.fromJson({'id': 'uc', 'state': 'exited'}));
-    await tester.pump();
-    expect(find.textContaining('ultracode'), findsNothing);
+    expect(find.byTooltip('ultracode 켜짐'), findsNothing);
+    await tester.tap(find.byTooltip('Effort: 모델이 얼마나 깊이 생각할지'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    await tester.tap(find.text('ultracode'));
+    await tester.pumpAndSettle();
+    expect(calls.where((c) => c.$1 == 'session.setEffort').last.$2, {'id': 'uc', 'effort': 'ultracode on'});
     await tester.pumpWidget(const SizedBox());
   });
 
