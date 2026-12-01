@@ -320,7 +320,11 @@ class _HomeScreenState extends State<HomeScreen> {
           onSelected: ctl == null ? null : _cmd(() => _rename(ctl)),
         ),
         if (running)
-          Command('Claude 멈추기', id: 'session.stopOrResume', onSelected: _cmd(() => guard(context, ctl!.kill)))
+          Command(
+            '${agentName(conn, ctl?.info?.agent, short: true)} 멈추기',
+            id: 'session.stopOrResume',
+            onSelected: _cmd(() => guard(context, ctl!.kill)),
+          )
         else
           Command(
             '재개',

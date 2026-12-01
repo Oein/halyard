@@ -23,6 +23,7 @@ import 'package:remote_cl/ui/jobs.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/split_layout.dart';
 import 'package:remote_cl/ui/inspector.dart';
+import 'package:remote_cl/ui/agent_icon.dart';
 import 'package:remote_cl/ui/session_view.dart';
 import 'package:remote_cl/ui/share_server.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
@@ -1095,6 +1096,43 @@ void main() {
     ctl.addEvents([ev(9, EventKind.assistantText, text: 'next')]);
     expect(ctl.events.map((e) => e.seq), [1, 2, 3, 7, 8, 9]);
     expect(calls, 1, reason: 'no refetching');
+  });
+
+  test('sentences name the session\'s agent, with the particle its name takes', () {
+    expect(agentName(null, null), 'Claude Code');
+    expect(agentName(null, 'claude', short: true), 'Claude');
+    expect(josa('Claude Code', '을', '를'), 'Claude Code를');
+    expect(josa('Claude', '이', '가'), 'Claude가');
+    expect(josa('Codex', '을', '를'), 'Codex를');
+    expect(josa('Antigravity', '이', '가'), 'Antigravity가');
+    expect(josa('GitHub Copilot', '을', '를'), 'GitHub Copilot을');
+    expect(josa('Grok', '이', '가'), 'Grok이');
+    expect(josa('클로드', '을', '를'), '클로드를');
+    expect(josa('코덱스랑', '을', '를'), '코덱스랑을');
+  });
+
+  testWidgets('a Codex session says Codex is starting, not Claude Code', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    conn.agents = [
+      CodingAgent(id: 'claude', name: 'Claude Code', installed: true),
+      CodingAgent(id: 'codex', name: 'Codex', installed: true),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: SessionView(conn: conn, sessionId: 'cx', embedded: true),
+        ),
+      ),
+    );
+    conn
+        .controller('cx')
+        .updateInfo(SessionInfo.fromJson({'id': 'cx', 'state': 'starting', 'agent': 'codex', 'chat': true}));
+    await tester.pump();
+    expect(find.text('Codex를 시작하는 중…'), findsOneWidget);
+    expect(find.textContaining('Claude'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('on a phone, swiping the input box down puts the keyboard away, and a long input scrolls', (

@@ -161,7 +161,10 @@ class _SidebarState extends State<Sidebar> {
     final v = await showAppMenu<String>(context, at: at, [
       menuItem('open', '열기'),
       menuItem('rename', '이름 바꾸기…'),
-      if (s.running) menuItem('stop', 'Claude 멈추기') else if (!s.fresh) menuItem('resume', '재개'),
+      if (s.running)
+        menuItem('stop', '${agentName(widget.conn, s.agent, short: true)} 멈추기')
+      else if (!s.fresh)
+        menuItem('resume', '재개'),
       menuItem('archive', s.archived ? '보관 해제' : '보관'),
       const PopupMenuDivider(),
       menuItem('delete', '삭제…', color: Palette.of(context).red),

@@ -107,6 +107,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   /// Shown as the bare Claude Code terminal instead of the chat. The
   /// app remembers it per session; without one (tests) it is kept here.
   bool _termLocal = false;
+
+  /// The session's agent as sentences name it ("Claude", "Codex").
+  String get _agentShort => agentName(widget.conn, ctl.info?.agent, short: true);
+  String get _agentLong => agentName(widget.conn, ctl.info?.agent);
+
   bool get _termView {
     // Agents other than Claude Code have no chat to show: their terminal.
     final info = ctl.info;
@@ -862,7 +867,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 )
               : EmptyState(
                   icon: Icons.terminal,
-                  title: fresh ? '터미널에서 Claude Code를 시작합니다' : 'Claude Code가 멈춰 있습니다',
+                  title: fresh ? '터미널에서 ${josa(_agentLong, '을', '를')} 시작합니다' : '${josa(_agentLong, '이', '가')} 멈춰 있습니다',
                   body: ctl.error,
                   action: FilledButton.icon(
                     onPressed: () => guard(context, ctl.resume),
@@ -956,7 +961,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            '쉬고 있어 Claude를 껐습니다 · 메시지를 보내면 이어서 다시 켭니다',
+                            '쉬고 있어 ${josa(_agentShort, '을', '를')} 껐습니다 · 메시지를 보내면 이어서 다시 켭니다',
                             style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
                           ),
                         ),
@@ -1041,7 +1046,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             if (info?.agents.isNotEmpty ?? false) menuItem('agents', '에이전트'),
             if (info?.tasks.isNotEmpty ?? false) menuItem('tasks', '백그라운드 작업'),
             menuItem('rename', '이름 바꾸기'),
-            if (ctl.running) menuItem('stop', 'Claude 멈추기') else if (!ctl.fresh) menuItem('resume', '재개'),
+            if (ctl.running) menuItem('stop', '$_agentShort 멈추기') else if (!ctl.fresh) menuItem('resume', '재개'),
             if (info?.scratch ?? false) menuItem('promote', '프로젝트로 남기기…'),
             menuItem('archive', info?.archived ?? false ? '보관 해제' : '보관'),
             const PopupMenuDivider(),
@@ -1223,7 +1228,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     if (items.isEmpty) {
       return EmptyState(
         icon: Icons.chat_bubble_outline,
-        title: info?.state == SessionState.starting ? 'Claude Code를 시작하는 중…' : 'Claude에게 말을 걸어 보세요',
+        title: info?.state == SessionState.starting
+            ? '${josa(_agentLong, '을', '를')} 시작하는 중…'
+            : '$_agentShort에게 말을 걸어 보세요',
         body: ctl.error,
       );
     }
@@ -1253,8 +1260,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     final project = widget.conn.projectById(info.projectId);
     return EmptyState(
       icon: Icons.chat_bubble_outline,
-      title: 'Claude에게 말을 걸어 보세요',
-      body: ctl.error ?? '첫 메시지를 보내면 ${project?.name ?? '임시 폴더'}에서 Claude Code가 시작됩니다.',
+      title: '$_agentShort에게 말을 걸어 보세요',
+      body: ctl.error ?? '첫 메시지를 보내면 ${project?.name ?? '임시 폴더'}에서 ${josa(_agentLong, '이', '가')} 시작됩니다.',
       action: project != null && project.git
           ? Container(
               padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
@@ -1306,8 +1313,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             Expanded(
               child: Text(
                 info.exitError?.isNotEmpty ?? false
-                    ? 'Claude가 종료됐습니다: ${info.exitError}'
-                    : '이 세션에서 Claude가 실행 중이 아닙니다.',
+                    ? '${josa(_agentShort, '이', '가')} 종료됐습니다: ${info.exitError}'
+                    : '이 세션에서 ${josa(_agentShort, '이', '가')} 실행 중이 아닙니다.',
               ),
             ),
             FilledButton.icon(
@@ -1624,10 +1631,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                             ),
                             decoration: InputDecoration(
                               hintText: busy
-                                  ? 'Claude가 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다'
+                                  ? '${josa(_agentShort, '이', '가')} 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다'
                                   : _suggestion != null
                                   ? (isDesktop ? '$_suggestion   ⇥ Tab' : _suggestion)
-                                  : 'Claude에게 메시지 — / 로 명령',
+                                  : '$_agentShort에게 메시지 — / 로 명령',
                               hintMaxLines: 2,
                               filled: false,
                               border: InputBorder.none,

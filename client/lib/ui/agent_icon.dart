@@ -1,6 +1,7 @@
 // Coding agents' icons: their sites' favicons, as Orca shows them.
 import 'package:flutter/material.dart';
 
+import '../state/server_conn.dart';
 import 'theme.dart';
 
 /// The site each agent's icon comes from.
@@ -56,4 +57,29 @@ class AgentIcon extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The agent of a session as sentences name it: Claude Code's sessions
+/// say "Claude" ([short]) or "Claude Code", the others their own name, so
+/// a Codex session does not say Claude is starting.
+String agentName(ServerConn? conn, String? agent, {bool short = false}) {
+  if (agent == null || agent == 'claude') return short ? 'Claude' : 'Claude Code';
+  return conn?.agentById(agent)?.name ?? agent;
+}
+
+/// [word] with the particle that follows its last sound: [withFinal]
+/// after a final consonant (을, 이, 은, 과), [withoutFinal] otherwise (를, 가,
+/// 는, 와). Latin names go by how they are read: 코덱스를, 클로드가, 그록을.
+String josa(String word, String withFinal, String withoutFinal) {
+  final w = word.trim();
+  if (w.isEmpty) return '$w$withoutFinal';
+  final last = w.codeUnitAt(w.length - 1);
+  bool hasFinal;
+  if (last >= 0xAC00 && last <= 0xD7A3) {
+    hasFinal = (last - 0xAC00) % 28 != 0;
+  } else {
+    // The agents whose names end in a consonant when read in Korean.
+    hasFinal = const {'copilot', 'grok', 'cline'}.contains(w.split(' ').last.toLowerCase());
+  }
+  return '$w${hasFinal ? withFinal : withoutFinal}';
 }
