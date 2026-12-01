@@ -18,7 +18,7 @@ void showGoal(BuildContext context, SessionController ctl) => showPanel<void>(
       builder: (context, _) {
         final g = Goal.latest(ctl.events);
         if (g == null) return const EmptyState(icon: Icons.flag_outlined, title: '설정한 목표가 없습니다');
-        return ListView(padding: const EdgeInsets.all(16), children: [GoalCard(g)]);
+        return ListView(padding: const EdgeInsets.all(16), children: [GoalCard(g, clamp: false)]);
       },
     ),
   ),
@@ -27,8 +27,12 @@ void showGoal(BuildContext context, SessionController ctl) => showPanel<void>(
 );
 
 class GoalCard extends StatelessWidget {
-  const GoalCard(this.goal, {super.key});
+  const GoalCard(this.goal, {super.key, this.clamp = true});
   final Goal goal;
+
+  /// Long text folds to a few lines (in the inspector); the goal's own
+  /// panel shows it all.
+  final bool clamp;
 
   @override
   Widget build(BuildContext context) {
@@ -65,11 +69,17 @@ class GoalCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          SelectableText(g.condition, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+          if (clamp)
+            ClampedText(g.condition, maxLines: 6, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))
+          else
+            SelectableText(g.condition, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
           if (g.reason != null) ...[
             const SizedBox(height: 6),
             Text(g.status == 'checked' ? '마지막 확인' : '판단', style: TextStyle(fontSize: 11, color: p.muted)),
-            SelectableText(g.reason!, style: TextStyle(fontSize: 12, color: p.muted)),
+            if (clamp)
+              ClampedText(g.reason!, maxLines: 4, style: TextStyle(fontSize: 12, color: p.muted))
+            else
+              SelectableText(g.reason!, style: TextStyle(fontSize: 12, color: p.muted)),
           ],
         ],
       ),

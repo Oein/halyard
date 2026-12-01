@@ -1287,3 +1287,63 @@ class PopIn extends StatelessWidget {
     );
   }
 }
+
+/// Text that shows its first [maxLines] lines, the last fading out, and a
+/// "더 보기" under them when there is more; opened, all of it with "접기" at
+/// its foot. Selectable either way it is drawn in full.
+class ClampedText extends StatefulWidget {
+  const ClampedText(this.text, {super.key, this.style, this.maxLines = 4});
+  final String text;
+  final TextStyle? style;
+  final int maxLines;
+
+  @override
+  State<ClampedText> createState() => _ClampedTextState();
+}
+
+class _ClampedTextState extends State<ClampedText> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style.merge(widget.style);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final painter = TextPainter(
+          text: TextSpan(text: widget.text, style: style),
+          maxLines: widget.maxLines,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(maxWidth: box.maxWidth);
+        final long = painter.didExceedMaxLines;
+        painter.dispose();
+        if (!long) return SelectableText(widget.text, style: style);
+        if (_open) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SelectableText(widget.text, style: style),
+              MoreButton(label: '접기', up: true, onTap: () => setState(() => _open = false)),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (r) => const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.white, Colors.white, Color(0x00FFFFFF)],
+                stops: [0, 0.55, 1],
+              ).createShader(r),
+              child: Text(widget.text, style: style, maxLines: widget.maxLines, overflow: TextOverflow.clip),
+            ),
+            MoreButton(label: '더 보기', up: false, onTap: () => setState(() => _open = true)),
+          ],
+        );
+      },
+    );
+  }
+}
