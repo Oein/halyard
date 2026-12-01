@@ -3,6 +3,9 @@
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -50,6 +53,9 @@ class _SidebarState extends State<Sidebar> {
   bool get _showScratch => widget.conn.memory['sidebar.scratch'] != false;
   set _showScratch(bool v) => widget.conn.memory['sidebar.scratch'] = v;
 
+  /// Rows a folded list shows however few are running, before the fade.
+  static const _leastShown = 3;
+
   /// Sessions whose Claude runs first, the stopped ones after, so a list
   /// can fold the stopped ones away.
   static List<SessionInfo> _runningFirst(List<SessionInfo> list) => [
@@ -73,7 +79,7 @@ class _SidebarState extends State<Sidebar> {
     final running = sessions.where((s) => s.running).toList();
     return ClampedColumn(
       id: 'sidebar.project.${pr.id}',
-      visible: running.length + shells.length,
+      visible: math.max(running.length + shells.length, _leastShown),
       children: [
         for (final s in running) _row(s),
         for (final sh in shells) ShellRow(conn: conn, shell: sh, title: pr.name),
@@ -340,11 +346,32 @@ class _SidebarState extends State<Sidebar> {
                             padding: const EdgeInsets.fromLTRB(6, 4, 0, 2),
                             child: SectionLabel(
                               '프로젝트',
-                              trailing: IconBtn(
-                                icon: Icons.add,
-                                tooltip: '프로젝트 추가',
-                                size: 14,
-                                onPressed: conn.connected ? widget.onAddProject : null,
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (projects.isNotEmpty)
+                                    Builder(
+                                      builder: (context) {
+                                        final anyOpen = projects.any((pr) => _isOpen(pr, conn.sessionsOf(pr.id)));
+                                        return IconBtn(
+                                          icon: anyOpen ? Icons.unfold_less : Icons.unfold_more,
+                                          tooltip: anyOpen ? '프로젝트 모두 접기' : '프로젝트 모두 펼치기',
+                                          size: 14,
+                                          onPressed: () => setState(() {
+                                            for (final pr in projects) {
+                                              _open[pr.id] = !anyOpen;
+                                            }
+                                          }),
+                                        );
+                                      },
+                                    ),
+                                  IconBtn(
+                                    icon: Icons.add,
+                                    tooltip: '프로젝트 추가',
+                                    size: 14,
+                                    onPressed: conn.connected ? widget.onAddProject : null,
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -410,7 +437,7 @@ class _SidebarState extends State<Sidebar> {
                               ),
                             ClampedColumn(
                               id: 'sidebar.scratch',
-                              visible: scratch.where((s) => s.running).length,
+                              visible: math.max(scratch.where((s) => s.running).length, _leastShown),
                               children: [for (final s in _runningFirst(scratch)) _row(s)],
                             ),
                           ],
@@ -422,20 +449,27 @@ class _SidebarState extends State<Sidebar> {
                               onToggle: () => setState(() => _showArchived = !_showArchived),
                             ),
                             if (_showArchived)
-                              for (final s in archived)
-                                SessionRow(
-                                  s: s,
-                                  selected: s.id == widget.selected,
-                                  onTap: () => widget.onOpen(s.id),
-                                  onMenu: (at) => _sessionMenu(s, at),
-                                  subtitle: s.scratch ? '임시' : conn.projectById(s.projectId)?.name,
-                                  action: IconBtn(
-                                    icon: Icons.unarchive_outlined,
-                                    tooltip: '보관 해제',
-                                    size: 14,
-                                    onPressed: () => guard(context, () => conn.controller(s.id).archive(false)),
-                                  ),
-                                ),
+                              // Eight, then the rest fading into "더 보기".
+                              ClampedColumn(
+                                id: 'sidebar.archived',
+                                visible: 8,
+                                children: [
+                                  for (final s in archived)
+                                    SessionRow(
+                                      s: s,
+                                      selected: s.id == widget.selected,
+                                      onTap: () => widget.onOpen(s.id),
+                                      onMenu: (at) => _sessionMenu(s, at),
+                                      subtitle: s.scratch ? '임시' : conn.projectById(s.projectId)?.name,
+                                      action: IconBtn(
+                                        icon: Icons.unarchive_outlined,
+                                        tooltip: '보관 해제',
+                                        size: 14,
+                                        onPressed: () => guard(context, () => conn.controller(s.id).archive(false)),
+                                      ),
+                                    ),
+                                ],
+                              ),
                           ],
                         ],
                       ),

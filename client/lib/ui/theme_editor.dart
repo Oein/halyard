@@ -974,7 +974,7 @@ class _ColorDialogState extends State<_ColorDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(onPressed: () => Navigator.pop(context, _color), child: const Text('확인')),
+        FilledButton(autofocus: true, onPressed: () => Navigator.pop(context, _color), child: const Text('확인')),
       ],
     );
   }

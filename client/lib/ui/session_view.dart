@@ -345,6 +345,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           TextButton(onPressed: () => Navigator.pop(context, 'Restore code'), child: const Text('코드만')),
           OutlinedButton(onPressed: () => Navigator.pop(context, 'Restore conversation'), child: const Text('대화만')),
           FilledButton(
+            autofocus: true, // Enter presses it
             onPressed: () => Navigator.pop(context, 'Restore code and conversation'),
             child: const Text('대화와 코드'),
           ),

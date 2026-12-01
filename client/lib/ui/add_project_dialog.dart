@@ -467,6 +467,7 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
                     helperText: dest.replaceFirst(widget.conn.info?.home ?? '\u0000', '~'),
                   ),
                   onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => _picked == null || _busy ? null : _clone(),
                 ),
               ),
               const SizedBox(width: 12),
@@ -623,6 +624,14 @@ class _UrlTabState extends State<_UrlTab> {
   final _name = TextEditingController();
   bool _busy = false;
 
+  Future<void> _cloneUrl() async {
+    setState(() => _busy = true);
+    final proj = await guard(context, () => widget.conn.cloneProject(url: _url.text.trim(), name: _name.text.trim()));
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (proj != null) widget.onDone(proj);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
@@ -632,10 +641,13 @@ class _UrlTabState extends State<_UrlTab> {
         TextField(
           controller: _url,
           decoration: const InputDecoration(labelText: '저장소 URL', hintText: 'https://… 또는 git@…'),
+          // Enter clones, as the button does.
+          onSubmitted: (_) => _busy ? null : _cloneUrl(),
         ),
         const SizedBox(height: 12),
         TextField(
           controller: _name,
+          onSubmitted: (_) => _busy ? null : _cloneUrl(),
           decoration: InputDecoration(
             labelText: '폴더 이름 (선택)',
             helperText: '${widget.conn.info?.projectsDir ?? '~/projects'} 아래에 clone합니다',
@@ -647,18 +659,7 @@ class _UrlTabState extends State<_UrlTab> {
         Align(
           alignment: Alignment.centerRight,
           child: FilledButton(
-            onPressed: _busy
-                ? null
-                : () async {
-                    setState(() => _busy = true);
-                    final proj = await guard(
-                      context,
-                      () => widget.conn.cloneProject(url: _url.text.trim(), name: _name.text.trim()),
-                    );
-                    if (!mounted) return;
-                    setState(() => _busy = false);
-                    if (proj != null) widget.onDone(proj);
-                  },
+            onPressed: _busy ? null : _cloneUrl,
             child: _busy
                 ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Text('clone하고 추가'),

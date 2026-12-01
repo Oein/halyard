@@ -542,6 +542,8 @@ Future<bool> confirmAction(
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
           FilledButton(
+            // Focused from the start: Enter presses it (Esc cancels).
+            autofocus: true,
             style: destructive ? FilledButton.styleFrom(backgroundColor: p.red, foregroundColor: p.onAccent) : null,
             onPressed: () => Navigator.pop(context, true),
             child: Text(confirm),

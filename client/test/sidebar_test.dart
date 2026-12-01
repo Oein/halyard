@@ -100,15 +100,20 @@ void main() {
     c.memory['sidebar.open'] = <String, bool>{'a': true, 'b': true};
     await tester.pumpWidget(app(c));
     await tester.pump();
+    // Three at least, running or not, then a fading one and the rest behind
+    // the button.
     expect(find.text('a-run'), findsOneWidget);
-    // The first stopped one fades, the rest are behind the button.
-    expect(find.descendant(of: find.byType(ShaderMask), matching: find.text('a-stop-0')), findsOneWidget);
-    expect(find.text('a-stop-1'), findsNothing);
-    expect(find.text('6개 더 보기'), findsOneWidget);
-    // Scratch: the running ones first, then a fading stopped one.
+    expect(find.text('a-stop-1'), findsOneWidget);
+    expect(find.descendant(of: find.byType(ShaderMask), matching: find.text('a-stop-2')), findsOneWidget);
+    expect(find.text('a-stop-3'), findsNothing);
+    expect(find.text('4개 더 보기'), findsOneWidget);
+    // Four stopped: one over three shows as it is.
+    expect(find.text('b-stop-3'), findsOneWidget);
+    // Scratch: the running ones first.
     expect(tester.getTopLeft(find.text('s-run-1')).dy, lessThan(tester.getTopLeft(find.text('s-stop-0')).dy));
-    expect(find.text('s-stop-1'), findsNothing);
-    expect(find.text('3개 더 보기'), findsOneWidget);
+    expect(find.text('s-stop-0'), findsOneWidget);
+    expect(find.descendant(of: find.byType(ShaderMask), matching: find.text('s-stop-1')), findsOneWidget);
+    expect(find.text('2개 더 보기'), findsOneWidget);
     // The scratch section folds.
     await tester.tap(find.text('임시 세션'));
     await tester.pump();
@@ -125,7 +130,7 @@ void main() {
     c.memory['sidebar.open'] = <String, bool>{'a': true, 'b': true};
     await tester.pumpWidget(app(c));
     await tester.pump();
-    await tester.tap(find.text('6개 더 보기'));
+    await tester.tap(find.text('4개 더 보기'));
     await tester.pump();
     final list = find.byType(CustomScrollView);
     final top = tester.getTopLeft(list).dy;
@@ -139,5 +144,47 @@ void main() {
       lessThan(tester.getTopLeft(find.text('project a')).dy + 5),
       reason: 'its sessions scroll under it',
     );
+  });
+
+  testWidgets('one button folds every project, and unfolds them', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(300, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final c = await conn(tester);
+    c.memory['sidebar.open'] = <String, bool>{'a': true, 'b': true};
+    await tester.pumpWidget(app(c));
+    await tester.pump();
+    expect(find.text('a-run'), findsOneWidget);
+    await tester.tap(find.byTooltip('프로젝트 모두 접기'));
+    await tester.pump();
+    expect(find.text('a-run'), findsNothing);
+    expect(find.text('b-stop-0'), findsNothing);
+    expect(find.text('project a'), findsOneWidget, reason: 'the projects stay, folded');
+    await tester.tap(find.byTooltip('프로젝트 모두 펼치기'));
+    await tester.pump();
+    expect(find.text('a-run'), findsOneWidget);
+    expect(find.text('b-stop-0'), findsOneWidget);
+  });
+
+  testWidgets('the archive shows eight, then fades', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(300, 3000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final c = await conn(tester);
+    for (var i = 0; i < 12; i++) {
+      c.sessions['arc-$i'] = SessionInfo.fromJson({
+        'id': 'arc-$i',
+        'title': 'arc-$i',
+        'state': 'exited',
+        'scratch': true,
+        'archived': true,
+        'lastActiveAt': DateTime.now().subtract(Duration(hours: i + 1)).toUtc().toIso8601String(),
+      });
+    }
+    c.memory['sidebar.archived'] = true;
+    await tester.pumpWidget(app(c));
+    await tester.pump();
+    expect(find.text('arc-7'), findsOneWidget);
+    expect(find.descendant(of: find.byType(ShaderMask), matching: find.text('arc-8')), findsOneWidget);
+    expect(find.text('arc-9'), findsNothing);
+    expect(find.text('4개 더 보기'), findsOneWidget);
   });
 }
