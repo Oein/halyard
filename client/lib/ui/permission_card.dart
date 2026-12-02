@@ -45,7 +45,9 @@ class PermissionCard extends StatelessWidget {
 /// rcld's hook (rcld restarted, or permissionTimeoutSec ran out), so only
 /// the terminal can answer it.
 class TerminalPromptCard extends StatelessWidget {
-  const TerminalPromptCard({super.key, this.onOpen});
+  const TerminalPromptCard({super.key, required this.agent, this.onOpen});
+
+  final String agent;
 
   /// Null while the terminal is already showing.
   final VoidCallback? onOpen;
@@ -67,8 +69,8 @@ class TerminalPromptCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             onOpen == null
-                ? '이 요청은 앱으로 넘어오지 못해 Claude Code 터미널 화면에만 떠 있습니다. 아래 터미널에서 답하세요.'
-                : '이 요청은 앱으로 넘어오지 못해 Claude Code 터미널 화면에만 떠 있습니다. 터미널을 열어 답하세요.',
+                ? '$agent 터미널에서 응답할 수 있습니다. 아래 터미널에서 답하세요.'
+                : '$agent 터미널에서 응답할 수 있습니다. 터미널을 열어 답하세요.',
           ),
           if (onOpen != null) ...[
             const SizedBox(height: 10),
@@ -245,6 +247,7 @@ class _MenuState extends State<_Menu> {
     final selected = m['selected'] as int?;
     final body = m['body'] as String? ?? '';
     final more = m['more'] as String? ?? '';
+    final recovery = m['kind'] == 'codex_thread_conflict';
     return _CardLayout(
       header: [
         _title(context, Icons.list_alt, m['title'] as String? ?? '선택'),
@@ -321,30 +324,32 @@ class _MenuState extends State<_Menu> {
         ),
       ),
       footer: [
-        if (more.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              '$more · 나머지는 터미널에서 고를 수 있습니다',
-              style: TextStyle(fontSize: 12, color: p.muted),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            Expanded(
+        if (!recovery) ...[
+          if (more.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
               child: Text(
-                '터미널 화면에만 뜬 선택지입니다',
-                style: TextStyle(fontSize: 11.5, color: p.muted),
-                maxLines: 1,
+                '$more · 나머지는 터미널에서 고를 수 있습니다',
+                style: TextStyle(fontSize: 12, color: p.muted),
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            TextButton(onPressed: _busy != null ? null : () => _answer('deny'), child: const Text('취소 (Esc)')),
-          ],
-        ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '터미널 화면에만 뜬 선택지입니다',
+                  style: TextStyle(fontSize: 11.5, color: p.muted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(onPressed: _busy != null ? null : () => _answer('deny'), child: const Text('취소 (Esc)')),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -455,7 +460,7 @@ class _PlanMenuState extends State<_PlanMenu> {
             onSubmitted: (_) => send(),
             decoration: InputDecoration(
               isDense: true,
-              hintText: '고칠 점을 알려주면 Claude가 계획을 다시 씁니다',
+              hintText: '계획에서 고칠 점을 알려주세요',
               suffixIcon: _busy == input['number']
                   ? SizedBox.square(
                       dimension: controlHeight,
@@ -486,7 +491,7 @@ class _Trust extends StatelessWidget {
       header: [
         _title(context, Icons.folder_open_outlined, '이 폴더를 신뢰할까요?'),
         const SizedBox(height: 6),
-        Text('Claude Code가 ${ctl.info?.cwd ?? '이 폴더'}의 파일을 읽고, 고치고, 실행할 수 있게 됩니다.'),
+        Text('${josa(agentName(ctl.server, ctl.info?.agent), '이', '가')} ${ctl.info?.cwd ?? '이 폴더'}의 파일을 읽고, 고치고, 실행할 수 있게 됩니다.'),
       ],
       footer: [
         const SizedBox(height: 8),
@@ -814,7 +819,7 @@ class _QuestionFormState extends State<_QuestionForm> {
     }
 
     return _CardLayout(
-      header: [_title(context, Icons.help_outline, 'Claude의 질문', widget.ctl.info?.title)],
+      header: [_title(context, Icons.help_outline, '${agentName(widget.ctl.server, widget.ctl.info?.agent, short: true)}의 질문', widget.ctl.info?.title)],
       body: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

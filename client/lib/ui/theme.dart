@@ -324,6 +324,8 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: p.panel, surfaceTintColor: Colors.transparent),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: p.panel2,
+      actionTextColor: p.accent,
+      disabledActionTextColor: p.muted,
       contentTextStyle: TextStyle(color: p.text, fontFamily: uiFont),
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(

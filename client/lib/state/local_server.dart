@@ -80,6 +80,7 @@ abstract final class LocalServer {
   }
 
   static Future<void>? _starting;
+  static bool _switchingShare = false;
 
   /// Starts rcld unless it is already up. It keeps running after the app
   /// quits, so sessions survive.
@@ -91,6 +92,10 @@ abstract final class LocalServer {
     final was = await _listenAddr();
     final fixed = await _writeConfig();
     if (await running()) {
+      if (_switchingShare) {
+        await _reloadShare();
+        return;
+      }
       // An rcld from before the app was updated keeps running (it outlives
       // the app): one of another version is started again from this one.
       final stale = await _staleVersion();
@@ -155,7 +160,8 @@ abstract final class LocalServer {
   }
 
   static Future<void> _check() async {
-    if (_starting != null || await _listening()) return;
+    if (_switchingShare || _starting != null) return;
+    if (await _listening() || _switchingShare) return;
     try {
       await ensureRunning();
     } catch (e) {
@@ -216,10 +222,10 @@ abstract final class LocalServer {
     };
   }
 
-  /// Changes how other devices reach the local rcld, and restarts it if
-  /// that changed anything. [rendezvous] is put in the config for a quick
-  /// tunnel when it has none, so devices can follow the tunnel as it moves.
+  /// Changes how devices reach rcld while leaving the running process up.
+  /// A quick tunnel uses [rendezvous] if one has not been configured yet.
   static Future<void> setShare(LocalShare mode, {String? rendezvous}) async {
+    if (_switchingShare) throw const LocalServerException('공유 방식 변경이 진행 중입니다.');
     if (mode == LocalShare.internet && cloudflared() == null) {
       throw LocalServerException(
         _win
@@ -227,15 +233,39 @@ abstract final class LocalServer {
             : 'cloudflared가 필요합니다. 터미널에서 brew install cloudflared로 설치하세요.',
       );
     }
-    final was = await _listenAddr();
-    if (!await _writeConfig(mode: mode, rendezvous: rendezvous)) return;
-    if (await running()) {
-      // Applied in place: sessions keep running and this app stays
-      // connected. An rcld from before reload is started again below.
-      if ((await _rcld(['reload'])).exitCode == 0) return;
-      if (was != null) await _stop(was);
+    _switchingShare = true;
+    try {
+      await _starting;
+      final previous = await _config.exists() ? await _config.readAsString() : null;
+      if (!await _writeConfig(mode: mode, rendezvous: rendezvous)) return;
+      final changed = await _config.readAsString();
+      try {
+        if (await running() || await _listening()) {
+          await _reloadShare();
+        } else {
+          await ensureRunning();
+        }
+      } catch (_) {
+        // Leave a concurrent config edit alone.
+        if (await _config.exists() && await _config.readAsString() == changed) {
+          if (previous == null) {
+            await _config.delete();
+          } else {
+            await _saveConfig(previous);
+          }
+        }
+        rethrow;
+      }
+    } finally {
+      _switchingShare = false;
     }
-    await ensureRunning();
+  }
+
+  static Future<void> _reloadShare() async {
+    final result = await _rcld(['reload']);
+    if (result.exitCode == 0) return;
+    final detail = '${result.stderr}'.trim();
+    throw LocalServerException(detail.isEmpty ? '공유 방식을 적용하지 못했습니다.' : detail);
   }
 
   /// cloudflared in one of the places rcld looks (its PATH, below).
@@ -282,7 +312,6 @@ abstract final class LocalServer {
   /// A config rcld wrote with its own defaults (a quick tunnel, before the
   /// app wrote one) is set to off. Returns whether the file changed.
   static Future<bool> _writeConfig({LocalShare? mode, String? rendezvous}) async {
-    final f = _config;
     final cfg = await _readConfig();
     final before = jsonEncode(cfg);
     final tunnel = cfg['tunnel'] is Map ? Map<String, dynamic>.from(cfg['tunnel'] as Map) : <String, dynamic>{};
@@ -318,9 +347,25 @@ abstract final class LocalServer {
     if (mode != LocalShare.network) tunnel.remove('hostname');
     cfg['tunnel'] = tunnel;
     if (jsonEncode(cfg) == before) return false;
-    await f.parent.create(recursive: true);
-    await f.writeAsString('${const JsonEncoder.withIndent('  ').convert(cfg)}\n');
+    await _saveConfig('${const JsonEncoder.withIndent('  ').convert(cfg)}\n');
     return true;
+  }
+
+  static Future<void> _saveConfig(String text) async {
+    final file = _config;
+    await file.parent.create(recursive: true);
+    final pending = File('${file.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.tmp');
+    await pending.create(exclusive: true);
+    try {
+      if (!_win) {
+        final result = await Process.run('/bin/chmod', ['600', pending.path]);
+        if (result.exitCode != 0) throw LocalServerException('${result.stderr}'.trim());
+      }
+      await pending.writeAsString(text, flush: true);
+      await pending.rename(file.path);
+    } finally {
+      if (await pending.exists()) await pending.delete();
+    }
   }
 
   /// Stops the running rcld: the process listening on addr, if that is

@@ -105,7 +105,7 @@ func start(t *testing.T) *env {
 	srv := &http.Server{Handler: hub.Handler()}
 	go srv.Serve(ln)
 	e := &env{t: t, cfg: cfg, hub: hub, mgr: mgr, st: st, url: "http://" + ln.Addr().String(), cancel: cancel}
-	hub.SetPublicURL(e.url)
+	hub.SetPublicEndpoint(e.url, "")
 	t.Cleanup(func() {
 		mgr.Shutdown()
 		srv.Close()

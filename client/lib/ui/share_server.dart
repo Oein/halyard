@@ -69,6 +69,17 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
     await _make();
   }
 
+  bool _shareUrlReady(String? url) {
+    if (loopbackUrl(url)) return false;
+    if (!_local) return true;
+    final scheme = Uri.tryParse(url ?? '')?.scheme;
+    return switch (_share) {
+      LocalShare.network => scheme == 'http',
+      LocalShare.internet => scheme == 'https',
+      _ => false,
+    };
+  }
+
   /// A link made while the server was only reachable on loopback (a
   /// quick tunnel still starting) is remade once the public URL arrives.
   void _changed() {
@@ -77,7 +88,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
     final url = conn.info?.publicUrl;
     final waiting = _link == null && (_error?.endsWith('…') ?? false);
     final moved = _link != null && _link!.url != url;
-    if (!_busy && conn.connected && !loopbackUrl(url) && (waiting || moved)) {
+    if (!_busy && conn.connected && _shareUrlReady(url) && (waiting || moved)) {
       if (!_local || _share != LocalShare.off) unawaited(_make());
     }
   }
@@ -88,7 +99,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
       setState(() => _error = '서버에 연결하는 중…');
       return;
     }
-    if (loopbackUrl(conn.info?.publicUrl)) {
+    if (!_shareUrlReady(conn.info?.publicUrl)) {
       setState(() {
         _link = null;
         _error = _local ? '외부 주소를 기다리는 중…' : '이 서버는 자기 컴퓨터에서만 접속할 수 있게 설정되어 있습니다 (tunnel.mode none).';
@@ -134,8 +145,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    // The connection comes back by itself; _changed makes the link when
-    // server.info reports the new address.
+    // _changed makes a link when server.info reports the new address.
     if (mounted && s != LocalShare.off) _changed();
   }
 
@@ -256,7 +266,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
               ),
             ),
             Text(
-              '링크를 가진 사람은 이 서버의 Claude Code를 쓸 수 있습니다. 믿을 수 있는 기기에만 보여 주세요.',
+              '링크를 가진 사람은 이 서버의 코딩 에이전트를 쓸 수 있습니다. 믿을 수 있는 기기에만 보여 주세요.',
               style: TextStyle(fontSize: 12, color: p.muted),
             ),
           ],

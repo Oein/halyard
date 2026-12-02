@@ -502,3 +502,27 @@ func TestCodexNewerFile(t *testing.T) {
 		t.Fatalf("bad id %s", got)
 	}
 }
+
+func TestCodexAgentMessageBodies(t *testing.T) {
+	var p CodexParser
+	events := codexLines(t, &p,
+		nsCall("m1", "collaboration", "send_message", `{"target":"/root/check","message":"First line\nSecond line"}`),
+		nsCall("m2", "collaboration", "followup_task", `{"target":"/root/check","message":"gAAAAexample="}`),
+		`{"type":"response_item","payload":{"type":"agent_message","author":"/root/check","recipient":"/root","content":[{"type":"input_text","text":"Message Type: MESSAGE\nPayload:\nReply\nSecond line"}]}}`,
+	)
+	if len(events) != 3 {
+		t.Fatalf("events %+v", events)
+	}
+	if got := string(events[0].Input); got != `{"message":"First line\nSecond line","to":"/root/check"}` {
+		t.Fatalf("plaintext: %s", got)
+	}
+	if got := string(events[1].Input); got != `{"encrypted":true,"to":"/root/check"}` {
+		t.Fatalf("encrypted: %s", got)
+	}
+	var note proto.TaskNote
+	if err := json.Unmarshal(events[2].Input, &note); err != nil || note.AgentMessage == nil ||
+		note.AgentMessage.From != "/root/check" || note.AgentMessage.To != "/root" ||
+		note.AgentMessage.Message != "Reply\nSecond line" {
+		t.Fatalf("received: %s (%v)", events[2].Input, err)
+	}
+}

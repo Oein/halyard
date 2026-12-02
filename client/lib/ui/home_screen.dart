@@ -667,7 +667,7 @@ class _HomeScreenState extends State<HomeScreen> {
     applicationName: 'Halyard',
     applicationIcon: Image.asset('assets/icon.png', width: 56, height: 56),
     applicationVersion: conn.info == null ? null : 'rcld ${conn.info!.version}',
-    applicationLegalese: '내 서버의 Claude Code를 원격으로 씁니다.',
+    applicationLegalese: '내 서버의 코딩 에이전트를 원격으로 씁니다.',
   );
 
   Future<void> _rename(SessionController ctl) async {
@@ -690,7 +690,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final ok = await confirmAction(
       context,
       title: '권한 건너뛰기를 켤까요?',
-      body: 'Claude가 모든 도구를 묻지 않고 실행합니다. 격리된 환경에서만 쓰세요.',
+      body: '에이전트가 모든 도구를 묻지 않고 실행합니다. 격리된 환경에서만 쓰세요.',
       confirm: '켜기',
       destructive: true,
     );

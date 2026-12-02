@@ -26,11 +26,12 @@ sealed class TimelineItem {
 }
 
 class UserItem extends TimelineItem {
-  UserItem(this.e, {this.queued = false});
+  UserItem(this.e, {this.queued = false, this.queueLabel});
   final TimelineEvent e;
 
   /// Typed while Claude was busy; it waits in Claude Code's queue.
   final bool queued;
+  final String? queueLabel;
   @override
   int get seq => e.seq;
 }
@@ -139,6 +140,8 @@ List<TimelineItem> buildItems(
   String? shell,
   String? shellOutput,
   Set<int> interrupts = const {},
+  List<String> codexQueue = const [],
+  List<String> codexHeld = const [],
 }) {
   final out = <TimelineItem>[];
   final shown = <String>{};
@@ -220,7 +223,18 @@ List<TimelineItem> buildItems(
   if (prev != null && interrupts.contains(prev.seq)) out.add(cutShort(prev));
   btwsBefore(null);
   // Still waiting: shown after everything else, until Claude takes them.
-  if (running) out.addAll(queue.map((e) => UserItem(e, queued: true)));
+  if (running) {
+    out.addAll(queue.map((e) => UserItem(e, queued: true)));
+    var next = (events.lastOrNull?.seq ?? 0) + 3; // after the live shell and streaming reply
+    void pending(List<String> messages, String label) {
+      for (final text in messages) {
+        out.add(UserItem(TimelineEvent(seq: next++, kind: EventKind.queued, text: text), queued: true, queueLabel: label));
+      }
+    }
+
+    pending(codexHeld, '대기 중 · 다음 도구 호출 후 반영');
+    pending(codexQueue, '대기 중 · Codex 다음 턴');
+  }
   if (running && shell != null) {
     final seq = (events.lastOrNull?.seq ?? 0) + 1;
     final run = RunItem(TimelineEvent(seq: seq, kind: EventKind.shell, text: shell), shell: true, running: true);
@@ -271,10 +285,11 @@ class TimelineTile extends StatelessWidget {
       BtwItem() || StreamItem() => false,
     };
     final body = switch (it) {
-      UserItem() => _UserRow(it.e, queued: it.queued),
+      UserItem() => _UserRow(it.e, queued: it.queued, queueLabel: it.queueLabel),
       TextItem() => MarkdownText(it.e.text),
       ThinkingItem() => _Thinking(it.e),
       ToolItem() => ToolRow(use: it.use, result: it.result),
+      NoteItem(e: TimelineEvent(input: {'agentMessage': final Map message})) => _AgentMessageNote(message),
       NoteItem() => _Note(icon: it.icon, text: it.text),
       SummaryItem() => _Summary(it.e),
       RunItem() => _Run(it),
@@ -404,9 +419,10 @@ class ChatActions extends InheritedWidget {
 }
 
 class _UserRow extends StatefulWidget {
-  const _UserRow(this.e, {this.queued = false});
+  const _UserRow(this.e, {this.queued = false, this.queueLabel});
   final TimelineEvent e;
   final bool queued;
+  final String? queueLabel;
 
   @override
   State<_UserRow> createState() => _UserRowState();
@@ -520,10 +536,10 @@ class _UserRowState extends State<_UserRow> {
                             const SizedBox(width: 4),
                             Flexible(
                               child: Tooltip(
-                                message: '대기 중 · Claude가 이어서 읽습니다',
+                                message: widget.queueLabel ?? '대기 중 · Claude가 이어서 읽습니다',
                                 waitDuration: rowTooltipWait,
                                 child: Text(
-                                  '대기 중 · Claude가 이어서 읽습니다',
+                                  widget.queueLabel ?? '대기 중 · Claude가 이어서 읽습니다',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 11, color: p.muted),
@@ -996,6 +1012,35 @@ class _Thinking extends StatelessWidget {
         e.text,
         style: TextStyle(fontSize: 12, color: p.muted, fontStyle: FontStyle.italic),
       ),
+    );
+  }
+}
+
+class _AgentMessageNote extends StatelessWidget {
+  const _AgentMessageNote(this.message);
+  final Map message;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return _Expandable(
+      header: Text('${message['from']} → ${message['to']}', style: mono(context, color: p.muted)),
+      body: _AgentMessageBody(message),
+    );
+  }
+}
+
+class _AgentMessageBody extends StatelessWidget {
+  const _AgentMessageBody(this.input);
+  final Map input;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = input['message'] as String?;
+    return _Clamped(
+      text ?? (input['encrypted'] == true ? 'Codex 기록에 암호화된 본문만 있습니다.' : '기록에 메시지 본문이 없습니다.'),
+      maxLines: 12,
+      style: TextStyle(fontSize: 12.5, color: Palette.of(context).text),
     );
   }
 }
@@ -1830,6 +1875,8 @@ class ToolInputView extends StatelessWidget {
               if (todo is Map) TodoLine(todo),
           ],
         );
+      case 'AgentMessage':
+        return _AgentMessageBody(input);
       case 'Task' || 'Agent':
         // Codex keeps its subagents' tasks encrypted: no prompt to show.
         if (s('prompt').isEmpty) return const SizedBox.shrink();
@@ -1877,8 +1924,9 @@ class ToolInputView extends StatelessWidget {
 /// has been updated"): not worth showing under the diff.
 bool _routine(TimelineEvent? use, TimelineEvent result) =>
     !result.isError &&
-    const {'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'ApplyPatch'}.contains(use?.toolName) &&
-    result.text.split('\n').length <= 2;
+    (use?.toolName == 'AgentMessage' && result.text.trim().isEmpty ||
+        const {'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'ApplyPatch'}.contains(use?.toolName) &&
+            result.text.split('\n').length <= 2);
 
 /// A tool's input as labelled fields; empty ones are left out. A field in
 /// code type is a path, a pattern or the like.
@@ -2523,7 +2571,7 @@ bool _sameItem(TimelineItem a, TimelineItem b) {
   if (identical(a, b)) return true;
   if (a.lead != b.lead) return false;
   return switch ((a, b)) {
-    (UserItem a, UserItem b) => identical(a.e, b.e) && a.queued == b.queued,
+    (UserItem a, UserItem b) => identical(a.e, b.e) && a.queued == b.queued && a.queueLabel == b.queueLabel,
     (TextItem a, TextItem b) => identical(a.e, b.e),
     (ThinkingItem a, ThinkingItem b) => identical(a.e, b.e),
     (ToolItem a, ToolItem b) => identical(a.use, b.use) && identical(a.result, b.result),

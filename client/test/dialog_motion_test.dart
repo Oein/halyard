@@ -1,10 +1,46 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/widgets.dart';
 
 void main() {
+  testWidgets('zoomed-out bottom controls and toast details receive taps', (tester) async {
+    const message = 'First line\nSecond line\nThird line\nFourth line\nFull error';
+    final inputFocus = FocusNode();
+    addTearDown(inputFocus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        builder: (context, child) => Zoom(zoom: 0.7, child: child!),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => showToast(context, message),
+                  child: const Text('오류 표시'),
+                ),
+                TextField(focusNode: inputFocus),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(inputFocus.hasFocus, isTrue);
+
+    await tester.tap(find.text('오류 표시'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('자세히'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SelectableText, message), findsOneWidget);
+  });
+
   testWidgets('a dialog fades and rises in, and out', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

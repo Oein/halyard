@@ -183,10 +183,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   int _slashIndex = 0;
   String? _slashDismissed;
 
-  /// "@" mentions: the "@query" being typed (start and end in the text),
-  /// and the paths it matches. Null when the suggestions are commands.
-  (int, int)? _at;
-  int _atAsked = 0; // the latest lookup, so slower earlier ones are dropped
+  /// The range and prefix of an @file or $skill mention being completed.
+  (int, int, String)? _mention;
+  bool get _suggestingFiles => _mention?.$3 == '@';
+  bool get _suggestingSkills => _mention?.$3 == r'$';
+  int _mentionAsked = 0;
 
   /// Shown as the bare Claude Code terminal instead of the chat. The
   /// app remembers it per session; without one (tests) it is kept here.
@@ -460,7 +461,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   }
 
   Future<void> _upload(List<UploadSource> files) async {
-    final errors = await ctl.addUploads(files);
+    final errors = await ctl.addUploads(
+      files,
+      imagesAsWebp: AppScope.maybeOf(context)?.uploadImagesAsWebp ?? false,
+    );
     if (errors.isNotEmpty && mounted) await showError(context, errors.first);
   }
 
@@ -493,9 +497,15 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         for (final f in await Pasteboard.files())
           if (_localFile(f) case final path?) path,
       ];
-      if (files.isEmpty) image = await Pasteboard.image;
     } catch (_) {
       // Not every platform has these; text still pastes.
+    }
+    if (files.isEmpty) {
+      try {
+        image = await Pasteboard.image;
+      } catch (_) {
+        // Fall back to text when image clipboard access is unavailable.
+      }
     }
     if (!mounted) return;
     if (files.isNotEmpty) {
@@ -547,7 +557,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   }
 
   static final _slashQuery = RegExp(r'^/(\S*)$');
-  static final _atQuery = RegExp(r'(^|\s)@(\S*)$');
+  static final _mentionQuery = RegExp(r'(^|\s)([@$])(\S*)$');
+  static final _mentionSuffix = RegExp(r'\S*');
 
   /// Shows, filters or hides the suggestions for what is typed.
   void _updateSlash() {
@@ -556,8 +567,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     // after an Esc'd one showed nothing.
     final dismissed = _slashDismissed;
     if (dismissed != null && !_input.text.startsWith(dismissed)) _slashDismissed = null;
-    if (_updateAt()) return;
-    _at = null;
+    if (_updateMention()) return;
+    _mention = null;
     final m = _slashQuery.firstMatch(_input.text);
     if (m == null || !_focus.hasFocus || _slashDismissed == _input.text) {
       _hideSlash();
@@ -612,54 +623,68 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     if (_slashPortal.isShowing) setState(_slashPortal.hide);
   }
 
-  /// Suggests files for an "@" being typed before the cursor. Returns
-  /// whether one is.
-  bool _updateAt() {
+  /// Suggests a file or Codex skill for the token just before the cursor.
+  bool _updateMention() {
+    final asked = ++_mentionAsked;
     final v = _input.value;
     final end = v.selection.isCollapsed ? v.selection.baseOffset : -1;
-    // Only the end before the cursor: the whole text, at every keystroke,
-    // was what a long draft cost.
     final from = max(0, end - 256);
-    var m = end < 0 || end > v.text.length ? null : _atQuery.firstMatch(v.text.substring(from, end));
-    // Matched at the cut: a mention only if a space came before it.
+    var m = end < 0 || end > v.text.length ? null : _mentionQuery.firstMatch(v.text.substring(from, end));
     if (m != null && from > 0 && m.start == 0 && m.group(1)!.isEmpty && v.text[from - 1].trim().isNotEmpty) m = null;
     if (m == null || !_focus.hasFocus || _slashDismissed == v.text) return false;
-    final query = m.group(2)!;
-    final at = (end - query.length - 1, end);
-    final asked = ++_atAsked;
-    ctl.completeFiles(query).then((paths) {
-      if (!mounted || asked != _atAsked) return;
-      // Typed out in full with nothing more to pick: get out of the way.
-      if (paths.isEmpty || (paths.length == 1 && paths.first == query)) {
-        if (_slashPortal.isShowing) _slashPortal.hide();
+    final prefix = m.group(2)!;
+    final skills = prefix == r'$';
+    if (skills && ctl.info?.agent != 'codex') return false;
+    final query = m.group(3)!;
+    final tokenEnd = _mentionSuffix.matchAsPrefix(v.text, end)!.end;
+    final range = (end - query.length - 1, tokenEnd, prefix);
+    if (_mention != range) _hideSlash();
+    final lookup = skills
+        ? ctl.skills().then((all) {
+            final q = query.toLowerCase();
+            return [
+              for (final s in all)
+                if (s.name.toLowerCase().startsWith(q)) s,
+              for (final s in all)
+                if (!s.name.toLowerCase().startsWith(q) && s.name.toLowerCase().contains(q)) s,
+            ];
+          })
+        : ctl.completeFiles(query).then((paths) => [for (final p in paths) SlashCommand(p, '')]);
+    lookup.then((matches) {
+      if (!mounted || asked != _mentionAsked || _slashDismissed == _input.text) return;
+      if (skills && ctl.info?.agent != 'codex') return;
+      if (matches.isEmpty || (matches.length == 1 && matches.first.name == query)) {
+        _hideSlash();
         return;
       }
       setState(() {
-        _at = at;
-        _matches = [for (final p in paths) SlashCommand(p, '')];
+        _mention = range;
+        _matches = matches;
         _slashIndex = 0;
       });
       if (_slashScroll.hasClients) _slashScroll.jumpTo(0);
       if (!_slashPortal.isShowing) _slashPortal.show();
-    }, onError: (_) {});
+    }, onError: (_) {
+      if (mounted && asked == _mentionAsked) _hideSlash();
+    });
     return true;
   }
 
-  /// Puts [path] in place of the "@query" being typed. A folder stays open
-  /// for its contents; a file ends the mention.
-  void _pickFile(String path) {
-    final at = _at;
-    if (at == null) return;
+  /// Inserts the selected mention at the cursor without sending the draft.
+  void _pickMention(String name) {
+    final mention = _mention;
+    if (mention == null) return;
     final v = _input.value;
-    final (start, end) = at;
+    final (start, end, prefix) = mention;
     if (end > v.text.length) return;
-    final mention = path.endsWith('/') ? '@$path' : '@$path ';
-    final text = v.text.replaceRange(start, end, mention);
+    final folder = prefix == '@' && name.endsWith('/');
+    final suffix = !folder && (end == v.text.length || v.text[end].trim().isNotEmpty) ? ' ' : '';
+    final replacement = '$prefix$name$suffix';
     _input.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: start + mention.length),
+      text: v.text.replaceRange(start, end, replacement),
+      selection: TextSelection.collapsed(offset: start + replacement.length),
     );
-    if (!path.endsWith('/')) _slashPortal.hide();
+    if (!folder) _slashPortal.hide();
     _focus.requestFocus();
   }
 
@@ -677,8 +702,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       move(_matches.length - 1);
     } else if (event is KeyRepeatEvent) {
       return null;
-    } else if (_at != null && (key == LogicalKeyboardKey.tab || key == LogicalKeyboardKey.enter)) {
-      _pickFile(_matches[_slashIndex].name);
+    } else if (_mention != null && (key == LogicalKeyboardKey.tab || key == LogicalKeyboardKey.enter)) {
+      _pickMention(_matches[_slashIndex].name);
     } else if (key == LogicalKeyboardKey.tab) {
       _pickSlash(_matches[_slashIndex], run: false);
     } else if (key == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed) {
@@ -697,7 +722,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   void _revealSlash() {
     if (!_slashScroll.hasClients) return;
     const pad = _SlashList.listPad;
-    final row = _SlashList.rowExtent(files: _at != null, width: _slashWidth);
+    final row = _SlashList.rowExtent(files: _suggestingFiles, width: _slashWidth);
     final top = pad + _slashIndex * row;
     final pos = _slashScroll.position;
     if (top - pad < pos.pixels) {
@@ -750,7 +775,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         controller: _slashPortal,
         overlayChildBuilder: (context) {
           final room = _roomAbove(context);
-          final least = _SlashList.leastHeight(files: _at != null, width: box.maxWidth);
+          final least = _SlashList.leastHeight(files: _suggestingFiles, width: box.maxWidth);
           final down = room.isFinite ? max(0.0, least - room) : 0.0;
           return Positioned(
             left: 0,
@@ -764,13 +789,14 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 child: SizedBox(
                   width: box.maxWidth,
                   child: _SlashList(
-                    files: _at != null,
+                    files: _suggestingFiles,
+                    skills: _suggestingSkills,
                     commands: _matches,
                     busy: ctl.info?.state == SessionState.working,
                     selected: _slashIndex.clamp(0, _matches.length - 1),
                     controller: _slashScroll,
                     onHover: (i) => setState(() => _slashIndex = i),
-                    onPick: (c) => _at != null ? _pickFile(c.name) : _pickSlash(c, run: true),
+                    onPick: (c) => _mention != null ? _pickMention(c.name) : _pickSlash(c, run: true),
                     room: room + down,
                   ),
                 ),
@@ -885,7 +911,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               ? '임시 폴더와 그 안의 파일도 함께 삭제됩니다.'
               : info?.worktree != null
               ? 'worktree 폴더를 정리합니다. 브랜치 ${info!.branch}는 남겨 둡니다.'
-              : 'Halyard에서 사라집니다. 프로젝트에 남은 Claude Code 기록은 그대로입니다.',
+              : 'Halyard에서 사라집니다. 프로젝트에 남은 $_agentLong 기록은 그대로입니다.',
           confirm: '삭제',
           destructive: true,
         );
@@ -960,7 +986,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                         (info.claude || info.agent == 'codex')
                                     ? _rewind
                                     : null,
-                                onSendNow: info?.state == SessionState.working
+                                onSendNow: info?.state == SessionState.working && info?.claude == true
                                     ? () async => guard(context, ctl.sendNow)
                                     : null,
                                 agents: info?.agents ?? const [],
@@ -1028,6 +1054,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 ? TerminalPanel(
                     key: ValueKey('fullterm-${widget.sessionId}'),
                     ctl: ctl,
+                    subtitle: '$_agentLong 화면을 그대로 조작합니다',
                     focusRequest: widget.focusRequest,
                   )
                 : EmptyState(
@@ -1074,12 +1101,16 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   List<TimelineItem> _timelineItems(SessionInfo? info) {
     final interrupts = info?.interrupts ?? const <int>{};
+    final codexQueue = info?.codexQueue ?? const <String>[];
+    final codexHeld = info?.codexHeld ?? const <String>[];
     final key = Object.hash(
       ctl.revision,
       info?.running ?? false,
       info?.shell,
       info?.shellOutput,
       Object.hashAllUnordered(interrupts),
+      Object.hashAll(codexQueue),
+      Object.hashAll(codexHeld),
     );
     if (key != _itemsKey) {
       _itemsKey = key;
@@ -1091,6 +1122,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         shell: info?.shell,
         shellOutput: info?.shellOutput,
         interrupts: interrupts,
+        codexQueue: codexQueue,
+        codexHeld: codexHeld,
       );
     }
     return _items;
@@ -1135,7 +1168,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 860),
-                child: TerminalPromptCard(onOpen: _termView ? null : _showClaudeScreen),
+                child: TerminalPromptCard(agent: _agentLong, onOpen: _termView ? null : _showClaudeScreen),
               ),
             ),
           ),
@@ -2041,21 +2074,24 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               anchors: state.contextMenuAnchors,
                               buttonItems: [
                                 for (final b in state.contextMenuButtonItems)
-                                  b.type == ContextMenuButtonType.paste
-                                      ? b.copyWith(
-                                          onPressed: () {
-                                            state.hideToolbar();
-                                            _paste();
-                                          },
-                                        )
-                                      : b,
+                                  if (b.type != ContextMenuButtonType.paste) b,
+                                if (!_uploading)
+                                  ContextMenuButtonItem(
+                                    type: ContextMenuButtonType.paste,
+                                    onPressed: () {
+                                      state.hideToolbar();
+                                      _paste();
+                                    },
+                                  ),
                               ],
                             ),
                             decoration: InputDecoration(
                               hintText: _uploading
                                   ? '파일을 올리는 중… 다 올라가면 입력할 수 있습니다'
                                   : busy
-                                  ? '${josa(_agentShort, '이', '가')} 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다'
+                                  ? (ctl.info?.agent == 'codex'
+                                      ? 'Codex 작업 중 · 메시지를 보내 진행 중인 작업에 반영'
+                                      : '${josa(_agentShort, '이', '가')} 작업 중입니다 — 보낸 메시지는 대기열에 들어갑니다')
                                   : _suggestion ?? '$_agentShort에게 메시지 — / 로 명령',
                               hintMaxLines: 2,
                               // How to take the suggestion, beside it rather than
@@ -2204,6 +2240,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 class _SlashList extends StatelessWidget {
   const _SlashList({
     this.files = false,
+    this.skills = false,
     this.busy = false,
     required this.commands,
     required this.selected,
@@ -2218,6 +2255,7 @@ class _SlashList extends StatelessWidget {
 
   /// File paths for an "@" mention rather than commands.
   final bool files;
+  final bool skills;
 
   /// The agent works: the commands it refuses meanwhile are dimmed.
   final bool busy;
@@ -2290,7 +2328,7 @@ class _SlashList extends StatelessWidget {
                   ),
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    files
+                    files || skills
                         ? (isDesktop ? '↑↓ 이동 · Tab/⏎ 넣기 · Esc 닫기' : '눌러서 넣기')
                         : (isDesktop ? '↑↓ 이동 · Tab 완성 · ⏎ 실행 · Esc 닫기' : '눌러서 실행'),
                     maxLines: 1,
@@ -2382,15 +2420,18 @@ class _SlashList extends StatelessWidget {
       'user' => '사용자',
       'plugin' => '플러그인',
       'synced' => 'claude.ai',
+      'system' => '기본',
+      'admin' => '관리자',
       _ => null,
     };
     final refused = busy && c.idleOnly;
     final described = refused ? '작업 중에는 쓸 수 없습니다' : c.description;
+    final prefix = skills ? r'$' : '/';
     final name = Tooltip(
-      message: '/${c.name}${c.hint.isEmpty ? '' : ' ${c.hint}'}',
+      message: '$prefix${c.name}${c.hint.isEmpty ? '' : ' ${c.hint}'}',
       waitDuration: rowTooltipWait,
       child: Text(
-        '/${c.name}',
+        '$prefix${c.name}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: mono(context, size: 13, color: on ? p.accent : p.text),

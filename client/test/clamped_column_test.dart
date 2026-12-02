@@ -57,7 +57,7 @@ void main() {
     expect(find.text('10개 더 보기'), findsOneWidget);
   });
 
-  testWidgets('opened past the bottom, the fold button stays at the bottom of the view', (tester) async {
+  testWidgets('the fold button stays inset and follows the footer without jumping', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 400);
     addTearDown(tester.view.reset);
@@ -76,6 +76,7 @@ void main() {
                   visible: 3,
                   children: [for (var i = 0; i < 30; i++) SizedBox(height: 40, child: Text('row $i'))],
                 ),
+                const SizedBox(height: 150),
               ],
             ),
           ),
@@ -84,27 +85,30 @@ void main() {
     );
     await tester.tap(find.text('27개 더 보기'));
     await tester.pumpAndSettle();
-    // The list's own button is far below; one floats at the view's bottom.
     final fold = find.text('접기');
-    expect(fold, findsNWidgets(2));
-    final floating = fold
-        .evaluate()
-        .map((e) => tester.getCenter(find.byWidget(e.widget)))
-        .firstWhere((c) => c.dy < 400);
-    expect(floating.dy, inInclusiveRange(360, 400));
-    // Scrolled to the list's end, its own button shows and none floats.
-    scroll.jumpTo(scroll.position.maxScrollExtent);
-    await tester.pump();
-    await tester.pump();
     expect(fold, findsOneWidget);
-    expect(tester.getCenter(fold).dy, lessThan(400));
-    // Back up and fold from the floating one: folded, the list is in view.
+    final pinned = tester.getCenter(fold).dy;
+    expect(pinned, inInclusiveRange(350, 375));
+    final end = scroll.position.maxScrollExtent;
+    for (final offset in [100.0, 600.0, end - 150, end - 138]) {
+      scroll.jumpTo(offset);
+      await tester.pump();
+      expect(fold, findsOneWidget);
+      expect(tester.getCenter(fold).dy, closeTo(pinned, 1));
+      expect(fold.hitTestable(), findsOneWidget);
+    }
+    var last = pinned;
+    for (final offset in [end - 130, end - 122, end - 114, end - 106]) {
+      scroll.jumpTo(offset);
+      await tester.pump();
+      final y = tester.getCenter(fold).dy;
+      expect(y, inInclusiveRange(last - 8.01, last));
+      last = y;
+    }
+    expect(last, lessThan(pinned));
     scroll.jumpTo(600);
     await tester.pump();
-    await tester.pump();
-    expect(fold, findsNWidgets(2));
-    final at = fold.evaluate().map((e) => tester.getCenter(find.byWidget(e.widget))).firstWhere((c) => c.dy < 400);
-    await tester.tapAt(at);
+    await tester.tap(fold);
     await tester.pumpAndSettle();
     expect(find.text('27개 더 보기'), findsOneWidget);
     expect(tester.getTopLeft(find.text('row 0')).dy, greaterThanOrEqualTo(0));

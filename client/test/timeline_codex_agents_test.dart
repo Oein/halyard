@@ -1,5 +1,7 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/models.dart';
+import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
 
 void main() {
@@ -9,6 +11,69 @@ void main() {
     expect(toolSummary('AgentList', {}), '서브에이전트 목록');
     expect(toolSummary('AgentMessage', {'to': '/root/counter'}), '→ /root/counter');
     expect(toolSummary('AgentStop', {'to': '/root/slow'}), '/root/slow 멈춤');
+  });
+
+  testWidgets('agent message cards show full bodies or an encrypted status when opened', (tester) async {
+    final messages = [
+      TimelineEvent(
+        seq: 1,
+        kind: EventKind.toolUse,
+        toolName: 'AgentMessage',
+        toolUseId: 'out',
+        input: {'to': '/root/check', 'message': 'First line\nSecond line'},
+      ),
+      TimelineEvent(seq: 2, kind: EventKind.toolResult, toolUseId: 'out'),
+      TimelineEvent(
+        seq: 3,
+        kind: EventKind.task,
+        input: {'agentMessage': {'from': '/root/check', 'to': '/root', 'message': 'Reply\nMore detail'}},
+      ),
+      TimelineEvent(
+        seq: 4,
+        kind: EventKind.toolUse,
+        toolName: 'AgentMessage',
+        toolUseId: 'encrypted',
+        input: {'to': '/root/other', 'encrypted': true},
+      ),
+      TimelineEvent(seq: 5, kind: EventKind.toolResult, toolUseId: 'encrypted'),
+    ];
+    final items = buildItems(messages, {'out': messages[1], 'encrypted': messages[4]});
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: Scaffold(body: Column(children: [for (final item in items) TimelineTile(item)])),
+    ));
+
+    expect(find.text('First line\nSecond line'), findsNothing);
+    await tester.tap(find.text('→ /root/check'));
+    await tester.pumpAndSettle();
+    expect(find.text('First line\nSecond line'), findsOneWidget);
+    expect(find.text('(출력 없음)'), findsNothing);
+
+    await tester.tap(find.text('/root/check → /root'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reply\nMore detail'), findsOneWidget);
+
+    await tester.tap(find.text('→ /root/other'));
+    await tester.pumpAndSettle();
+    expect(find.text('Codex 기록에 암호화된 본문만 있습니다.'), findsOneWidget);
+  });
+
+  testWidgets('Codex queue previews distinguish held and next-turn prompts', (tester) async {
+    final info = SessionInfo.fromJson({
+      'id': 'queue',
+      'agent': 'codex',
+      'held': ['Check the build'],
+      'codexQueue': ['Then update the tests'],
+    });
+    final items = buildItems([], {}, codexHeld: info.codexHeld, codexQueue: info.codexQueue);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: Scaffold(body: Column(children: [for (final item in items) TimelineTile(item)])),
+    ));
+    expect(find.text('Check the build'), findsOneWidget);
+    expect(find.text('대기 중 · 다음 도구 호출 후 반영'), findsOneWidget);
+    expect(find.text('Then update the tests'), findsOneWidget);
+    expect(find.text('대기 중 · Codex 다음 턴'), findsOneWidget);
   });
 
   test('a Codex session lists its subagents', () {

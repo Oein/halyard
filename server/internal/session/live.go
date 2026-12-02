@@ -78,6 +78,7 @@ type live struct {
 	submits     int                      // UserPromptSubmit hooks so far
 	ports       map[int]proto.SharedPort // shared by Claude (share_port); gone with this live
 	agent       agents.Agent             // another agent than Claude Code (its ID set), see agent.go
+	codexQueue  []string                 // queued previews from the Codex TUI
 	osc         string                   // the agent's last OSC 7501 state
 	sawWork     bool                     // the agent showed it was working since it was last idle or waiting
 	oscErr      bool                     // the agent reported an error not yet alerted (state=error)
@@ -924,7 +925,15 @@ func (l *live) respond(r proto.PermissionRespondParams) error {
 		return errors.New("no such pending request (already answered?)")
 	}
 	if p.req.Kind == "menu" {
+		var menu claude.Menu
+		_ = json.Unmarshal(p.req.Input, &menu)
 		l.mu.Unlock()
+		if menu.Kind == codexThreadConflictMenu {
+			if r.Behavior != "allow" {
+				return errors.New("choose a Codex recovery option")
+			}
+			return l.recoverCodexThread(r.Option)
+		}
 		// The request goes away once the menu leaves the screen.
 		if r.Behavior == "deny" {
 			return l.proc.Key("esc")
@@ -965,7 +974,7 @@ func (l *live) input(text string) error {
 	case <-l.proc.Done():
 		return ErrStopped
 	case <-time.After(60 * time.Second):
-		return errors.New("claude did not become ready")
+		return errors.New("에이전트가 아직 입력을 받을 준비가 되지 않았습니다")
 	}
 	if l.agent.ID != "" {
 		return l.agentInput(text)
@@ -1168,6 +1177,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	info.Streaming, info.StreamingCut = l.streaming.Text, l.streaming.Cut
 	info.Held = l.held
 	info.Ports = l.portsLocked()
+	info.CodexQueue = l.codexQueue
 	if l.state == proto.StateIdle {
 		info.Suggestion = l.suggestion
 	}

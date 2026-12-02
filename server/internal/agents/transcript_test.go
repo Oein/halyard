@@ -263,3 +263,36 @@ func TestCodexWrappedStatusNotTheReply(t *testing.T) {
 		t.Fatalf("status taken for the reply: %q", text)
 	}
 }
+
+func TestCodexQueuedInputs(t *testing.T) {
+	screen := strings.Join([]string{
+		"› a submitted prompt",
+		"• I'll run the tests now.",
+		"",
+		"• Messages to be submitted after next tool call",
+		"  ↳ check the client",
+		"",
+		"• Messages to be submitted at end of turn",
+		"  ↳ retry the server checks",
+		"",
+		"• Queued follow-up inputs",
+		"  ↳ update the docs",
+		"    after review",
+		"    …",
+		"  ↳ and report",
+		"    ↑ edit last queued message",
+		"",
+		"› ",
+	}, "\n")
+	got, ok := CodexQueuedInputs(screen)
+	want := []string{"retry the server checks", "update the docs\nafter review\n…", "and report"}
+	if !ok || strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("queued = %q, ok %v", got, ok)
+	}
+	if text, ok := CodexStreaming(screen); !ok || text != "I'll run the tests now." {
+		t.Fatalf("streamed reply = %q, ok %v", text, ok)
+	}
+	if got, ok := CodexQueuedInputs("• Hello\n\n› "); !ok || len(got) != 0 {
+		t.Fatalf("cleared queue = %q, ok %v", got, ok)
+	}
+}

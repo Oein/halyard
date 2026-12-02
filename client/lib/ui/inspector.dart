@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
+import 'agent_icon.dart';
 import 'agents.dart';
 import 'goal.dart';
 import 'ports_screen.dart';
@@ -206,7 +207,12 @@ class _InspectorState extends State<Inspector> {
                 ),
               ],
               const SizedBox(height: 22),
-              _Ports(conn: ctl.server, shared: info?.ports ?? const [], cwd: info?.cwd ?? projectPath),
+              _Ports(
+                conn: ctl.server,
+                shared: info?.ports ?? const [],
+                agent: agentName(ctl.server, info?.agent, short: true),
+                cwd: info?.cwd ?? projectPath,
+              ),
               const SizedBox(height: 22),
               FoldSection(
                 id: 'files',
@@ -386,12 +392,13 @@ class _Inset extends StatelessWidget {
   );
 }
 
-/// The session's ports: those Claude shared (share_port), then those the
+/// The session's ports: those the agent shared, then those the
 /// user opened; each opens in the app.
 class _Ports extends StatelessWidget {
-  const _Ports({required this.conn, required this.shared, this.cwd});
+  const _Ports({required this.conn, required this.shared, required this.agent, this.cwd});
   final ServerConn conn;
   final List<SharedPort> shared;
+  final String agent;
   final String? cwd;
 
   void _open(BuildContext context, int port, String path, {bool external = false}) =>
@@ -409,7 +416,8 @@ class _Ports extends StatelessWidget {
             if (!sharedPorts.contains(port)) port,
         ];
         final count = shared.length + opened.length;
-        Widget row({required int port, required String path, required String title, bool claude = false}) => HoverTile(
+        final sharingAgent = josa(agent, '이', '가');
+        Widget row({required int port, required String path, required String title, bool isShared = false}) => HoverTile(
           chevron: false,
           tooltip: '$title · 눌러서 앱에서 열기',
           onTap: () => _open(context, port, path),
@@ -417,9 +425,9 @@ class _Ports extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: rowInset, vertical: 4),
             child: Row(
               children: [
-                Icon(claude ? Icons.public : Icons.lan_outlined, size: 14, color: claude ? p.accent : p.muted),
+                Icon(isShared ? Icons.public : Icons.lan_outlined, size: 14, color: isShared ? p.accent : p.muted),
                 const SizedBox(width: 8),
-                Text(':$port', style: mono(context, color: claude ? p.accent : p.text)),
+                Text(':$port', style: mono(context, color: isShared ? p.accent : p.text)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -451,7 +459,7 @@ class _Ports extends StatelessWidget {
           ),
           children: [
             if (count == 0)
-              _Inset(Text('Claude가 공유하거나 직접 연 포트가 여기 나옵니다', style: TextStyle(fontSize: 12, color: p.muted))),
+              _Inset(Text('$sharingAgent 공유하거나 직접 연 포트가 여기 나옵니다', style: TextStyle(fontSize: 12, color: p.muted))),
             // A few, the rest behind "더 보기" like the other sections.
             ClampedColumn(
               id: 'ports',
@@ -461,8 +469,8 @@ class _Ports extends StatelessWidget {
                   row(
                     port: s.port,
                     path: s.path,
-                    title: s.label.isEmpty ? 'Claude가 공유' : '${s.label} · Claude가 공유',
-                    claude: true,
+                    title: s.label.isEmpty ? '$sharingAgent 공유' : '${s.label} · $sharingAgent 공유',
+                    isShared: true,
                   ),
                 for (final port in opened) row(port: port, path: '/', title: '직접 연 포트'),
               ],

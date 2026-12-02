@@ -80,7 +80,6 @@ func serve(args []string) error {
 	hub := &api.Hub{
 		Key: kp, Pairer: secure.NewPairer(), Store: st, Version: version,
 		ClaudeVersion: claudeVersion(cfg), ProjectsDir: cfg.ProjectsDir,
-		Rendezvous: cfg.Rendezvous.URL,
 	}
 	if p, err := push.New(cfg.APNs); err != nil {
 		log.Printf("push notifications disabled: %v", err)
@@ -94,25 +93,16 @@ func serve(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	go func() {
-		err := ipc.Serve(ctx, cfg.SocketPath(), func(ctx context.Context, req ipc.Request) (any, error) {
-			return control(ctx, req, cfg, hub, mgr)
-		})
-		if err != nil {
-			log.Printf("control socket: %v", err)
-			stop()
-		}
-	}()
-
 	srv := &http.Server{Handler: hub.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	nw := &network{ctx: ctx, stop: stop, cfg: cfg, srv: srv}
-	nw.onURL = func(u string) {
-		hub.SetPublicURL(u)
-		if cfg.Rendezvous.URL != "" {
+	nw.clearURL = func(r string) { hub.SetPublicEndpoint("", r) }
+	nw.onURL = func(tunnelCtx context.Context, r, u string) {
+		hub.SetPublicEndpoint(u, r)
+		if r != "" && u != "" {
 			go func() {
-				c, cancel := context.WithTimeout(ctx, 20*time.Second)
+				c, cancel := context.WithTimeout(tunnelCtx, 20*time.Second)
 				defer cancel()
-				if err := rendezvous.Publish(c, cfg.Rendezvous.URL, hub.ServerID(), secure.RendezvousSecret(kp), u); err != nil {
+				if err := rendezvous.Publish(c, r, hub.ServerID(), secure.RendezvousSecret(kp), u); err != nil {
 					log.Printf("rendezvous: %v", err)
 				} else {
 					log.Printf("rendezvous: published %s", u)
@@ -135,9 +125,15 @@ func serve(args []string) error {
 	go mgr.RunCleanup(ctx)
 	go mgr.RunJobs(ctx)
 	nw.startTunnel()
-	nw.clearURL = func() { hub.SetPublicURL("") }
-	current = nw
-	reload = nw.reload
+	go func() {
+		err := ipc.Serve(ctx, cfg.SocketPath(), func(ctx context.Context, req ipc.Request) (any, error) {
+			return control(ctx, req, nw, hub, mgr)
+		})
+		if err != nil {
+			log.Printf("control socket: %v", err)
+			stop()
+		}
+	}()
 
 	<-ctx.Done()
 	log.Printf("shutting down")
@@ -163,7 +159,7 @@ type statusInfo struct {
 	Devices int `json:"devices"`
 }
 
-func control(ctx context.Context, req ipc.Request, cfg *config.Config, hub *api.Hub, mgr *session.Manager) (any, error) {
+func control(ctx context.Context, req ipc.Request, nw *network, hub *api.Hub, mgr *session.Manager) (any, error) {
 	switch req.Op {
 	case ipc.OpHook, ipc.OpStatus:
 		return mgr.HandleHook(ctx, req)
@@ -193,15 +189,9 @@ func control(ctx context.Context, req ipc.Request, cfg *config.Config, hub *api.
 		hub.DisconnectDevice(req.Arg)
 		return struct{}{}, nil
 	case ipc.OpReload:
-		if reload == nil {
-			return nil, errors.New("not ready yet")
-		}
-		return struct{}{}, reload()
+		return struct{}{}, nw.reload()
 	case ipc.OpInfo:
-		listen, mode := cfg.ListenAddr, cfg.Tunnel.Mode
-		if n := current; n != nil {
-			listen, mode = n.addr()
-		}
+		listen, mode := nw.addr()
 		s := statusInfo{Version: version, ServerID: hub.ServerID(), PublicURL: hub.PublicURL(), Listen: listen, Tunnel: mode, Devices: len(hub.Store.Devices())}
 		for _, x := range mgr.List(protoListAll) {
 			if x.State != "exited" {

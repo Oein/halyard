@@ -281,7 +281,8 @@ func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 					return
 				}
 				l.mu.Lock()
-				asking := agentAsking(l.term.String())
+				screen := l.term.String()
+				asking := agentAsking(screen) || l.codexThreadConflict(screen)
 				l.mu.Unlock()
 				if !asking {
 					break
@@ -293,6 +294,10 @@ func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 		}()
 	}
 	go l.wait()
+}
+
+func (l *live) codexThreadConflict(screen string) bool {
+	return l.agent.ID == "codex" && agents.CodexThreadConflict(screen)
 }
 
 // agentAsking tells a dialog on the agent's screen that a paste would
@@ -372,6 +377,8 @@ func (l *live) checkAgentScreen() {
 	}
 	state := proto.StateIdle
 	switch {
+	case l.codexThreadConflict(screen):
+		state = proto.StateWaiting
 	case osc == "working":
 		state = proto.StateWorking
 	case osc == "blocked":
@@ -505,13 +512,19 @@ func (l *live) agentInput(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("empty message")
 	}
+	if l.agent.ID == "codex" {
+		l.mu.Lock()
+		conflict := l.codexThreadConflict(l.term.String())
+		l.mu.Unlock()
+		if conflict {
+			return errWaitingAnswer
+		}
+	}
 	if !l.agent.Paste {
 		return l.proc.SendText(text)
 	}
-	// A prompt sent to a Codex in a turn steers that turn (Codex takes it
-	// in at once): it is not queued, as Claude Code's are, and Codex
-	// writes nothing of the kind (no KindQueued), so the apps never offer
-	// to send it at once.
+	// Enter may steer a running Codex turn. Its native queue is read from
+	// the screen, independently of how a prompt was entered.
 	if l.agent.ID == "codex" && strings.HasPrefix(text, "/") {
 		// Codex's command popup may take the first Enter.
 		if err := l.codexSubmitSlash(text); err != nil {

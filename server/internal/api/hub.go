@@ -36,27 +36,25 @@ type Hub struct {
 	// ClaudeVersion is reported in server.info.
 	ClaudeVersion string
 	ProjectsDir   string
-	// Rendezvous goes into pairing links, so that devices can find the
-	// server after a quick tunnel moves.
-	Rendezvous string
 
 	mgr *session.Manager
 
-	mu        sync.Mutex
-	clients   map[*client]struct{}
-	publicURL string
+	mu         sync.Mutex
+	clients    map[*client]struct{}
+	publicURL  string
+	rendezvous string
 }
 
 func (h *Hub) SetManager(m *session.Manager) { h.mgr = m }
 
 func (h *Hub) ServerID() string { return secure.ServerID(h.Key.Public) }
 
-// SetPublicURL records the URL clients reach the server at and tells
+// SetPublicEndpoint records the URL and its rendezvous and tells
 // connected clients when it changes.
-func (h *Hub) SetPublicURL(u string) {
+func (h *Hub) SetPublicEndpoint(u, rendezvous string) {
 	h.mu.Lock()
 	changed := h.publicURL != u
-	h.publicURL = u
+	h.publicURL, h.rendezvous = u, rendezvous
 	h.mu.Unlock()
 	if changed {
 		h.each(func(c *client) { c.push(proto.PushServerInfo, h.info(c)) })
@@ -81,14 +79,16 @@ func (h *Hub) NewPairing(ttl time.Duration, uses int) (proto.Pairing, error) {
 	if ttl > 24*time.Hour || uses < 1 || uses > 20 {
 		return proto.Pairing{}, errors.New("pairing codes may last up to 24h and pair up to 20 devices")
 	}
-	pub := h.PublicURL()
+	h.mu.Lock()
+	pub, rendezvous := h.publicURL, h.rendezvous
+	h.mu.Unlock()
 	if pub == "" {
 		return proto.Pairing{}, errors.New("the tunnel has no public URL yet; try again in a few seconds")
 	}
 	code, exp := h.Pairer.NewCodeFor(ttl, uses)
 	u := secure.PairURI{
 		URL: pub, PublicKey: h.Key.Public, Code: code, Name: h.Name(),
-		ServerID: h.ServerID(), Rendezvous: h.Rendezvous,
+		ServerID: h.ServerID(), Rendezvous: rendezvous,
 	}
 	return proto.Pairing{URI: u.String(), Code: code, URL: pub, Expires: exp}, nil
 }

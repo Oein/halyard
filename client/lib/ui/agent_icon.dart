@@ -64,7 +64,7 @@ class AgentIcon extends StatelessWidget {
 /// a Codex session does not say Claude is starting.
 String agentName(ServerConn? conn, String? agent, {bool short = false}) {
   if (agent == null || agent == 'claude') return short ? 'Claude' : 'Claude Code';
-  return conn?.agentById(agent)?.name ?? agent;
+  return conn?.agentById(agent)?.name ?? (agent == 'codex' ? 'Codex' : agent);
 }
 
 /// [word] with the particle that follows its last sound: [withFinal]

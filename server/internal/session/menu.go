@@ -18,9 +18,24 @@ import (
 // slash command asking how to go on, a permission prompt no hook took. Read
 // off the screen, they become "menu" requests the app can answer.
 
+const codexThreadConflictMenu = "codex_thread_conflict"
+
 // screenMenuLocked is the menu on the TUI's screen now, if any.
 func (l *live) screenMenuLocked() *claude.Menu {
-	return claude.ParseMenu(l.term.String()) // String locks the terminal itself
+	screen := l.term.String()
+	if l.codexThreadConflict(screen) {
+		return &claude.Menu{
+			Kind:  codexThreadConflictMenu,
+			Title: "다른 앱에서 이 대화가 열려 있습니다",
+			Body:  "다른 앱에서 대화를 닫은 뒤 재시도하거나, 포크해서 새 대화로 이어갈 수 있습니다.",
+			Options: []claude.MenuOption{
+				{Number: 1, Label: "재시도"},
+				{Number: 2, Label: "대화 포크"},
+				{Number: 3, Label: "명령 센터로 돌아가기"},
+			},
+		}
+	}
+	return claude.ParseMenu(screen)
 }
 
 // checkMenu runs after the TUI draws: it opens a request for a menu that
@@ -120,6 +135,26 @@ func (l *live) checkMenu() {
 	}
 }
 
+func (l *live) recoverCodexThread(option int) error {
+	l.mu.Lock()
+	conflict := l.codexThreadConflict(l.term.String())
+	l.mu.Unlock()
+	if !conflict {
+		return errors.New("Codex 대화 충돌 화면이 이미 닫혔습니다")
+	}
+	tty := l.ttyIO()
+	switch option {
+	case 1:
+		return tty.Write([]byte("r"))
+	case 2:
+		return tty.Write([]byte("f"))
+	case 3:
+		return tty.Key("esc")
+	default:
+		return errors.New("no such option")
+	}
+}
+
 // chooseMenu moves the menu's cursor to option n and presses Enter,
 // checking the screen at each step: Enter on the wrong option could do
 // something else entirely. An option that takes text gets text typed in
@@ -130,8 +165,8 @@ func (l *live) chooseMenu(n int, text string) error {
 		l.mu.Lock()
 		m := l.screenMenuLocked()
 		l.mu.Unlock()
-		if m == nil {
-			return errors.New("the menu is no longer on screen")
+		if m == nil || m.Kind == codexThreadConflictMenu {
+			return errors.New("the numbered menu is no longer on screen")
 		}
 		if n < m.Options[0].Number || n > m.Options[len(m.Options)-1].Number && m.More == "" {
 			return errors.New("no such option")

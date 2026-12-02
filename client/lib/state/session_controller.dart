@@ -2,7 +2,6 @@
 // and terminal.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +9,7 @@ import 'package:xterm/xterm.dart';
 
 import '../core/models.dart';
 import '../core/transfer.dart';
+import '../core/upload_webp.dart';
 import 'server_conn.dart';
 
 /// One file going up for the next message, as the input shows it.
@@ -39,7 +39,7 @@ class SessionController extends ChangeNotifier {
 
   /// Sends [files] up one after another, each becoming an attachment.
   /// Returns the errors of those that failed (not those cancelled).
-  Future<List<Object>> addUploads(List<UploadSource> files) async {
+  Future<List<Object>> addUploads(List<UploadSource> files, {bool imagesAsWebp = false}) async {
     final jobs = [for (final f in files) UploadJob(f)];
     uploads.addAll(jobs);
     notifyListeners();
@@ -47,8 +47,10 @@ class SessionController extends ChangeNotifier {
     for (final job in jobs) {
       if (job.cancelled) continue;
       try {
-        final id = await upload(job.source, progress: (p) => job.progress.value = p, cancelled: () => job.cancelled);
-        if (!job.cancelled) attachments.add((id, job.name));
+        final source = imagesAsWebp ? await webpUploadSource(job.source) : job.source;
+        if (job.cancelled) continue;
+        final id = await upload(source, progress: (p) => job.progress.value = p, cancelled: () => job.cancelled);
+        if (!job.cancelled) attachments.add((id, source.name));
       } on UploadCancelled {
         // as asked
       } catch (e) {
@@ -335,6 +337,25 @@ class SessionController extends ChangeNotifier {
     return _commands = [for (final c in r) SlashCommand.fromJson(c as Map<String, dynamic>)];
   }
 
+  Future<List<SlashCommand>>? _skillRequest;
+  String? _skillsCwd;
+  DateTime? _skillsAt;
+
+  /// Codex's enabled skills for the current working directory. Keystrokes
+  /// share the same lookup, including while Codex is starting.
+  Future<List<SlashCommand>> skills() {
+    final cached = _skillRequest;
+    final now = DateTime.now();
+    if (cached != null && _skillsCwd == info?.cwd && now.difference(_skillsAt!) < const Duration(seconds: 30)) {
+      return cached;
+    }
+    _skillsCwd = info?.cwd;
+    _skillsAt = now;
+    return _skillRequest = _server.call('session.skills', {'id': id}).then((r) {
+      return [for (final skill in r as List) SlashCommand.fromJson(skill as Map<String, dynamic>)];
+    });
+  }
+
   /// Files and folders in the session's folder matching [query], for "@"
   /// mentions: paths relative to it, folders ending in "/".
   Future<List<String>> completeFiles(String query) async {
@@ -399,7 +420,7 @@ class SessionController extends ChangeNotifier {
         'sessionId': id,
         'name': name,
         // A big piece's base64 off the UI isolate: a megabyte of work.
-        'data': piece.length >= 256 << 10 ? await Isolate.run(() => base64Encode(piece)) : base64Encode(piece),
+        'data': piece.length >= 256 << 10 ? await compute(base64Encode, piece) : base64Encode(piece),
         'id': ?upId,
         if (offset > 0) 'offset': offset,
         if (!last) 'more': true,

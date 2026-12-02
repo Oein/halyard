@@ -1025,6 +1025,14 @@ func CodexStreaming(screen string) (string, bool) {
 	// turn, waiting for its next tool call, sit in a block of their own
 	// right above the box: passed over, they are not the reply.
 	end := box - 1
+	for i := end; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], "› ") {
+			break
+		}
+		if i+1 < box && codexQueueHeader(lines[i]) && strings.HasPrefix(lines[i+1], "  ↳ ") {
+			end = i - 1
+		}
+	}
 	var start int
 	var first string
 	for {

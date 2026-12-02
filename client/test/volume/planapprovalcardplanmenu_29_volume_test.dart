@@ -44,7 +44,7 @@ PermissionRequest _plan() => PermissionRequest(
   },
 );
 
-const _hint = '고칠 점을 알려주면 Claude가 계획을 다시 씁니다';
+const _hint = '계획에서 고칠 점을 알려주세요';
 const _kb = 336.0;
 
 FlutterExceptionHandler? _oldOnError;

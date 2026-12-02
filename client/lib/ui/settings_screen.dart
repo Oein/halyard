@@ -96,6 +96,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
+          const _Section('첨부 파일'),
+          _Card(
+            children: [
+              SwitchListTile(
+                title: const Text('이미지를 WebP로 업로드'),
+                subtitle: const Text('채팅에 첨부하는 이미지를 WebP(품질 95)로 변환합니다. 변환할 수 없는 이미지는 원본을 올립니다.'),
+                value: app.uploadImagesAsWebp,
+                onChanged: app.setUploadImagesAsWebp,
+              ),
+            ],
+          ),
           const _Section('세션'),
           _Card(
             children: [
@@ -117,7 +128,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               SwitchListTile(
                 title: const Text('세션을 터미널로 열기'),
-                subtitle: const Text('채팅 대신 Claude Code 화면을 그대로 보여 줍니다. 세션마다 위쪽 버튼으로 바꿀 수 있습니다.'),
+                subtitle: const Text('채팅 대신 에이전트의 터미널 화면을 그대로 보여 줍니다. 세션마다 위쪽 버튼으로 바꿀 수 있습니다.'),
                 value: app.terminalDefault,
                 onChanged: app.setTerminalDefault,
               ),
@@ -178,7 +189,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ListTile(
                   title: const Text('쉬는 세션 끄기'),
                   subtitle: Text(
-                    '이 시간 동안 아무 일도 없는 세션의 Claude를 끄고, 다음 메시지에서 다시 켭니다. '
+                    '이 시간 동안 사용하지 않는 세션을 멈추고, 다음 메시지에서 다시 켭니다. '
                     '서브에이전트·백그라운드 작업·워크플로가 돌거나 공유한 포트가 있으면 끄지 않습니다.',
                   ),
                   trailing: DropdownButton<int>(
@@ -197,7 +208,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('다른 기기 연결'),
                 subtitle: Text(
                   conn.profile.local
-                      ? '다른 기기에서 ${LocalServer.thisComputer}의 Claude Code를 씁니다'
+                      ? '다른 기기에서 ${LocalServer.thisComputer}의 에이전트를 씁니다'
                       : 'QR 코드나 링크로 다른 기기를 페어링합니다',
                 ),
                 trailing: const Icon(Icons.qr_code_2, size: 16),
@@ -366,7 +377,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Padding(
             padding: const EdgeInsets.only(top: 16),
             child: Text(
-              '세션은 서버에서 그 서버의 Claude Code 로그인으로 실행됩니다. 일반 대화형 Claude Code를 쓰므로 사용량은 터미널에서 쓸 때와 같습니다.',
+              '세션은 서버에서 선택한 에이전트의 로그인으로 실행됩니다. 사용량은 서버의 터미널에서 같은 에이전트를 쓸 때와 같습니다.',
               style: TextStyle(fontSize: 12, color: p.muted),
             ),
           ),

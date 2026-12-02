@@ -105,8 +105,8 @@ class _PairScreenState extends State<PairScreen> {
                 const SizedBox(height: 4),
                 Text(
                   LocalServer.supported
-                      ? '${LocalServer.thisComputer}나 내 서버에서 실행하는 Claude Code를 씁니다.'
-                      : '내 서버에서 실행 중인 Claude Code를 씁니다.',
+                      ? '${LocalServer.thisComputer}나 내 서버에서 실행하는 코딩 에이전트를 씁니다.'
+                      : '내 서버에서 실행 중인 코딩 에이전트를 씁니다.',
                   style: t.textTheme.bodyLarge,
                 ),
                 const SizedBox(height: 24),

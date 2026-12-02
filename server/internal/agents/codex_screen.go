@@ -8,11 +8,20 @@ import (
 	"remotecl/server/internal/vt10x"
 )
 
+// CodexThreadConflict reports the recovery screen shown when another app
+// owns the conversation. Terminal wrapping may split either sentence.
+func CodexThreadConflict(screen string) bool {
+	text := strings.Join(strings.Fields(screen), " ")
+	return strings.Contains(text, "This conversation is open in another app") &&
+		strings.Contains(text, "Close it there and press R to continue here. r retry f fork")
+}
+
 // codexComposer is the row of Codex's input box ("› …", the last such row
 // on the screen), or -1. A menu draws its cursor the same way ("› 1."):
 // with one on screen there is no box to read.
 func codexComposer(lines []string) int {
-	if claude.ParseMenu(strings.Join(lines, "\n")) != nil {
+	screen := strings.Join(lines, "\n")
+	if CodexThreadConflict(screen) || claude.ParseMenu(screen) != nil {
 		return -1
 	}
 	for y := len(lines) - 1; y >= 0; y-- {
@@ -153,6 +162,52 @@ func CodexNewLine(before, now string, match func(string) bool) (string, bool) {
 		last = strings.TrimPrefix(last, m)
 	}
 	return last, true
+}
+
+// CodexQueuedInputs reads Codex's native queue preview above its composer.
+// ok is false when another screen covers the composer.
+func CodexQueuedInputs(screen string) (messages []string, ok bool) {
+	lines := strings.Split(screen, "\n")
+	composer := codexComposer(lines)
+	if composer < 0 || CodexBrowsing(screen) {
+		return nil, false
+	}
+	inQueue := false
+	var current []string
+	flush := func() {
+		if len(current) != 0 {
+			messages = append(messages, strings.TrimRight(strings.Join(current, "\n"), "\n"))
+			current = nil
+		}
+	}
+	for _, line := range lines[:composer] {
+		text := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "› "):
+			messages = nil
+			current, inQueue = nil, false
+		case codexQueueHeader(line):
+			flush()
+			inQueue = true
+		case inQueue && strings.HasPrefix(line, "  ↳ "):
+			flush()
+			current = []string{strings.TrimSpace(strings.TrimPrefix(line, "  ↳ "))}
+		case inQueue && len(current) > 0 && (text == "" ||
+			strings.HasPrefix(line, "    ") && !strings.HasSuffix(text, " edit last queued message")):
+			current = append(current, text)
+		default:
+			flush()
+			inQueue = false
+		}
+	}
+	flush()
+	return messages, true
+}
+
+func codexQueueHeader(line string) bool {
+	text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "•"))
+	return text == "Queued follow-up inputs" || text == "Queued messages" ||
+		strings.HasPrefix(text, "Queued messages (") || text == "Messages to be submitted at end of turn"
 }
 
 // CodexBrowsing: Codex's transcript browser (Esc Esc) is open, its footer

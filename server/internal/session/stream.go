@@ -71,9 +71,13 @@ func (l *live) checkStream() {
 	changed := next != l.streaming
 	l.streaming = next
 	if l.agent.ID == "codex" {
+		screen := l.term.String()
 		var held []string
 		if l.state == proto.StateWorking {
-			held = agents.CodexPending(l.term.String())
+			held = agents.CodexPending(screen)
+		}
+		if queue, ok := agents.CodexQueuedInputs(screen); ok && !slices.Equal(l.codexQueue, queue) {
+			l.codexQueue, changed = queue, true
 		}
 		if !slices.Equal(held, l.held) {
 			l.held, changed = held, true

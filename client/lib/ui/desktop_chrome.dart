@@ -58,16 +58,15 @@ class Zoom extends StatelessWidget {
         viewPadding: mq.viewPadding / zoom,
         viewInsets: mq.viewInsets / zoom,
       ),
-      child: Transform.scale(
-        scale: zoom,
-        alignment: Alignment.topLeft,
-        child: OverflowBox(
+      child: SizedBox.expand(
+        child: FittedBox(
+          fit: BoxFit.fill,
           alignment: Alignment.topLeft,
-          minWidth: mq.size.width / zoom,
-          maxWidth: mq.size.width / zoom,
-          minHeight: mq.size.height / zoom,
-          maxHeight: mq.size.height / zoom,
-          child: child,
+          child: SizedBox(
+            width: mq.size.width / zoom,
+            height: mq.size.height / zoom,
+            child: child,
+          ),
         ),
       ),
     );

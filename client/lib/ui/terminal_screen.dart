@@ -25,7 +25,7 @@ class TerminalPanel extends StatefulWidget {
     this.onClose,
     this.focusRequest = 0,
     this.title = '터미널',
-    this.subtitle = 'Claude Code 화면을 그대로 조작합니다',
+    this.subtitle = '터미널 화면을 그대로 조작합니다',
     this.actions = const [],
   });
   final SessionController ctl;
@@ -492,7 +492,7 @@ class TerminalKeyBar extends StatelessWidget {
                 _BarKey(label: '^C', tooltip: 'Ctrl-C', onTap: () => terminal.textInput('\x03')),
                 _BarKey(
                   label: '⇧tab',
-                  tooltip: 'Shift-Tab (Claude Code의 모드 바꾸기)',
+                  tooltip: 'Shift-Tab',
                   onTap: () => mods.key(TerminalKey.tab, shift: true),
                 ),
                 const _Gap(),

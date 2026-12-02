@@ -337,7 +337,7 @@ class _SidebarState extends State<Sidebar> {
 
   Future<void> _bulkMenu(Offset at) async {
     final v = await showAppMenu<String>(context, at: at, [
-      if (_pickedSessions.any((s) => s.running)) menuItem('stop', 'Claude 멈추기'),
+      if (_pickedSessions.any((s) => s.running)) menuItem('stop', '세션 멈추기'),
       menuItem('archive', '보관'),
       const PopupMenuDivider(),
       menuItem('delete', '삭제…', color: Palette.of(context).red),
@@ -438,7 +438,7 @@ class _SidebarState extends State<Sidebar> {
               child: Text('${_picked.length}개 선택됨', style: const TextStyle(fontWeight: FontWeight.w500)),
             ),
             if (running)
-              IconBtn(icon: Icons.stop_circle_outlined, tooltip: 'Claude 멈추기', onPressed: () => _bulk('stop')),
+              IconBtn(icon: Icons.stop_circle_outlined, tooltip: '세션 멈추기', onPressed: () => _bulk('stop')),
             IconBtn(icon: Icons.archive_outlined, tooltip: '보관', onPressed: () => _bulk('archive')),
             IconBtn(icon: Icons.delete_outline, tooltip: '삭제…', color: p.red, onPressed: () => _bulk('delete')),
             IconBtn(icon: Icons.close, tooltip: '선택 해제', onPressed: () => setState(_picked.clear)),
@@ -1115,7 +1115,7 @@ class _ProjectRow extends StatelessWidget {
           title: '${project.name}를 목록에서 뺄까요?',
           body:
               '실행 중인 세션은 멈추고, Halyard에서 프로젝트와 세션 목록만 사라집니다. '
-              '서버의 폴더와 Claude Code 기록은 그대로 남습니다.',
+              '서버의 폴더와 대화 기록은 그대로 남습니다.',
           confirm: '빼기',
           destructive: true,
         );
@@ -1132,7 +1132,7 @@ class _ProjectRow extends StatelessWidget {
       menuItem('shell', '터미널 열기', checked: false),
       if (conn.profile.local && fileManagerName != null) menuItem('reveal', '$fileManagerName에서 열기', checked: false),
       menuItem('copyPath', '경로 복사', checked: false),
-      menuItem('history', '지난 Claude Code 세션…', checked: false),
+      menuItem('history', '지난 세션…', checked: false),
       if (project.git) menuItem('worktree', '새 세션은 항상 workspace로', checked: project.alwaysWorktree),
       menuItem('rename', '이름 바꾸기…', checked: false),
       const PopupMenuDivider(),

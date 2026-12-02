@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
@@ -52,7 +53,67 @@ Future<ServerConn> fakeConn() async => ServerConn(
   onProfileChanged: () async {},
 );
 
+class _UploadServer implements ServerConn {
+  final uploaded = BytesBuilder();
+
+  @override
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async {
+    expect(method, 'upload.put');
+    final piece = params as Map<String, dynamic>;
+    expect(piece['offset'] ?? 0, uploaded.length);
+    uploaded.add(base64Decode(piece['data'] as String));
+    return {'id': 'test-upload'};
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  test('chat uploads convert images to lossy WebP only when enabled', () async {
+    final image = img.Image(width: 32, height: 32, numChannels: 4)..clear(img.ColorRgba8(20, 80, 150, 128));
+    final png = img.encodePng(image);
+    final server = _UploadServer();
+    final ctl = SessionController(server, 's1', null);
+    addTearDown(ctl.dispose);
+    final source = UploadSource.bytes('shot.png', png);
+
+    expect(await ctl.addUploads([source]), isEmpty);
+    expect(server.uploaded.takeBytes(), png);
+    expect(ctl.attachments.last.$2, 'shot.png');
+
+    expect(await ctl.addUploads([source], imagesAsWebp: true), isEmpty);
+    final webp = server.uploaded.takeBytes();
+    expect(sniffExtension(webp), 'webp');
+    expect(latin1.decode(webp), contains('VP8 '));
+    final decoded = img.decodeWebP(webp)!;
+    expect([decoded.width, decoded.height, decoded.getPixel(0, 0).a], [32, 32, 128]);
+    expect(ctl.attachments.last.$2, 'shot.webp');
+
+    final text = Uint8List.fromList(utf8.encode('A document stays byte for byte the same.'));
+    expect(await ctl.addUploads([UploadSource.bytes('notes.txt', text)], imagesAsWebp: true), isEmpty);
+    expect(server.uploaded.takeBytes(), text);
+    expect(ctl.attachments.last.$2, 'notes.txt');
+  });
+
+  test('a large pasted image uploads through the composer attachment queue', () async {
+    final server = _UploadServer();
+    final ctl = SessionController(server, 's1', null);
+    addTearDown(ctl.dispose);
+    final bytes = Uint8List(transferPiece + 500);
+    bytes.setAll(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    final upload = ctl.addUploads([UploadSource.bytes('pasted.png', bytes)]);
+    // A real progress listener retains app state that cannot go to an isolate.
+    final completion = Completer<void>();
+    ctl.uploads.single.progress.addListener(() {
+      if (ctl.uploads.single.progress.value == 1) completion.complete();
+    });
+    expect(await upload, isEmpty);
+    await completion.future;
+    expect(ctl.attachments, [('test-upload', 'pasted.png')]);
+    expect(server.uploaded.takeBytes(), bytes);
+  });
+
   test('compaction summaries and command output fold into one row', () {
     var seq = 0;
     TimelineEvent ev(String kind, [String text = '']) => TimelineEvent(seq: ++seq, kind: kind, text: text);

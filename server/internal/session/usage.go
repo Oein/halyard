@@ -1,11 +1,9 @@
 package session
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -158,73 +156,13 @@ func (m *Manager) refreshCodexUsage() {
 // codexRateLimits runs "codex app-server" and reads the account's limits
 // over its JSON-RPC (newline-delimited, on stdio).
 func codexRateLimits(path string) (proto.AgentUsage, error) {
-	cmd := exec.Command(path, "-c", "approval_policy=never", "-c", "features.plugins=false", "app-server")
-	in, err := cmd.StdinPipe()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	result, err := codexAppRequest(ctx, path, "", "account/rateLimits/read", nil, "-c", "features.plugins=false")
 	if err != nil {
 		return proto.AgentUsage{}, err
 	}
-	outPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return proto.AgentUsage{}, err
-	}
-	if err := cmd.Start(); err != nil {
-		return proto.AgentUsage{}, err
-	}
-	defer func() {
-		_ = in.Close()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	}()
-	type resp struct {
-		ID     int             `json:"id"`
-		Result json.RawMessage `json:"result"`
-		Error  *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	answers := make(chan resp, 4)
-	go func() {
-		sc := bufio.NewScanner(outPipe)
-		sc.Buffer(make([]byte, 64<<10), 8<<20)
-		for sc.Scan() {
-			var r resp
-			if json.Unmarshal(sc.Bytes(), &r) == nil && r.ID != 0 {
-				answers <- r
-			}
-		}
-		close(answers)
-	}()
-	send := func(s string) { _, _ = io.WriteString(in, s+"\n") }
-	wait := func(id int, d time.Duration) (resp, error) {
-		timeout := time.After(d)
-		for {
-			select {
-			case r, ok := <-answers:
-				if !ok {
-					return resp{}, errors.New("codex app-server ended")
-				}
-				if r.ID == id {
-					if r.Error != nil {
-						return r, errors.New(r.Error.Message)
-					}
-					return r, nil
-				}
-			case <-timeout:
-				return resp{}, errors.New("codex app-server did not answer")
-			}
-		}
-	}
-	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"halyard","version":"1.0.0"}}}`)
-	if _, err := wait(1, 30*time.Second); err != nil {
-		return proto.AgentUsage{}, err
-	}
-	send(`{"jsonrpc":"2.0","method":"initialized"}`)
-	send(`{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read"}`)
-	r, err := wait(2, 15*time.Second)
-	if err != nil {
-		return proto.AgentUsage{}, err
-	}
-	return parseCodexRateLimits(r.Result)
+	return parseCodexRateLimits(result)
 }
 
 type codexWindow struct {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -50,8 +51,7 @@ const (
 var codexEncrypted = regexp.MustCompile(`^gAAAA[A-Za-z0-9_=-]+$`)
 
 // codexCollabTool maps Codex's collaboration tools to the app's names and
-// inputs (their messages are encrypted: left out); ok is false for other
-// tools.
+// inputs. Plaintext messages are kept; encrypted bodies are omitted.
 func codexCollabTool(name, args string) (string, json.RawMessage, bool) {
 	var a struct {
 		TaskName string `json:"task_name"`
@@ -83,7 +83,13 @@ func codexCollabTool(name, args string) (string, json.RawMessage, bool) {
 		if to == "" {
 			to = a.TaskName
 		}
-		return "AgentMessage", enc(map[string]string{"to": to}), true
+		in := map[string]any{"to": to}
+		if codexEncrypted.MatchString(strings.TrimSpace(a.Message)) {
+			in["encrypted"] = true
+		} else if strings.TrimSpace(a.Message) != "" {
+			in["message"] = a.Message
+		}
+		return "AgentMessage", enc(in), true
 	case "interrupt_agent", "close_agent":
 		return "AgentStop", enc(map[string]string{"to": a.Target}), true
 	}
@@ -153,6 +159,12 @@ func (p *CodexParser) parseAgentMessage(raw []byte, emit func(proto.Event)) {
 		self = "/root"
 	}
 	kind, payload := codexAgentMessage(joinText(pl.Content))
+	encrypted := codexEncrypted.MatchString(payload) || slices.ContainsFunc(pl.Content, func(c codexContent) bool {
+		return c.Type == "encrypted_content"
+	})
+	if encrypted {
+		payload = ""
+	}
 	toSelf := pl.Recipient == self && !under(pl.Author, self)
 	if !toSelf {
 		// Codex counts every agent message as a turn of its own for a
@@ -164,7 +176,7 @@ func (p *CodexParser) parseAgentMessage(raw []byte, emit func(proto.Event)) {
 	case toSelf:
 		// The task this thread was given, or more of it.
 		text := payload
-		if text == "" || codexEncrypted.MatchString(text) {
+		if text == "" {
 			text = "작업: " + self
 		}
 		p.emitUser(text, 0, emit)
@@ -173,7 +185,9 @@ func (p *CodexParser) parseAgentMessage(raw []byte, emit func(proto.Event)) {
 		delete(p.open, call)
 		emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: call, Text: payload})
 	default:
-		b, _ := json.Marshal(proto.TaskNote{TaskID: pl.Author})
+		b, _ := json.Marshal(proto.TaskNote{TaskID: pl.Author, AgentMessage: &proto.AgentMessageNote{
+			From: pl.Author, To: pl.Recipient, Message: payload, Encrypted: encrypted,
+		}})
 		emit(proto.Event{Kind: proto.KindTask, Text: pl.Author + ": " + firstOf(payload), Input: b})
 	}
 }

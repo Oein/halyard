@@ -397,7 +397,7 @@ func TestCodexFunctionTools(t *testing.T) {
 		`tool_use mcp__docs__search {"q":"x"}`,
 		`tool_use mcp__docs__fetch {"id":"1"}`,
 		`tool_use mcp__codex_apps__gmail_get_recent_emails {"top_k":5}`,
-		`tool_use AgentMessage {"to":"agent-7"}`,
+		`tool_use AgentMessage {"message":"go on","to":"agent-7"}`,
 		`tool_use AgentStop {"to":"agent-7"}`,
 	}, "\n")
 	if got := fmtRows(evs); got != want {

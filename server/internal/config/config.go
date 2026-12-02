@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,6 +22,8 @@ const (
 )
 
 type Config struct {
+	claudeSeen atomic.Bool // Claude has found the executable before
+
 	// ListenAddr is where the HTTP/WebSocket server listens. In every mode
 	// but direct it should stay on loopback; the tunnel reaches it there.
 	ListenAddr string `json:"listenAddr"`
@@ -175,12 +179,35 @@ func (c *Config) PermissionTimeout() time.Duration {
 	return d
 }
 
-// Claude resolves the claude executable.
+// claudeUpdateWait bounds how long Claude waits for an executable that has
+// gone missing. It stays under the app's 60 second request timeout.
+var claudeUpdateWait = 45 * time.Second
+
+// Claude resolves the claude executable. Claude Code updates itself in the
+// background, and an npm install leaves no claude on disk for tens of
+// seconds; once claude has been seen, a missing one is waited for rather
+// than reported, so a session started meanwhile comes up after the update.
 func (c *Config) Claude() (string, error) {
-	if c.ClaudePath != "" {
-		return c.ClaudePath, nil
+	name := c.ClaudePath
+	if name == "" {
+		name = "claude"
 	}
-	return exec.LookPath("claude")
+	p, err := exec.LookPath(name)
+	if err == nil {
+		c.claudeSeen.Store(true)
+		return p, nil
+	}
+	if !c.claudeSeen.Load() {
+		return "", err
+	}
+	log.Printf("claude is missing, probably updating; waiting up to %s", claudeUpdateWait)
+	for deadline := time.Now().Add(claudeUpdateWait); time.Now().Before(deadline); {
+		time.Sleep(250 * time.Millisecond)
+		if p, err := exec.LookPath(name); err == nil {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("claude를 찾을 수 없습니다. 업데이트 중이라면 잠시 후 다시 시도하세요: %w", err)
 }
 
 // Cloudflared resolves the cloudflared executable.

@@ -1171,14 +1171,7 @@ class ClampedColumn extends StatefulWidget {
 }
 
 class _ClampedColumnState extends State<ClampedColumn> {
-  ScrollableState? _scrollable;
-  ScrollPosition? _position;
-
-  /// Opened and running past the bottom of what scrolls it: where, in the
-  /// list, its fold button floats (at that bottom), or null.
-  double? _floatAt;
-
-  static const _buttonHeight = 26.0;
+  static const _footerHeight = 36.0;
 
   _ClampKey? _key;
 
@@ -1198,63 +1191,13 @@ class _ClampedColumnState extends State<ClampedColumn> {
   int get _shown => _clampShown[_clampKey] ?? 0;
   set _shown(int v) => v == 0 ? _clampShown.remove(_clampKey) : _clampShown[_clampKey] = v;
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _scrollable = Scrollable.maybeOf(context);
-    final position = _scrollable?.position;
-    if (position != _position) {
-      _position?.removeListener(_place);
-      _position = position?..addListener(_place);
-    }
-  }
-
-  @override
-  void dispose() {
-    _position?.removeListener(_place);
-    super.dispose();
-  }
-
-  /// Floats the fold button at the bottom of the view while the opened
-  /// list goes on below it and its top is in view.
-  void _place() {
-    if (!mounted) return;
-    double? at;
-    final box = context.findRenderObject() as RenderBox?;
-    final view = _scrollable?.context.findRenderObject() as RenderBox?;
-    if (_shown > 0 && box != null && view != null && box.attached && view.attached && box.hasSize) {
-      final top = box.localToGlobal(Offset.zero, ancestor: view).dy;
-      final bottom = top + box.size.height;
-      // The view's bottom, less what the screen hides there: a phone's
-      // home indicator or keyboard over a list that runs to the screen's
-      // edge (a bottom sheet's).
-      // In the overlay's coordinates, the screen MediaQuery tells of (on
-      // Android, the part below the status bar: SystemBars).
-      final mq = MediaQuery.of(context);
-      final root = Overlay.maybeOf(context)?.context.findRenderObject();
-      final hidden =
-          view.localToGlobal(Offset(0, view.size.height), ancestor: root).dy -
-          (mq.size.height - mq.viewPadding.bottom - mq.viewInsets.bottom);
-      final viewBottom = view.size.height - (hidden > 0 ? hidden : 0);
-      // The list's own button is out of sight below, and enough of the
-      // list is in sight for a button over it to make sense.
-      if (bottom > viewBottom && top < viewBottom - _buttonHeight * 2) {
-        at = viewBottom - top - _buttonHeight - 6;
-      }
-    }
-    if (at != _floatAt) setState(() => _floatAt = at);
-  }
-
   void _close() {
-    setState(() {
-      _shown = 0;
-      _floatAt = null;
-    });
+    setState(() => _shown = 0);
     // Folded, the list's top may be above the view: bring it back.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final box = context.findRenderObject() as RenderBox?;
-      final view = _scrollable?.context.findRenderObject() as RenderBox?;
+      final view = Scrollable.maybeOf(context)?.context.findRenderObject() as RenderBox?;
       if (box == null || view == null || !box.attached || !view.attached) return;
       if (box.localToGlobal(Offset.zero, ancestor: view).dy < 0) {
         Scrollable.ensureVisible(context, duration: const Duration(milliseconds: 160));
@@ -1301,51 +1244,90 @@ class _ClampedColumnState extends State<ClampedColumn> {
             ),
           if (!open)
             MoreButton(label: '$hidden개 더 보기', up: false, onTap: more)
-          else if (hidden > 0)
-            Row(
-              children: [
-                Expanded(
-                  child: MoreButton(label: '$hidden개 더 보기', up: false, onTap: more),
-                ),
-                Expanded(
-                  child: MoreButton(label: '접기', up: true, onTap: _close),
-                ),
-              ],
-            )
           else
-            MoreButton(label: '접기', up: true, onTap: _close),
+            SizedBox(
+              height: _footerHeight,
+              child: hidden == 0
+                  ? null
+                  : Align(
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: 0.5,
+                        child: MoreButton(label: '$hidden개 더 보기', up: false, onTap: more),
+                      ),
+                    ),
+            ),
         ],
       ),
     );
     if (!open) return list;
-    // Its height changes as it opens and as its rows do: the button is
-    // placed again each time (a change of place only rebuilds).
-    final sized = NotificationListener<SizeChangedLayoutNotification>(
-      onNotification: (_) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _place());
-        return true;
-      },
-      child: SizeChangedLayoutNotifier(child: list),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) => _place());
-    final at = _floatAt;
-    // The same tree with the button or without, so the rows stay as they are.
+    final scrollable = Scrollable.maybeOf(context);
     return Stack(
-      clipBehavior: Clip.none,
       children: [
-        sized,
-        if (at != null)
-          Positioned(
-            top: at,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: MoreButton(label: '접기', up: true, onTap: _close, floating: true),
+        list,
+        Positioned.fill(
+          child: Flow(
+            delegate: _ClampFooter(
+              listContext: context,
+              scrollable: scrollable,
+              overlay: Overlay.maybeOf(context),
+              screenBottom: MediaQuery.sizeOf(context).height -
+                  math.max(MediaQuery.viewPaddingOf(context).bottom, MediaQuery.viewInsetsOf(context).bottom),
+              hasMore: hidden > 0,
             ),
+            children: [MoreButton(label: '접기', up: true, onTap: _close, floating: true)],
           ),
+        ),
       ],
     );
   }
+}
+
+/// Keeps one footer button in place during scrolling. Computing the
+/// translation at paint time keeps it in sync with the viewport.
+class _ClampFooter extends FlowDelegate {
+  _ClampFooter({
+    required this.listContext,
+    required this.scrollable,
+    required this.overlay,
+    required this.screenBottom,
+    required this.hasMore,
+  }) : super(repaint: scrollable?.position);
+
+  final BuildContext listContext;
+  final ScrollableState? scrollable;
+  final OverlayState? overlay;
+  final double screenBottom;
+  final bool hasMore;
+
+  @override
+  BoxConstraints getConstraintsForChild(int i, BoxConstraints constraints) =>
+      BoxConstraints(maxWidth: constraints.maxWidth * (hasMore ? 0.5 : 1));
+
+  @override
+  void paintChildren(FlowPaintingContext context) {
+    final button = context.getChildSize(0)!;
+    final footer = context.size.height - (_ClampedColumnState._footerHeight + button.height) / 2;
+    final list = listContext.findRenderObject() as RenderBox;
+    final view = scrollable?.context.findRenderObject() as RenderBox?;
+    final root = overlay?.context.findRenderObject() as RenderBox?;
+    var top = footer;
+    if (view != null && view.attached && view.hasSize) {
+      var bottom = view.localToGlobal(Offset(0, view.size.height));
+      if (root != null && root.attached) {
+        final local = root.globalToLocal(bottom);
+        if (local.dy > screenBottom) bottom = root.localToGlobal(Offset(local.dx, screenBottom));
+      }
+      top = math.min(footer, list.globalToLocal(bottom).dy - button.height - 20);
+    }
+    final center = context.size.width * (hasMore ? 0.75 : 0.5);
+    context.paintChild(0, transform: Matrix4.translationValues(center - button.width / 2, math.max(0, top), 0));
+  }
+
+  @override
+  bool shouldRepaint(_ClampFooter oldDelegate) =>
+      scrollable != oldDelegate.scrollable || overlay != oldDelegate.overlay ||
+      screenBottom != oldDelegate.screenBottom || hasMore != oldDelegate.hasMore;
 }
 
 /// "Show more" / "접기" under a clamped list or code: an arrow and a label,

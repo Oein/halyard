@@ -83,6 +83,8 @@ class SessionInfo {
     this.interrupts = const {},
     this.streaming,
     this.streamingCut = false,
+    this.codexQueue = const [],
+    this.codexHeld = const [],
     this.suggestion,
     this.models = const [],
     this.efforts,
@@ -167,6 +169,8 @@ class SessionInfo {
   /// Only the end of [streaming]: its start scrolled off the terminal.
   final bool streamingCut;
 
+  final List<String> codexQueue, codexHeld;
+
   /// The next prompt Claude Code suggests while Claude is idle (Tab takes
   /// it in Claude Code, and in the app).
   final String? suggestion;
@@ -235,6 +239,8 @@ class SessionInfo {
     interrupts: {for (final n in (j['interrupts'] as List? ?? const [])) n as int},
     streaming: j['streaming'] as String?,
     streamingCut: j['streamingCut'] as bool? ?? false,
+    codexQueue: [for (final item in j['codexQueue'] as List? ?? const []) if (item is String) item],
+    codexHeld: [for (final item in j['held'] as List? ?? const []) if (item is String) item],
     suggestion: (j['suggestion'] as String?)?.isEmpty ?? true ? null : j['suggestion'] as String,
     models: [for (final m in (j['models'] as List? ?? const [])) ModelChoice.fromJson(m as Map<String, dynamic>)],
     efforts: switch (j['efforts']) {

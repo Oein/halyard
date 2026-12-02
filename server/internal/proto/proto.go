@@ -140,7 +140,16 @@ type TaskNote struct {
 	OutputFile string `json:"outputFile,omitempty"`
 	// Output is what the task printed, when the note tells it (Codex's
 	// background scripts, which have no output file).
-	Output string `json:"output,omitempty"`
+	Output       string            `json:"output,omitempty"`
+	AgentMessage *AgentMessageNote `json:"agentMessage,omitempty"`
+}
+
+// AgentMessageNote is the message a Codex subagent sent.
+type AgentMessageNote struct {
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Message   string `json:"message,omitempty"`
+	Encrypted bool   `json:"encrypted,omitempty"`
 }
 
 // GoalStatus is a KindGoal event's Input: what happened to the session's
@@ -266,6 +275,8 @@ type SessionInfo struct {
 	// on the terminal.
 	Streaming    string `json:"streaming,omitempty"`
 	StreamingCut bool   `json:"streamingCut,omitempty"`
+	// CodexQueue holds live previews of inputs waiting for the next turn.
+	CodexQueue []string `json:"codexQueue,omitempty"`
 	// Held are the messages Codex holds for its turn's next tool call
 	// (typed while it works); Esc interrupts and sends them at once.
 	Held []string `json:"held,omitempty"`

@@ -45,3 +45,36 @@ func TestAgentApprovalIsAMenu(t *testing.T) {
 		t.Fatal("not taken for an approval")
 	}
 }
+
+func TestCodexThreadConflictRecovery(t *testing.T) {
+	_, l, rec, tty := newCodexLive(t)
+	codexScreen(l, "  This conversation is open in\r\n  another app",
+		"  Close it there and press R to continue here.\r\n\r\n  r retry  f fork  ←/esc command center")
+	l.checkAgentScreen()
+	if len(rec.asked) != 1 || l.state != proto.StateWaiting {
+		t.Fatalf("requests %+v, state %s", rec.asked, l.state)
+	}
+	r := proto.PermissionRespondParams{RequestID: rec.asked[0].RequestID, Behavior: "allow"}
+	if err := l.agentInput("hello"); err != errWaitingAnswer {
+		t.Fatalf("input during conflict: %v", err)
+	}
+	for i := 1; i <= 3; i++ {
+		r.Option = i
+		if err := l.respond(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if writes, keys := tty.got(), tty.gotKeys(); len(writes) != 2 || writes[0] != "r" || writes[1] != "f" ||
+		len(keys) != 1 || keys[0] != "esc" {
+		t.Fatalf("wrote %q, keys %q", writes, keys)
+	}
+
+	codexScreen(l, "› ", "")
+	if err := l.respond(r); err == nil {
+		t.Fatal("accepted a stale recovery action")
+	}
+	l.checkAgentScreen()
+	if len(l.pending) != 0 || l.state != proto.StateIdle {
+		t.Fatalf("pending %d, state %s", len(l.pending), l.state)
+	}
+}

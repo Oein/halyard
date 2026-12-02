@@ -166,7 +166,7 @@ class _PortsScreenState extends State<PortsScreen> {
               ),
               if (shared.isNotEmpty) ...[
                 const SizedBox(height: 18),
-                SectionLabel('Claude가 공유한 포트 · ${shared.length}'),
+                SectionLabel('세션에서 공유한 포트 · ${shared.length}'),
                 const SizedBox(height: 6),
                 for (final (sp, title) in shared.values)
                   _PortRow(

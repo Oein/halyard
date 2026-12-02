@@ -79,6 +79,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     inspectorWidth = double.tryParse(await storage.get('inspectorWidth') ?? '') ?? defaultInspectorWidth;
     unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
     terminalDefault = await storage.get('terminalDefault') == 'true';
+    uploadImagesAsWebp = await storage.get('uploadImagesAsWebp') == 'true';
     for (final k in AlertKind.values) {
       if (await storage.get('notify.${k.name}') == 'false') _notifyOff.add(k);
     }
@@ -459,6 +460,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {
       // a build without it
     }
+  }
+
+  bool uploadImagesAsWebp = false;
+
+  void setUploadImagesAsWebp(bool on) {
+    uploadImagesAsWebp = on;
+    notifyListeners();
+    unawaited(_storage.set('uploadImagesAsWebp', '$on'));
   }
 
   /// Session headers in one line (title only) rather than two.
