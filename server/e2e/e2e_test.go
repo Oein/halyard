@@ -329,7 +329,9 @@ func TestScratchSessionConversation(t *testing.T) {
 	}
 	// Typing now would answer the dialog on screen: refused.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	if err := c.Call(ctx, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hello?"}, nil); err == nil || !strings.Contains(err.Error(), "answer it first") {
+	err := c.Call(ctx, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hello?"}, nil)
+	var rejected *proto.Error
+	if !errors.As(err, &rejected) || rejected.Code != "bad_request" {
 		t.Fatalf("input over a permission prompt: %v", err)
 	}
 	cancel()
