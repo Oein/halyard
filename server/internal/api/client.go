@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -725,7 +726,11 @@ func (c *client) attach(p proto.TerminalAttachParams) error {
 	if p.Cols > 0 && p.Rows > 0 {
 		_ = proc.Resize(p.Cols, p.Rows)
 	}
-	go proc.Redraw()
+	// A shell already has scrollback and a real size on attach. Nudging
+	// its size can race the first command and make it see temporary rows.
+	if !strings.HasPrefix(p.ID, "shell:") {
+		go proc.Redraw()
+	}
 	return nil
 }
 
