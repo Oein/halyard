@@ -452,7 +452,7 @@ class _UserRowState extends State<_UserRow> {
               // IconBtn's look, but an IconButton itself carries the key.
               child: IconButton(
                 key: ValueKey('rewind-${e.uuid}'),
-                tooltip: can ? '이 메시지 전으로 되돌리기' : '되돌리기는 Claude가 실행 중이고 쉬고 있을 때만 됩니다',
+                tooltip: can ? '이 메시지 전으로 되돌리기' : '세션이 실행 중이고 작업이 끝난 상태에서 되돌릴 수 있습니다',
                 icon: Icon(Icons.history, size: 16, color: can ? p.muted : p.idle),
                 style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                 padding: EdgeInsets.zero,

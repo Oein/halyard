@@ -1031,7 +1031,7 @@ func (l *live) startShell(text string) *proto.RunningShell {
 	return sh
 }
 
-var errWaitingAnswer = errors.New("Claude is waiting for an answer on screen; answer it first")
+var errWaitingAnswer = errors.New("터미널에서 응답을 기다리고 있습니다. 먼저 해당 요청에 답하세요")
 
 // checkSubmitted presses Enter again if, a while after a prompt was sent,
 // Claude has not taken it and it is still in the input box.
@@ -1161,6 +1161,14 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 			info.Effort = "auto"
 		}
 		info.Efforts = codexEfforts(l.codex.Model)
+	}
+	switch l.agent.ID {
+	case "", agents.Claude:
+		info.FastAvailable = true
+		info.FastMode = claudeFastStatus(l.status, true)
+	case "codex":
+		info.FastAvailable = codexFastTier(info.Model) != ""
+		info.FastMode = codexFastOn(l.codex.ServiceTier)
 	}
 	info.ExitError = l.exitErr
 	for _, id := range l.order {

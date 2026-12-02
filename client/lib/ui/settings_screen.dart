@@ -55,6 +55,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Icons.palette_outlined,
         '화면',
         () => [
+          if (!isDesktop) ...[
+            const _Section('화면 배율'),
+            _Card(children: [_MobileZoomSetting(app: app)]),
+          ],
           const _Section('모드'),
           Align(
             alignment: Alignment.centerLeft,
@@ -491,6 +495,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
+}
+
+class _MobileZoomSetting extends StatelessWidget {
+  const _MobileZoomSetting({required this.app});
+
+  final AppState app;
+  static const _scales = [0.75, 0.8, 0.9, 1.0, 1.1, 1.25];
+
+  static String _percent(double scale) => '${(scale * 100).round()}%';
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    title: const Text('앱 화면 크기'),
+    trailing: DropdownButton<double>(
+      value: _scales.contains(app.zoom) ? app.zoom : null,
+      hint: Text(_percent(app.zoom)),
+      underline: const SizedBox.shrink(),
+      onChanged: (scale) {
+        if (scale != null) app.setZoom(scale);
+      },
+      items: [
+        for (final scale in _scales)
+          DropdownMenuItem(value: scale, child: Text(scale == 1 ? '100% (기본)' : _percent(scale))),
+      ],
+    ),
+  );
 }
 
 /// A line under a category in the phone's list: what is set there now.

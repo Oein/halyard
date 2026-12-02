@@ -18,6 +18,7 @@ import 'package:remote_cl/ui/terminal_screen.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/theme_editor.dart';
 import 'package:remote_cl/ui/themes.dart';
+import 'package:remote_cl/ui/widgets.dart' show debugIsDesktop;
 import 'package:xterm/xterm.dart';
 
 class _Mem implements KeyValueStore {
@@ -197,6 +198,50 @@ void main() {
     await tester.tap(find.text('밑줄'));
     await tester.pumpAndSettle();
     expect(app.terminalPrefs.cursor, TerminalCursorType.underline);
+  });
+
+  testWidgets('phone settings resize the app immediately and save the chosen scale', (tester) async {
+    debugIsDesktop = false;
+    addTearDown(() => debugIsDesktop = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 844);
+    addTearDown(tester.view.reset);
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final storage = AppStorage(_Mem());
+    final app = (await tester.runAsync(() => AppState.forTest(storage, key)))!;
+    final conn = _Conn(key);
+    await tester.pumpWidget(AppScope(
+      state: app,
+      child: ListenableBuilder(
+        listenable: app,
+        builder: (context, _) => MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          builder: (context, child) => Zoom(zoom: app.zoom, child: child!),
+          home: SettingsScreen(conn: conn),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('화면'));
+    await tester.pumpAndSettle();
+    final chooser = find.byType(DropdownButton<double>);
+    Future<void> choose(String label) async {
+      await tester.tap(chooser);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    await choose('75%');
+    expect(app.zoom, 0.75);
+    expect(MediaQuery.sizeOf(tester.element(chooser)).width, closeTo(320 / 0.75, 0.01));
+    expect((await tester.runAsync(() => AppState.forTest(storage, key)))!.zoom, 0.75);
+
+    await choose('125%');
+    expect(MediaQuery.sizeOf(tester.element(chooser)).width, 256);
+    await choose('100% (기본)');
+    expect(app.zoom, 1);
+    expect(MediaQuery.sizeOf(tester.element(chooser)).width, 320);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('on a phone, settings are a list of categories, each opening on its own', (tester) async {

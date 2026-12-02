@@ -57,7 +57,7 @@ func transcriptID(path string) string {
 	return filepath.Base(path)
 }
 
-var errBusy = errors.New("Claude is working; wait for it to finish, or stop it, before rewinding")
+var errBusy = errors.New("작업이 끝나거나 중지한 뒤 되돌릴 수 있습니다")
 
 // rewind takes the conversation (or the code, or both: one of the
 // claude.Restore choices) back to before the prompt with uuid target, and

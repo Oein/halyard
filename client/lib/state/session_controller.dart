@@ -446,6 +446,15 @@ class SessionController extends ChangeNotifier {
   /// turn short (Ctrl+X Ctrl+S in Claude Code).
   Future<void> sendNow() => _server.call('session.sendNow', {'id': id});
 
+  Future<void> setFast(bool enabled) async {
+    final result = await _server.call(
+      'session.setFast',
+      {'id': id, 'enabled': enabled},
+      const Duration(seconds: 20),
+    ) as Map<String, dynamic>;
+    updateInfo(SessionInfo.fromJson(result));
+  }
+
   Future<void> setMode(String mode) =>
       _server.call('session.setMode', {'id': id, 'mode': mode}, const Duration(seconds: 15));
   Future<void> interrupt() => _server.call('session.interrupt', {'id': id});

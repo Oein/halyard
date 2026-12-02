@@ -23,6 +23,7 @@ var builtinCommands = []proto.SlashCommand{
 	{Name: "review", Description: "변경 사항이나 PR을 리뷰합니다"},
 	{Name: "security-review", Description: "변경 사항의 보안 문제를 찾습니다"},
 	{Name: "pr-comments", Description: "GitHub PR의 댓글을 가져옵니다"},
+	{Name: "fast", Description: "Fast 모드를 켜거나 끕니다", Hint: "[on|off]", Terminal: true},
 	{Name: "model", Description: "모델을 보거나 바꿉니다", Hint: "[모델]", Terminal: true},
 	{Name: "context", Description: "컨텍스트 사용량을 봅니다", Terminal: true},
 	{Name: "cost", Description: "이 세션의 비용과 시간을 봅니다", Terminal: true},

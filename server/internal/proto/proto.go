@@ -264,7 +264,9 @@ type SessionInfo struct {
 	// Effort is the effort level the session asked for; empty: default.
 	Effort string `json:"effort,omitempty"`
 	// Ultracode: Claude Code's ultracode is on in the running session.
-	Ultracode bool `json:"ultracode,omitempty"`
+	Ultracode     bool `json:"ultracode,omitempty"`
+	FastAvailable bool `json:"fastAvailable,omitempty"`
+	FastMode      bool `json:"fastMode,omitempty"`
 	// Chat: its conversation can show as a chat (Claude Code's, and the
 	// agents whose transcripts rcld reads); otherwise only its terminal.
 	Chat bool `json:"chat,omitempty"`
@@ -614,6 +616,11 @@ type CodingAgent struct {
 // SessionSetEffortParams sets a session's effort level ("low", "medium",
 // "high", "xhigh", "max", "auto"), or turns ultracode on or off
 // ("ultracode on", "ultracode off": Claude Code only, running).
+type SessionSetFastParams struct {
+	ID      string `json:"id"`
+	Enabled bool   `json:"enabled"`
+}
+
 type SessionSetEffortParams struct {
 	ID     string `json:"id"`
 	Effort string `json:"effort"`

@@ -29,13 +29,14 @@ class ThemePicker extends StatelessWidget {
           padding: const EdgeInsets.only(top: 12, bottom: 8),
           child: Text(title, style: TextStyle(fontSize: 12, color: p.muted)),
         ),
-        // As many columns of about 168 as fit, and never fewer than two:
-        // a phone's width fits two a little narrower, not one.
+        // A phone fits two narrower cards until the previews need a single column.
         LayoutBuilder(
           builder: (context, c) {
             const gap = 12.0;
             final fit = ((c.maxWidth + gap) / (168 + gap)).floor();
-            final width = !c.maxWidth.isFinite || fit >= 2 ? 168.0 : (c.maxWidth - gap) / 2;
+            final width = c.maxWidth >= 300 && fit < 2
+                ? (c.maxWidth - gap) / 2
+                : c.maxWidth.clamp(0.0, 168.0);
             return Wrap(
               spacing: gap,
               runSpacing: gap,
@@ -794,7 +795,7 @@ class _ThemeEditorState extends State<ThemeEditor> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Claude에게 보낸 메시지', style: TextStyle(color: t.palette.text)),
+                    Text('에이전트에게 보낸 메시지', style: TextStyle(color: t.palette.text)),
                     Text('흐린 설명 글자', style: TextStyle(fontSize: 12, color: t.palette.muted)),
                     const SizedBox(height: 8),
                     Row(

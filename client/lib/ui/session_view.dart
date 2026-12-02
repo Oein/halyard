@@ -404,12 +404,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 child: Text(prompt.text, maxLines: 4, overflow: TextOverflow.ellipsis),
               ),
               const SizedBox(height: 12),
-              const Text('이 메시지와 그 뒤의 대화가 사라지고, 메시지는 입력창으로 돌아옵니다.'),
+              const Text('대화를 되돌리면 이 메시지와 그 뒤의 대화가 사라지고, 이 메시지는 입력창으로 돌아옵니다.'),
               const SizedBox(height: 6),
               Text(
                 codex
                     ? 'Codex는 대화만 되돌립니다. 그 사이 바뀐 파일은 그대로입니다.'
-                    : '코드는 Claude가 이 메시지 뒤에 파일 편집 도구로 바꾼 것만 되돌립니다. Bash로 바꾼 파일은 그대로이고, 그 사이 직접 고친 내용도 덮어씁니다.',
+                    : '코드 되돌리기는 이 메시지 이후 파일 편집 도구가 바꾼 파일에 적용됩니다. Bash로 바꾼 파일에는 적용되지 않으며, 같은 파일에 직접 고친 내용도 덮어쓸 수 있습니다.',
                 style: TextStyle(fontSize: 12, color: p.muted),
               ),
             ],
@@ -1573,7 +1573,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                   const Text('워크트리에서 작업'),
                   const SizedBox(width: 4),
                   Tooltip(
-                    message: '별도 브랜치의 작업 폴더에서 시작합니다 (claude -w)',
+                    message: '별도 브랜치의 작업 폴더에서 시작합니다',
                     child: Icon(Icons.help_outline, size: 13, color: p.idle),
                   ),
                   const SizedBox(width: 8),
@@ -1698,13 +1698,20 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     final claude = info?.claude ?? true;
     final models = info?.models ?? const <ModelChoice>[];
     final enabled = info != null && (ctl.running || ctl.fresh);
+    final fast = info?.fastMode == true;
     final iconColor = enabled ? p.muted : p.idle;
     return _menuInk(
       PopupMenuButton<String>(
         popUpAnimationStyle: AnimationStyle.noAnimation,
         tooltip: models.isEmpty ? 'Effort: 모델이 얼마나 깊이 생각할지' : '모델과 effort',
         enabled: enabled,
-        onSelected: (e) => _setEffort(e, info),
+        onSelected: (e) {
+          if (e == 'fast') {
+            guard(context, () => ctl.setFast(!fast));
+          } else {
+            _setEffort(e, info);
+          }
+        },
         offset: const Offset(0, -8),
         position: PopupMenuPosition.over,
         itemBuilder: (context) => [
@@ -1762,6 +1769,25 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 ],
               ),
             ),
+          if (info?.fastAvailable == true && ctl.running && info?.state != SessionState.starting)
+            PopupMenuItem(
+              value: 'fast',
+              height: menuItemHeight,
+              child: Row(
+                children: [
+                  Icon(Icons.bolt, size: 16, color: fast ? p.accent : p.muted),
+                  const SizedBox(width: 8),
+                  const Text('Fast'),
+                  const Spacer(),
+                  IgnorePointer(
+                    child: Transform.scale(
+                      scale: 0.7,
+                      child: Switch(value: fast, onChanged: (_) {}),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           // Ultracode with the levels, one row that turns on and off.
           if (claude && ctl.running)
             PopupMenuItem(
@@ -1797,6 +1823,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               if (!compact) ...[
                 const SizedBox(width: 5),
                 Text(label, style: TextStyle(fontSize: 12, color: enabled ? null : p.idle)),
+              ],
+              if (fast) ...[
+                SizedBox(width: compact ? 3 : 5),
+                Tooltip(message: 'Fast 켜짐', child: Icon(Icons.bolt, size: 13, color: p.accent)),
               ],
               // Ultracode on shows here, wherever the effort does.
               if (info?.ultracode ?? false) ...[

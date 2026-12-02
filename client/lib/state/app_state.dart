@@ -379,10 +379,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   static const _zooms = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 
   /// One step larger (+1) or smaller (-1), as browsers step; 0 resets.
-  Future<void> stepZoom(int dir) async {
+  Future<void> stepZoom(int dir) {
     final i = _zooms.indexWhere((z) => z >= zoom - 0.001);
     final at = i < 0 ? _zooms.length - 1 : i;
-    zoom = dir == 0 ? 1 : _zooms[(at + dir).clamp(0, _zooms.length - 1)];
+    return setZoom(dir == 0 ? 1 : _zooms[(at + dir).clamp(0, _zooms.length - 1)]);
+  }
+
+  Future<void> setZoom(double scale) async {
+    if (zoom == scale) return;
+    zoom = scale;
     notifyListeners();
     await _storage.set('zoom', '$zoom');
   }

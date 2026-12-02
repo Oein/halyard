@@ -76,6 +76,8 @@ class SessionInfo {
     this.agent,
     this.effort,
     this.ultracode = false,
+    this.fastAvailable = false,
+    this.fastMode = false,
     this.chatView,
     this.idleStopped = false,
     this.shell,
@@ -135,6 +137,7 @@ class SessionInfo {
 
   /// Claude Code's ultracode is on in the running session.
   final bool ultracode;
+  final bool fastAvailable, fastMode;
 
   /// What the server says of [chat]; null from servers before other agents.
   final bool? chatView;
@@ -230,6 +233,8 @@ class SessionInfo {
       _ => null,
     },
     ultracode: j['ultracode'] as bool? ?? false,
+    fastAvailable: j['fastAvailable'] as bool? ?? false,
+    fastMode: j['fastMode'] as bool? ?? false,
     agent: switch (j['agent']) {
       final String a when a.isNotEmpty => a,
       _ => null,
@@ -1049,7 +1054,7 @@ abstract final class PermissionMode {
     ask => '편집과 명령마다 허용을 묻습니다',
     acceptEdits => '파일 편집은 묻지 않고, 명령은 묻습니다',
     plan => '읽기만 하면서 계획을 세웁니다',
-    auto => 'Claude가 위험도를 보고 판단합니다',
+    auto => '위험도에 따라 승인 여부를 판단합니다',
     bypass => '모든 도구를 묻지 않고 실행합니다. 격리된 환경에서만 쓰세요.',
     _ => '',
   };

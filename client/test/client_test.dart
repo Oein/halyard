@@ -1328,6 +1328,57 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('the disabled rewind tooltip refers to the session', (tester) async {
+    final prompt = TimelineEvent(seq: 1, kind: EventKind.user, text: 'hello', uuid: 'u1');
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark).copyWith(platform: TargetPlatform.android),
+      home: Scaffold(
+        body: ChatActions(onRewind: null, child: TimelineTile(UserItem(prompt))),
+      ),
+    ));
+    expect(find.byTooltip('세션이 실행 중이고 작업이 끝난 상태에서 되돌릴 수 있습니다'), findsOneWidget);
+  });
+
+  for (final agent in ['claude', 'codex']) {
+    testWidgets('Fast mode for $agent shows the confirmed state in the composer', (tester) async {
+      final key = (await tester.runAsync(DhKeyPair.generate))!;
+      final changes = <bool>[];
+      Map<String, dynamic> info(bool fast) => {
+        'id': 'speed-$agent',
+        'agent': agent,
+        'state': 'idle',
+        'chat': true,
+        'fastAvailable': true,
+        'fastMode': fast,
+      };
+      final conn = _FnConn(key, (method, params) {
+        if (method == 'session.setFast') {
+          final enabled = (params as Map)['enabled'] as bool;
+          changes.add(enabled);
+          return info(enabled);
+        }
+        return method.endsWith('.list') ? const [] : {};
+      });
+      final ctl = conn.controller('speed-$agent');
+      ctl.updateInfo(SessionInfo.fromJson(info(false)));
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: SessionView(conn: conn, sessionId: 'speed-$agent', embedded: true)),
+      ));
+      for (final enabled in [true, false]) {
+        await tester.tap(find.byTooltip('Effort: 모델이 얼마나 깊이 생각할지'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Fast'));
+        await tester.pumpAndSettle();
+        expect(changes.last, enabled);
+        expect(find.byTooltip('Fast 켜짐'), enabled ? findsOneWidget : findsNothing);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('ultracode shows in the effort button, and turns in its menu', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final calls = <(String, Object?)>[];
