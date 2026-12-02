@@ -6,6 +6,7 @@ import 'state/local_server.dart';
 import 'ui/desktop_chrome.dart';
 import 'ui/home_screen.dart';
 import 'ui/pair_screen.dart';
+import 'ui/system_bars.dart';
 import 'ui/theme.dart';
 
 /// Gives widgets access to the app state.
@@ -45,7 +46,9 @@ class RemoteClApp extends StatelessWidget {
                 mod(LogicalKeyboardKey.numpadSubtract): () => state.stepZoom(-1),
                 mod(LogicalKeyboardKey.digit0): () => state.stepZoom(0),
               },
-              child: Zoom(zoom: state.zoom, child: child!),
+              child: SystemBars(
+                child: Zoom(zoom: state.zoom, child: child!),
+              ),
             ),
           ),
           home: const _Root(),

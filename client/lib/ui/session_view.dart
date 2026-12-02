@@ -731,7 +731,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   double _roomAbove(BuildContext context) {
     final box = _composerKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return double.infinity;
-    return box.localToGlobal(Offset.zero).dy - MediaQuery.paddingOf(context).top - 12;
+    // From the top of the app's overlay: on Android the app starts below
+    // the status bar (SystemBars), and there the padding reads 0.
+    final root = Overlay.maybeOf(context)?.context.findRenderObject();
+    return box.localToGlobal(Offset.zero, ancestor: root).dy - MediaQuery.paddingOf(context).top - 12;
   }
 
   final _composerKey = GlobalKey();

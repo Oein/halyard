@@ -42,7 +42,7 @@ class JobRow extends StatelessWidget {
     Future<void> menu(Offset at) async {
       final v = await showMenu<String>(
         context: context,
-        position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+        position: menuAt(context, at),
         popUpAnimationStyle: AnimationStyle.noAnimation,
         items: [menuItem('rm', '삭제')],
       );

@@ -1228,9 +1228,12 @@ class _ClampedColumnState extends State<ClampedColumn> {
       // The view's bottom, less what the screen hides there: a phone's
       // home indicator or keyboard over a list that runs to the screen's
       // edge (a bottom sheet's).
+      // In the overlay's coordinates, the screen MediaQuery tells of (on
+      // Android, the part below the status bar: SystemBars).
       final mq = MediaQuery.of(context);
+      final root = Overlay.maybeOf(context)?.context.findRenderObject();
       final hidden =
-          view.localToGlobal(Offset(0, view.size.height)).dy -
+          view.localToGlobal(Offset(0, view.size.height), ancestor: root).dy -
           (mq.size.height - mq.viewPadding.bottom - mq.viewInsets.bottom);
       final viewBottom = view.size.height - (hidden > 0 ? hidden : 0);
       // The list's own button is out of sight below, and enough of the
