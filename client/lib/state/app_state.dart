@@ -79,6 +79,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     inspectorWidth = double.tryParse(await storage.get('inspectorWidth') ?? '') ?? defaultInspectorWidth;
     unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
     terminalDefault = await storage.get('terminalDefault') == 'true';
+    muteUntil = int.tryParse(await storage.get('muteUntil') ?? '') ?? 0;
     uploadImagesAsWebp = await storage.get('uploadImagesAsWebp') == 'true';
     for (final k in AlertKind.values) {
       if (await storage.get('notify.${k.name}') == 'false') _notifyOff.add(k);
@@ -226,10 +227,25 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       deviceName: deviceName,
       pairCode: pairCode,
       onProfileChanged: _saveServers,
+      deviceMuteUntil: () => muteUntil,
     )..start();
     // Ends with the connection: its stream closes when it is disposed.
     c.sessionAlerts.listen((a) => onSessionAlert(p.serverId, a));
     return c;
+  }
+
+  Iterable<ServerConn> get serverConnections => _conns.values;
+
+  int muteUntil = 0;
+  Future<void> _muteSave = Future.value();
+
+  Future<void> setAppMute(int minutes) async {
+    muteUntil = minutes <= 0 ? minutes : DateTime.now().add(Duration(minutes: minutes)).millisecondsSinceEpoch;
+    notifyListeners();
+    final until = muteUntil;
+    final saved = _muteSave.catchError((Object _) {}).then((_) => _storage.set('muteUntil', '$until'));
+    _muteSave = saved;
+    await Future.wait([saved, ..._conns.values.map((c) => c.syncDeviceMute())]);
   }
 
   // Notifications: which kinds of alerts the user wants (all, unless
@@ -258,6 +274,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   @visibleForTesting
   void onSessionAlert(String serverId, SessionAlert a) {
     final key = VisibleSessions.key(serverId, a.sessionId);
+    final conn = _conns[serverId];
+    if (muteActive(muteUntil) || conn?.doNotDisturbForSession(a.sessionId) == true) return;
     final n = Notifications.instance;
     final show = shouldNotify(
       supported: n.supported,
@@ -266,7 +284,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       visible: VisibleSessions.contains(key),
     );
     if (!show) return;
-    final s = _conns[serverId]?.sessions[a.sessionId];
+    final s = conn?.sessions[a.sessionId];
     final title = a.title.isNotEmpty ? a.title : s?.title ?? '';
     final body = alertBody(a.kind, a.detail, agents: s?.runningAgents ?? 0, workflows: s?.runningWorkflows ?? 0);
     unawaited(n.show(id: alertId(key), title: alertTitle(title), body: body, payload: key));

@@ -12,6 +12,7 @@ import '../platform/tray.dart';
 import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
+import 'do_not_disturb.dart';
 import 'keybindings.dart';
 import 'pair_screen.dart';
 import 'share_server.dart';
@@ -31,14 +32,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  Future<List<DeviceInfo>>? _devices;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.conn.connected) _devices = widget.conn.devices();
-  }
-
   int _category = 0;
 
   /// On a phone, the category open (null: the list of them).
@@ -189,6 +182,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
               ),
               _Row('주소', conn.profile.url, selectable: true, monospace: true),
+              MuteExpiry(
+                deadlines: [info?.muteUntil ?? 0],
+                builder: (_) => MuteSettingTile(
+                  name: '이 서버 방해 금지',
+                  until: info?.muteUntil ?? 0,
+                  enabled: conn.connected,
+                  set: (minutes) => conn.setMute('server', minutes),
+                ),
+              ),
               if (info != null)
                 ListTile(
                   title: const Text('쉬는 세션 끄기'),
@@ -217,10 +219,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 trailing: const Icon(Icons.qr_code_2, size: 16),
                 enabled: conn.connected,
-                onTap: () async {
-                  await showShareServer(context, conn);
-                  if (mounted && conn.connected) setState(() => _devices = conn.devices());
-                },
+                onTap: () => showShareServer(context, conn),
               ),
               if (info != null) ...[
                 _Row('rcld', info.version),
@@ -246,49 +245,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _Row('서버 ID', conn.profile.serverId, selectable: true, monospace: true),
             ],
           ),
-          const _Section('이 서버에 페어링된 기기'),
-          _Card(
-            children: [
-              if (_devices == null)
-                const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12), child: Text('연결되면 볼 수 있습니다'))
-              else
-                FutureBuilder(
-                  future: _devices,
-                  builder: (context, snap) {
-                    final ds = snap.data;
-                    if (ds == null) return const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator());
-                    return Column(
-                      children: [
-                        for (final d in ds)
-                          ListTile(
-                            leading: Icon(d.current ? Icons.laptop_mac : Icons.devices_other, size: 18),
-                            title: Text(d.current ? '${d.name} (이 기기)' : d.name),
-                            subtitle: Text(
-                              '페어링 ${ago(d.createdAt)} · 마지막 접속 ${ago(d.lastSeen)}${d.push ? ' · 푸시' : ''}',
-                            ),
-                            trailing: IconBtn(
-                              icon: Icons.link_off,
-                              tooltip: '해제',
-                              onPressed: () async {
-                                final ok = await confirmAction(
-                                  context,
-                                  title: '${d.name}을(를) 해제할까요?',
-                                  body: '연결이 끊기고, 다시 쓰려면 새로 페어링해야 합니다.',
-                                  confirm: '해제',
-                                  destructive: true,
-                                );
-                                if (!ok || !context.mounted) return;
-                                await guard(context, () => conn.call('device.revoke', {'id': d.id}));
-                                if (mounted) setState(() => _devices = d.current ? null : conn.devices());
-                              },
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-            ],
-          ),
+          const _Section('연결된 기기'),
+          _Card(children: [_ServerDevices(conn: conn)]),
         ],
       ),
       (
@@ -315,7 +273,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
-      (Icons.notifications_outlined, '알림', () => [const NotificationSettings()]),
+      (Icons.notifications_outlined, '알림', () => [
+        const _Section('방해 금지'),
+        _Card(children: [DoNotDisturbSettings(current: conn)]),
+        const NotificationSettings(),
+      ]),
       if (isDesktop)
         (Icons.keyboard_outlined, '단축키', () => [const _Section('단축키'), KeybindingsSettings(commands: widget.commands)]),
       (
@@ -493,6 +455,119 @@ class _SettingsScreenState extends State<SettingsScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+class _ServerDevices extends StatefulWidget {
+  const _ServerDevices({required this.conn});
+
+  final ServerConn conn;
+
+  @override
+  State<_ServerDevices> createState() => _ServerDevicesState();
+}
+
+class _ServerDevicesState extends State<_ServerDevices> {
+  Future<List<DeviceInfo>>? _devices;
+  bool _connected = false;
+  int _revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    widget.conn.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(_ServerDevices oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.conn == widget.conn) return;
+    oldWidget.conn.removeListener(_changed);
+    _load();
+    widget.conn.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.conn.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _load() {
+    final conn = widget.conn;
+    _connected = conn.connected;
+    _revision = conn.deviceListRevision;
+    _devices = _connected ? conn.devices() : null;
+  }
+
+  void _changed() {
+    final conn = widget.conn;
+    if (_connected != conn.connected || _revision != conn.deviceListRevision) setState(_load);
+  }
+
+  Future<void> _revoke(DeviceInfo device) async {
+    final conn = widget.conn;
+    final confirmed = await confirmAction(
+      context,
+      title: '${device.name}의 연결을 해제할까요?',
+      body: '현재 연결이 끊기고 페어링이 해제됩니다. 다시 연결하려면 새로 페어링해야 합니다.',
+      confirm: '연결 해제',
+      destructive: true,
+    );
+    if (!confirmed || !mounted || widget.conn != conn) return;
+    final success = await guard(context, () async {
+      await conn.revokeDevice(device.id);
+      return true;
+    });
+    if (success == true && mounted && widget.conn == conn) setState(_load);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    if (!_connected) {
+      return const ListTile(title: Text('서버에 연결되면 기기를 볼 수 있습니다'));
+    }
+    return FutureBuilder(
+      future: _devices,
+      builder: (context, snap) {
+        final devices = snap.data;
+        final online = devices?.where((d) => d.connected == true).length;
+        final orderKnown = devices?.any((d) => d.connected != null) ?? false;
+        return Column(
+          children: [
+            ListTile(
+              title: Text(orderKnown ? '접속 중 $online대' : '페어링된 기기'),
+              trailing: IconBtn(icon: Icons.refresh, tooltip: '기기 목록 새로고침', onPressed: () => setState(_load)),
+            ),
+            if (snap.hasError)
+              const ListTile(title: Text('기기 목록을 불러오지 못했습니다'))
+            else if (devices == null)
+              const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator())
+            else if (devices.isEmpty)
+              const ListTile(title: Text('페어링된 기기가 없습니다'))
+            else
+              for (final d in [...devices.where((d) => d.connected == true), ...devices.where((d) => d.connected != true)])
+                ListTile(
+                  leading: Icon(d.current ? Icons.laptop_mac : Icons.devices_other, size: 18),
+                  title: Text(d.current ? '${d.name} (이 기기)' : d.name),
+                  subtitle: Text([
+                    switch (d.connected) {true => '접속 중', false => '오프라인', null => '접속 상태 확인 불가'},
+                    if (d.lastSeen != null) '마지막 접속 ${ago(d.lastSeen)}',
+                    if (d.push) '푸시',
+                  ].join(' · ')),
+                  trailing: IconBtn(
+                    icon: Icons.link_off,
+                    color: p.muted,
+                    tooltip: '${d.name} 연결 해제',
+                    onPressed: () => _revoke(d),
+                  ),
+                ),
+          ],
+        );
+      },
     );
   }
 }

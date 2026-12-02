@@ -27,6 +27,7 @@ class ServerConn extends ChangeNotifier {
     required this.deviceName,
     required this.onProfileChanged,
     this.pairCode,
+    this.deviceMuteUntil,
   });
 
   final ServerProfile profile;
@@ -34,11 +35,14 @@ class ServerConn extends ChangeNotifier {
   final String deviceName;
   final Future<void> Function() onProfileChanged;
   String? pairCode;
+  final int Function()? deviceMuteUntil;
+  Future<void> _deviceMuteSync = Future.value();
 
   RclConnection? _conn;
   LinkStatus status = LinkStatus.connecting;
   String? error;
   ServerInfo? info;
+  int deviceListRevision = 0;
   List<Project> projects = [];
   final Map<String, SessionInfo> sessions = {};
 
@@ -373,6 +377,7 @@ class ServerConn extends ChangeNotifier {
 
   Future<void> _registerPush() async {
     if (info?.pushEnabled != true) return;
+    await syncDeviceMute();
     final token = await PushRegistration.token();
     if (token == null) return;
     try {
@@ -526,6 +531,9 @@ class ServerConn extends ChangeNotifier {
       case 'session.btw':
         final m = d as Map<String, dynamic>;
         _controllers[m['sessionId']]?.updateBtw(Btw.fromJson(m['btw'] as Map<String, dynamic>));
+      case 'devices.changed':
+        deviceListRevision++;
+        notifyListeners();
       case 'server.info':
         info = ServerInfo.fromJson(d as Map<String, dynamic>);
         final u = info!.publicUrl;
@@ -597,9 +605,40 @@ class ServerConn extends ChangeNotifier {
     return Project.fromJson(r as Map<String, dynamic>);
   }
 
-  Future<Project> updateProject(String id, {String? name, bool? alwaysWorktree}) async {
-    final r = await call('project.update', {'id': id, 'name': ?name, 'alwaysWorktree': ?alwaysWorktree});
-    return Project.fromJson(r as Map<String, dynamic>);
+  bool doNotDisturbForSession(String id) {
+    final session = sessions[id];
+    return muteActive(info?.muteUntil ?? 0) ||
+        muteActive(session?.muteUntil ?? 0) ||
+        (projectById(session?.projectId)?.doNotDisturb ?? false);
+  }
+
+  Future<void> setMute(String scope, int minutes, {String? id}) =>
+      call('notifications.setMute', {'scope': scope, 'id': ?id, 'minutes': minutes});
+
+  // Calls on a connection can finish out of order. Keep device updates in
+  // order, using the latest app preference when each queued update runs.
+  Future<void> syncDeviceMute() => _deviceMuteSync = _deviceMuteSync.then((_) async {
+    if (!connected || info?.pushEnabled != true || deviceMuteUntil == null) return;
+    final until = deviceMuteUntil!();
+    try {
+      await call('notifications.setMute', {'scope': 'device', 'until': until});
+    } catch (e) {
+      debugPrint('notifications.setMute: $e');
+    }
+  });
+
+  Future<Project> updateProject(String id, {String? name, bool? alwaysWorktree, bool? doNotDisturb}) async {
+    final r = await call('project.update', {
+      'id': id,
+      'name': ?name,
+      'alwaysWorktree': ?alwaysWorktree,
+      'doNotDisturb': ?doNotDisturb,
+    });
+    final project = Project.fromJson(r as Map<String, dynamic>);
+    if (doNotDisturb != null && project.doNotDisturb != doNotDisturb) {
+      throw RpcException('unsupported', '이 서버는 프로젝트별 방해 금지를 지원하지 않습니다');
+    }
+    return project;
   }
 
   Future<GitHubStatus> githubStatus() async =>
@@ -668,6 +707,8 @@ class ServerConn extends ChangeNotifier {
   Future<List<DeviceInfo>> devices() async => [
     for (final d in await call('device.list') as List) DeviceInfo.fromJson(d as Map<String, dynamic>),
   ];
+
+  Future<void> revokeDevice(String id) => call('device.revoke', {'id': id});
 
   @override
   void dispose() {

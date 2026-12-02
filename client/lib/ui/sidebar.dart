@@ -14,6 +14,7 @@ import '../core/models.dart';
 import '../platform/reveal.dart';
 import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
+import 'do_not_disturb.dart';
 import 'agent_icon.dart';
 import 'jobs.dart';
 import 'shells.dart';
@@ -384,6 +385,7 @@ class _SidebarState extends State<Sidebar> {
         menuItem('stop', '${agentName(widget.conn, s.agent, short: true)} 멈추기')
       else if (!s.fresh)
         menuItem('resume', '재개'),
+      menuItem('doNotDisturb', '방해 금지…', checked: muteActive(s.muteUntil), enabled: widget.conn.connected),
       menuItem('archive', s.archived ? '보관 해제' : '보관'),
       const PopupMenuDivider(),
       if (s.cwd.isNotEmpty && widget.conn.profile.local && fileManagerName != null)
@@ -407,6 +409,9 @@ class _SidebarState extends State<Sidebar> {
         await guard(context, ctl.kill);
       case 'resume':
         await guard(context, ctl.resume);
+      case 'doNotDisturb':
+        await editMute(context, name: s.title, until: s.muteUntil,
+          set: (minutes) => widget.conn.setMute('session', minutes, id: s.id));
       case 'archive':
         await guard(context, () => ctl.archive(!s.archived));
       case 'delete':
@@ -1045,6 +1050,7 @@ class SessionRow extends StatelessWidget {
                   const SizedBox(width: 4),
                 ],
               ],
+              if (s.muteUntil != 0) MuteStatusIcon(until: s.muteUntil),
               trailing,
               if (action != null) ...[const SizedBox(width: 2), action!],
             ],
@@ -1102,6 +1108,9 @@ class _ProjectRow extends StatelessWidget {
           height: 600,
         );
         if (id != null) onOpenSession(id);
+      case 'doNotDisturb':
+        await editMute(context, name: project.name, until: project.muteUntil,
+          set: (minutes) => conn.setMute('project', minutes, id: project.id));
       case 'worktree':
         await guard(context, () => conn.updateProject(project.id, alwaysWorktree: !project.alwaysWorktree));
       case 'rename':
@@ -1133,6 +1142,7 @@ class _ProjectRow extends StatelessWidget {
       if (conn.profile.local && fileManagerName != null) menuItem('reveal', '$fileManagerName에서 열기', checked: false),
       menuItem('copyPath', '경로 복사', checked: false),
       menuItem('history', '지난 세션…', checked: false),
+      menuItem('doNotDisturb', '방해 금지…', checked: project.doNotDisturb, enabled: conn.connected),
       if (project.git) menuItem('worktree', '새 세션은 항상 workspace로', checked: project.alwaysWorktree),
       menuItem('rename', '이름 바꾸기…', checked: false),
       const PopupMenuDivider(),
@@ -1194,6 +1204,7 @@ class _ProjectRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
+              if (project.muteUntil != 0) MuteStatusIcon(until: project.muteUntil),
               for (final pill in pills) ...[pill, const SizedBox(width: 4)],
               IconBtn(
                 icon: Icons.add_comment_outlined,

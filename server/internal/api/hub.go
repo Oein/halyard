@@ -129,7 +129,7 @@ func (h *Hub) info(c *client) proto.ServerInfo {
 		Version: h.Version, ProtocolVersion: proto.ProtocolVersion, Hostname: h.Name(),
 		PublicURL: h.PublicURL(), ClaudeVersion: h.ClaudeVersion, DeviceID: c.device.ID,
 		Home: home, ProjectsDir: h.projectsDir(), PushEnabled: h.Push != nil && h.Push.Enabled(),
-		IdleStopMinutes: h.Store.IdleStopMinutes(),
+		TerminalInputSize: true, IdleStopMinutes: h.Store.IdleStopMinutes(), MuteUntil: h.Store.ServerMute(),
 	}
 }
 
@@ -186,11 +186,18 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 
 	c := &client{hub: h, conn: conn, device: device, out: make(chan []byte, 1024), bulk: make(chan []byte, 8), subs: map[string]bool{}, terms: map[string]func(){}, ports: map[string]net.Conn{}, ctx: ctx, cancel: cancel}
 	h.mu.Lock()
+	// A revoke may have landed while the encrypted handshake was finishing.
+	if _, ok := h.Store.DeviceByKey(device.PublicKey); !ok {
+		h.mu.Unlock()
+		_ = ws.Close(websocket.StatusPolicyViolation, "device is no longer paired")
+		return
+	}
 	if h.clients == nil {
 		h.clients = map[*client]struct{}{}
 	}
 	h.clients[c] = struct{}{}
 	h.mu.Unlock()
+	h.devicesChanged()
 	defer func() {
 		h.mu.Lock()
 		delete(h.clients, c)
@@ -198,6 +205,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		c.closeTerms()
 		c.closePorts()
 		_ = h.Store.UpdateDevice(device.ID, func(d *store.Device) { d.LastSeen = time.Now() })
+		h.devicesChanged()
 		log.Printf("api: %s disconnected", device.Name)
 	}()
 
@@ -240,6 +248,28 @@ func (h *Hub) each(fn func(*client)) {
 	}
 }
 
+func (h *Hub) devices(current string) []proto.DeviceInfo {
+	online := map[string]bool{}
+	h.each(func(c *client) {
+		if c.ctx.Err() == nil {
+			online[c.device.ID] = true
+		}
+	})
+	devices := h.Store.Devices()
+	out := make([]proto.DeviceInfo, 0, len(devices))
+	for _, d := range devices {
+		out = append(out, proto.DeviceInfo{
+			ID: d.ID, Name: d.Name, CreatedAt: d.CreatedAt, LastSeen: d.LastSeen,
+			Current: d.ID == current, Push: d.APNsToken != "", Connected: online[d.ID],
+		})
+	}
+	return out
+}
+
+func (h *Hub) devicesChanged() {
+	h.each(func(c *client) { c.push(proto.PushDevicesChanged, struct{}{}) })
+}
+
 // DisconnectDevice drops a revoked device's connections.
 func (h *Hub) DisconnectDevice(id string) {
 	h.each(func(c *client) {
@@ -247,6 +277,7 @@ func (h *Hub) DisconnectDevice(id string) {
 			c.cancel()
 		}
 	})
+	h.devicesChanged()
 }
 
 // session.Notifier
@@ -320,6 +351,18 @@ func (h *Hub) Alert(sessionID, kind, title, detail string) {
 // AlertWorded is Alert with the push notification's own title and body,
 // when not empty (see session.PushWorder).
 func (h *Hub) AlertWorded(sessionID, kind, title, detail, pushTitle, body string) {
+	now := time.Now()
+	if proto.MuteActive(h.Store.ServerMute(), now) {
+		return
+	}
+	if s, err := h.Store.Session(sessionID); err == nil {
+		if proto.MuteActive(s.MuteUntil, now) {
+			return
+		}
+		if p, err := h.Store.Project(s.ProjectID); err == nil && proto.MuteActive(p.NotificationMute(), now) {
+			return
+		}
+	}
 	a := proto.Alert{SessionID: sessionID, Kind: kind, Title: title, Detail: detail, Time: time.Now()}
 	connected := map[string]bool{}
 	h.each(func(c *client) {
@@ -336,7 +379,7 @@ func (h *Hub) AlertWorded(sessionID, kind, title, detail, pushTitle, body string
 		body = pushBody(kind, detail)
 	}
 	for _, d := range h.Store.Devices() {
-		if d.APNsToken == "" || connected[d.ID] {
+		if d.APNsToken == "" || connected[d.ID] || proto.MuteActive(d.MuteUntil, now) {
 			continue
 		}
 		go func(d store.Device) {

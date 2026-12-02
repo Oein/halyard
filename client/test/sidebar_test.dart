@@ -31,8 +31,20 @@ class _Conn extends ServerConn {
       );
 
   @override
-  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async =>
-      method.endsWith('.list') ? const [] : <String, dynamic>{};
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async {
+    if (method == 'notifications.setMute') {
+      final update = params as Map<String, dynamic>;
+      final id = update['id'] as String;
+      final project = projects.firstWhere((p) => p.id == id);
+      final minutes = update['minutes'] as int;
+      final until = minutes <= 0 ? minutes : DateTime.now().add(Duration(minutes: minutes)).millisecondsSinceEpoch;
+      final result = {'id': id, 'name': project.name, 'path': project.path, 'muteUntil': until};
+      projects = [for (final p in projects) if (p.id == id) Project.fromJson(result) else p];
+      notifyListeners();
+      return result;
+    }
+    return method.endsWith('.list') ? const [] : <String, dynamic>{};
+  }
 }
 
 void main() {
@@ -92,6 +104,33 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('project do not disturb can be turned on and off from its menu', (tester) async {
+    final c = await conn(tester);
+    c.status = LinkStatus.connected;
+    await tester.pumpWidget(ListenableBuilder(listenable: c, builder: (_, _) => app(c)));
+    Future<void> toggle(String choice) async {
+      final row = find.ancestor(of: find.text('project a'), matching: find.byType(Row)).first;
+      await tester.tap(find.descendant(of: row, matching: find.byTooltip('프로젝트 메뉴')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('방해 금지…'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text(choice));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await toggle('15분');
+    expect(find.byTooltip('방해 금지 켜짐'), findsOneWidget);
+    expect(c.doNotDisturbForSession('a-run'), isTrue);
+    expect(c.doNotDisturbForSession('b-stop-0'), isFalse);
+    expect(c.doNotDisturbForSession('s-run-0'), isFalse);
+    await toggle('방해 금지 끄기');
+    expect(find.byTooltip('방해 금지 켜짐'), findsNothing);
+    expect(c.doNotDisturbForSession('a-run'), isFalse);
+  });
 
   testWidgets("a project's stopped sessions fold under its running ones", (tester) async {
     await tester.binding.setSurfaceSize(const Size(300, 2000));

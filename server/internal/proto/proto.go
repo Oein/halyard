@@ -53,6 +53,7 @@ const (
 	PushProjectsChanged    = "projects.changed"    // []Project
 	PushPermission         = "permission.request"  // PermissionRequest
 	PushPermissionResolved = "permission.resolved" // {"sessionId","requestId","behavior"}
+	PushDevicesChanged     = "devices.changed"     // refresh the paired device list
 	PushTerminalData       = "terminal.data"       // TerminalData, attached only
 	PushJobsChanged        = "jobs.changed"        // []BackgroundJob
 	PushShellsChanged      = "shells.changed"      // []ShellInfo
@@ -200,7 +201,9 @@ type Project struct {
 	// get their own worktree.
 	Git bool `json:"git"`
 	// AlwaysWorktree starts every new session in its own worktree.
-	AlwaysWorktree bool `json:"alwaysWorktree,omitempty"`
+	AlwaysWorktree bool  `json:"alwaysWorktree,omitempty"`
+	DoNotDisturb   bool  `json:"doNotDisturb,omitempty"`
+	MuteUntil      int64 `json:"muteUntil,omitempty"`
 }
 
 type SessionInfo struct {
@@ -290,7 +293,8 @@ type SessionInfo struct {
 	Models []ModelChoice `json:"models,omitempty"`
 	// Efforts are the effort levels the agent's model takes, "auto"
 	// first; empty: the app's own list.
-	Efforts []string `json:"efforts,omitempty"`
+	Efforts   []string `json:"efforts,omitempty"`
+	MuteUntil int64    `json:"muteUntil,omitempty"`
 }
 
 // ModelChoice is a model an agent can switch to, with the effort levels
@@ -445,18 +449,20 @@ type JobRemoveParams struct {
 }
 
 type ServerInfo struct {
-	Version         string `json:"version"`
-	ProtocolVersion int    `json:"protocolVersion"`
-	Hostname        string `json:"hostname"`
-	PublicURL       string `json:"publicUrl,omitempty"`
-	ClaudeVersion   string `json:"claudeVersion,omitempty"`
-	DeviceID        string `json:"deviceId"`
-	Home            string `json:"home"`
-	ProjectsDir     string `json:"projectsDir"`
-	PushEnabled     bool   `json:"pushEnabled"`
+	Version           string `json:"version"`
+	ProtocolVersion   int    `json:"protocolVersion"`
+	Hostname          string `json:"hostname"`
+	PublicURL         string `json:"publicUrl,omitempty"`
+	ClaudeVersion     string `json:"claudeVersion,omitempty"`
+	DeviceID          string `json:"deviceId"`
+	Home              string `json:"home"`
+	ProjectsDir       string `json:"projectsDir"`
+	PushEnabled       bool   `json:"pushEnabled"`
+	TerminalInputSize bool   `json:"terminalInputSize,omitempty"`
 	// IdleStopMinutes: sessions idle this long have their Claude stopped
 	// (0: never); server.setIdleStop sets it.
-	IdleStopMinutes int `json:"idleStopMinutes"`
+	IdleStopMinutes int   `json:"idleStopMinutes"`
+	MuteUntil       int64 `json:"muteUntil,omitempty"`
 }
 
 // ServerSetProjectsDirParams sets ServerInfo.ProjectsDir: where clones and
@@ -664,10 +670,25 @@ type SessionSetModeParams struct {
 	Mode string `json:"mode"`
 }
 
+// Mute timestamps are milliseconds since the Unix epoch; -1 never expires.
+const MuteForever int64 = -1
+
+func MuteActive(until int64, now time.Time) bool {
+	return until == MuteForever || until > now.UnixMilli()
+}
+
+type SetMuteParams struct {
+	Scope   string `json:"scope"`
+	ID      string `json:"id,omitempty"`
+	Minutes int    `json:"minutes,omitempty"` // -1: indefinitely, 0: off
+	Until   int64  `json:"until,omitempty"`   // device scope only, mirrors the app preference
+}
+
 type ProjectUpdateParams struct {
 	ID             string  `json:"id"`
 	Name           *string `json:"name,omitempty"`
 	AlwaysWorktree *bool   `json:"alwaysWorktree,omitempty"`
+	DoNotDisturb   *bool   `json:"doNotDisturb,omitempty"`
 }
 
 type GitHubStatus struct {
@@ -893,6 +914,8 @@ type TerminalResizeParams struct {
 type TerminalInputParams struct {
 	ID   string `json:"id"`
 	Data []byte `json:"data"`
+	Cols int    `json:"cols,omitempty"`
+	Rows int    `json:"rows,omitempty"`
 }
 
 // ListeningPort is a TCP port listening on the server's loopback.
@@ -980,6 +1003,7 @@ type DeviceInfo struct {
 	LastSeen  time.Time `json:"lastSeen"`
 	Current   bool      `json:"current"`
 	Push      bool      `json:"push"`
+	Connected bool      `json:"connected"`
 }
 
 type PushRegisterParams struct {

@@ -361,7 +361,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _onAlert(PermissionRequest r) {
-    if (!mounted || _layout.visible.contains(r.sessionId) || r.sessionId == _phoneOpen) return;
+    if (!mounted ||
+        _layout.visible.contains(r.sessionId) ||
+        r.sessionId == _phoneOpen ||
+        muteActive(_app?.muteUntil ?? 0) ||
+        conn.doNotDisturbForSession(r.sessionId)) {
+      return;
+    }
     final s = conn.sessions[r.sessionId];
     _alertReq = r.requestId;
     final toast = _alertToast = showToast(

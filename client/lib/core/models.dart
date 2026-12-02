@@ -7,6 +7,10 @@ DateTime? _time(Object? v) {
   return DateTime.tryParse(v)?.toLocal();
 }
 
+/// Mute deadlines use Unix milliseconds, with -1 for an indefinite mute.
+bool muteActive(int until, [DateTime? now]) =>
+    until == -1 || until > (now ?? DateTime.now()).millisecondsSinceEpoch;
+
 class Project {
   Project({
     required this.id,
@@ -16,6 +20,7 @@ class Project {
     this.running = 0,
     this.git = false,
     this.alwaysWorktree = false,
+    this.muteUntil = 0,
   });
   final String id;
   final String name;
@@ -24,6 +29,8 @@ class Project {
   final int running;
   final bool git;
   final bool alwaysWorktree;
+  final int muteUntil;
+  bool get doNotDisturb => muteActive(muteUntil);
 
   factory Project.fromJson(Map<String, dynamic> j) => Project(
     id: j['id'] as String,
@@ -33,6 +40,7 @@ class Project {
     running: j['running'] as int? ?? 0,
     git: j['git'] as bool? ?? false,
     alwaysWorktree: j['alwaysWorktree'] as bool? ?? false,
+    muteUntil: (j['muteUntil'] as num?)?.toInt() ?? (j['doNotDisturb'] == true ? -1 : 0),
   );
 }
 
@@ -76,6 +84,7 @@ class SessionInfo {
     this.agent,
     this.effort,
     this.ultracode = false,
+    this.muteUntil = 0,
     this.fastAvailable = false,
     this.fastMode = false,
     this.chatView,
@@ -138,6 +147,7 @@ class SessionInfo {
   /// Claude Code's ultracode is on in the running session.
   final bool ultracode;
   final bool fastAvailable, fastMode;
+  final int muteUntil;
 
   /// What the server says of [chat]; null from servers before other agents.
   final bool? chatView;
@@ -233,6 +243,7 @@ class SessionInfo {
       _ => null,
     },
     ultracode: j['ultracode'] as bool? ?? false,
+    muteUntil: (j['muteUntil'] as num?)?.toInt() ?? 0,
     fastAvailable: j['fastAvailable'] as bool? ?? false,
     fastMode: j['fastMode'] as bool? ?? false,
     agent: switch (j['agent']) {
@@ -571,11 +582,14 @@ class ServerInfo {
     required this.home,
     required this.projectsDir,
     required this.pushEnabled,
+    this.terminalInputSize = false,
     this.idleStopMinutes = 0,
+    this.muteUntil = 0,
   });
 
   /// Sessions idle this long have their Claude stopped; 0: never.
   final int idleStopMinutes;
+  final int muteUntil;
 
   final String version;
   final int protocolVersion;
@@ -586,8 +600,10 @@ class ServerInfo {
   final String home;
   final String projectsDir;
   final bool pushEnabled;
+  final bool terminalInputSize;
 
   factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
+    muteUntil: (j['muteUntil'] as num?)?.toInt() ?? 0,
     idleStopMinutes: (j['idleStopMinutes'] as num?)?.toInt() ?? 0,
     version: j['version'] as String? ?? '',
     protocolVersion: j['protocolVersion'] as int? ?? 0,
@@ -598,6 +614,7 @@ class ServerInfo {
     home: j['home'] as String? ?? '',
     projectsDir: j['projectsDir'] as String? ?? '',
     pushEnabled: j['pushEnabled'] as bool? ?? false,
+    terminalInputSize: j['terminalInputSize'] as bool? ?? false,
   );
 }
 
@@ -678,6 +695,7 @@ class DeviceInfo {
     this.lastSeen,
     required this.current,
     required this.push,
+    this.connected,
   });
   final String id;
   final String name;
@@ -685,6 +703,7 @@ class DeviceInfo {
   final DateTime? lastSeen;
   final bool current;
   final bool push;
+  final bool? connected;
 
   factory DeviceInfo.fromJson(Map<String, dynamic> j) => DeviceInfo(
     id: j['id'] as String,
@@ -693,6 +712,7 @@ class DeviceInfo {
     lastSeen: _time(j['lastSeen']),
     current: j['current'] as bool? ?? false,
     push: j['push'] as bool? ?? false,
+    connected: j['connected'] as bool?,
   );
 }
 

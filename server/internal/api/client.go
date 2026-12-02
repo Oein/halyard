@@ -413,7 +413,7 @@ func (c *client) handle(req proto.Request) (any, error) {
 		c.mu.Lock()
 		c.subs[p.ID] = true
 		c.mu.Unlock()
-		info, err := m.Info(p.ID)
+		info, err := m.SubscriptionInfo(p.ID)
 		if err != nil {
 			c.unsubscribe(p.ID)
 			return nil, err
@@ -425,6 +425,9 @@ func (c *client) handle(req proto.Request) (any, error) {
 		evs, err := m.Events(p.ID, p.SinceSeq, limit)
 		if err != nil {
 			return nil, err
+		}
+		if n := len(evs); n > 0 {
+			info.LastSeq = evs[n-1].Seq
 		}
 		return proto.SessionSubscribeResult{Session: info, Events: orEmpty(evs), Btws: orEmpty(m.Btws(p.ID))}, nil
 	case "session.unsubscribe":
@@ -523,6 +526,9 @@ func (c *client) handle(req proto.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if p.Cols > 0 && p.Rows > 0 {
+			_ = proc.Resize(p.Cols, p.Rows)
+		}
 		m.Touch(p.ID)
 		return empty{}, proc.Write(p.Data)
 
@@ -610,11 +616,7 @@ func (c *client) handle(req proto.Request) (any, error) {
 		return proto.UploadGetResult{Data: b}, nil
 
 	case "device.list":
-		var out []proto.DeviceInfo
-		for _, d := range h.Store.Devices() {
-			out = append(out, proto.DeviceInfo{ID: d.ID, Name: d.Name, CreatedAt: d.CreatedAt, LastSeen: d.LastSeen, Current: d.ID == c.device.ID, Push: d.APNsToken != ""})
-		}
-		return orEmpty(out), nil
+		return h.devices(c.device.ID), nil
 	case "device.revoke":
 		p, err := decode[proto.IDParams](req.Params)
 		if err != nil {
@@ -627,7 +629,7 @@ func (c *client) handle(req proto.Request) (any, error) {
 			h.DisconnectDevice(p.ID)
 		} else {
 			// Answer first, then hang up.
-			time.AfterFunc(500*time.Millisecond, c.cancel)
+			time.AfterFunc(500*time.Millisecond, func() { h.DisconnectDevice(p.ID) })
 		}
 		return empty{}, nil
 	case "server.pair":
@@ -641,6 +643,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 		}
 		log.Printf("api: %s made a pairing code for %d device(s)", c.device.Name, max(p.Uses, 1))
 		return pr, nil
+	case "notifications.setMute":
+		p, err := decode[proto.SetMuteParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return c.setMute(p)
 	case "server.setIdleStop":
 		p, err := decode[proto.ServerSetIdleStopParams](req.Params)
 		if err != nil {
@@ -702,13 +710,18 @@ func (c *client) attach(p proto.TerminalAttachParams) error {
 		stop()
 	}
 	c.mu.Unlock()
+	var replay sync.Mutex
+	replay.Lock()
 	snap, stop := proc.Subscribe(func(b []byte) {
+		replay.Lock()
+		defer replay.Unlock()
 		c.push(proto.PushTerminalData, proto.TerminalData{SessionID: p.ID, Data: b})
 	})
 	c.mu.Lock()
 	c.terms[p.ID] = stop
 	c.mu.Unlock()
 	c.push(proto.PushTerminalData, proto.TerminalData{SessionID: p.ID, Data: snap, Reset: true})
+	replay.Unlock()
 	if p.Cols > 0 && p.Rows > 0 {
 		_ = proc.Resize(p.Cols, p.Rows)
 	}

@@ -69,9 +69,10 @@ type Manager struct {
 	self  string // rcld executable, for hook commands
 	n     Notifier
 
-	mu    sync.Mutex
-	lives map[string]*live
-	seqs  map[string]seqCache // LastSeq of sessions that are not running
+	mu          sync.Mutex
+	lives       map[string]*live
+	seqs        map[string]seqCache // LastSeq of sessions that are not running
+	transcripts transcriptCache
 
 	jobs   jobs
 	shells shells
@@ -79,6 +80,7 @@ type Manager struct {
 }
 
 type seqCache struct {
+	path    string
 	size    int64
 	mod     time.Time
 	lastSeq int64
@@ -364,15 +366,34 @@ func (m *Manager) Info(id string) (proto.SessionInfo, error) {
 }
 
 func (m *Manager) stoppedInfo(s store.Session) proto.SessionInfo {
+	info := stoppedSessionInfo(s)
+	if s.Started {
+		info.LastSeq = m.lastSeq(s)
+	}
+	return info
+}
+
+func stoppedSessionInfo(s store.Session) proto.SessionInfo {
 	info := baseInfo(s)
 	info.State = proto.StateExited
 	if !s.Started {
 		info.State = proto.StateNew
 		info.WantWorktree = s.WantWorktree
-		return info
 	}
-	info.LastSeq = m.lastSeq(s)
 	return info
+}
+
+// SubscriptionInfo avoids counting an entire stopped transcript before the
+// subscription reads its page. The page supplies the most recent sequence.
+func (m *Manager) SubscriptionInfo(id string) (proto.SessionInfo, error) {
+	s, err := m.store.Session(id)
+	if err != nil {
+		return proto.SessionInfo{}, ErrNotFound
+	}
+	if l := m.get(id); l != nil {
+		return l.info(s), nil
+	}
+	return stoppedSessionInfo(s), nil
 }
 
 func baseInfo(s store.Session) proto.SessionInfo {
@@ -387,7 +408,7 @@ func baseInfo(s store.Session) proto.SessionInfo {
 		LastActiveAt: s.LastActiveAt, Archived: s.Archived, TranscriptID: s.ClaudeID,
 		Interrupts: s.Interrupts, Agent: s.Agent, Effort: s.Effort,
 		Chat:        s.Agent == "" || s.Agent == agents.Claude || agents.HasTranscript(s.Agent),
-		IdleStopped: s.IdleStopped,
+		IdleStopped: s.IdleStopped, MuteUntil: s.MuteUntil,
 	}
 	if s.Agent != "" && s.Agent != agents.Claude {
 		info.TranscriptID = transcriptID(s.AgentTranscript)
@@ -410,14 +431,14 @@ func (m *Manager) lastSeq(s store.Session) int64 {
 	m.mu.Lock()
 	c, ok := m.seqs[s.ID]
 	m.mu.Unlock()
-	if ok && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
+	if ok && c.path == path && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
 		return c.lastSeq
 	}
-	evs, err := readTranscript(s)
+	evs, err := m.stoppedTimeline(s)
 	if err != nil {
 		return c.lastSeq
 	}
-	c = seqCache{size: fi.Size(), mod: fi.ModTime()}
+	c = seqCache{path: path, size: fi.Size(), mod: fi.ModTime()}
 	if len(evs) > 0 {
 		c.lastSeq = evs[len(evs)-1].Seq
 	}
@@ -442,7 +463,11 @@ func (m *Manager) List(p proto.SessionListParams) []proto.SessionInfo {
 		if l := m.get(s.ID); l != nil {
 			out = append(out, l.info(s))
 		} else {
-			out = append(out, m.stoppedInfo(s))
+			info := stoppedSessionInfo(s)
+			m.mu.Lock()
+			info.LastSeq = m.seqs[s.ID].lastSeq
+			m.mu.Unlock()
+			out = append(out, info)
 		}
 	}
 	return out
@@ -462,41 +487,44 @@ func (m *Manager) Running() map[string]int {
 // Events returns the timeline after sinceSeq, at most limit events (the
 // newest ones) when limit > 0.
 func (m *Manager) Events(id string, sinceSeq int64, limit int) ([]proto.Event, error) {
-	evs, err := m.timeline(id)
-	if err != nil {
-		return nil, err
-	}
-	i := 0
-	for i < len(evs) && evs[i].Seq <= sinceSeq {
-		i++
-	}
-	evs = evs[i:]
-	if limit > 0 && len(evs) > limit {
-		evs = evs[len(evs)-limit:]
-	}
-	return evs, nil
+	return m.eventPage(id, func(evs []proto.Event) []proto.Event {
+		i := sort.Search(len(evs), func(i int) bool { return evs[i].Seq > sinceSeq })
+		return newest(evs[i:], limit)
+	})
 }
 
 // EventsBefore pages backwards through the timeline.
 func (m *Manager) EventsBefore(id string, beforeSeq int64, limit int) ([]proto.Event, error) {
-	evs, err := m.timeline(id)
-	if err != nil {
-		return nil, err
-	}
-	if beforeSeq > 0 {
-		j := len(evs)
-		for j > 0 && evs[j-1].Seq >= beforeSeq {
-			j--
-		}
-		evs = evs[:j]
-	}
 	if limit <= 0 {
 		limit = 200
 	}
-	if len(evs) > limit {
-		evs = evs[len(evs)-limit:]
+	return m.eventPage(id, func(evs []proto.Event) []proto.Event {
+		if beforeSeq > 0 {
+			j := sort.Search(len(evs), func(i int) bool { return evs[i].Seq >= beforeSeq })
+			evs = evs[:j]
+		}
+		return newest(evs, limit)
+	})
+}
+
+func newest(events []proto.Event, limit int) []proto.Event {
+	if limit > 0 && len(events) > limit {
+		return events[len(events)-limit:]
 	}
-	return evs, nil
+	return events
+}
+
+func (m *Manager) eventPage(id string, selectPage func([]proto.Event) []proto.Event) ([]proto.Event, error) {
+	if l := m.get(id); l != nil {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return append([]proto.Event(nil), selectPage(l.activeLocked())...), nil
+	}
+	events, err := m.timeline(id)
+	if err != nil {
+		return nil, err
+	}
+	return selectPage(events), nil
 }
 
 // Agent returns one of a session's subagents with its timeline.
@@ -547,12 +575,7 @@ func (m *Manager) timeline(id string) ([]proto.Event, error) {
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	evs, err := readTranscript(s)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	evs, _ = claude.Active(evs, "")
-	return evs, err
+	return m.stoppedTimeline(s)
 }
 
 // transcriptOf is where a session's conversation is kept, and a maker of
@@ -578,17 +601,6 @@ func transcriptOf(s store.Session) (string, func() claude.LineParser) {
 		}
 	}
 	return claude.FindTranscript(s.Cwd, s.ClaudeID), func() claude.LineParser { return &claude.Parser{} }
-}
-
-// readTranscript reads a stopped session's conversation: a Codex
-// thread's with the history its rewind's segment goes on from.
-func readTranscript(s store.Session) ([]proto.Event, error) {
-	path, parser := transcriptOf(s)
-	if s.Agent == "codex" {
-		evs, _, err := agents.ReadCodexAll(path)
-		return evs, err
-	}
-	return claude.ReadAllWith(path, parser())
 }
 
 // noLines reads nothing: the agents whose transcripts rcld cannot read.

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"remotecl/server/internal/claude"
 	"remotecl/server/internal/proto"
 )
 
@@ -232,20 +233,7 @@ func ReadCodexWith(path string, p *CodexParser) ([]proto.Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []proto.Event
-	r := bufio.NewReaderSize(io.MultiReader(bytes.NewReader(prefix), f), 1<<20)
-	for {
-		ln, err := r.ReadBytes('\n')
-		if len(bytes.TrimSpace(ln)) > 0 && (err == nil || errors.Is(err, io.EOF)) {
-			out = append(out, p.Parse(ln)...)
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return out, nil
-			}
-			return out, err
-		}
-	}
+	return claude.ReadEvents(io.MultiReader(bytes.NewReader(prefix), f), p)
 }
 
 // CodexIndexPath is where Codex names its threads.

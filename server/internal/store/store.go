@@ -22,7 +22,17 @@ type Project struct {
 	Path      string    `json:"path"`
 	CreatedAt time.Time `json:"createdAt"`
 	// AlwaysWorktree starts every new session in its own worktree.
-	AlwaysWorktree bool `json:"alwaysWorktree,omitempty"`
+	AlwaysWorktree bool  `json:"alwaysWorktree,omitempty"`
+	DoNotDisturb   bool  `json:"doNotDisturb,omitempty"`
+	MuteUntil      int64 `json:"muteUntil,omitempty"`
+}
+
+// NotificationMute also reads the original project-wide boolean preference.
+func (p Project) NotificationMute() int64 {
+	if p.MuteUntil == 0 && p.DoNotDisturb {
+		return proto.MuteForever
+	}
+	return p.MuteUntil
 }
 
 type Session struct {
@@ -70,7 +80,8 @@ type Session struct {
 	Effort string `json:"effort,omitempty"`
 	// IdleStopped: its Claude was stopped for sitting idle; the next
 	// message starts it again.
-	IdleStopped bool `json:"idleStopped,omitempty"`
+	IdleStopped bool  `json:"idleStopped,omitempty"`
+	MuteUntil   int64 `json:"muteUntil,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }
@@ -84,6 +95,7 @@ type Device struct {
 	// APNsToken is set when the device registered for push notifications.
 	APNsToken   string `json:"apnsToken,omitempty"`
 	APNsSandbox bool   `json:"apnsSandbox,omitempty"`
+	MuteUntil   int64  `json:"muteUntil,omitempty"`
 }
 
 type state struct {
@@ -98,6 +110,7 @@ type state struct {
 	// ProjectsDir, set from the app, takes the place of the config's
 	// projectsDir: where clones and new projects go. Empty: the config's.
 	ProjectsDir string `json:"projectsDir,omitempty"`
+	MuteUntil   int64  `json:"muteUntil,omitempty"`
 }
 
 type Store struct {
@@ -180,6 +193,24 @@ func (s *Store) PutProject(p Project) error {
 	return s.saveLocked()
 }
 
+// UpdateProject applies changes to a current project while holding the store lock.
+func (s *Store) UpdateProject(id string, update func(*Project)) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.st.Projects[id]
+	if old == nil {
+		return Project{}, ErrNotFound
+	}
+	p := *old
+	update(&p)
+	s.st.Projects[id] = &p
+	if err := s.saveLocked(); err != nil {
+		s.st.Projects[id] = old
+		return Project{}, err
+	}
+	return p, nil
+}
+
 func (s *Store) DeleteProject(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -244,6 +275,24 @@ func (s *Store) ServerName() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.st.Name
+}
+
+func (s *Store) ServerMute() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.MuteUntil
+}
+
+func (s *Store) SetServerMute(until int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.st.MuteUntil
+	s.st.MuteUntil = until
+	if err := s.saveLocked(); err != nil {
+		s.st.MuteUntil = old
+		return err
+	}
+	return nil
 }
 
 // IdleStopMinutes is how long a session may sit idle before its Claude is

@@ -2144,6 +2144,30 @@ void main() {
     expect(calls, ['terminal.attach 120x40', 'terminal.detach']);
   });
 
+  test('terminal typing sends the size claim with the first key on a capable server', () async {
+    final calls = <(String, Map)>[];
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      calls.add((method, params as Map));
+      return {};
+    })..info = ServerInfo.fromJson({'terminalInputSize': true});
+    final ctl = SessionController(conn, 'shell:test', null);
+    final terminal = ctl.terminal..resize(100, 30);
+    await ctl.attachTerminal();
+    calls.clear();
+
+    terminal.textInput('a');
+    terminal.textInput('b');
+    await pumpEventQueue();
+    expect(calls.map((call) => call.$1), ['terminal.input', 'terminal.input']);
+    expect(calls[0].$2, {
+      'id': 'shell:test',
+      'data': 'YQ==',
+      'cols': 100,
+      'rows': 30,
+    });
+    expect(calls[1].$2, {'id': 'shell:test', 'data': 'Yg=='});
+  });
+
   testWidgets('a plan is approved, or sent back with feedback, from its card', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final calls = <Map>[];

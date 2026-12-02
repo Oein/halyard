@@ -15,6 +15,7 @@ import '../state/session_controller.dart';
 import 'agents.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
+import 'do_not_disturb.dart';
 import 'files_screen.dart';
 import 'goal.dart';
 import 'inspector.dart';
@@ -901,6 +902,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           if (ctl.running) await ctl.kill();
           await ctl.promote(name);
         });
+      case 'doNotDisturb':
+        if (info != null) {
+          await editMute(context, name: info.title, until: info.muteUntil,
+            set: (minutes) => widget.conn.setMute('session', minutes, id: info.id));
+        }
       case 'archive':
         await guard(context, () => ctl.archive(!(info?.archived ?? false)));
       case 'delete':
@@ -1300,6 +1306,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             menuItem('rename', '이름 바꾸기'),
             if (ctl.running) menuItem('stop', '$_agentShort 멈추기') else if (!ctl.fresh) menuItem('resume', '재개'),
             if (info?.scratch ?? false) menuItem('promote', '프로젝트로 남기기…'),
+            if (info != null)
+              menuItem('doNotDisturb', '방해 금지…', checked: muteActive(info.muteUntil), enabled: widget.conn.connected),
             menuItem('archive', info?.archived ?? false ? '보관 해제' : '보관'),
             const PopupMenuDivider(),
             menuItem('delete', '삭제'),

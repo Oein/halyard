@@ -186,9 +186,18 @@ class SessionController extends ChangeNotifier {
     loadingOlder = true;
     notifyListeners();
     try {
-      final r = await _server.call('session.events', {'id': id, 'beforeSeq': events.first.seq, 'limit': 200}) as List;
-      final older = [for (final e in r) TimelineEvent.fromJson(e as Map<String, dynamic>)];
-      events.insertAll(0, older.where((e) => e.seq < events.first.seq));
+      final transcript = _transcriptId;
+      final before = events.first.seq;
+      final r = await _server.call('session.events', {
+        'id': id,
+        'beforeSeq': before,
+        'limit': 200,
+      }) as List;
+      if (_transcriptId != transcript || events.isEmpty || events.first.seq != before) return;
+      final older = [
+        for (final e in r) TimelineEvent.fromJson(e as Map<String, dynamic>),
+      ];
+      events.insertAll(0, older);
       for (final e in older) {
         _index(e);
       }
@@ -515,15 +524,31 @@ class SessionController extends ChangeNotifier {
       // Another device may have resized the terminal to its own screen
       // since; typing here claims it back (the server skips a resize to
       // the size it already has).
+      final params = <String, dynamic>{
+        'id': id,
+        'data': base64Encode(utf8.encode(data)),
+      };
       final now = DateTime.now();
-      if (_terminalAttached && now.difference(_sizeClaimed) > const Duration(seconds: 2)) {
+      if (_terminalAttached &&
+          now.difference(_sizeClaimed) > const Duration(seconds: 2)) {
         _sizeClaimed = now;
         final t = _terminal!;
-        unawaited(
-          _server.call('terminal.resize', {'id': id, 'cols': t.viewWidth, 'rows': t.viewHeight}).catchError((_) {}),
-        );
+        if (_server.info?.terminalInputSize == true) {
+          params['cols'] = t.viewWidth;
+          params['rows'] = t.viewHeight;
+        } else {
+          unawaited(
+            _server
+                .call('terminal.resize', {
+                  'id': id,
+                  'cols': t.viewWidth,
+                  'rows': t.viewHeight,
+                })
+                .catchError((_) {}),
+          );
+        }
       }
-      unawaited(_server.call('terminal.input', {'id': id, 'data': base64Encode(utf8.encode(data))}).catchError((_) {}));
+      unawaited(_server.call('terminal.input', params).catchError((_) {}));
     }
     ..onResize = (w, h, pw, ph) {
       if (_terminalAttached) {

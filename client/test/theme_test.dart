@@ -40,9 +40,18 @@ class _Conn extends ServerConn {
         onProfileChanged: () async {},
       );
 
+  List<Map<String, dynamic>> deviceRecords = [];
+  String? revoked;
+
   @override
-  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async =>
-      method.endsWith('.list') ? const [] : <String, dynamic>{};
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async {
+    if (method == 'device.list') return deviceRecords;
+    if (method == 'device.revoke') {
+      revoked = (params as Map)['id'] as String;
+      deviceRecords = deviceRecords.where((d) => d['id'] != revoked).toList();
+    }
+    return method.endsWith('.list') ? const [] : <String, dynamic>{};
+  }
 }
 
 List<String> _hexes(Palette p) => [
@@ -385,6 +394,34 @@ void main() {
     await app.setAlias(back, '');
     expect(back.alias, isNull);
     expect(back.label, 'WIN-13R5HOLR39J');
+  });
+
+  testWidgets('server settings refresh live device status and revoke a selected device', (tester) async {
+    final (_, w) = await settings(tester);
+    await tester.pumpWidget(w);
+    final conn = tester.widget<SettingsScreen>(find.byType(SettingsScreen)).conn as _Conn;
+    conn.status = LinkStatus.connected;
+    conn.deviceRecords = [
+      {'id': 'phone', 'name': 'Phone', 'connected': false},
+      {'id': 'desktop', 'name': 'Desktop', 'connected': true, 'current': true},
+    ];
+    await tester.tap(find.text('이 서버').first);
+    await tester.pumpAndSettle();
+    expect(find.text('접속 중 1대'), findsOneWidget);
+    expect(find.text('오프라인'), findsOneWidget);
+    conn.deviceRecords.first['connected'] = true;
+    conn.deviceListRevision++;
+    conn.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('접속 중 2대'), findsOneWidget);
+    await tester.tap(find.byTooltip('Phone 연결 해제'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('연결 해제'));
+    await tester.pumpAndSettle();
+    expect(conn.revoked, 'phone');
+    expect(find.text('Phone'), findsNothing);
+    expect(find.text('Desktop (이 기기)'), findsOneWidget);
+    expect(find.text('접속 중 1대'), findsOneWidget);
   });
 
   testWidgets('settings name the server on this device', (tester) async {

@@ -290,16 +290,11 @@ func (l *live) startTailLocked() {
 	if l.agent.ID != "" {
 		parser = agents.NewParser(l.agent.ID)
 	}
-	fn := func(evs []proto.Event) { l.onEvents(ctx, evs) }
-	if cp, ok := parser.(*agents.CodexParser); ok {
-		// Its state comes with or without events; the tail's goroutine
-		// is the only one reading the parser.
-		fn = func(evs []proto.Event) {
+	receive := func(evs []proto.Event, replay bool) {
+		if cp, ok := parser.(*agents.CodexParser); ok {
 			l.applyCodexState(ctx, cp.State())
-			if len(evs) > 0 {
-				l.onEvents(ctx, evs)
-			}
 		}
+		l.onTranscriptEvents(ctx, evs, replay)
 	}
 	codex := l.agent.ID == "codex"
 	go func() {
@@ -312,13 +307,20 @@ func (l *live) startTailLocked() {
 				log.Printf("session %s: %v", l.id, err)
 			}
 		}
-		if err := claude.TailWithPrefix(ctx, prefix, path, parser, fn); err != nil {
+		if err := claude.TailWithReplay(ctx, prefix, path, parser,
+			func(evs []proto.Event) { receive(evs, true) },
+			func(evs []proto.Event) { receive(evs, false) },
+		); err != nil {
 			log.Printf("session %s: tail %s: %v", l.id, path, err)
 		}
 	}()
 }
 
 func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
+	l.onTranscriptEvents(ctx, evs, false)
+}
+
+func (l *live) onTranscriptEvents(ctx context.Context, evs []proto.Event, replay bool) {
 	if len(evs) == 0 {
 		return
 	}
@@ -380,8 +382,17 @@ func (l *live) onEvents(ctx context.Context, evs []proto.Event) {
 			}
 		}
 	}
+	visible := evs
+	if replay {
+		visible = l.activeLocked()
+		if len(visible) > 300 {
+			visible = visible[len(visible)-300:]
+		}
+	}
 	l.mu.Unlock()
-	l.m.n.SessionEvents(l.id, evs)
+	if len(visible) != 0 {
+		l.m.n.SessionEvents(l.id, visible)
+	}
 	if ultraChanged {
 		l.broadcast()
 	}
@@ -1201,7 +1212,7 @@ func (l *live) snapshot() []proto.Event {
 func (l *live) seqCache() seqCache {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	c := seqCache{}
+	c := seqCache{path: l.transcript}
 	if fi, err := os.Stat(l.transcript); err == nil {
 		c.size, c.mod = fi.Size(), fi.ModTime()
 	}

@@ -246,6 +246,57 @@ func TestPairFromDevice(t *testing.T) {
 	}
 }
 
+func TestDeviceConnectionStatusAndRevocation(t *testing.T) {
+	e := start(t)
+	desktop, _ := e.pair("desktop")
+	phone, key := e.pair("phone")
+	id := phone.Welcome.DeviceID
+	await(t, desktop, "a device status change", func(p client.Push) bool {
+		return p.Event == proto.PushDevicesChanged
+	})
+	device := func() (proto.DeviceInfo, bool) {
+		t.Helper()
+		for _, d := range call[[]proto.DeviceInfo](t, desktop, "device.list", nil) {
+			if d.ID == id {
+				return d, true
+			}
+		}
+		return proto.DeviceInfo{}, false
+	}
+	if d, found := device(); !found || !d.Connected || d.Current {
+		t.Fatalf("online device: %+v, found=%v", d, found)
+	}
+	phone.Close()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		d, found := device()
+		if found && !d.Connected {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("offline device: %+v, found=%v", d, found)
+		}
+	}
+	phone = e.dial(key, "phone", "")
+	other := e.dial(key, "phone", "")
+	call[struct{}](t, desktop, "device.revoke", proto.IDParams{ID: id})
+	for _, connection := range []*client.Client{phone, other} {
+		select {
+		case <-connection.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("revoked connection stayed open")
+		}
+	}
+	if d, found := device(); found {
+		t.Fatalf("revoked device is still listed: %+v", d)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if c, err := client.Dial(ctx, e.url, key, e.hub.Key.Public, secure.Hello{}); err == nil {
+		c.Close()
+		t.Fatal("revoked device reconnected")
+	}
+}
+
 func TestScratchSessionConversation(t *testing.T) {
 	e := start(t)
 	c, _ := e.pair("phone")
@@ -1256,7 +1307,7 @@ func TestShell(t *testing.T) {
 	}
 	id := "shell:" + sh.ID
 	call[struct{}](t, c, "terminal.attach", proto.TerminalAttachParams{ID: id, Cols: 80, Rows: 24})
-	call[struct{}](t, c, "terminal.input", proto.TerminalInputParams{ID: id, Data: []byte("echo in-$(basename $PWD)-ok\r")})
+	call[struct{}](t, c, "terminal.input", proto.TerminalInputParams{ID: id, Cols: 96, Rows: 32, Data: []byte("echo in-$(basename $PWD)-$(stty size)-ok\r")})
 	var seen strings.Builder
 	await(t, c, "the command's output", func(p client.Push) bool {
 		if p.Event != proto.PushTerminalData {
@@ -1265,7 +1316,7 @@ func TestShell(t *testing.T) {
 		var d proto.TerminalData
 		_ = json.Unmarshal(p.Data, &d)
 		seen.Write(d.Data)
-		return d.SessionID == id && strings.Contains(seen.String(), "in-proj-ok")
+		return d.SessionID == id && strings.Contains(seen.String(), "in-proj-32 96-ok")
 	})
 	call[struct{}](t, c, "shell.close", proto.IDParams{ID: sh.ID})
 	await(t, c, "the shell gone", func(p client.Push) bool {

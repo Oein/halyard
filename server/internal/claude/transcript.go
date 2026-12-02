@@ -568,10 +568,23 @@ func ReadAllWith(path string, p LineParser) ([]proto.Event, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return ReadEvents(f, p)
+}
+
+// ReadEvents parses JSONL without copying each line out of the read buffer.
+func ReadEvents(src io.Reader, p LineParser) ([]proto.Event, error) {
 	var out []proto.Event
-	r := bufio.NewReaderSize(f, 1<<20)
+	r := bufio.NewReaderSize(src, 1<<20)
 	for {
-		ln, err := r.ReadBytes('\n')
+		ln, err := r.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			long := append([]byte(nil), ln...)
+			for errors.Is(err, bufio.ErrBufferFull) {
+				ln, err = r.ReadSlice('\n')
+				long = append(long, ln...)
+			}
+			ln = long
+		}
 		if len(bytes.TrimSpace(ln)) > 0 && (err == nil || errors.Is(err, io.EOF)) {
 			out = append(out, p.Parse(ln)...)
 		}
@@ -602,6 +615,17 @@ func TailWith(ctx context.Context, path string, p LineParser, fn func([]proto.Ev
 // began with them (one call of fn for them all): the history a Codex
 // rewind's segment goes on from.
 func TailWithPrefix(ctx context.Context, prefix []byte, path string, p LineParser, fn func([]proto.Event)) error {
+	return tailTranscript(ctx, prefix, path, p, nil, fn)
+}
+
+// TailWithReplay publishes the existing history together, then follows
+// lines appended while the process is running.
+func TailWithReplay(ctx context.Context, prefix []byte, path string, p LineParser, replay, fn func([]proto.Event)) error {
+	return tailTranscript(ctx, prefix, path, p, replay, fn)
+}
+
+func tailTranscript(ctx context.Context, prefix []byte, path string, p LineParser, replay, fn func([]proto.Event)) error {
+	var history []proto.Event
 	if len(prefix) > 0 {
 		var evs []proto.Event
 		for _, ln := range bytes.Split(prefix, []byte("\n")) {
@@ -613,11 +637,14 @@ func TailWithPrefix(ctx context.Context, prefix []byte, path string, p LineParse
 		if sp, ok := p.(interface{ TakeChanged() bool }); ok {
 			changed = sp.TakeChanged()
 		}
-		if len(evs) > 0 || changed {
+		if replay != nil {
+			history = evs
+		} else if len(evs) > 0 || changed {
 			fn(evs)
 		}
 	}
 	var f *os.File
+	waited := false
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	for f == nil {
@@ -629,6 +656,7 @@ func TailWithPrefix(ctx context.Context, prefix []byte, path string, p LineParse
 		if f != nil {
 			break
 		}
+		waited = true
 		select {
 		case <-ctx.Done():
 			return nil
@@ -636,10 +664,28 @@ func TailWithPrefix(ctx context.Context, prefix []byte, path string, p LineParse
 		}
 	}
 	defer f.Close()
+	var remaining int64
+	if replay != nil && !waited {
+		if info, err := f.Stat(); err == nil {
+			remaining = info.Size()
+		}
+	}
+	if replay != nil && remaining == 0 && len(prefix) > 0 {
+		replay(history)
+		history = nil
+	}
 	var partial []byte
 	buf := make([]byte, 256<<10)
 	for {
-		n, err := f.Read(buf)
+		if ctx.Err() != nil {
+			return nil
+		}
+		replaying := remaining > 0
+		chunk := buf
+		if replaying && remaining < int64(len(buf)) {
+			chunk = buf[:remaining]
+		}
+		n, err := f.Read(chunk)
 		if n > 0 {
 			partial = append(partial, buf[:n]...)
 			var evs []proto.Event
@@ -662,13 +708,24 @@ func TailWithPrefix(ctx context.Context, prefix []byte, path string, p LineParse
 			if sp, ok := p.(interface{ TakeChanged() bool }); ok {
 				changed = sp.TakeChanged()
 			}
-			if len(evs) > 0 || changed {
+			if replaying {
+				history = append(history, evs...)
+				remaining -= int64(n)
+				if remaining == 0 {
+					replay(history)
+					history = nil
+				}
+			} else if len(evs) > 0 || changed {
 				fn(evs)
 			}
 			continue
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
+		}
+		if replaying {
+			replay(history)
+			history, remaining = nil, 0
 		}
 		select {
 		case <-ctx.Done():

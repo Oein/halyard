@@ -74,27 +74,32 @@ func (m *Manager) projectInfo(p store.Project, running map[string]int) proto.Pro
 	_, err := os.Stat(filepath.Join(p.Path, ".git"))
 	return proto.Project{
 		ID: p.ID, Name: p.Name, Path: p.Path, CreatedAt: p.CreatedAt, Running: running[p.ID],
-		Git: err == nil, AlwaysWorktree: p.AlwaysWorktree,
+		Git: err == nil, AlwaysWorktree: p.AlwaysWorktree, DoNotDisturb: p.DoNotDisturb, MuteUntil: p.NotificationMute(),
 	}
 }
 
-// UpdateProject renames a project or changes its worktree default.
+// UpdateProject changes an existing project's settings.
 func (m *Manager) UpdateProject(u proto.ProjectUpdateParams) (proto.Project, error) {
-	p, err := m.store.Project(u.ID)
-	if err != nil {
-		return proto.Project{}, err
-	}
+	var name string
 	if u.Name != nil {
-		name := strings.TrimSpace(*u.Name)
+		name = strings.TrimSpace(*u.Name)
 		if name == "" {
 			return proto.Project{}, errors.New("name is empty")
 		}
-		p.Name = name
 	}
-	if u.AlwaysWorktree != nil {
-		p.AlwaysWorktree = *u.AlwaysWorktree
-	}
-	if err := m.store.PutProject(p); err != nil {
+	p, err := m.store.UpdateProject(u.ID, func(p *store.Project) {
+		if u.Name != nil {
+			p.Name = name
+		}
+		if u.AlwaysWorktree != nil {
+			p.AlwaysWorktree = *u.AlwaysWorktree
+		}
+		if u.DoNotDisturb != nil {
+			p.DoNotDisturb = *u.DoNotDisturb
+			p.MuteUntil = 0
+		}
+	})
+	if err != nil {
 		return proto.Project{}, err
 	}
 	m.n.ProjectsChanged()

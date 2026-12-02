@@ -44,6 +44,33 @@ class _FakeNotifications extends Notifications {
 }
 
 void main() {
+  test('app-wide mute survives reload and stops blocking when it expires', () async {
+    final before = DateTime.now();
+    final key = await DhKeyPair.generate();
+    final storage = AppStorage(_Mem());
+    final app = await AppState.forTest(storage, key);
+    final notifications = _FakeNotifications();
+    final previous = Notifications.instance;
+    Notifications.instance = notifications;
+    addTearDown(() => Notifications.instance = previous);
+
+    await app.setAppMute(60);
+    final restored = await AppState.forTest(storage, key);
+    expect(restored.muteUntil, app.muteUntil);
+    expect(
+      DateTime.fromMillisecondsSinceEpoch(restored.muteUntil).difference(before).inMinutes,
+      60,
+    );
+    final notice = SessionAlert(sessionId: 's', kind: AlertKind.done, title: 'test', detail: '');
+    restored.onSessionAlert('server', notice);
+    expect(notifications.shown, isEmpty);
+    restored.muteUntil = before.subtract(const Duration(seconds: 1)).millisecondsSinceEpoch;
+    restored.onSessionAlert('server', notice);
+    expect(notifications.shown, hasLength(1));
+    await restored.setAppMute(0);
+    expect((await AppState.forTest(storage, key)).muteUntil, 0);
+  });
+
   late Notifications real;
   setUp(() => real = Notifications.instance);
   tearDown(() => Notifications.instance = real);
