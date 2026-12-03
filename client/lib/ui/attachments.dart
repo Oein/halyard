@@ -421,9 +421,15 @@ class _PreviewState extends State<_Preview> {
     return Scrollbar(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        child: SelectableText(
-          data.length > limit ? '$text\n\n… (앞 ${formatSize(limit)}만 표시)' : text,
-          style: mono(context),
+        // The body's width is loose: without this, a file of short lines
+        // shrinks the scroll view to the text, leaving the rest of the
+        // screen unscrollable and the scrollbar beside the code.
+        child: SizedBox(
+          width: double.infinity,
+          child: SelectableText(
+            data.length > limit ? '$text\n\n… (앞 ${formatSize(limit)}만 표시)' : text,
+            style: mono(context),
+          ),
         ),
       ),
     );

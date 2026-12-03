@@ -242,95 +242,109 @@ class _FilesScreenState extends State<FilesScreen> {
     final rel = _path.startsWith(widget.root) ? _path.substring(widget.root.length) : _path;
     final crumbs = rel.split('/').where((s) => s.isNotEmpty).toList();
     final listing = _listing;
-    return Scaffold(
-      appBar: PanelHeader(
-        title: widget.title,
-        actions: [
-          IconBtn(
-            icon: _hidden ? Icons.visibility : Icons.visibility_off_outlined,
-            tooltip: _hidden ? '숨김 파일 감추기' : '숨김 파일 보기',
-            onPressed: () {
-              setState(() => _hidden = !_hidden);
-              _load();
-            },
-          ),
-          IconBtn(icon: Icons.refresh, tooltip: '새로 고침', onPressed: _load),
-          IconBtn(icon: Icons.upload_outlined, tooltip: '이 폴더에 올리기', onPressed: _busy == null ? _pickAndUpload : null),
-        ],
-      ),
-      body: FileDropZone(
-        label: '놓으면 이 폴더에 올립니다',
-        onFiles: (files) => _busy == null ? _upload(files) : null,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Where we are: the project folder, then each folder below it.
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
-              child: Row(
-                children: [
-                  IconBtn(
-                    icon: Icons.arrow_upward,
-                    tooltip: '상위 폴더',
-                    onPressed: _atRoot || listing?.parent == null ? null : () => _load(listing!.parent),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      reverse: true,
-                      child: Row(
-                        children: [
-                          _Crumb(widget.title, onTap: () => _load(widget.root)),
-                          for (var i = 0; i < crumbs.length; i++) ...[
-                            Icon(Icons.chevron_right, size: 14, color: p.muted),
-                            _Crumb(crumbs[i], onTap: () => _load([widget.root, ...crumbs.take(i + 1)].join('/'))),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+    final canGoUp = !_atRoot && listing?.parent != null;
+    // On a phone the browser is a page of its own: back (the system's or
+    // the app bar's) goes up a folder before it leaves. In a desktop
+    // dialog, Esc and the close button still close it.
+    return PopScope(
+      canPop: isDesktop || !canGoUp,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && canGoUp) _load(listing!.parent);
+      },
+      child: Scaffold(
+        appBar: PanelHeader(
+          title: widget.title,
+          actions: [
+            IconBtn(
+              icon: _hidden ? Icons.visibility : Icons.visibility_off_outlined,
+              tooltip: _hidden ? '숨김 파일 감추기' : '숨김 파일 보기',
+              onPressed: () {
+                setState(() => _hidden = !_hidden);
+                _load();
+              },
             ),
-            if (_busy != null)
+            IconBtn(icon: Icons.refresh, tooltip: '새로 고침', onPressed: _load),
+            IconBtn(
+              icon: Icons.upload_outlined,
+              tooltip: '이 폴더에 올리기',
+              onPressed: _busy == null ? _pickAndUpload : null,
+            ),
+          ],
+        ),
+        body: FileDropZone(
+          label: '놓으면 이 폴더에 올립니다',
+          onFiles: (files) => _busy == null ? _upload(files) : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Where we are: the project folder, then each folder below it.
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
                 child: Row(
                   children: [
+                    IconBtn(
+                      icon: Icons.arrow_upward,
+                      tooltip: '상위 폴더',
+                      onPressed: canGoUp ? () => _load(listing!.parent) : null,
+                    ),
+                    const SizedBox(width: 4),
                     Expanded(
-                      child: Text(
-                        _busy!,
-                        style: TextStyle(fontSize: 12, color: p.muted),
-                        overflow: TextOverflow.ellipsis,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        reverse: true,
+                        child: Row(
+                          children: [
+                            _Crumb(widget.title, onTap: () => _load(widget.root)),
+                            for (var i = 0; i < crumbs.length; i++) ...[
+                              Icon(Icons.chevron_right, size: 14, color: p.muted),
+                              _Crumb(crumbs[i], onTap: () => _load([widget.root, ...crumbs.take(i + 1)].join('/'))),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    SizedBox(width: 120, child: LinearProgressIndicator(value: _progress)),
                   ],
                 ),
               ),
-            Divider(height: 1, color: p.border),
-            Expanded(
-              child: switch ((listing, _error)) {
-                (_, final e?) => EmptyState(icon: Icons.error_outline, title: '폴더를 열지 못했습니다', body: '$e'),
-                (null, _) => const Center(child: CircularProgressIndicator()),
-                (final l?, _) when l.entries.isEmpty => const EmptyState(icon: Icons.folder_open, title: '빈 폴더'),
-                (final l?, _) => ListView.builder(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  // Every row is one height: a jump to the end of thousands
-                  // lays out only the rows it lands on.
-                  itemExtent: 34,
-                  itemCount: l.entries.length,
-                  itemBuilder: (context, i) => _EntryRow(
-                    e: l.entries[i],
-                    onTap: () => _open(l.entries[i]),
-                    onDownload: _busy == null ? () => _download(l.entries[i]) : null,
+              if (_busy != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _busy!,
+                          style: TextStyle(fontSize: 12, color: p.muted),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(width: 120, child: LinearProgressIndicator(value: _progress)),
+                    ],
                   ),
                 ),
-              },
-            ),
-          ],
+              Divider(height: 1, color: p.border),
+              Expanded(
+                child: switch ((listing, _error)) {
+                  (_, final e?) => EmptyState(icon: Icons.error_outline, title: '폴더를 열지 못했습니다', body: '$e'),
+                  (null, _) => const Center(child: CircularProgressIndicator()),
+                  (final l?, _) when l.entries.isEmpty => const EmptyState(icon: Icons.folder_open, title: '빈 폴더'),
+                  (final l?, _) => ListView.builder(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    // Every row is one height: a jump to the end of thousands
+                    // lays out only the rows it lands on.
+                    itemExtent: 34,
+                    itemCount: l.entries.length,
+                    itemBuilder: (context, i) => _EntryRow(
+                      e: l.entries[i],
+                      onTap: () => _open(l.entries[i]),
+                      onDownload: _busy == null ? () => _download(l.entries[i]) : null,
+                    ),
+                  ),
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
