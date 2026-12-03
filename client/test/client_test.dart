@@ -963,7 +963,7 @@ void main() {
     await tester.runAsync(() => dir.delete(recursive: true));
   });
 
-  testWidgets('while a file goes up the input waits, keeps it across tabs, can cancel it, then sends it', (
+  testWidgets('the composer allows typing during uploads and sends only after they finish', (
     tester,
   ) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
@@ -1010,11 +1010,13 @@ void main() {
     await drop();
     TextField field() => tester.widget<TextField>(find.byType(TextField).last);
     expect(find.text('shot.png'), findsOneWidget, reason: 'going up');
-    expect(field().readOnly, isTrue, reason: 'nothing typed or sent meanwhile');
-    expect(find.text('파일을 올리는 중… 다 올라가면 입력할 수 있습니다'), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump();
-    expect(inputs, isEmpty);
+    expect(field().readOnly, isFalse);
+    expect(find.text('파일을 올리는 중… 다 올라가면 보낼 수 있습니다'), findsOneWidget);
+    final sendWhileUploading = find.descendant(
+      of: find.byTooltip('파일을 올리는 중입니다'),
+      matching: find.byType(FilledButton),
+    );
+    expect(tester.widget<FilledButton>(sendWhileUploading).onPressed, isNull);
 
     // Another tab and back: the view is built anew, the upload is still there.
     await tester.pumpWidget(const SizedBox());
@@ -1022,7 +1024,7 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('올리기 취소'), findsOneWidget);
 
-    // Cancelled: gone, the input open again; the piece in flight is dropped.
+    // Cancelled: the piece in flight is dropped.
     await tester.tap(find.byTooltip('올리기 취소'));
     await tester.pump();
     expect(find.byTooltip('올리기 취소'), findsNothing);
@@ -1035,13 +1037,20 @@ void main() {
     // Up in full: attached, and it goes with the next message.
     upload = Completer<Map<String, dynamic>>();
     await drop();
+    await tester.enterText(find.byType(TextField).last, 'look at this');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(inputs, isEmpty);
+    expect(field().controller!.text, 'look at this');
+
     upload.complete({'id': 'ab12-shot.png', 'path': '/u/ab12-shot.png'});
-    for (var i = 0; i < 20 && field().readOnly; i++) {
+    for (var i = 0; i < 20 && sendWhileUploading.evaluate().isNotEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump();
     }
-    expect(field().readOnly, isFalse);
-    await tester.enterText(find.byType(TextField).last, 'look at this');
+    expect(sendWhileUploading, findsNothing);
+    expect(inputs, isEmpty);
+    expect(field().controller!.text, 'look at this');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     for (var i = 0; i < 20 && inputs.isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));

@@ -311,7 +311,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   /// arrives; send once the field has stopped changing, or the last
   /// characters are lost.
   void _sendWhenSettled([int waited = 0]) {
-    if (_uploading) return; // the input waits for the files (see _composer)
+    if (_uploading) return;
     final before = _input.text;
     Timer(const Duration(milliseconds: 40), () {
       if (!mounted) return;
@@ -322,7 +322,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   Future<void> _send([String? text]) async {
     final t = (text ?? _input.text).trimRight();
-    // Files still going up: the input is read-only and Send off meanwhile.
+    // Wait for the uploads so their attachments go with the message.
     if ((t.isEmpty && _attachments.isEmpty) || _sending || _uploading) return;
     // The message has left the input: what is typed from now on is the
     // next one, not more of this one.
@@ -2098,10 +2098,6 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                           TextField(
                             controller: _input,
                             focusNode: _focus,
-                            // While files go up the message waits for them: read-
-                            // only, so nothing is typed or sent that would leave
-                            // without them.
-                            readOnly: _uploading,
                             minLines: min(dense ? 1 : 2, maxLines),
                             maxLines: maxLines,
                             // A big paste stays out of the field, as a placeholder.
@@ -2113,19 +2109,18 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               buttonItems: [
                                 for (final b in state.contextMenuButtonItems)
                                   if (b.type != ContextMenuButtonType.paste) b,
-                                if (!_uploading)
-                                  ContextMenuButtonItem(
-                                    type: ContextMenuButtonType.paste,
-                                    onPressed: () {
-                                      state.hideToolbar();
-                                      _paste();
-                                    },
-                                  ),
+                                ContextMenuButtonItem(
+                                  type: ContextMenuButtonType.paste,
+                                  onPressed: () {
+                                    state.hideToolbar();
+                                    _paste();
+                                  },
+                                ),
                               ],
                             ),
                             decoration: InputDecoration(
                               hintText: _uploading
-                                  ? '파일을 올리는 중… 다 올라가면 입력할 수 있습니다'
+                                  ? '파일을 올리는 중… 다 올라가면 보낼 수 있습니다'
                                   : busy
                                   ? (ctl.info?.agent == 'codex'
                                       ? 'Codex 작업 중 · 메시지를 보내 진행 중인 작업에 반영'
@@ -2134,7 +2129,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               hintMaxLines: 2,
                               // How to take the suggestion, beside it rather than
                               // after it in the hint, where a long one cut it off.
-                              suffixIcon: isDesktop && !busy && !_uploading && _suggestion != null
+                              suffixIcon: isDesktop && !busy && _suggestion != null
                                   ? ValueListenableBuilder(
                                       valueListenable: _input,
                                       builder: (context, v, _) => v.text.isNotEmpty
