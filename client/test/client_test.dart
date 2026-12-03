@@ -75,6 +75,26 @@ class _UploadServer implements ServerConn {
 }
 
 void main() {
+  test('stream chunks leave server-wide state alone unless metadata changes', () {
+    final first = <String, dynamic>{
+      'id': 'long',
+      'state': 'working',
+      'streaming': 'first words',
+      'tasks': [{'id': 'a', 'running': true}],
+    };
+    final later = <String, dynamic>{
+      'id': 'long',
+      'state': 'working',
+      'streaming': 'first words plus more',
+      'streamingCut': true,
+      'tasks': [{'id': 'a', 'running': true}],
+    };
+    expect(sameSessionMetadata(first, later), isTrue);
+    expect(sameSessionMetadata(first, {...later, 'state': 'idle'}), isFalse);
+    expect(sameSessionMetadata(first, {...later, 'tasks': [{'id': 'a', 'running': false}]}), isFalse);
+    expect(sameSessionMetadata(first, {...later}..remove('tasks')), isFalse);
+  });
+
   test('file links resolve against the session directory on either platform', () {
     final relative = FileLink.parse('docs/Status%20Report.md:12:3', '/remote/work')!;
     expect((relative.path, relative.line, relative.column), ('/remote/work/docs/Status Report.md', 12, 3));
@@ -1447,6 +1467,9 @@ void main() {
         );
     await tester.pump();
     expect(tester.takeException(), isNull, reason: 'no overflow');
+    final send = find.ancestor(of: find.byIcon(Icons.send_rounded), matching: find.byType(FilledButton));
+    expect(tester.getSize(send), const Size.square(34));
+    expect(tester.getSize(find.byTooltip('파일 첨부')), const Size.square(34));
     final mode = tester.renderObject<RenderParagraph>(find.text(PermissionMode.shortLabel('bypassPermissions')));
     expect(mode.didExceedMaxLines, isFalse, reason: 'the mode reads whole, not cut');
     expect(find.byTooltip('ultracode 켜짐'), findsOneWidget, reason: 'shown inside the effort button');
@@ -1870,9 +1893,10 @@ void main() {
     );
     final stop = tester.getSize(find.ancestor(of: find.text('중단'), matching: find.byType(OutlinedButton)));
     final slash = tester.getSize(find.ancestor(of: find.text('/명령'), matching: find.byType(OutlinedButton)));
-    expect(send.height, 28);
-    expect(stop.height, 28);
-    expect(slash.height, 28);
+    expect(send, const Size.square(26));
+    expect(tester.getSize(find.byTooltip('파일 첨부')), send);
+    expect(stop.height, send.height);
+    expect(slash.height, send.height);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });

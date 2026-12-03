@@ -958,12 +958,14 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             }
             final compact = MediaQuery.sizeOf(context).width < 600;
             final term = _termView;
-            final items = withStreaming(
-              _timelineItems(info),
-              ctl.events.lastOrNull?.seq ?? 0,
-              info?.streaming,
-              cut: info?.streamingCut ?? false,
-            );
+            final items = term
+                ? const <TimelineItem>[]
+                : withStreaming(
+                    _timelineItems(info),
+                    ctl.events.lastOrNull?.seq ?? 0,
+                    info?.streaming,
+                    cut: info?.streamingCut ?? false,
+                  );
             return Scaffold(
               backgroundColor: p.bg,
               appBar: widget.embedded ? null : _phoneBar(context, info),
@@ -1108,6 +1110,17 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   Object? _itemsKey;
   List<TimelineItem> _items = const [];
 
+  int? _goalRevision;
+  Goal? _goal;
+
+  Goal? get _latestGoal {
+    if (_goalRevision != ctl.revision) {
+      _goal = Goal.latest(ctl.events);
+      _goalRevision = ctl.revision;
+    }
+    return _goal;
+  }
+
   List<TimelineItem> _timelineItems(SessionInfo? info) {
     final interrupts = info?.interrupts ?? const <int>{};
     final codexQueue = info?.codexQueue ?? const <String>[];
@@ -1164,7 +1177,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               children: [
                 Expanded(child: RepaintBoundary(child: _timeline(context, items, info, compact))),
                 if (info?.state == SessionState.working)
-                  const RepaintBoundary(child: LinearProgressIndicator(minHeight: 2)),
+                  if (MediaQuery.disableAnimationsOf(context))
+                    SizedBox(height: 2, child: ColoredBox(color: Palette.of(context).accent))
+                  else
+                    const RepaintBoundary(child: LinearProgressIndicator(minHeight: 2)),
                 if (ctl.pending.isNotEmpty)
                   _pendingCards(compact, _pendingRoom(box.maxHeight - 2, keep: _timelineKeep(box.maxHeight))),
               ],
@@ -1303,7 +1319,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             if (folded && app != null) menuItem('header', compactHeader ? '헤더 자세히' : '헤더 간단히'),
             menuItem('files', '파일 보기'),
             menuItem('ports', '포트 미리보기'),
-            if (Goal.latest(ctl.events) != null) menuItem('goal', '목표'),
+            if (_latestGoal != null) menuItem('goal', '목표'),
             if (info?.agents.isNotEmpty ?? false) menuItem('agents', '에이전트'),
             if (info?.workflows.isNotEmpty ?? false) menuItem('workflows', '워크플로'),
             if (info?.tasks.isNotEmpty ?? false) menuItem('tasks', '백그라운드 작업'),
@@ -1325,7 +1341,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   Widget _header(BuildContext context, SessionInfo? info) {
     final p = Palette.of(context);
     final state = info?.state ?? SessionState.exited;
-    final goal = Goal.latest(ctl.events);
+    final goal = _latestGoal;
     final project = widget.conn.projectById(info?.projectId);
     final crumb = [
       project?.name ?? '임시 세션',
@@ -1657,17 +1673,20 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     );
   }
 
-  /// A button of the input's bottom row: controlHeight tall, as the mode
-  /// and effort menus beside it are.
+  double get _composerControlHeight => isDesktop ? 26 : 34;
+
   ButtonStyle _rowButton(ButtonStyle base) => base.merge(
     ButtonStyle(
-      fixedSize: WidgetStatePropertyAll(Size.fromHeight(controlHeight)),
-      minimumSize: WidgetStatePropertyAll(Size(0, controlHeight)),
-      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10)),
+      fixedSize: WidgetStatePropertyAll(Size.fromHeight(_composerControlHeight)),
+      minimumSize: WidgetStatePropertyAll(Size(0, _composerControlHeight)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.standard,
     ),
   );
+
+  Widget _composerIcon(IconData icon, String tooltip, VoidCallback onPressed) =>
+      IconBtn(icon: icon, tooltip: tooltip, onPressed: onPressed, boxSize: _composerControlHeight);
 
   /// A popup button's ink clipped to its 8px box, so its hover and press
   /// show (a PopupMenuButton with a custom child has no Material of its own).
@@ -1802,7 +1821,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             ),
         ],
         child: Container(
-          height: controlHeight,
+          height: _composerControlHeight,
           padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
           decoration: BoxDecoration(
             border: Border.all(color: enabled ? p.border : p.border.withValues(alpha: 0.5)),
@@ -1896,7 +1915,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           ),
         ],
         child: Container(
-          height: controlHeight,
+          height: _composerControlHeight,
           padding: EdgeInsets.symmetric(horizontal: bare ? 6 : (compact ? 8 : 10)),
           decoration: BoxDecoration(
             border: Border.all(color: outline),
@@ -1999,7 +2018,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         MediaQuery.paddingOf(context).bottom +
         (dense ? 8 : 16) +
         2 +
-        controlHeight +
+        _composerControlHeight +
         12 +
         (picker ? 44 : 0) +
         (suggest && !short && _input.text.isEmpty ? 40 : 0) +
@@ -2035,7 +2054,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                     enabled: !isDesktop && _keyboard(context) > 0,
                     onPull: () => FocusManager.instance.primaryFocus?.unfocus(),
                     child: Container(
-                      padding: dense ? const EdgeInsets.fromLTRB(10, 4, 4, 4) : const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                      padding: dense ? const EdgeInsets.fromLTRB(10, 3, 4, 3) : const EdgeInsets.fromLTRB(12, 6, 8, 5),
                       decoration: BoxDecoration(
                         color: p.panel,
                         border: Border.all(color: p.border),
@@ -2138,7 +2157,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               border: InputBorder.none,
                               enabledBorder: InputBorder.none,
                               focusedBorder: InputBorder.none,
-                              contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                              contentPadding: const EdgeInsets.symmetric(vertical: 4),
                             ),
                           ),
                           LayoutBuilder(
@@ -2148,11 +2167,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               final w = box.maxWidth;
                               return Row(
                                 children: [
-                                  // Every control in this row is controlHeight tall.
-                                  SizedBox.square(
-                                    dimension: controlHeight,
-                                    child: IconBtn(icon: Icons.attach_file, tooltip: '파일 첨부', onPressed: _attach),
-                                  ),
+                                  _composerIcon(Icons.attach_file, '파일 첨부', _attach),
                                   const SizedBox(width: 2),
                                   if (w >= 460)
                                     OutlinedButton(
@@ -2163,7 +2178,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                   // A phone keeps the room for the mode: typing / lists
                                   // the commands as the button does.
                                   else if (w >= 420)
-                                    IconBtn(icon: Icons.keyboard_command_key, tooltip: '슬래시 명령', onPressed: _slash),
+                                    _composerIcon(Icons.keyboard_command_key, '슬래시 명령', _slash),
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Align(
@@ -2212,11 +2227,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                         ),
                                       )
                                     else
-                                      IconBtn(
-                                        icon: Icons.stop,
-                                        tooltip: '중단 (Esc)',
-                                        onPressed: () => guard(context, ctl.interrupt),
-                                      ),
+                                      _composerIcon(Icons.stop, '중단 (Esc)', () => guard(context, ctl.interrupt)),
                                     const SizedBox(width: 6),
                                   ],
                                   Tooltip(
@@ -2227,8 +2238,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                         : '보내기',
                                     child: FilledButton(
                                       onPressed: _sending || _uploading ? null : _send,
-                                      style: _rowButton(
-                                        FilledButton.styleFrom(minimumSize: Size(controlHeight + 12, 0)),
+                                      style: _rowButton(FilledButton.styleFrom()).copyWith(
+                                        fixedSize: WidgetStatePropertyAll(Size.square(_composerControlHeight)),
+                                        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
                                       ),
                                       child: _sending || _uploading
                                           ? const Spinner(size: 14)

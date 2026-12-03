@@ -1,11 +1,13 @@
 // Renders a session's timeline: prompts, Claude's replies, and tool calls
 // as compact log rows that expand to their input and output.
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -59,7 +61,29 @@ List<TimelineItem> withStreaming(List<TimelineItem> items, int lastSeq, String? 
       last is BtwItem ||
       last is SummaryItem ||
       last is RunItem;
-  return [...items, s];
+  return _StreamingRows(items, s);
+}
+
+class _StreamingRows extends ListBase<TimelineItem> {
+  _StreamingRows(this.history, this.reply);
+
+  final List<TimelineItem> history;
+  final StreamItem reply;
+
+  @override
+  int get length => history.length + 1;
+
+  @override
+  TimelineItem operator [](int index) {
+    RangeError.checkValidIndex(index, this);
+    return index == history.length ? reply : history[index];
+  }
+
+  @override
+  set length(int value) => throw UnsupportedError('read-only timeline');
+
+  @override
+  void operator []=(int index, TimelineItem value) => throw UnsupportedError('read-only timeline');
 }
 
 /// The reply Claude is writing, before the transcript has it.
@@ -1481,13 +1505,17 @@ class ToolRow extends StatefulWidget {
 
 class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClientMixin {
   late bool _open = _defaultOpen();
+  bool _openedByUser = false;
 
   // An opened row stays open when scrolled out of sight and back.
   @override
-  bool get wantKeepAlive => _open;
+  bool get wantKeepAlive => _open && (isDesktop || _openedByUser);
 
   void _set(bool open) {
-    setState(() => _open = open);
+    setState(() {
+      _open = open;
+      _openedByUser = open;
+    });
     updateKeepAlive();
   }
 
@@ -2538,31 +2566,39 @@ class _TimelineListState extends State<TimelineList> {
   /// out and parse its markdown again whenever anything about the session
   /// changes. The items are made anew on every revision, so an item counts
   /// as the same when it holds the same events.
-  Map<int, (TimelineItem, Widget)> _rows = {};
+  final _rows = <int, (TimelineItem, Widget)>{};
+  List<TimelineItem>? _indexedHistory;
+  Map<int, int> _positions = {};
+
+  Widget _row(TimelineItem item) {
+    final cached = _rows.remove(item.seq);
+    final widget = cached != null && _sameItem(cached.$1, item)
+        ? cached.$2
+        : Align(
+            key: ValueKey(item.seq),
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 860),
+              child: SizedBox(width: double.infinity, child: TimelineTile(item)),
+            ),
+          );
+    _rows[item.seq] = (item, widget);
+    // Keep enough rows for nearby scrolling and rebuild distant rows on demand.
+    if (_rows.length > 192) _rows.remove(_rows.keys.first);
+    return widget;
+  }
 
   @override
   Widget build(BuildContext context) {
     final items = widget.items;
-    final index = {for (final (i, item) in items.indexed) item.seq: items.length - 1 - i};
-    final rows = <int, (TimelineItem, Widget)>{};
-    Widget row(TimelineItem item) {
-      if (rows[item.seq] case (final it, final w) when identical(it, item)) return w;
-      final w = Align(
-        key: ValueKey(item.seq),
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
-          child: SizedBox(width: double.infinity, child: TimelineTile(item)),
-        ),
-      );
-      rows[item.seq] = (item, w);
-      return w;
+    final history = items is _StreamingRows ? items.history : items;
+    final reply = items is _StreamingRows ? items.reply : null;
+    if (!identical(_indexedHistory, history)) {
+      _indexedHistory = history;
+      _positions = {for (final (i, item) in history.indexed) item.seq: i};
     }
-
-    for (final item in items) {
-      if (_rows[item.seq] case (final it, final w) when _sameItem(it, item)) rows[item.seq] = (item, w);
-    }
-    _rows = rows;
+    final positions = _positions;
+    final count = items.length;
     // One selection for the whole chat, across lines and messages.
     return SelectionArea(
       child: ListView.builder(
@@ -2572,12 +2608,18 @@ class _TimelineListState extends State<TimelineList> {
         keyboardDismissBehavior: isDesktop
             ? ScrollViewKeyboardDismissBehavior.manual
             : ScrollViewKeyboardDismissBehavior.onDrag,
-        findChildIndexCallback: (key) => key is ValueKey<int> ? index[key.value] : null,
+        scrollCacheExtent: isDesktop ? null : const ScrollCacheExtent.pixels(120),
+        findChildIndexCallback: (key) {
+          if (key is! ValueKey<int>) return null;
+          if (key.value == reply?.seq) return 0;
+          final position = positions[key.value];
+          return position == null ? null : count - 1 - position;
+        },
         padding: widget.padding,
-        itemCount: items.length + (widget.older != null ? 1 : 0),
+        itemCount: count + (widget.older != null ? 1 : 0),
         itemBuilder: (context, i) {
-          if (i == items.length) return widget.older;
-          return row(items[items.length - 1 - i]);
+          if (i == count) return widget.older;
+          return _row(items[count - 1 - i]);
         },
       ),
     );
@@ -2600,7 +2642,7 @@ bool _sameItem(TimelineItem a, TimelineItem b) {
     (RunItem a, RunItem b) =>
       identical(a.e, b.e) && a.shell == b.shell && a.running == b.running && identical(a.output, b.output),
     (OutputItem a, OutputItem b) => identical(a.e, b.e),
-    // A reply being written changes with every chunk.
+    (StreamItem a, StreamItem b) => a.text == b.text && a.cut == b.cut,
     _ => false,
   };
 }

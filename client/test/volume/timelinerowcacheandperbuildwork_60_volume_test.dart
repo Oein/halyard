@@ -200,4 +200,29 @@ void main() {
     );
     expect(kept, before.length, reason: 'a new event rebuilt every kept-alive opened tool row in the session');
   });
+
+  testWidgets('phone drops offscreen default-open diffs in a long history', (tester) async {
+    debugIsDesktop = false;
+    addTearDown(() => debugIsDesktop = null);
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    final events = <TimelineEvent>[
+      for (var i = 0; i < 80; i++)
+        _ev(
+          EventKind.toolUse,
+          name: 'Edit',
+          id: 'phone-$i',
+          input: {'file_path': '/a/f$i.dart', 'old_string': 'before', 'new_string': 'after'},
+        ),
+    ];
+    await tester.pumpWidget(_host(_items(events)));
+    for (var i = 0; i < 16; i++) {
+      await tester.drag(find.byType(ListView), const Offset(0, 360));
+      await tester.pump();
+    }
+    final retained = tester.widgetList(find.byType(ToolRow, skipOffstage: false)).length;
+    expect(retained, lessThan(24));
+  });
+
 }

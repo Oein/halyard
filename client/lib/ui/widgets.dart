@@ -60,13 +60,14 @@ class StatusIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     Widget icon = CustomPaint(size: Size.square(size), painter: _StatusPainter(state, p));
-    if (state == SessionState.working || state == SessionState.starting) {
+    final animate = !MediaQuery.disableAnimationsOf(context);
+    if (animate && (state == SessionState.working || state == SessionState.starting)) {
       icon = _Spin(child: icon);
     } else if (state == SessionState.idle && agents) {
       icon = AgentsPulse(size: size);
     }
-    final moving =
-        state == SessionState.working || state == SessionState.starting || (state == SessionState.idle && agents);
+    final moving = animate &&
+        (state == SessionState.working || state == SessionState.starting || (state == SessionState.idle && agents));
     final box = SizedBox.square(dimension: size, child: icon);
     return Semantics(
       label: label(state, agents: agents),
@@ -88,7 +89,17 @@ class AgentsPulse extends StatefulWidget {
 }
 
 class _AgentsPulseState extends State<AgentsPulse> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat();
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _c.stop();
+    } else if (!_c.isAnimating) {
+      _c.repeat();
+    }
+  }
 
   @override
   void dispose() {
@@ -299,7 +310,9 @@ class Spinner extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox.square(
     dimension: size,
-    child: CircularProgressIndicator(strokeWidth: 1.5, color: color ?? Palette.of(context).accent),
+    child: MediaQuery.disableAnimationsOf(context)
+        ? Icon(Icons.more_horiz, size: size, color: color ?? Palette.of(context).accent, semanticLabel: '처리 중')
+        : CircularProgressIndicator(strokeWidth: 1.5, color: color ?? Palette.of(context).accent),
   );
 }
 
@@ -365,6 +378,7 @@ class IconBtn extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.size = 16,
+    this.boxSize,
     this.color,
     this.mirrored = false,
   });
@@ -372,6 +386,7 @@ class IconBtn extends StatelessWidget {
   final String tooltip;
   final VoidCallback? onPressed;
   final double size;
+  final double? boxSize;
   final Color? color;
 
   /// Flipped left to right, e.g. view_sidebar for a panel on the left.
@@ -380,7 +395,7 @@ class IconBtn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Small icons sit in dense rows and get the small box.
-    final box = size < 16 ? smallControlHeight : controlHeight;
+    final box = boxSize ?? (size < 16 ? smallControlHeight : controlHeight);
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,

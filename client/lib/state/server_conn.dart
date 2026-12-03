@@ -18,6 +18,31 @@ import 'local_server.dart';
 import 'port_forward.dart';
 import 'session_controller.dart';
 
+bool _sameJson(Object? old, Object? current) {
+  if (old == current) return true;
+  if (old is List && current is List) {
+    if (old.length != current.length) return false;
+    for (var i = 0; i < old.length; i++) {
+      if (!_sameJson(old[i], current[i])) return false;
+    }
+    return true;
+  }
+  if (old is Map && current is Map) {
+    if (old.length != current.length) return false;
+    return old.entries.every((entry) => current.containsKey(entry.key) && _sameJson(entry.value, current[entry.key]));
+  }
+  return false;
+}
+
+@visibleForTesting
+bool sameSessionMetadata(Map<String, dynamic> old, Map<String, dynamic> current) {
+  const replyFields = {'streaming', 'streamingCut'};
+  for (final key in current.keys) {
+    if (!replyFields.contains(key) && (!old.containsKey(key) || !_sameJson(old[key], current[key]))) return false;
+  }
+  return old.keys.every((key) => replyFields.contains(key) || current.containsKey(key));
+}
+
 enum LinkStatus { connecting, connected, offline, rejected }
 
 class ServerConn extends ChangeNotifier {
@@ -45,6 +70,7 @@ class ServerConn extends ChangeNotifier {
   int deviceListRevision = 0;
   List<Project> projects = [];
   final Map<String, SessionInfo> sessions = {};
+  final _streamingStates = <String, Map<String, dynamic>>{};
 
   /// Claude Code's background sessions on the server, most recent first.
   List<BackgroundJob> jobs = [];
@@ -433,6 +459,7 @@ class ServerConn extends ChangeNotifier {
     final ps = await call('project.list') as List;
     projects = [for (final p in ps) Project.fromJson(p as Map<String, dynamic>)];
     final ss = await call('session.list', {'archived': true}) as List;
+    _streamingStates.clear();
     sessions
       ..clear()
       ..addEntries([
@@ -483,13 +510,19 @@ class ServerConn extends ChangeNotifier {
     final d = p.data;
     switch (p.event) {
       case 'session.state':
-        final s = SessionInfo.fromJson(d as Map<String, dynamic>);
+        final state = d as Map<String, dynamic>;
+        final s = SessionInfo.fromJson(state);
+        final previous = _streamingStates.remove(s.id);
+        if (s.streaming?.isNotEmpty == true) _streamingStates[s.id] = state;
         sessions[s.id] = s;
         _controllers[s.id]?.updateInfo(s);
-        notifyListeners();
+        // The active transcript gets every chunk. Server-wide views only
+        // need a rebuild when the state around its reply also changed.
+        if (previous == null || !sameSessionMetadata(previous, state)) notifyListeners();
       case 'session.removed':
         final id = (d as Map)['id'] as String;
         sessions.remove(id);
+        _streamingStates.remove(id);
         _controllers.remove(id)?.markRemoved();
         notifyListeners();
       case 'usage.changed':
