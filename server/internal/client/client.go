@@ -1,4 +1,4 @@
-// Package client is a Go client for rcld, used by "rcld dev chat" and the
+// Package client is a Go client for sailboat, used by "sailboat dev chat" and the
 // end-to-end tests. The Flutter app implements the same protocol in Dart.
 package client
 

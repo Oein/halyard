@@ -22,6 +22,8 @@ import 'inspector.dart';
 import 'permission_card.dart';
 import 'agent_icon.dart';
 import 'ports_screen.dart';
+import 'notification_center.dart';
+import '../state/notices.dart';
 import 'shells.dart';
 import 'terminal_screen.dart';
 import 'sticky_fold.dart';
@@ -976,15 +978,16 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                         child: FileDropZone(
                           label: '놓으면 메시지에 첨부합니다',
                           onFiles: _upload,
-                          // This Mac's own rcld reads the folder where it is.
+                          // This Mac's own sailboat reads the folder where it is.
                           onFolders: widget.conn.profile.local ? _insertPaths : null,
                           child: AttachmentScope(
                             load: ctl.download,
                             read: ctl.readPath,
                             child: PortScope(
                               conn: widget.conn,
+                              workingDirectory: info?.cwd,
                               child: ChatActions(
-                                // Claude Code's rewind, and Codex's; other agents have none rcld drives.
+                                // Claude Code's rewind, and Codex's; other agents have none sailboat drives.
                                 onRewind:
                                     info != null &&
                                         info.running &&
@@ -1267,6 +1270,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           onPressed: () => _setTermView(!_termView),
         ),
         IconBtn(icon: Icons.info_outline, tooltip: '세션 정보', onPressed: () => _showInspectorSheet(context)),
+        if (NoticeScope.maybeOf(context) case final notices?) NotificationCenterButton(notices: notices),
         _moreMenu(info),
       ],
     );

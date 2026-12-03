@@ -405,7 +405,7 @@ class ServerConn extends ChangeNotifier {
   ];
 
   /// Where [port] on the server opens from this device: directly for this
-  /// Mac's own rcld, otherwise through a forwarded port.
+  /// Mac's own sailboat, otherwise through a forwarded port.
   Future<Uri> portUrl(int port, {String path = '/'}) async {
     ports.markOpened(port);
     final local = profile.local ? port : await ports.forward(port);
@@ -445,7 +445,7 @@ class ServerConn extends ChangeNotifier {
     try {
       jobs = [for (final j in await call('job.list') as List) BackgroundJob.fromJson(j as Map<String, dynamic>)];
     } on RpcException {
-      jobs = []; // an rcld from before background sessions
+      jobs = []; // an sailboat from before background sessions
     }
     try {
       final u = await call('usage.get');
@@ -463,12 +463,12 @@ class ServerConn extends ChangeNotifier {
           for (final x in a) CodingAgent.fromJson(x as Map<String, dynamic>),
       ];
     } on RpcException {
-      agents = []; // an rcld from before other agents
+      agents = []; // an sailboat from before other agents
     }
     try {
       _setShells([for (final s in await call('shell.list') as List) ShellInfo.fromJson(s as Map<String, dynamic>)]);
     } on RpcException {
-      _setShells([]); // an rcld from before shells
+      _setShells([]); // an sailboat from before shells
     }
     notifyListeners();
   }
@@ -668,12 +668,15 @@ class ServerConn extends ChangeNotifier {
       FsListing.fromJson(await call('fs.list', {'path': path, 'showHidden': hidden}) as Map<String, dynamic>);
 
   /// Downloads a server file in pieces; [progress] gets the fraction done.
-  Future<Uint8List> readFile(String path, {void Function(double done)? progress}) async {
+  Future<Uint8List> readFile(String path, {void Function(double done)? progress, int? maxBytes}) async {
     final out = BytesBuilder(copy: false);
     for (;;) {
       final r = await call('fs.read', {'path': path, 'offset': out.length}, const Duration(minutes: 2)) as Map;
       final size = r['size'] as int;
       final data = base64Decode(r['data'] as String? ?? '');
+      if (maxBytes != null && (size > maxBytes || out.length + data.length > maxBytes)) {
+        throw StateError('파일이 너무 커서 열 수 없습니다');
+      }
       out.add(data);
       progress?.call(size == 0 ? 1 : out.length / size);
       if (data.isEmpty || out.length >= size) return out.takeBytes();
@@ -686,6 +689,8 @@ class ServerConn extends ChangeNotifier {
     String path,
     UploadSource src, {
     bool overwrite = false,
+    String? expectedSha256,
+    String? uploadId,
     void Function(double done)? progress,
   }) => sendPieces(
     src,
@@ -695,6 +700,8 @@ class ServerConn extends ChangeNotifier {
       'offset': offset,
       'done': last,
       'overwrite': overwrite,
+      if (expectedSha256 != null) 'expectedSha256': expectedSha256,
+      if (uploadId != null) 'uploadId': uploadId,
     }, const Duration(minutes: 2)),
     progress,
   );

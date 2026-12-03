@@ -137,7 +137,7 @@ func TestCodexAgentsList(t *testing.T) {
 	if !l.agentsRunning() {
 		t.Fatal("none running")
 	}
-	// From an earlier run (rcld or Codex started again since): not running.
+	// From an earlier run (sailboat or Codex started again since): not running.
 	old := l.startedAt.Add(-time.Hour)
 	_ = os.Chtimes(paths[0], old, old)
 	l.updateCodexAgents(&cache)

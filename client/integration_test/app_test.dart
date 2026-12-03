@@ -1,11 +1,11 @@
 // Runs the real app on a device (macOS, Windows, an iOS simulator) against
-// a live rcld: pairs, starts a scratch session, waits for Claude's reply,
+// a live sailboat: pairs, starts a scratch session, waits for Claude's reply,
 // and uploads a screenshot of the chat to that session on the server.
 //
 //   flutter test integration_test/app_test.dart -d <device> \
 //     --dart-define=RCL_TEST_LINK='rcl://pair?...'
 //
-// The link should come from `rcld pair -uses N -ttl 2h` on a server whose
+// The link should come from `sailboat pair -uses N -ttl 2h` on a server whose
 // claude is the fake from server/e2e (any prompt containing "demo" gets a
 // scripted reply), so no Claude usage is spent.
 import 'dart:io';

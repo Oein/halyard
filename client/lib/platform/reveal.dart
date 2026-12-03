@@ -1,5 +1,5 @@
 // Opening a folder of the server's in this computer's file manager: only
-// when the server is this computer (the local rcld), whose paths are ours.
+// when the server is this computer (the local sailboat), whose paths are ours.
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';

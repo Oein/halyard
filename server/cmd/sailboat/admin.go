@@ -40,7 +40,7 @@ func call(op, arg string, out any) error {
 	}
 	err = ipc.Call(sock, 10*time.Second, ipc.Request{Op: op, Arg: arg}, out)
 	if errors.Is(err, ipc.ErrNotRunning) {
-		return errors.New("rcld is not running (start it with: rcld serve, or systemctl --user start rcld)")
+		return errors.New("sailboat is not running (start it with: sailboat serve, or systemctl --user start sailboat)")
 	}
 	return err
 }
@@ -86,14 +86,14 @@ func devices(args []string) error {
 		return nil
 	}
 	if len(args) != 0 {
-		return errors.New("usage: rcld devices [revoke ID]")
+		return errors.New("usage: sailboat devices [revoke ID]")
 	}
 	var ds []store.Device
 	if err := call(ipc.OpDevices, "", &ds); err != nil {
 		return err
 	}
 	if len(ds) == 0 {
-		fmt.Println("No paired devices. Pair one with: rcld pair")
+		fmt.Println("No paired devices. Pair one with: sailboat pair")
 		return nil
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
@@ -113,7 +113,7 @@ func status() error {
 	if err := call(ipc.OpInfo, "", &s); err != nil {
 		return err
 	}
-	fmt.Printf("rcld %s, server id %s\n", s.Version, s.ServerID)
+	fmt.Printf("sailboat %s, server id %s\n", s.Version, s.ServerID)
 	fmt.Printf("listening on %s, tunnel %s, public URL %s\n", s.Listen, s.Tunnel, orNone(s.PublicURL))
 	fmt.Printf("%d paired device(s), %d running session(s)\n", s.Devices, len(s.Sessions))
 	for _, x := range s.Sessions {
@@ -167,7 +167,7 @@ func doctor() error {
 		cf, err := cfg.Cloudflared()
 		detail := cf
 		if err != nil {
-			detail = "run: rcld install-cloudflared"
+			detail = "run: sailboat install-cloudflared"
 		}
 		check(err == nil, "cloudflared is available ("+cfg.Tunnel.Mode+" tunnel)", detail)
 		if cfg.Tunnel.Mode == config.TunnelNamed {
@@ -187,7 +187,7 @@ func doctor() error {
 	}
 
 	err = ipc.Call(cfg.SocketPath(), time.Second, ipc.Request{Op: ipc.OpInfo}, nil)
-	check(err == nil, "rcld is running", map[bool]string{true: "", false: "start it with: rcld serve"}[err == nil])
+	check(err == nil, "sailboat is running", map[bool]string{true: "", false: "start it with: sailboat serve"}[err == nil])
 	if !ok {
 		return errors.New("some checks failed")
 	}
@@ -195,7 +195,7 @@ func doctor() error {
 }
 
 const unit = `[Unit]
-Description=remote-cl server for Claude Code
+Description=Sailboat server for Halyard
 After=network-online.target
 Wants=network-online.target
 
@@ -210,12 +210,12 @@ WantedBy=%s
 `
 
 // service writes a systemd unit: a user unit by default, or with
-// --system a system unit that runs rcld as the current user (for hosts
+// --system a system unit that runs sailboat as the current user (for hosts
 // without a user session bus, such as a root shell on a server).
 func service(args []string) error {
 	system := len(args) == 2 && args[1] == "--system"
 	if len(args) < 1 || args[0] != "install" || (len(args) == 2 && !system) || len(args) > 2 {
-		return errors.New("usage: rcld service install [--system]")
+		return errors.New("usage: sailboat service install [--system]")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -224,7 +224,7 @@ func service(args []string) error {
 	self, _ = filepath.EvalSymlinks(self)
 	if runtime.GOOS == "windows" {
 		if system {
-			return errors.New("on Windows, rcld service install registers a task for this user; there is no --system")
+			return errors.New("on Windows, sailboat service install registers a task for this user; there is no --system")
 		}
 		return installWindowsTask(self)
 	}
@@ -236,23 +236,23 @@ func service(args []string) error {
 	path := os.Getenv("PATH")
 	if system {
 		home, _ := os.UserHomeDir()
-		dest := "/etc/systemd/system/rcld.service"
+		dest := "/etc/systemd/system/sailboat.service"
 		header := fmt.Sprintf("User=%s\nEnvironment=HOME=%s\n", user, home)
 		if err := os.WriteFile(dest, []byte(fmt.Sprintf(unit, header, self, path, "multi-user.target")), 0o644); err != nil {
 			return fmt.Errorf("%w (system units need root)", err)
 		}
-		fmt.Printf("wrote %s\n\nStart it now and on every boot:\n  systemctl daemon-reload\n  systemctl enable --now rcld\n\nThen pair a device:\n  rcld pair\n", dest)
+		fmt.Printf("wrote %s\n\nStart it now and on every boot:\n  systemctl daemon-reload\n  systemctl enable --now sailboat\n\nThen pair a device:\n  sailboat pair\n", dest)
 		return nil
 	}
 	dir := filepath.Join(os.Getenv("HOME"), ".config", "systemd", "user")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	dest := filepath.Join(dir, "rcld.service")
+	dest := filepath.Join(dir, "sailboat.service")
 	if err := os.WriteFile(dest, []byte(fmt.Sprintf(unit, "", self, path, "default.target")), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("wrote %s\n\nStart it now and on every boot:\n  systemctl --user daemon-reload\n  systemctl --user enable --now rcld\n  loginctl enable-linger %s   # keep it running while you are logged out\n\nThen pair a device:\n  rcld pair\n", dest, user)
+	fmt.Printf("wrote %s\n\nStart it now and on every boot:\n  systemctl --user daemon-reload\n  systemctl --user enable --now sailboat\n  loginctl enable-linger %s   # keep it running while you are logged out\n\nThen pair a device:\n  sailboat pair\n", dest, user)
 	return nil
 }
 

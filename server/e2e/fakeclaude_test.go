@@ -16,7 +16,7 @@ import (
 	"remotecl/server/internal/claude"
 )
 
-// fakeClaude imitates the parts of Claude Code's TUI that rcld relies on:
+// fakeClaude imitates the parts of Claude Code's TUI that sailboat relies on:
 // the folder trust dialog, hooks from the --settings file, a transcript,
 // bracketed-paste prompts, Esc, the permission-mode footer and Shift+Tab,
 // and --worktree (a real git worktree under .claude/worktrees, refused in
@@ -564,7 +564,7 @@ func fakeClaude(args []string) {
 					continue
 				}
 				if port, ok := strings.CutPrefix(prompt, "share port "); ok {
-					// Calls rcld's MCP server the way Claude Code does.
+					// Calls sailboat's MCP server the way Claude Code does.
 					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "mcp: " + callMCP(mcpPath, "share_port", `{"port":`+port+`,"label":"dev server"}`)}}}})
 					hook("Stop", map[string]any{})
 					continue

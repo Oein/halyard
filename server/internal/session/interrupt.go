@@ -13,7 +13,7 @@ import (
 // interruptedOnScreen handles a turn the screen shows cut short by Esc.
 // No hook reports it, so the session is idle from here. Esc during a reply
 // is in the transcript a moment later; Esc before one is not, and Claude
-// Code puts the prompt back in its input box. Then rcld records the
+// Code puts the prompt back in its input box. Then sailboat records the
 // interruption itself and clears the box, or the next message from the
 // app would be typed after the old one.
 func (l *live) interruptedOnScreen() {

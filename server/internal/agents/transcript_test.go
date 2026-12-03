@@ -86,7 +86,7 @@ func TestCodexExecAndCells(t *testing.T) {
 	}
 }
 
-// Frames of a real Codex 0.172 turn, as rcld's terminal draws them.
+// Frames of a real Codex 0.172 turn, as sailboat's terminal draws them.
 func TestCodexStreaming(t *testing.T) {
 	frame := func(body ...string) string {
 		head := []string{

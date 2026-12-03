@@ -13,7 +13,7 @@ import (
 // Codex's exec tool runs a JavaScript script that calls Codex's tools
 // (await tools.exec_command({cmd: "ls"}), tools.write_stdin(…),
 // tools.web__run(…), tools.mcp__server__tool(…)); outside code mode the
-// same tools are function calls of their own. rcld shows each call as the
+// same tools are function calls of their own. sailboat shows each call as the
 // app's tool that fits it (codex-rs 0.172, the exec tool's description):
 //
 //	exec_command, shell, shell_command, local_shell   Bash
@@ -662,7 +662,7 @@ func parseRun(text string) (codexRun, bool, bool) {
 	return run, false, true
 }
 
-// codexOut is a tool's output as rcld reads it: what it shows, whether it
+// codexOut is a tool's output as sailboat reads it: what it shows, whether it
 // failed, a script's printed parts after its status line, and the one
 // unified exec result it holds.
 type codexOut struct {

@@ -25,12 +25,12 @@ func TestTomlString(t *testing.T) {
 	}
 }
 
-// Codex gets rcld's hooks as config overrides: the bypass flag first,
+// Codex gets sailboat's hooks as config overrides: the bypass flag first,
 // then one -c per event, the matcher only on the tool events, the
 // command a TOML string holding the shell-quoted one.
 func TestCodexHookArgs(t *testing.T) {
-	self := `/opt/my "rcld"/rcld`
-	link := Link{Socket: "/run/rcld sock", Session: "s1", Token: "tok"}
+	self := `/opt/my "sailboat"/sailboat`
+	link := Link{Socket: "/run/sailboat sock", Session: "s1", Token: "tok"}
 	args := CodexHookArgs(self, link, 5*time.Minute)
 	if len(args) != 1+2*len(CodexEvents) || args[0] != "--dangerously-bypass-hook-trust" {
 		t.Fatalf("args %q", args)
@@ -69,7 +69,7 @@ func TestCodexHookArgs(t *testing.T) {
 		if want := HookCommand(self, ev, link); cmd != want {
 			t.Errorf("%s: command %s, want %s", ev, cmd, want)
 		}
-		if want := `'/opt/my "rcld"/rcld' hook ` + ev + ` '/run/rcld sock' 's1' 'tok'`; cmd != want {
+		if want := `'/opt/my "sailboat"/sailboat' hook ` + ev + ` '/run/sailboat sock' 's1' 'tok'`; cmd != want {
 			t.Errorf("%s: command %s, want %s", ev, cmd, want)
 		}
 	}
@@ -96,7 +96,7 @@ func TestCodexMCPArgs(t *testing.T) {
 func TestWriteSettingsCommands(t *testing.T) {
 	dir := t.TempDir()
 	link := Link{Socket: "/s", Session: "id", Token: "t"}
-	path, err := WriteSettings(dir, "/bin/rcld", link, time.Minute)
+	path, err := WriteSettings(dir, "/bin/sailboat", link, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,13 +119,13 @@ func TestWriteSettingsCommands(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Hooks["Stop"][0].Hooks[0].Command; got != HookCommand("/bin/rcld", "Stop", link) {
+	if got := s.Hooks["Stop"][0].Hooks[0].Command; got != HookCommand("/bin/sailboat", "Stop", link) {
 		t.Errorf("Stop: %s", got)
 	}
 	if got := s.Hooks["PermissionRequest"][0]; got.Matcher != "*" || got.Hooks[0].Timeout != 90 {
 		t.Errorf("PermissionRequest: %+v", got)
 	}
-	if s.StatusLine.Command != `'/bin/rcld' statusline '/s' 'id' 't'` {
+	if s.StatusLine.Command != `'/bin/sailboat' statusline '/s' 'id' 't'` {
 		t.Errorf("statusline: %s", s.StatusLine.Command)
 	}
 }

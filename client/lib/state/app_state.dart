@@ -20,6 +20,7 @@ import '../data/storage.dart';
 import '../platform/notifications.dart';
 import 'alerts.dart';
 import 'local_server.dart';
+import 'notices.dart';
 import 'server_conn.dart';
 
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
@@ -30,6 +31,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final List<ServerProfile> servers;
   String deviceName;
   ThemeMode themeMode;
+  final notices = NoticeStore();
 
   /// The connection shown.
   ServerConn? conn;
@@ -81,6 +83,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     terminalDefault = await storage.get('terminalDefault') == 'true';
     muteUntil = int.tryParse(await storage.get('muteUntil') ?? '') ?? 0;
     uploadImagesAsWebp = await storage.get('uploadImagesAsWebp') == 'true';
+    final editor = await storage.get('fileEditor');
+    fileEditor = FileEditor.values.where((value) => value.name == editor).firstOrNull ?? FileEditor.preview;
     for (final k in AlertKind.values) {
       if (await storage.get('notify.${k.name}') == 'false') _notifyOff.add(k);
     }
@@ -218,9 +222,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final have = _conns[p.serverId];
     if (have != null && pairCode == null) return have;
     have?.dispose();
-    // After a reboot the local rcld is gone; the connection keeps retrying
+    // After a reboot the local sailboat is gone; the connection keeps retrying
     // until it is back.
-    if (p.local) unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local rcld: $e')));
+    if (p.local) unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local sailboat: $e')));
     final c = _conns[p.serverId] = ServerConn(
       profile: p,
       identity: identity,
@@ -283,11 +287,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       foreground: foreground,
       visible: VisibleSessions.contains(key),
     );
-    if (!show) return;
     final s = conn?.sessions[a.sessionId];
     final title = a.title.isNotEmpty ? a.title : s?.title ?? '';
     final body = alertBody(a.kind, a.detail, agents: s?.runningAgents ?? 0, workflows: s?.runningWorkflows ?? 0);
-    unawaited(n.show(id: alertId(key), title: alertTitle(title), body: body, payload: key));
+    if (notifyOn(a.kind)) {
+      notices.add(AppNotice('${alertTitle(title)}\n$body', actionLabel: '세션 열기', onAction: () => openFromNotification(key)));
+    }
+    if (show) unawaited(n.show(id: alertId(key), title: alertTitle(title), body: body, payload: key));
   }
 
   /// A session to open, as (server id, session id), from a notification
@@ -318,11 +324,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// Once this computer's rcld is in use, it stays up while the app is
+  /// Once this computer's sailboat is in use, it stays up while the app is
   /// open, whichever server is shown.
   void _watchLocal() => localServer != null ? LocalServer.watch() : LocalServer.unwatch();
 
-  /// The paired rcld on this computer, if the user has used it.
+  /// The paired sailboat on this computer, if the user has used it.
   ServerProfile? get localServer => servers.where((s) => s.local && s.paired).firstOrNull;
 
   /// Other servers, without the local one (menus list that one first).
@@ -338,7 +344,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Adds the server from a pairing link and connects to it. The pairing
   /// code is spent by the first successful handshake.
-  /// Starts the rcld bundled with the app and connects to it, pairing on
+  /// Starts the sailboat bundled with the app and connects to it, pairing on
   /// first use.
   Future<void> useLocal() async {
     final known = localServer;
@@ -485,6 +491,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  FileEditor fileEditor = FileEditor.preview;
+
+  void setFileEditor(FileEditor editor) {
+    fileEditor = editor;
+    notifyListeners();
+    unawaited(_storage.set('fileEditor', editor.name));
+  }
+
   bool uploadImagesAsWebp = false;
 
   void setUploadImagesAsWebp(bool on) {
@@ -581,7 +595,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (state == AppLifecycleState.resumed) {
       if (_conns.values.any((c) => c.profile.local)) {
-        unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local rcld: $e')));
+        unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local sailboat: $e')));
       }
       for (final c in _conns.values) {
         c.wake();

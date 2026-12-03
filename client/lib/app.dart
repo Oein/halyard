@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'state/app_state.dart';
 import 'state/local_server.dart';
+import 'state/notices.dart';
 import 'ui/desktop_chrome.dart';
 import 'ui/home_screen.dart';
 import 'ui/pair_screen.dart';
@@ -47,7 +48,7 @@ class RemoteClApp extends StatelessWidget {
                 mod(LogicalKeyboardKey.digit0): () => state.stepZoom(0),
               },
               child: SystemBars(
-                child: Zoom(zoom: state.zoom, child: child!),
+                child: NoticeScope(store: state.notices, child: Zoom(zoom: state.zoom, child: child!)),
               ),
             ),
           ),
@@ -67,7 +68,7 @@ class _Root extends StatelessWidget {
     final conn = app.conn;
     if (conn == null) {
       // A desktop app opened for the first time starts on this computer's
-      // own rcld; pairing another server is for later, from the menu.
+      // own sailboat; pairing another server is for later, from the menu.
       if (LocalServer.supported && app.servers.isEmpty) return const _StartLocal();
       return const PairScreen(first: true);
     }
@@ -75,7 +76,7 @@ class _Root extends StatelessWidget {
   }
 }
 
-/// Starts the rcld bundled with the app and connects to it; the pairing
+/// Starts the sailboat bundled with the app and connects to it; the pairing
 /// screen, with what went wrong, if it cannot.
 class _StartLocal extends StatefulWidget {
   const _StartLocal();
@@ -106,7 +107,7 @@ class _StartLocalState extends State<_StartLocal> {
           children: [
             const CircularProgressIndicator(),
             const SizedBox(height: 16),
-            Text('${LocalServer.thisComputer}에서 rcld를 시작하는 중…', style: t.textTheme.bodyLarge),
+            Text('${LocalServer.thisComputer}에서 Sailboat를 시작하는 중…', style: t.textTheme.bodyLarge),
           ],
         ),
       ),

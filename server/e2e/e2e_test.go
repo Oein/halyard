@@ -1,4 +1,4 @@
-// Package e2e runs rcld's server components against a fake claude, over a
+// Package e2e runs sailboat's server components against a fake claude, over a
 // real encrypted WebSocket, without touching anyone's Claude usage.
 package e2e
 
@@ -35,7 +35,7 @@ import (
 	"remotecl/server/internal/store"
 )
 
-// The test binary doubles as claude and as "rcld hook".
+// The test binary doubles as claude and as "sailboat hook".
 func TestMain(m *testing.M) {
 	if len(os.Args) >= 3 && os.Args[1] == "hook" {
 		hooks.RunHook(os.Args[2], os.Args[3:]...)
@@ -563,7 +563,7 @@ func TestWorktreeSessionsAndModes(t *testing.T) {
 		t.Fatal("alwaysWorktree not saved")
 	}
 
-	// The folder was never trusted: rcld trusts it first, since claude -w
+	// The folder was never trusted: sailboat trusts it first, since claude -w
 	// refuses untrusted folders.
 	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Title: "Fix login bug!"})
 	if s.Worktree != "fix-login-bug" || s.Branch != "worktree-fix-login-bug" {
@@ -880,7 +880,7 @@ func TestBackgroundTaskEndsByItsOutput(t *testing.T) {
 	}
 }
 
-// A command that cd's elsewhere must not move the session: rcld would look
+// A command that cd's elsewhere must not move the session: sailboat would look
 // for the transcript under the new folder and show an empty conversation.
 func TestSessionStaysInItsFolder(t *testing.T) {
 	e := start(t)
@@ -907,7 +907,7 @@ func TestSessionStaysInItsFolder(t *testing.T) {
 		t.Fatalf("conversation lost after the cd: %+v", evs)
 	}
 
-	// A session an older rcld had already moved finds its transcript and
+	// A session an older sailboat had already moved finds its transcript and
 	// goes back to where it began.
 	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
 	if _, err := e.st.UpdateSession(s.ID, func(x *store.Session) { x.Cwd = filepath.Join(dir, "sub") }); err != nil {
@@ -1173,7 +1173,7 @@ func TestRewind(t *testing.T) {
 	if after := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}).TranscriptID; after == before {
 		t.Fatal("the view changed, so clients fetch it again")
 	}
-	// rcld emptied the input box Claude Code put the prompt back in.
+	// sailboat emptied the input box Claude Code put the prompt back in.
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "again"})
 	await(t, c, "echo again", eventKind(s.ID, proto.KindAssistantText, "echo: again"))
 	if got := strings.Join(texts(), " / "); got != "first / echo: first / again / echo: again" {
@@ -1265,7 +1265,7 @@ func TestSuggestion(t *testing.T) {
 }
 
 // Claude Code can keep secret-looking variables from hooks; the hooks
-// still reach rcld, with the way back in their arguments.
+// still reach sailboat, with the way back in their arguments.
 func TestHooksWithoutEnvironment(t *testing.T) {
 	t.Setenv("FAKE_SCRUB", "1")
 	e := start(t)
@@ -1362,7 +1362,7 @@ func TestStreamingHoldsThroughAFrame(t *testing.T) {
 	}
 }
 
-// Claude shares a port through rcld's MCP server; the app sees it, and
+// Claude shares a port through sailboat's MCP server; the app sees it, and
 // it goes when the session's Claude does.
 func TestSharePort(t *testing.T) {
 	e := start(t)
@@ -1754,7 +1754,7 @@ func TestRealCodexYolo(t *testing.T) {
 }
 
 // With the real Codex: started asking for approvals, then switched to
-// skipping permissions, its approval is answered yes by rcld.
+// skipping permissions, its approval is answered yes by sailboat.
 func TestRealCodexApprovalAnswered(t *testing.T) {
 	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
 		t.Skip("set REAL_AGENTS=codex to run Codex for real")
@@ -1777,7 +1777,7 @@ func TestRealCodexApprovalAnswered(t *testing.T) {
 		return menu.SessionID == s.ID && (menu.Kind == "menu" || menu.Kind == "tool")
 	})
 	t.Logf("asked: %s", menu.Input)
-	// Skipping permissions now: rcld answers it, and those after it.
+	// Skipping permissions now: sailboat answers it, and those after it.
 	call[struct{}](t, c, "session.setMode", proto.SessionSetModeParams{ID: s.ID, Mode: "bypassPermissions"})
 	awaitFor(t, c, "the reply", 120*time.Second, func(pu client.Push) bool {
 		var ev proto.SessionEvent
@@ -1957,7 +1957,7 @@ func codexRolloutSettings(t *testing.T, cwd string) (profile, reviewer, policy s
 // With the real Codex: its permission mode switches from the app while it
 // runs (its /permissions), before its first turn (confirmed off its
 // screen) and after (by the rollout's settings), full access's
-// confirmation answered by rcld.
+// confirmation answered by sailboat.
 func TestRealCodexPermissionSwitch(t *testing.T) {
 	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {
 		t.Skip("set REAL_AGENTS=codex to run Codex for real")
@@ -2266,7 +2266,7 @@ func TestRealCodexWorktree(t *testing.T) {
 	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
 }
 
-// With the real Codex: rcld's MCP server is Codex's too, its tools run
+// With the real Codex: sailboat's MCP server is Codex's too, its tools run
 // without asking, and a port Codex shares shows in the session.
 func TestRealCodexSharePort(t *testing.T) {
 	if !strings.Contains(os.Getenv("REAL_AGENTS"), "codex") {

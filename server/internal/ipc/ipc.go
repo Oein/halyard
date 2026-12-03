@@ -1,6 +1,6 @@
-// Package ipc is rcld's local control channel: a unix socket, readable only
-// by the user running rcld, that carries one JSON request and one JSON
-// response per connection. Hooks use it, and so do the rcld subcommands
+// Package ipc is sailboat's local control channel: a unix socket, readable only
+// by the user running sailboat, that carries one JSON request and one JSON
+// response per connection. Hooks use it, and so do the sailboat subcommands
 // that manage a running daemon (pair, devices, status).
 package ipc
 
@@ -118,7 +118,7 @@ func writeResp(c net.Conn, r Response) {
 }
 
 // ErrNotRunning means nothing is listening on the socket.
-var ErrNotRunning = errors.New("rcld is not running")
+var ErrNotRunning = errors.New("sailboat is not running")
 
 // Call sends req and decodes the result into out (which may be nil).
 func Call(path string, timeout time.Duration, req Request, out any) error {

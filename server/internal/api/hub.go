@@ -129,7 +129,7 @@ func (h *Hub) info(c *client) proto.ServerInfo {
 		Version: h.Version, ProtocolVersion: proto.ProtocolVersion, Hostname: h.Name(),
 		PublicURL: h.PublicURL(), ClaudeVersion: h.ClaudeVersion, DeviceID: c.device.ID,
 		Home: home, ProjectsDir: h.projectsDir(), PushEnabled: h.Push != nil && h.Push.Enabled(),
-		TerminalInputSize: true, IdleStopMinutes: h.Store.IdleStopMinutes(), MuteUntil: h.Store.ServerMute(),
+		TerminalInputSize: true, CheckedFileWrites: true, IdleStopMinutes: h.Store.IdleStopMinutes(), MuteUntil: h.Store.ServerMute(),
 	}
 }
 
@@ -147,7 +147,7 @@ func (h *Hub) Handler() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("remote-cl server. Connect with the remote-cl app.\n"))
+		_, _ = w.Write([]byte("Sailboat server. Connect with the Halyard app.\n"))
 	})
 	return mux
 }

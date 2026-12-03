@@ -12,7 +12,7 @@ import (
 )
 
 // /btw side questions. Claude Code answers them in an overlay and writes
-// nothing to the transcript, so rcld reads the answer off the terminal:
+// nothing to the transcript, so sailboat reads the answer off the terminal:
 // once the overlay offers "c to copy", it presses c, takes the markdown
 // from the OSC 52 clipboard sequence that follows, and closes the overlay.
 

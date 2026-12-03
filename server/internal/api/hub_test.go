@@ -12,7 +12,7 @@ import (
 	"remotecl/server/internal/store"
 )
 
-// APNs shows a closed app's notifications as rcld words them, in the
+// APNs shows a closed app's notifications as sailboat words them, in the
 // wording they had before the apps were told of alerts themselves.
 func TestPushBody(t *testing.T) {
 	for _, c := range []struct{ kind, detail, want string }{

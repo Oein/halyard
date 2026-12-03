@@ -178,7 +178,7 @@ func toError(err error) *proto.Error {
 		return pe
 	case errors.Is(err, session.ErrNotFound), errors.Is(err, store.ErrNotFound):
 		return &proto.Error{Code: proto.ErrNotFound, Message: err.Error()}
-	case errors.Is(err, session.ErrRunning), errors.Is(err, session.ErrStopped), errors.Is(err, session.ErrExists):
+	case errors.Is(err, session.ErrRunning), errors.Is(err, session.ErrStopped), errors.Is(err, session.ErrExists), errors.Is(err, session.ErrFileChanged):
 		return &proto.Error{Code: proto.ErrConflict, Message: err.Error()}
 	}
 	return &proto.Error{Code: proto.ErrBadRequest, Message: err.Error()}

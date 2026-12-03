@@ -1,4 +1,4 @@
-// The rcld bundled with the desktop apps (macOS, Windows), run on this
+// The sailboat bundled with the desktop apps (macOS, Windows), run on this
 // computer so the app can use it like any paired server, without a tunnel.
 import 'dart:async';
 import 'dart:convert';
@@ -26,13 +26,13 @@ abstract final class LocalServer {
         ].join(_sep)
       : [_home, 'Library', 'Application Support', 'remote-cl', 'rcld'].join('/');
 
-  /// The rcld binary in the app: `Contents/Resources/rcld-darwin-<arch>` in
-  /// the macOS bundle, `rcld.exe` beside Halyard.exe on Windows.
+  /// The sailboat binary in the app: `Contents/Resources/sailboat-darwin-<arch>` in
+  /// the macOS bundle, `sailboat.exe` beside Halyard.exe on Windows.
   static String get binary {
-    if (_win) return [File(Platform.resolvedExecutable).parent.path, 'rcld.exe'].join(_sep);
+    if (_win) return [File(Platform.resolvedExecutable).parent.path, 'sailboat.exe'].join(_sep);
     final contents = File(Platform.resolvedExecutable).parent.parent.path;
     final arch = Platform.version.contains('arm64') ? 'arm64' : 'amd64';
-    return [contents, 'Resources', 'rcld-darwin-$arch'].join('/');
+    return [contents, 'Resources', 'sailboat-darwin-$arch'].join('/');
   }
 
   /// The environment's PATH variable as it is spelled (Windows: "Path").
@@ -68,12 +68,12 @@ abstract final class LocalServer {
     };
   }
 
-  static Future<ProcessResult> _rcld(List<String> args) =>
+  static Future<ProcessResult> _sailboat(List<String> args) =>
       Process.run(binary, args, environment: _env).timeout(const Duration(seconds: 15));
 
   static Future<bool> running() async {
     try {
-      return (await _rcld(['status'])).exitCode == 0;
+      return (await _sailboat(['status'])).exitCode == 0;
     } catch (_) {
       return false;
     }
@@ -82,13 +82,13 @@ abstract final class LocalServer {
   static Future<void>? _starting;
   static bool _switchingShare = false;
 
-  /// Starts rcld unless it is already up. It keeps running after the app
+  /// Starts sailboat unless it is already up. It keeps running after the app
   /// quits, so sessions survive.
   static Future<void> ensureRunning() => _starting ??= _ensureRunning().whenComplete(() => _starting = null);
 
   static Future<void> _ensureRunning() async {
     if (!supported) return;
-    if (!File(binary).existsSync()) throw const LocalServerException('이 빌드에는 rcld가 들어 있지 않습니다.');
+    if (!File(binary).existsSync()) throw const LocalServerException('이 빌드에는 Sailboat가 들어 있지 않습니다.');
     final was = await _listenAddr();
     final fixed = await _writeConfig();
     if (await running()) {
@@ -96,11 +96,11 @@ abstract final class LocalServer {
         await _reloadShare();
         return;
       }
-      // An rcld from before the app was updated keeps running (it outlives
+      // A server from before the app was updated keeps running (it outlives
       // the app): one of another version is started again from this one.
       final stale = await _staleVersion();
       if (!fixed && !stale) return;
-      // It runs with the old settings, or is an older rcld: start it again.
+      // It runs with the old settings, or is an older sailboat: start it again.
       if (was != null) await _stop(was);
     }
     final log = [_root, 'rcld.log'].join(_sep);
@@ -128,16 +128,16 @@ abstract final class LocalServer {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (await running()) return;
     }
-    throw LocalServerException('rcld가 시작되지 않았습니다. $log를 확인하세요.');
+    throw LocalServerException('Sailboat가 시작되지 않았습니다. $log를 확인하세요.');
   }
 
-  /// Whether the rcld running is not the one in this app: `rcld status`
-  /// names the running server's version, `rcld version` this binary's.
+  /// Whether the sailboat running is not the one in this app: `sailboat status`
+  /// names the running server's version, `sailboat version` this binary's.
   static Future<bool> _staleVersion() async {
     try {
-      String version(Object out) => RegExp(r'rcld (\S+?)[,\s]').firstMatch('$out\n')?.group(1) ?? '';
-      final running = version((await _rcld(['status'])).stdout);
-      final mine = version((await _rcld(['version'])).stdout);
+      String version(Object out) => RegExp(r'(?:sailboat|rcld) (\S+?)[,\s]').firstMatch('$out\n')?.group(1) ?? '';
+      final running = version((await _sailboat(['status'])).stdout);
+      final mine = version((await _sailboat(['version'])).stdout);
       return running.isNotEmpty && mine.isNotEmpty && running != mine;
     } catch (_) {
       return false;
@@ -146,12 +146,12 @@ abstract final class LocalServer {
 
   static Timer? _watch;
 
-  /// Keeps rcld up while the app is open: if it stops (it crashed, or was
+  /// Keeps sailboat up while the app is open: if it stops (it crashed, or was
   /// killed), it is started again within a few seconds.
   static void watch() {
     if (!supported || _watch != null) return;
     _watch = Timer.periodic(const Duration(seconds: 5), (_) => _check());
-    unawaited(ensureRunning().catchError((Object e) => debugPrint('local rcld: $e')));
+    unawaited(ensureRunning().catchError((Object e) => debugPrint('local sailboat: $e')));
   }
 
   static void unwatch() {
@@ -165,12 +165,12 @@ abstract final class LocalServer {
     try {
       await ensureRunning();
     } catch (e) {
-      debugPrint('local rcld: $e');
+      debugPrint('local sailboat: $e');
     }
   }
 
-  /// Whether something accepts connections on rcld's port; cheaper than
-  /// running `rcld status` every few seconds.
+  /// Whether something accepts connections on sailboat's port; cheaper than
+  /// running `sailboat status` every few seconds.
   static Future<bool> _listening([String? at]) async {
     try {
       final addr = _dialable(at ?? (await _listenAddr())!);
@@ -197,7 +197,7 @@ abstract final class LocalServer {
     }
   }
 
-  /// Where the local rcld listens, from its config file. The app dials this
+  /// Where the local sailboat listens, from its config file. The app dials this
   /// rather than the address saved when it paired, which can be stale.
   static Future<String?> url() async {
     if (!supported) return null;
@@ -205,12 +205,12 @@ abstract final class LocalServer {
     return addr == null ? null : 'http://${_dialable(addr)}';
   }
 
-  /// rcld listening on every interface is reached on loopback from here.
+  /// sailboat listening on every interface is reached on loopback from here.
   static String _dialable(String addr) => addr.startsWith('0.0.0.0:') ? '127.0.0.1:${addr.substring(8)}' : addr;
 
   static File get _config => File([_root, 'config', 'config.json'].join(_sep));
 
-  /// How other devices reach the local rcld, from its config: not at all
+  /// How other devices reach the local sailboat, from its config: not at all
   /// (loopback, no tunnel), on this network (direct, on every interface),
   /// or over the internet (a cloudflared quick tunnel).
   static Future<LocalShare> share() async {
@@ -222,7 +222,7 @@ abstract final class LocalServer {
     };
   }
 
-  /// Changes how devices reach rcld while leaving the running process up.
+  /// Changes how devices reach sailboat while leaving the running process up.
   /// A quick tunnel uses [rendezvous] if one has not been configured yet.
   static Future<void> setShare(LocalShare mode, {String? rendezvous}) async {
     if (_switchingShare) throw const LocalServerException('공유 방식 변경이 진행 중입니다.');
@@ -262,13 +262,13 @@ abstract final class LocalServer {
   }
 
   static Future<void> _reloadShare() async {
-    final result = await _rcld(['reload']);
+    final result = await _sailboat(['reload']);
     if (result.exitCode == 0) return;
     final detail = '${result.stderr}'.trim();
     throw LocalServerException(detail.isEmpty ? '공유 방식을 적용하지 못했습니다.' : detail);
   }
 
-  /// cloudflared in one of the places rcld looks (its PATH, below).
+  /// cloudflared in one of the places sailboat looks (its PATH, below).
   static String? cloudflared() {
     for (final dir in _env[_pathKey]!.split(_win ? ';' : ':')) {
       final f = File([dir, _win ? 'cloudflared.exe' : 'cloudflared'].join(_sep));
@@ -309,14 +309,14 @@ abstract final class LocalServer {
   /// Keeps the config in the shape [mode] needs (by default, the one it is
   /// in), on a port picked once and kept: loopback for off and internet,
   /// every interface plus this Mac's current address for the network.
-  /// A config rcld wrote with its own defaults (a quick tunnel, before the
+  /// A config sailboat wrote with its own defaults (a quick tunnel, before the
   /// app wrote one) is set to off. Returns whether the file changed.
   static Future<bool> _writeConfig({LocalShare? mode, String? rendezvous}) async {
     final cfg = await _readConfig();
     final before = jsonEncode(cfg);
     final tunnel = cfg['tunnel'] is Map ? Map<String, dynamic>.from(cfg['tunnel'] as Map) : <String, dynamic>{};
     final addr = cfg['listenAddr'] as String? ?? '';
-    // rcld's own default config has a quick tunnel on 127.0.0.1:7878; the
+    // sailboat's own default config has a quick tunnel on 127.0.0.1:7878; the
     // app always picks its own port, so that one is not a choice.
     final ours = RegExp(r'^(127\.0\.0\.1|0\.0\.0\.0):\d+$').hasMatch(addr) && addr != '127.0.0.1:7878';
     mode ??= ours ? await share() : LocalShare.off;
@@ -368,8 +368,8 @@ abstract final class LocalServer {
     }
   }
 
-  /// Stops the running rcld: the process listening on addr, if that is
-  /// rcld (lsof shows the bundled binary as `rcld-darwin-<arch>`).
+  /// Stops the running sailboat: the process listening on addr, if that is
+  /// sailboat (lsof shows the bundled binary as `sailboat-darwin-<arch>`).
   static Future<void> _stop(String addr) async {
     final port = addr.substring(addr.lastIndexOf(':') + 1);
     if (_win) {
@@ -377,7 +377,7 @@ abstract final class LocalServer {
     } else {
       await _stopMac(port);
     }
-    // Its control socket closes before its port does: the next rcld
+    // Its control socket closes before its port does: the next sailboat
     // would find the port taken and quit.
     for (var i = 0; i < 40 && (await running() || await _listening(addr)); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -385,7 +385,7 @@ abstract final class LocalServer {
   }
 
   /// Windows: the process netstat shows listening on [port], if tasklist
-  /// names it rcld.exe.
+  /// names it sailboat.exe.
   static Future<void> _stopWindows(String port) async {
     final r = await Process.run('netstat', ['-ano', '-p', 'TCP']);
     for (final line in '${r.stdout}'.split('\n')) {
@@ -395,7 +395,10 @@ abstract final class LocalServer {
       final pid = int.tryParse(f[4]);
       if (pid == null) continue;
       final t = await Process.run('tasklist', ['/FI', 'PID eq $pid', '/FO', 'CSV', '/NH']);
-      if ('${t.stdout}'.toLowerCase().contains('rcld')) Process.killPid(pid);
+      final processes = '${t.stdout}'.toLowerCase().split('\n');
+      if (processes.any((line) => line.startsWith('"sailboat.exe",') || line.startsWith('"rcld.exe",'))) {
+        Process.killPid(pid);
+      }
     }
   }
 
@@ -405,16 +408,19 @@ abstract final class LocalServer {
     String? pid;
     for (final line in '${r.stdout}'.split('\n')) {
       if (line.startsWith('p')) pid = line.substring(1);
-      if (line.startsWith('c') && line.substring(1).startsWith('rcld') && pid != null) {
-        Process.killPid(int.parse(pid));
+      if (!line.startsWith('c') || pid == null) continue;
+      final name = line.substring(1);
+      if (name == 'sailboat' || name == 'rcld' || name.startsWith('sailboat-darwin') || name.startsWith('rcld-darwin-')) {
+        final process = int.tryParse(pid);
+        if (process != null) Process.killPid(process);
       }
     }
   }
 
-  /// Starts rcld and returns a fresh pairing link for it.
+  /// Starts sailboat and returns a fresh pairing link for it.
   static Future<PairLink> start() async {
     await ensureRunning();
-    final r = await _rcld(['pair', '-link']);
+    final r = await _sailboat(['pair', '-link']);
     if (r.exitCode != 0) throw LocalServerException('${r.stderr}'.trim());
     return PairLink.parse('${r.stdout}'.trim());
   }

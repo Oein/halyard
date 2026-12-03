@@ -12,7 +12,7 @@ import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Adds a server by scanning the QR code from `rcld pair`, or pasting its
+/// Adds a server by scanning the QR code from `sailboat pair`, or pasting its
 /// rcl:// link.
 class PairScreen extends StatefulWidget {
   const PairScreen({super.key, this.first = false, this.error});
@@ -20,7 +20,7 @@ class PairScreen extends StatefulWidget {
   /// True when no server is paired yet: there is nowhere to go back to.
   final bool first;
 
-  /// Why it shows: starting this computer's rcld failed.
+  /// Why it shows: starting this computer's sailboat failed.
   final String? error;
 
   @override
@@ -119,15 +119,15 @@ class _PairScreenState extends State<PairScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '앱에 들어 있는 rcld를 ${LocalServer.thisComputer}에서 띄워 바로 연결합니다. 앱을 닫아도 세션은 계속 돕니다.',
+                  '앱에 들어 있는 Sailboat를 ${LocalServer.thisComputer}에서 띄워 바로 연결합니다. 앱을 닫아도 세션은 계속 돕니다.',
                   style: t.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 20),
                 Text('다른 서버에 연결', style: t.textTheme.titleSmall),
                 const SizedBox(height: 4),
               ],
-              _Step(n: 1, text: '서버에 rcld를 설치하고 실행합니다 (docs/SETUP.md 참고).'),
-              _Step(n: 2, text: '서버에서 rcld pair를 실행하면 QR 코드와 rcl:// 링크가 나옵니다. 5분 동안 유효합니다.'),
+              _Step(n: 1, text: '서버에 Sailboat를 설치하고 실행합니다 (docs/SETUP.md 참고).'),
+              _Step(n: 2, text: '서버에서 sailboat pair를 실행하면 QR 코드와 rcl:// 링크가 나옵니다. 5분 동안 유효합니다.'),
               _Step(n: 3, text: _canScan ? '코드를 스캔하거나 아래에 링크를 붙여 넣으세요.' : '아래에 링크를 붙여 넣으세요.'),
               const SizedBox(height: 16),
               if (_canScan) ...[

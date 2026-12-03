@@ -262,7 +262,7 @@ class _UsagePanelState extends State<UsagePanel> {
     try {
       await widget.conn.refreshUsage();
     } catch (_) {
-      // an rcld without it; the list stays
+      // an sailboat without it; the list stays
     } finally {
       if (mounted) setState(() => _refreshing = false);
     }

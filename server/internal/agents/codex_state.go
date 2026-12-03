@@ -22,7 +22,7 @@ type CodexState struct {
 	ApprovalPolicy, ApprovalsReviewer, PermissionProfile, SandboxType string
 	Collab                                                            string // the collaboration mode ("default", "plan")
 	// SettingsSeq counts thread_settings_applied records: a change of
-	// settings rcld asked for is confirmed by the next one.
+	// settings sailboat asked for is confirmed by the next one.
 	SettingsSeq int
 	// SettingsAt is when the settings were last recorded: a resumed
 	// thread's are its last run's until its first turn.

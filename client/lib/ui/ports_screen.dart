@@ -71,13 +71,16 @@ class WindowScope extends InheritedWidget {
 /// The server a session view shows, so links to localhost in it open
 /// through that server.
 class PortScope extends InheritedWidget {
-  const PortScope({super.key, required this.conn, required super.child});
+  const PortScope({super.key, required this.conn, this.workingDirectory, required super.child});
   final ServerConn conn;
+  final String? workingDirectory;
 
-  static ServerConn? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<PortScope>()?.conn;
+  static PortScope? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<PortScope>();
+
+  static ServerConn? of(BuildContext context) => maybeOf(context)?.conn;
 
   @override
-  bool updateShouldNotify(PortScope old) => old.conn != conn;
+  bool updateShouldNotify(PortScope old) => old.conn != conn || old.workingDirectory != workingDirectory;
 }
 
 /// A link Claude wrote to a server on its own machine (localhost:3000),
@@ -131,7 +134,7 @@ class _PortsScreenState extends State<PortsScreen> {
       body: ListenableBuilder(
         listenable: Listenable.merge([conn, conn.ports]),
         builder: (context, _) {
-          // Ports Claude shared, session by session (rcld's share_port).
+          // Ports Claude shared, session by session (sailboat's share_port).
           final shared = <int, (SharedPort, String)>{};
           for (final s in conn.sessions.values) {
             for (final sp in s.ports) {

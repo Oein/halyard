@@ -12,7 +12,7 @@ import (
 // Terminal marks the ones that answer with a screen shown only in the
 // TUI; IdleOnly the ones Codex refuses while a turn runs.
 //
-// Left out: new, clear, resume and fork unless rcld follows Codex's
+// Left out: new, clear, resume and fork unless sailboat follows Codex's
 // threads (codexThreadCommands), side/btw, quit/exit, logout, app, tui, daemon, rc,
 // archive, delete, worktree, cd, pwd, keymap, vim, theme, pets, title,
 // statusline, raw, copy, mention, voice, ide, feedback, config,
@@ -47,7 +47,7 @@ var codexCommands = []proto.SlashCommand{
 }
 
 // codexThreadCommands start or pick another thread: offered only when
-// Codex's SessionStart hook tells rcld which one it went to.
+// Codex's SessionStart hook tells sailboat which one it went to.
 var codexThreadCommands = []proto.SlashCommand{
 	{Name: "new", Description: "새 대화를 시작합니다"},
 	{Name: "clear", Description: "화면을 지우고 새 대화를 시작합니다"},
@@ -57,7 +57,7 @@ var codexThreadCommands = []proto.SlashCommand{
 
 // CodexCommands lists the slash commands for a Codex session in cwd
 // running model: its own, then the service tiers the model offers
-// ("/fast"), as Codex's popup adds them. followsThreads: rcld follows
+// ("/fast"), as Codex's popup adds them. followsThreads: sailboat follows
 // Codex to another thread (its hooks run), so the commands that start
 // one are offered too.
 func CodexCommands(cwd, model string, followsThreads bool) []proto.SlashCommand {

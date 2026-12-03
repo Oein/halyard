@@ -32,7 +32,7 @@ func runHook(event string, link []string) { hooks.RunHook(event, link...) }
 // runMCP serves the session's MCP server on stdio for Claude Code.
 func runMCP(link []string) {
 	if len(link) != 3 {
-		fatal("usage: rcld mcp <socket> <session> <token>")
+		fatal("usage: sailboat mcp <socket> <session> <token>")
 	}
 	if err := mcp.Run(link[0], link[1], link[2], version); err != nil {
 		fatal(err.Error())
@@ -48,7 +48,7 @@ func serve(args []string) error {
 	if len(args) > 0 {
 		return fmt.Errorf("serve takes no arguments; edit %s instead", cfg.Path())
 	}
-	// The desktop apps start rcld detached, where Windows has no shell to
+	// The desktop apps start sailboat detached, where Windows has no shell to
 	// send its log to a file: they name the file instead.
 	if path := os.Getenv("RCLD_LOG_FILE"); path != "" {
 		if f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
@@ -59,7 +59,7 @@ func serve(args []string) error {
 		return fmt.Errorf("claude not found in PATH (install Claude Code, or set claudePath in %s)", cfg.Path())
 	}
 	if err := ipc.Call(cfg.SocketPath(), time.Second, ipc.Request{Op: ipc.OpInfo}, nil); err == nil {
-		return errors.New("another rcld is already running")
+		return errors.New("another sailboat is already running")
 	}
 	st, err := store.Open(cfg.StatePath())
 	if err != nil {
@@ -120,7 +120,7 @@ func serve(args []string) error {
 	if err := nw.listen(cfg.ListenAddr); err != nil {
 		return err
 	}
-	log.Printf("rcld %s listening on %s (server id %s, tunnel %s)", version, cfg.ListenAddr, hub.ServerID(), cfg.Tunnel.Mode)
+	log.Printf("sailboat %s listening on %s (server id %s, tunnel %s)", version, cfg.ListenAddr, hub.ServerID(), cfg.Tunnel.Mode)
 
 	go mgr.RunCleanup(ctx)
 	go mgr.RunJobs(ctx)
@@ -168,7 +168,7 @@ func control(ctx context.Context, req ipc.Request, nw *network, hub *api.Hub, mg
 	case ipc.OpPair:
 		ttl, uses := secure.PairingTTL, 1
 		if req.Arg != "" {
-			// "ttl,uses", from rcld pair -ttl/-uses.
+			// "ttl,uses", from sailboat pair -ttl/-uses.
 			var t string
 			if _, err := fmt.Sscanf(strings.Replace(req.Arg, ",", " ", 1), "%s %d", &t, &uses); err != nil {
 				return nil, fmt.Errorf("bad pairing options %q", req.Arg)

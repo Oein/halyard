@@ -67,7 +67,7 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the pairing QR code shown by rcld pair.</string>
+	<string>Scan the pairing QR code shown by sailboat pair.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- Direct and Tailscale connections may use plain HTTP; the
@@ -76,6 +76,6 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to an rcld server on your local network.</string>
+	<string>Connect to an sailboat server on your local network.</string>
 </dict>
 </plist>

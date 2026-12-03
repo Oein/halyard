@@ -1,6 +1,6 @@
-// Talks to a real rcld over the Noise protocol. Needs an rcld binary:
-//   RCLD_BIN=/path/to/rcld flutter test test/interop_test.dart
-// Skipped when RCLD_BIN is not set.
+// Talks to the Sailboat server over the Noise protocol. Needs a sailboat binary:
+//   SAILBOAT_BIN=/path/to/sailboat flutter test test/interop_test.dart
+// Skipped when neither SAILBOAT_BIN nor RCLD_BIN is set.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -13,8 +13,8 @@ import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/state/port_forward.dart';
 
 void main() {
-  final bin = Platform.environment['RCLD_BIN'];
-  final skip = bin == null ? 'set RCLD_BIN to an rcld binary to run' : null;
+  final bin = Platform.environment['SAILBOAT_BIN'] ?? Platform.environment['RCLD_BIN'];
+  final skip = bin == null ? 'set SAILBOAT_BIN to a sailboat binary to run' : null;
   late Directory dir;
   late Process server;
   late Map<String, String> env;
@@ -127,7 +127,7 @@ void main() {
     );
   });
 
-  test('a forwarded port reaches a server next to rcld', skip: skip, () async {
+  test('a forwarded port reaches a server next to sailboat', skip: skip, () async {
     final link = await pairLink();
     final c = await RclConnection.connect(
       baseUrl: link.url,

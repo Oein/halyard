@@ -102,7 +102,7 @@ type live struct {
 	// closed and replaced on each change of it, for codexDrive to wait on.
 	codex     agents.CodexState
 	codexWake chan struct{}
-	driving   bool // rcld types a command into the agent itself (codexdrive.go)
+	driving   bool // sailboat types a command into the agent itself (codexdrive.go)
 	// codexModeWant is the mode codexSetMode is switching Codex to: what
 	// the state read back meanwhile is shown as, where Codex tells
 	// "default" and "acceptEdits" apart no more than by it.
@@ -113,7 +113,7 @@ type live struct {
 	// told.
 	codexTurns bool
 	codexEnded map[string]bool
-	codexHooks bool      // Codex runs rcld's hooks (codexhooks.go)
+	codexHooks bool      // Codex runs sailboat's hooks (codexhooks.go)
 	errAlertAt time.Time // when Codex's last error was alerted (codexErrorAlert)
 	tty        ttyIO     // what keys go to: the process, or a test's fake
 
@@ -681,7 +681,7 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 
 // alertDone tells the apps a turn is over, with the first line of its
 // reply. Newer Claude Code hands the reply to the Stop hook; otherwise it
-// comes from the transcript, which rcld polls and which may be a moment
+// comes from the transcript, which sailboat polls and which may be a moment
 // behind the hook: it waits briefly for text newer than seen (the count of
 // replies read when the turn ended). Text from before the turn's prompt
 // is the last turn's, not this one's.
@@ -1074,7 +1074,7 @@ func (l *live) setStatus(raw json.RawMessage) {
 	l.broadcastSoon()
 }
 
-// setAgentStatus keeps a status rcld made up for another agent (Codex's,
+// setAgentStatus keeps a status sailboat made up for another agent (Codex's,
 // from its rollout), as setStatus keeps Claude Code's statusline payload.
 func (l *live) setAgentStatus(raw json.RawMessage) {
 	l.mu.Lock()
@@ -1104,7 +1104,7 @@ func (l *live) setState(state string, force bool) {
 	l.activeAt = time.Now()
 	// Starting work, needing an answer and finishing count as activity, so
 	// the session and its project move up in the app. Claude starting up
-	// does not: every session does that when rcld restarts.
+	// does not: every session does that when sailboat restarts.
 	active := state != l.state && (state == proto.StateWorking || state == proto.StateWaiting ||
 		l.state == proto.StateWorking || l.state == proto.StateWaiting)
 	if l.state == proto.StateWorking && state != proto.StateWorking {
@@ -1223,7 +1223,7 @@ func (l *live) seqCache() seqCache {
 }
 
 // sameTranscript reports whether a hook's transcript path names the file
-// rcld already follows somewhere else. Claude Code may report the path for
+// sailboat already follows somewhere else. Claude Code may report the path for
 // its current folder while still writing where the session began.
 func sameTranscript(have, hook string) bool {
 	if filepath.Base(have) != filepath.Base(hook) {

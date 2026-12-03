@@ -198,7 +198,7 @@ class _Unreachable extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               denied
-                  ? '시스템이 서버(rcld)의 이 폴더 접근을 막고 있어 세션을 깨울 수 없습니다. '
+                  ? '시스템이 서버(Sailboat)의 이 폴더 접근을 막고 있어 세션을 깨울 수 없습니다. '
                         'Mac이라면 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더(또는 전체 디스크 접근 권한)에서 '
                         'Halyard를 허용한 뒤 다시 여세요.'
                   : '이 백그라운드 세션이 시작된 폴더가 지워졌거나 옮겨져서 세션을 깨울 수 없습니다. '

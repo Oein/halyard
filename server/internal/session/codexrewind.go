@@ -16,7 +16,7 @@ import (
 // conversation back to before the prompt chosen ("Conversation reverted
 // to this point. File changes are unchanged.") and puts it back in the
 // input box. Codex then writes the thread on in a new file (a segment,
-// agents/codex_meta.go), which rcld follows. Files are left as they are.
+// agents/codex_meta.go), which sailboat follows. Files are left as they are.
 
 var (
 	errCodexRewindCode = errors.New("Codex는 코드를 되돌리지 않습니다")

@@ -1,8 +1,8 @@
-// Package mcp is the MCP server rcld gives each Claude session ("halyard"):
+// Package mcp is the MCP server sailboat gives each Claude session ("halyard"):
 // tools for reaching the user's Halyard app, such as showing them a port
-// Claude has a server on. Claude Code runs it as "rcld mcp <socket>
+// Claude has a server on. Claude Code runs it as "sailboat mcp <socket>
 // <session> <token>" and speaks JSON-RPC to it over stdio, one message a
-// line; each tool call goes on to rcld over its socket.
+// line; each tool call goes on to sailboat over its socket.
 package mcp
 
 import (
@@ -16,7 +16,7 @@ import (
 )
 
 // Run serves the MCP server on stdio, sending each tool call on to the
-// rcld at sock for session; what "rcld mcp" runs.
+// sailboat at sock for session; what "sailboat mcp" runs.
 func Run(sock, session, token, version string) error {
 	return Serve(os.Stdin, os.Stdout, version, func(tool string, args json.RawMessage) (string, error) {
 		var out string
@@ -35,7 +35,7 @@ type Tool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-// Tools are the tools rcld's MCP server offers.
+// Tools are the tools sailboat's MCP server offers.
 var Tools = []Tool{
 	{
 		Name: "share_port",

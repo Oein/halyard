@@ -31,7 +31,7 @@ class ServerProfile {
   /// True once a handshake succeeded, so the pairing code is spent.
   bool paired;
 
-  /// The rcld the app runs on this computer (LocalServer).
+  /// The sailboat the app runs on this computer (LocalServer).
   final bool local;
 
   /// The session last shown for this server, opened again when it is.

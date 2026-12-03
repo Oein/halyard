@@ -54,7 +54,7 @@ type Notifier interface {
 }
 
 // PushWorder is a Notifier that also sends push notifications to closed
-// iOS apps, which show them as rcld words them. Some alerts keep there the
+// iOS apps, which show them as sailboat words them. Some alerts keep there the
 // wording they have always had, which their kind and detail alone do not
 // tell apart (a menu waiting for a choice reads as a question): those come
 // with the push notification's own title and body. Empty ones mean the
@@ -66,7 +66,7 @@ type PushWorder interface {
 type Manager struct {
 	cfg   *config.Config
 	store *store.Store
-	self  string // rcld executable, for hook commands
+	self  string // sailboat executable, for hook commands
 	n     Notifier
 
 	mu          sync.Mutex
@@ -178,7 +178,7 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 
 // repairCwd moves a started session back to the folder its transcript
 // began in, if a cd recorded as its folder had moved it away. Resuming
-// from there keeps Claude Code and rcld on the same transcript.
+// from there keeps Claude Code and sailboat on the same transcript.
 func (m *Manager) repairCwd(s store.Session) store.Session {
 	if !s.Started || s.ClaudeID == "" || s.Worktree != "" {
 		return s
@@ -603,7 +603,7 @@ func transcriptOf(s store.Session) (string, func() claude.LineParser) {
 	return claude.FindTranscript(s.Cwd, s.ClaudeID), func() claude.LineParser { return &claude.Parser{} }
 }
 
-// noLines reads nothing: the agents whose transcripts rcld cannot read.
+// noLines reads nothing: the agents whose transcripts sailboat cannot read.
 type noLines struct{}
 
 func (noLines) Parse([]byte) []proto.Event { return nil }
@@ -1034,7 +1034,7 @@ func expandHome(p string) string {
 }
 
 // History lists the Claude Code sessions recorded for a project directory,
-// including ones started outside rcld.
+// including ones started outside sailboat.
 func (m *Manager) History(projectID string) ([]proto.HistoryEntry, error) {
 	proj, err := m.store.Project(projectID)
 	if err != nil {
@@ -1080,7 +1080,7 @@ func (m *Manager) History(projectID string) ([]proto.HistoryEntry, error) {
 	return out, nil
 }
 
-// Import adopts a session from History so it can be resumed from rcld.
+// Import adopts a session from History so it can be resumed from sailboat.
 func (m *Manager) Import(p proto.SessionImportParams) (proto.SessionInfo, error) {
 	proj, err := m.store.Project(p.ProjectID)
 	if err != nil {
@@ -1381,7 +1381,7 @@ func (m *Manager) uploadPath(sessionID, id string) (string, error) {
 	if err == nil {
 		return p, nil
 	}
-	// Kept by an older rcld under its decomposed Hangul name.
+	// Kept by an older sailboat under its decomposed Hangul name.
 	if ents, rerr := os.ReadDir(dir); rerr == nil {
 		want := composeHangul(id)
 		for _, e := range ents {
@@ -1464,7 +1464,7 @@ func transcriptExists(cwd, id string) bool {
 	return err == nil
 }
 
-// Agents lists the coding agents rcld knows, and whether each is
+// Agents lists the coding agents sailboat knows, and whether each is
 // installed on this machine.
 func (m *Manager) Agents() []proto.CodingAgent {
 	var out []proto.CodingAgent

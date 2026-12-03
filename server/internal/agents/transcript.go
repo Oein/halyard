@@ -17,10 +17,10 @@ import (
 )
 
 // Codex and Antigravity keep their conversations as JSONL files, which
-// rcld reads into the same events as Claude Code's transcripts, for the
+// sailboat reads into the same events as Claude Code's transcripts, for the
 // app's chat. The formats follow Orca's readers of them.
 
-// HasTranscript tells the agents whose conversations rcld can read.
+// HasTranscript tells the agents whose conversations sailboat can read.
 func HasTranscript(id string) bool { return id == "codex" || id == "antigravity" }
 
 // NewParser returns a reader of agent id's transcript lines, or nil.
@@ -166,7 +166,7 @@ type CodexParser struct {
 	agentCall map[string]string
 	// historyMode is the rollout's session_meta.history_mode: in a
 	// "paginated" one Codex writes every item (codex_items.go), patches
-	// among them; in others rcld reads patches from their calls.
+	// among them; in others sailboat reads patches from their calls.
 	historyMode string
 	// exec is the tool call waiting for its output, callIDs the calls
 	// seen, cmds the command each shell call shows, stdin the session

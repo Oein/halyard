@@ -1,4 +1,4 @@
-// Package agents is the catalog of coding agents rcld can run besides
+// Package agents is the catalog of coding agents sailboat can run besides
 // Claude Code: how to find each one's CLI, start it, and resume it. The
 // list and the commands follow Orca's (stablyai/orca, MIT), which runs
 // the same CLIs in terminals.
@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// Claude is Claude Code's id: the agent rcld knows best, and the default.
+// Claude is Claude Code's id: the agent sailboat knows best, and the default.
 const Claude = "claude"
 
 // Agent is a coding agent's CLI.
@@ -78,7 +78,7 @@ func Find(id string) (Agent, bool) {
 }
 
 // userBins are where CLIs installed for the user land, which a service's
-// PATH (rcld under systemd, say) leaves out.
+// PATH (sailboat under systemd, say) leaves out.
 func userBins() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {

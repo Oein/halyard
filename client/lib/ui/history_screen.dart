@@ -32,7 +32,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       }),
     );
     if (r == null || !mounted) return;
-    // A session in the archive comes out of it: rcld does that on import,
+    // A session in the archive comes out of it: sailboat does that on import,
     // and its state update brings it back to the sidebar.
     final s = SessionInfo.fromJson(r as Map<String, dynamic>);
     widget.conn.sessions[s.id] = s;

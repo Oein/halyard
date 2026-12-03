@@ -89,7 +89,7 @@ func Start(s Spec) (*Process, error) {
 }
 
 // sessionEnv are variables a running Claude Code sets for its own
-// children. Inherited (when rcld itself was started from inside Claude
+// children. Inherited (when sailboat itself was started from inside Claude
 // Code), they make claude act as a child session that writes no
 // transcript of its own.
 var sessionEnv = map[string]bool{

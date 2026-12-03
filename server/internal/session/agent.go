@@ -22,7 +22,7 @@ import (
 
 // Sessions of agents other than Claude Code run the same way, in a PTY,
 // but without Claude Code's hooks and transcript: the app shows them as
-// their terminal, and rcld follows their state from the screen. Codex
+// their terminal, and sailboat follows their state from the screen. Codex
 // tells more: its rollout (agents.CodexParser) and, from 0.172, hooks of
 // Claude Code's kind (codexhooks.go).
 
@@ -75,12 +75,12 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	if a.ID == "codex" && m.self != "" && m.cfg != nil {
 		link := hooks.Link{Socket: m.cfg.SocketPath(), Session: s.ID, Token: l.token}
 		if agents.CodexHasHooks() {
-			// Note: the flag that runs rcld's hooks untrusted runs the
+			// Note: the flag that runs sailboat's hooks untrusted runs the
 			// user's own untrusted ones (~/.codex/hooks.json) too.
 			l.codexHooks = true
 			args = append(args, hooks.CodexHookArgs(m.self, link, m.cfg.PermissionTimeout())...)
 		}
-		// rcld's own MCP tools (share_port), as Claude Code has them.
+		// sailboat's own MCP tools (share_port), as Claude Code has them.
 		args = append(args, hooks.CodexMCPArgs(m.self, link)...)
 	}
 	args = append(args, agents.ModeArgs(a.ID, s.PermissionMode)...)
@@ -224,11 +224,11 @@ func realPath(path string) string {
 	return filepath.Clean(path)
 }
 
-// agentSettle is how long an agent's screen stays still before rcld reads
+// agentSettle is how long an agent's screen stays still before sailboat reads
 // its state off it.
 const agentSettle = 400 * time.Millisecond
 
-// agentMaxSettle is the longest rcld waits for the screen to settle before
+// agentMaxSettle is the longest sailboat waits for the screen to settle before
 // reading it anyway: TUIs animate a spinner for the whole of a turn, and a
 // screen that is never read in the middle of one hides that it was one.
 const agentMaxSettle = 1500 * time.Millisecond
@@ -238,7 +238,7 @@ func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 	l.tty = proc
 	cols, rows := proc.Size()
 	l.term = vt10x.New(vt10x.WithSize(cols, rows))
-	// What the agent wrote before rcld subscribed is in the snapshot: an
+	// What the agent wrote before sailboat subscribed is in the snapshot: an
 	// agent that draws its prompt at once and then waits would otherwise
 	// never have its screen read. l.mu holds back the output that follows
 	// until the snapshot is on the screen.
@@ -453,11 +453,11 @@ func (l *live) agentErrorAlert(screen string) {
 // prev to next deserves: a turn done, an approval needed ("blocked"), or
 // an error the agent reported (errPending, not alerted yet). sawWork is
 // whether the agent showed it was working since it was last idle or
-// waiting: rcld marks it working as soon as a prompt is sent, and a
+// waiting: sailboat marks it working as soon as a prompt is sent, and a
 // screen read before the agent reacts must not count as a finished turn,
-// while after an approval (given in the terminal, which rcld does not
+// while after an approval (given in the terminal, which sailboat does not
 // see) the work that follows is what tells the turn went on. Nothing is
-// said while it starts up, rcld restarting included.
+// said while it starts up, sailboat restarting included.
 func agentAlert(prev, next string, errPending, sawWork bool) string {
 	switch {
 	case prev == proto.StateStarting || prev == proto.StateExited || prev == "":

@@ -1,4 +1,4 @@
-// Package config loads rcld's settings and resolves its on-disk locations.
+// Package config loads sailboat's settings and resolves its on-disk locations.
 package config
 
 import (

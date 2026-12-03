@@ -1,8 +1,8 @@
-// Package hooks connects Claude Code's hooks and statusline to rcld.
+// Package hooks connects Claude Code's hooks and statusline to sailboat.
 //
 // Each session gets its own settings file, passed with claude --settings,
-// whose hooks run "rcld hook <Event>". That command forwards the hook's
-// payload over rcld's unix socket and prints the daemon's answer, which
+// whose hooks run "sailboat hook <Event>". That command forwards the hook's
+// payload over sailboat's unix socket and prints the daemon's answer, which
 // for PermissionRequest is the user's decision from a client. Codex,
 // whose hooks take the same payloads, gets some of them as config
 // overrides (CodexHookArgs).
@@ -27,7 +27,7 @@ const (
 	EnvToken   = "RCLD_TOKEN"
 )
 
-// Events rcld listens to. PostToolUse is left out on purpose: the
+// Events sailboat listens to. PostToolUse is left out on purpose: the
 // transcript already records results, and every hook costs a process.
 var Events = []string{
 	"SessionStart",
@@ -47,10 +47,10 @@ var Events = []string{
 var toolEvents = map[string]bool{"PreToolUse": true, "PermissionRequest": true}
 
 // WriteSettings writes the session's settings file and returns its path.
-// self is the absolute path of the rcld executable. Claude may read the
+// self is the absolute path of the sailboat executable. Claude may read the
 // folders in readable (absolute paths) without asking.
 //
-// The hooks get the way back to rcld (link) as arguments, not only in the
+// The hooks get the way back to sailboat (link) as arguments, not only in the
 // environment: Claude Code can scrub variables named like secrets
 // (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB) from what hooks see, and the file is
 // only readable by its owner.
@@ -81,7 +81,7 @@ func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration,
 		"hooks":                             hooks,
 		"statusLine":                        map[string]any{"type": "command", "command": q + " statusline" + linkArgs(link), "padding": 0},
 	}
-	// rcld's own MCP tools (rcld mcp) only reach the user's app.
+	// sailboat's own MCP tools (sailboat mcp) only reach the user's app.
 	allow := []string{"mcp__halyard__share_port", "mcp__halyard__unshare_port", "mcp__halyard__list_shared_ports"}
 	for _, d := range readable {
 		// "//" marks an absolute path in permission rules.
@@ -93,7 +93,7 @@ func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration,
 	return path, config.WriteFileAtomic(path, b, 0o600)
 }
 
-// HookCommand is the shell command that runs "rcld hook <event>" for the
+// HookCommand is the shell command that runs "sailboat hook <event>" for the
 // session link names.
 func HookCommand(self, event string, link Link) string {
 	return shellQuote(self) + " hook " + event + linkArgs(link)
@@ -107,12 +107,12 @@ func linkArgs(link Link) string {
 	return " " + shellQuote(link.Socket) + " " + shellQuote(link.Session) + " " + shellQuote(link.Token)
 }
 
-// CodexEvents are the hooks rcld gives Codex. Its turns' start and end
+// CodexEvents are the hooks sailboat gives Codex. Its turns' start and end
 // come from its rollout (session/codexstate.go), so Stop and
 // UserPromptSubmit would only tell them twice.
 var CodexEvents = []string{"SessionStart", "PreToolUse", "PermissionRequest"}
 
-// CodexHookArgs are the flags that give Codex (0.172 or later) rcld's
+// CodexHookArgs are the flags that give Codex (0.172 or later) sailboat's
 // hooks for this run only, as config overrides: Codex takes Claude Code's
 // hook payloads and answers. Hooks from flags are not trusted until the
 // user reviews them in /hooks; the bypass flag runs them at once. It also
@@ -135,7 +135,7 @@ func CodexHookArgs(self string, link Link, permissionTimeout time.Duration) []st
 	return args
 }
 
-// CodexMCPArgs are the flags that give Codex rcld's MCP server for this
+// CodexMCPArgs are the flags that give Codex sailboat's MCP server for this
 // run, as WriteMCPConfig gives it to Claude Code. Its tools only reach
 // the user's app: Codex runs them without asking
 // (default_tools_approval_mode "approve", McpServerConfig in
@@ -179,7 +179,7 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// RunHook implements "rcld hook <event>". It never fails loudly: a broken
+// RunHook implements "sailboat hook <event>". It never fails loudly: a broken
 // daemon must not break the user's claude session, so on any error it
 // prints an empty object and lets Claude Code carry on as if no hook ran.
 func RunHook(event string, args ...string) {
@@ -224,7 +224,7 @@ func forward(event string, payload []byte, link Link) []byte {
 	return res.Output
 }
 
-// RunStatusline implements "rcld statusline": forward the payload, print
+// RunStatusline implements "sailboat statusline": forward the payload, print
 // the line Claude Code shows under the prompt.
 func RunStatusline(args ...string) {
 	payload, _ := readAllStdin()
@@ -269,7 +269,7 @@ func readAllStdin() ([]byte, error) {
 	}
 }
 
-// Payload fields rcld reads from hook input.
+// Payload fields sailboat reads from hook input.
 type Payload struct {
 	SessionID        string            `json:"session_id"`
 	TranscriptPath   string            `json:"transcript_path"`
@@ -310,7 +310,7 @@ func Decision(behavior, message string, updatedInput json.RawMessage, permission
 }
 
 // WriteMCPConfig writes the session's MCP config (for --mcp-config) and
-// returns its path: rcld's own server, "rcld mcp" (see package mcp).
+// returns its path: sailboat's own server, "sailboat mcp" (see package mcp).
 func WriteMCPConfig(dir, self string, link Link) (string, error) {
 	cfg := map[string]any{"mcpServers": map[string]any{
 		"halyard": map[string]any{

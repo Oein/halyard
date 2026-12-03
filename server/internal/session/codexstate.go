@@ -12,10 +12,10 @@ import (
 
 // Codex has no statusline to report through: its rollout tells the model,
 // the effort, how full the context is and the account's limits (see
-// agents.CodexState). rcld makes a status of them in the shape of Claude
+// agents.CodexState). sailboat makes a status of them in the shape of Claude
 // Code's statusline payload, which the app already reads.
 
-// ttyIO is where rcld types into an agent: its process, or a test's fake.
+// ttyIO is where sailboat types into an agent: its process, or a test's fake.
 type ttyIO interface {
 	Write([]byte) error
 	Key(string) error

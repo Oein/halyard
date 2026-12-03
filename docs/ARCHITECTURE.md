@@ -2,7 +2,7 @@
 
 원격 Linux 서버에서 실행 중인 Claude Code를 macOS / Windows / iOS 클라이언트에서 채팅형 UI로 사용합니다.
 
-- 서버: Go 단일 바이너리 데몬 `rcld` (`server/`)
+- 서버: Go 단일 바이너리 데몬 `sailboat` (`server/`)
 - 클라이언트: Flutter (`client/`)
 - 과금: Agent SDK / `claude -p`를 쓰지 않습니다. 대화형 `claude` TUI를 PTY에서 실행하므로, 터미널에서 직접 쓸 때와 똑같이 구독 사용량으로 계산됩니다.
 
@@ -12,10 +12,10 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 
 | 채널 | 방향 | 구현 |
 |---|---|---|
-| PTY | rcld → claude | `internal/claude/process.go`: `creack/pty`, 512 KB 스크롤백, bracketed paste, 키 입력 |
-| Hooks | claude → rcld | `internal/hooks`: 세션별 `settings.json`을 `claude --settings`로 전달. 훅 명령은 `rcld hook <Event>`이고, unix socket(0600)으로 데몬에 보냄 |
-| Transcript | claude → rcld | `internal/claude/transcript.go`: `~/.claude/projects/<cwd 키>/<id>.jsonl`을 250 ms 간격으로 읽어 이벤트로 바꿈 |
-| statusLine | claude → rcld | `rcld statusline`: 모델, 컨텍스트 사용량, rate limit을 `SessionInfo.status`로 전달 |
+| PTY | sailboat → claude | `internal/claude/process.go`: `creack/pty`, 512 KB 스크롤백, bracketed paste, 키 입력 |
+| Hooks | claude → sailboat | `internal/hooks`: 세션별 `settings.json`을 `claude --settings`로 전달. 훅 명령은 `sailboat hook <Event>`이고, unix socket(0600)으로 데몬에 보냄 |
+| Transcript | claude → sailboat | `internal/claude/transcript.go`: `~/.claude/projects/<cwd 키>/<id>.jsonl`을 250 ms 간격으로 읽어 이벤트로 바꿈 |
+| statusLine | claude → sailboat | `sailboat statusline`: 모델, 컨텍스트 사용량, rate limit을 `SessionInfo.status`로 전달 |
 
 ### 세션 실행
 
@@ -52,7 +52,7 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 ### worktree 세션
 
 - `claude --worktree <이름>`으로 시작하면 Claude Code가 `<프로젝트>/.claude/worktrees/<이름>`과 `worktree-<이름>` 브랜치를 만듭니다.
-- `-w`는 신뢰하지 않은 폴더를 거부합니다. 그래서 rcld가 `~/.claude.json`의 신뢰 기록을 확인하고, 없으면 claude를 한 번 띄워 trust 대화상자를 수락합니다(`claude.EnsureTrusted`).
+- `-w`는 신뢰하지 않은 폴더를 거부합니다. 그래서 Sailboat가 `~/.claude.json`의 신뢰 기록을 확인하고, 없으면 claude를 한 번 띄워 trust 대화상자를 수락합니다(`claude.EnsureTrusted`).
 - SessionStart 훅의 `cwd`로 세션 경로를 worktree로 바꿉니다. 재개는 그 안에서 `--resume`으로 합니다.
 - 세션을 삭제하면 `git worktree remove --force --force`로 폴더를 지우고 브랜치는 남깁니다.
 
@@ -75,7 +75,7 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 - **scratch 세션**은 `~/.local/share/rcld/scratch/<id>/`에서 실행합니다.
   - 마지막 활동 후 `scratchRetentionDays`가 지나면 폴더와 transcript를 삭제합니다.
   - `session.promote`를 하면 폴더를 `projectsDir/<name>`으로 옮기고 transcript도 새 경로 키로 옮깁니다. 그래서 resume을 계속 쓸 수 있습니다.
-- `project.history`는 rcld 밖(서버에서 직접 실행한 claude 등)에서 만든 세션도 보여줍니다. `session.import`로 가져와 이어서 쓸 수 있습니다.
+- `project.history`는 sailboat 밖(서버에서 직접 실행한 claude 등)에서 만든 세션도 보여줍니다. `session.import`로 가져와 이어서 쓸 수 있습니다.
 - 데몬이 종료되면 모든 claude를 멈춥니다. 재시작한 뒤에는 앱에서 "Resume"으로 이어갑니다.
 
 ## 3. 네트워크와 보안
@@ -114,5 +114,5 @@ ui/          home(사이드바 + 넓은 화면 분할), session_view(채팅 + �
 ## 6. 테스트
 
 - `server/e2e`: 테스트 바이너리가 가짜 claude 역할을 합니다. trust 대화상자, `--settings` 훅 실행, transcript 쓰기를 흉내 냅니다. 이것과 실제 Noise WebSocket을 함께 써서 다음을 검증합니다: 페어링, 대화, 권한 거부, 중단, 재동기화, kill/resume, promote, 기록, 터미널, 업로드.
-- `client/test/interop_test.dart`: 실제 `rcld` 바이너리를 띄워 Dart Noise 구현과 Go 구현이 서로 통하는지 확인합니다.
+- `client/test/interop_test.dart`: 실제 `sailboat` 바이너리를 띄워 Dart Noise 구현과 Go 구현이 서로 통하는지 확인합니다.
 - `client/test/client_test.dart`: 모델, 타임라인 묶기, 권한 카드, 터미널 디코딩을 검증합니다.

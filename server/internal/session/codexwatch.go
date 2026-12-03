@@ -15,7 +15,7 @@ import (
 	"remotecl/server/internal/store"
 )
 
-// While Codex runs, rcld follows what its rollout alone does not tell:
+// While Codex runs, sailboat follows what its rollout alone does not tell:
 // a rewind goes on in a new file (a segment, agents/codex_meta.go), its
 // subagents run in rollouts of their own, and it names the thread in
 // session_index.jsonl.
@@ -121,7 +121,7 @@ func (l *live) updateCodexAgents(cache *agents.CodexChildCache) {
 		if last.IsZero() {
 			last = info.StartedAt
 		}
-		// Codex (or rcld) was started again since: it went with the run.
+		// Codex (or sailboat) was started again since: it went with the run.
 		if info.Running && last.Before(l.startedAt) {
 			info.Running = false
 		}

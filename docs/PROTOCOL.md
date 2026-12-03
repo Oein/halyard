@@ -1,4 +1,4 @@
-# rcld 클라이언트 프로토콜 (v1)
+# sailboat 클라이언트 프로토콜 (v1)
 
 Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/`. 이 문서를 바꿀 때는 두 구현도 함께 고쳐야 합니다.
 
@@ -55,7 +55,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `github.repos` | `{owner?, kind, query?, page?}` | `{repos: GitHubRepo[], more}`. 한 페이지 30개, 최근 업데이트 순(검색은 관련도 순). `GitHubRepo`: `{fullName, name, owner, private, description, language, updatedAt, projectId?}`. `projectId`는 이미 clone된 프로젝트 |
 | `project.rename` | `{id, name}` | `Project` |
 | `project.remove` | `{id}` | `{}`. 디스크에서는 아무것도 지우지 않음. 실행 중인 세션이 있으면 거부 |
-| `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 rcld 밖에서 시작한 세션도 포함. `known`은 앱에 이미 있는 세션, `archived`는 그 세션이 보관함에 있음 |
+| `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 sailboat 밖에서 시작한 세션도 포함. `known`은 앱에 이미 있는 세션, `archived`는 그 세션이 보관함에 있음 |
 | `fs.complete` | `{sessionId, query}` | `[{path, dir?}]`. `@` 언급용. 세션 폴더 안에서 `query`와 맞는 파일·폴더 최대 50개, 잘 맞는 순서. 경로는 세션 폴더 기준이고 폴더는 `/`로 끝남. git 저장소면 `git ls-files`(무시된 파일 제외), 아니면 폴더를 훑음. `query`가 비면 맨 위 단계 |
 | `fs.list` | `{path, showHidden?}` | `{path, parent, entries:[{name, dir, git, size}]}` |
 | `fs.read` | `{path, offset?, limit?}` | `{data(base64), size}`. 한 번에 최대 4 MB. 큰 파일은 `offset`을 늘려 가며 나눠 받음. `size`는 파일 전체 크기 |
@@ -70,7 +70,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.resume` | `{id}` | `SessionInfo` (`claude --resume`으로 실행) |
 | `session.kill` | `{id}` | `{}` |
 | `session.sendNow` | `{id}` | `{}`. 작업 중에 대기열에 들어간 메시지를 바로 보냄(Claude Code의 Ctrl+X Ctrl+S): 진행 중인 턴은 거기서 끊긴다. `working`일 때만 |
-| `session.rewind` | `{id, uuid, restore?}` | `{text}`. 프롬프트(`uuid`) 전으로 되돌림(Claude Code의 Esc Esc 화면을 rcld가 조작). `restore`: `Restore code and conversation`(기본, 코드 변경이 없으면 대화만), `Restore conversation`, `Restore code`. 실행 중이고 `idle`일 때만. `text`는 그 프롬프트로, Claude Code가 입력창에 되돌려 놓은 것은 rcld가 지운다. transcript는 갈래로 남으므로 이벤트는 현재 갈래만 보내고(`uuid`/`parent`로 계산), 갈래에서 빠진 이벤트가 생기면 `transcriptId`가 `<id>#<빠진 수>`로 바뀌어 클라이언트가 다시 받는다 |
+| `session.rewind` | `{id, uuid, restore?}` | `{text}`. 프롬프트(`uuid`) 전으로 되돌림(Claude Code의 Esc Esc 화면을 Sailboat가 조작). `restore`: `Restore code and conversation`(기본, 코드 변경이 없으면 대화만), `Restore conversation`, `Restore code`. 실행 중이고 `idle`일 때만. `text`는 그 프롬프트로, Claude Code가 입력창에 되돌려 놓은 것은 Sailboat가 지운다. transcript는 갈래로 남으므로 이벤트는 현재 갈래만 보내고(`uuid`/`parent`로 계산), 갈래에서 빠진 이벤트가 생기면 `transcriptId`가 `<id>#<빠진 수>`로 바뀌어 클라이언트가 다시 받는다 |
 | `session.delete` | `{id}` | `{}`. scratch 세션이면 폴더도 삭제 |
 | `session.rename` | `{id, title}` | `SessionInfo` |
 | `session.archive` | `{id, archived}` | `SessionInfo` |
@@ -80,7 +80,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.events` | `{id, beforeSeq?, limit?}` | `Event[]` (과거 방향으로 페이지 조회) |
 | `session.agent` | `{id, agentId}` | `{agent, events}`. Claude가 Agent 도구로 띄운 subagent 하나와 그 타임라인 전체. 실행 중인 세션의 `SessionInfo.agents`에 `AgentInfo` 목록(`id, type, description, toolUseId, background, running, startedAt, updatedAt, activity, tools`)이 실림 |
 | `session.input` | `{id, text, attachments?}` | `{}`. 프롬프트나 슬래시 커맨드. `!`로 시작하는 셸 명령은 Claude Code가 끝난 뒤에야 기록하므로, 실행 중에는 `SessionInfo.shell`(`{command, startedAt, output?, truncated?}`, output은 지금까지 출력의 마지막 8KB)에 실림. Claude의 답변도 끝나야 기록되므로, 쓰는 동안에는 터미널 화면에서 읽은 글(마크다운 표시 없이)이 `SessionInfo.streaming`에 실리고, 화면 위로 시작 부분이 밀려났으면 `streamingCut`이 true. transcript에 답변이 들어오면 비워짐. Claude가 쉬는 동안 Claude Code가 입력창에 흐리게 제안하는 다음 프롬프트는 `SessionInfo.suggestion`에 실림(Tab으로 받는 그것) |
-| `session.interrupt` | `{id}` | `{}` (Esc 전송). 응답 전에 멈추면 대화 기록에 흔적이 없어서, rcld가 화면의 `Interrupted ·` 줄로 알아채고 세션을 `idle`로 바꾼다. 그 마지막 이벤트 seq를 `SessionInfo.interrupts`에 남기고, Claude Code가 입력창에 되돌려 놓은 프롬프트는 지운다 |
+| `session.interrupt` | `{id}` | `{}` (Esc 전송). 응답 전에 멈추면 대화 기록에 흔적이 없어서, Sailboat가 화면의 `Interrupted ·` 줄로 알아채고 세션을 `idle`로 바꾼다. 그 마지막 이벤트 seq를 `SessionInfo.interrupts`에 남기고, Claude Code가 입력창에 되돌려 놓은 프롬프트는 지운다 |
 | `session.key` | `{id, key}` | `{}`. key는 `enter esc up down left right tab shift-tab backspace ctrl-c ctrl-d ctrl-l` 중 하나 |
 | `permission.respond` | 아래 참고 | `{}` |
 | `terminal.attach` | `{id, cols?, rows?}` | `{}`. 이후 `terminal.data` 푸시가 옴. 첫 푸시는 `reset: true`. `id`가 `job:<id>`이면 Claude Code 백그라운드 세션을 `claude attach`로 연 터미널 (`terminal.*`, `session.key` 모두) |
@@ -113,7 +113,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 }
 ```
 
-`kind: "menu"` 요청은 훅이 아니라 터미널 화면에서 읽은 선택 창이다 (`/model`, 선택지를 묻는 slash command, 훅이 받지 못한 권한 프롬프트 등). `input`은 `{title, body?, options:[{number, label, description?, input?}], selected?, more?, footer?, kind?}`. 답하면 rcld가 화면을 보며 커서를 옮기고 Enter를 누르며, 창이 화면에서 사라지면 `permission.resolved`(behavior `terminal`)가 온다.
+`kind: "menu"` 요청은 훅이 아니라 터미널 화면에서 읽은 선택 창이다 (`/model`, 선택지를 묻는 slash command, 훅이 받지 못한 권한 프롬프트 등). `input`은 `{title, body?, options:[{number, label, description?, input?}], selected?, more?, footer?, kind?}`. 답하면 Sailboat가 화면을 보며 커서를 옮기고 Enter를 누르며, 창이 화면에서 사라지면 `permission.resolved`(behavior `terminal`)가 온다.
 
 ExitPlanMode는 훅의 allow를 Claude Code가 따르지 않고 늘 터미널에서 묻기 때문에, rcld는 이 훅을 붙잡지 않고 계획 승인 창을 `kind: "plan"` 메뉴로 보낸다. 계획 본문은 타임라인의 ExitPlanMode `tool_use` 입력(`plan`)에 있다. `input: true`인 선택지("Tell Claude what to change")는 `message`를 함께 보내면 그 자리에 글을 입력하고 Enter를 누른다.
 
@@ -132,7 +132,7 @@ ExitPlanMode는 훅의 allow를 Claude Code가 따르지 않고 늘 터미널에
 | `server.info` | `ServerInfo` | 모든 클라이언트 (public URL이 바뀔 때) |
 | `port.data` | `{stream, data(base64)}` | 스트림을 연 클라이언트. 다른 푸시와 응답이 모두 나간 뒤에 보내므로 큰 응답이 세션 갱신을 막지 않는다 |
 | `port.closed` | `{stream, error?}` | 스트림을 연 클라이언트. 서버 쪽에서 연결이 끝났을 때 |
-| `session.btw` | `{sessionId, btw:{id, question, answer, state, time}}` | 구독자. `state`는 `asking`·`done`·`failed`. Claude Code는 `/btw`를 transcript에 쓰지 않으므로 rcld가 오버레이의 "c to copy"(OSC 52)로 답을 받아 기록한다 |
+| `session.btw` | `{sessionId, btw:{id, question, answer, state, time}}` | 구독자. `state`는 `asking`·`done`·`failed`. Claude Code는 `/btw`를 transcript에 쓰지 않으므로 Sailboat가 오버레이의 "c to copy"(OSC 52)로 답을 받아 기록한다 |
 
 ## 5. 타임라인 이벤트
 

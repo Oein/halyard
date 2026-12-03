@@ -29,7 +29,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the pairing QR code shown by rcld pair.</string>
+	<string>Scan the pairing QR code shown by sailboat pair.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- Direct and Tailscale connections may use plain HTTP; the
@@ -37,7 +37,7 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
-	<!-- rcld, which the app starts, runs Claude Code in the user's folders;
+	<!-- sailboat, which the app starts, runs Claude Code in the user's folders;
 	     these let macOS ask instead of quietly keeping it out. -->
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Claude Code sessions run in folders you choose, which may be in Downloads.</string>

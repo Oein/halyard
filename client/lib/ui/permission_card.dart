@@ -42,7 +42,7 @@ class PermissionCard extends StatelessWidget {
 }
 
 /// Claude Code is asking in its own terminal UI: the request outlived
-/// rcld's hook (rcld restarted, or permissionTimeoutSec ran out), so only
+/// sailboat's hook (sailboat restarted, or permissionTimeoutSec ran out), so only
 /// the terminal can answer it.
 class TerminalPromptCard extends StatelessWidget {
   const TerminalPromptCard({super.key, required this.agent, this.onOpen});

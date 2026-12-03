@@ -50,7 +50,7 @@ func devChat(args []string) error {
 	ctx := context.Background()
 	var info statusInfo
 	if err := ipc.Call(cfg.SocketPath(), 5*time.Second, ipc.Request{Op: ipc.OpInfo}, &info); err != nil && *url == "" {
-		return errors.New("rcld is not running; start it or pass -url")
+		return errors.New("sailboat is not running; start it or pass -url")
 	}
 	if *url == "" {
 		*url = info.PublicURL
@@ -281,7 +281,7 @@ func devConnect(ctx context.Context, cfg *config.Config, url string) (*client.Cl
 	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, &id)
 	}
-	hello := secure.Hello{Name: "rcld dev chat", App: "rcld-dev/" + version}
+	hello := secure.Hello{Name: "sailboat dev chat", App: "sailboat-dev/" + version}
 	if len(id.Private) != 32 {
 		kp, err := secure.Suite.GenerateKeypair(rand.Reader)
 		if err != nil {
@@ -422,7 +422,7 @@ func devScreen(args []string) error {
 	}
 	var info statusInfo
 	if err := ipc.Call(cfg.SocketPath(), 5*time.Second, ipc.Request{Op: ipc.OpInfo}, &info); err != nil {
-		return errors.New("rcld is not running")
+		return errors.New("sailboat is not running")
 	}
 	url := info.PublicURL
 	if url == "" {
@@ -498,7 +498,7 @@ func devEvents(args []string) error {
 	}
 	var info statusInfo
 	if err := ipc.Call(cfg.SocketPath(), 5*time.Second, ipc.Request{Op: ipc.OpInfo}, &info); err != nil {
-		return errors.New("rcld is not running")
+		return errors.New("sailboat is not running")
 	}
 	url := info.PublicURL
 	if url == "" {

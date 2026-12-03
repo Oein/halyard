@@ -1,5 +1,5 @@
 # Builds Halyard for Windows: a zip to unpack anywhere and an installer,
-# with rcld.exe inside to run on the PC itself.
+# with sailboat.exe inside to run on the PC itself.
 # Unsigned, so SmartScreen asks once (More info → Run anyway). Run it by
 # hand only.
 name: Windows
@@ -25,16 +25,16 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      # The app runs this rcld on the PC itself (lib/state/local_server.dart),
+      # The app runs this sailboat on the PC itself (lib/state/local_server.dart),
       # beside Halyard.exe, so the zip and the installer carry it.
-      - name: Bundle rcld
+      - name: Bundle sailboat
         shell: pwsh
         working-directory: server
         run: |
           $env:CGO_ENABLED = "0"
           $v = git describe --tags --always --dirty
-          go build -trimpath -ldflags "-s -w -X main.version=$v" -o ../client/build/windows/x64/runner/Release/rcld.exe ./cmd/rcld
-          Test-Path ../client/build/windows/x64/runner/Release/rcld.exe -PathType Leaf | Out-Null
+          go build -trimpath -ldflags "-s -w -X main.version=$v" -o ../client/build/windows/x64/runner/Release/sailboat.exe ./cmd/sailboat
+          Test-Path ../client/build/windows/x64/runner/Release/sailboat.exe -PathType Leaf | Out-Null
       - name: Add the C++ runtime
         shell: pwsh
         run: |

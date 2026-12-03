@@ -134,7 +134,7 @@ class SessionInfo {
   /// sessions only).
   final List<TaskInfo> tasks;
 
-  /// Ports Claude showed the user (rcld's share_port tool), to open here.
+  /// Ports Claude showed the user (sailboat's share_port tool), to open here.
   final List<SharedPort> ports;
 
   /// The coding agent the session runs (a [CodingAgent] id); null for
@@ -571,6 +571,8 @@ class BackgroundJob {
   );
 }
 
+enum FileEditor { preview, vscode, cursor }
+
 class ServerInfo {
   ServerInfo({
     required this.version,
@@ -583,6 +585,7 @@ class ServerInfo {
     required this.projectsDir,
     required this.pushEnabled,
     this.terminalInputSize = false,
+    this.checkedFileWrites = false,
     this.idleStopMinutes = 0,
     this.muteUntil = 0,
   });
@@ -601,6 +604,7 @@ class ServerInfo {
   final String projectsDir;
   final bool pushEnabled;
   final bool terminalInputSize;
+  final bool checkedFileWrites;
 
   factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
     muteUntil: (j['muteUntil'] as num?)?.toInt() ?? 0,
@@ -615,6 +619,7 @@ class ServerInfo {
     projectsDir: j['projectsDir'] as String? ?? '',
     pushEnabled: j['pushEnabled'] as bool? ?? false,
     terminalInputSize: j['terminalInputSize'] as bool? ?? false,
+    checkedFileWrites: j['checkedFileWrites'] as bool? ?? false,
   );
 }
 
@@ -1080,7 +1085,7 @@ abstract final class PermissionMode {
   };
 }
 
-/// A plain shell rcld runs in a project's folder. Its terminal is
+/// A plain shell sailboat runs in a project's folder. Its terminal is
 /// `shell:<id>`.
 class ShellInfo {
   ShellInfo({required this.id, this.projectId, this.cwd = '', this.shell = '', this.startedAt});

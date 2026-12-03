@@ -15,6 +15,8 @@ import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/core/transfer.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/port_forward.dart';
+import 'package:remote_cl/state/notices.dart';
+import 'package:remote_cl/state/remote_file_copy.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/state/session_controller.dart';
 import 'package:remote_cl/ui/add_project_dialog.dart';
@@ -22,6 +24,8 @@ import 'package:remote_cl/ui/agents.dart';
 import 'package:remote_cl/ui/attachments.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/jobs.dart';
+import 'package:remote_cl/ui/file_links.dart';
+import 'package:remote_cl/ui/ports_screen.dart';
 import 'package:remote_cl/ui/permission_card.dart';
 import 'package:remote_cl/ui/split_layout.dart';
 import 'package:remote_cl/ui/inspector.dart';
@@ -55,6 +59,7 @@ Future<ServerConn> fakeConn() async => ServerConn(
 
 class _UploadServer implements ServerConn {
   final uploaded = BytesBuilder();
+  Timer? retryTimer;
 
   @override
   Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async {
@@ -70,6 +75,82 @@ class _UploadServer implements ServerConn {
 }
 
 void main() {
+  test('file links resolve against the session directory on either platform', () {
+    final relative = FileLink.parse('docs/Status%20Report.md:12:3', '/remote/work')!;
+    expect((relative.path, relative.line, relative.column), ('/remote/work/docs/Status Report.md', 12, 3));
+    final bare = FileLink.parse('STATUS.md:9', '/remote/work')!;
+    expect((bare.path, bare.line), ('/remote/work/STATUS.md', 9));
+    final windows = FileLink.parse('file:///C:/work/STATUS.md#L3-L5', null)!;
+    expect((windows.path, windows.line), ('C:/work/STATUS.md', 3));
+    final absolute = FileLink.parse('/srv/status.md#L8C2', '/remote/work')!;
+    expect((absolute.path, absolute.line, absolute.column), ('/srv/status.md', 8, 2));
+    expect(FileLink.parse('https://example.com/STATUS.md', '/remote/work'), isNull);
+    expect(FileLink.parse('file://other-host/srv/status.md', '/remote/work'), isNull);
+    expect(FileLink.parse('#heading', '/remote/work'), isNull);
+  });
+
+  test('saving a remote copy adds an upload action with the original checksum', () async {
+    final key = await DhKeyPair.generate();
+    final dir = await Directory.systemTemp.createTemp('remote-copy-test-');
+    addTearDown(() => dir.delete(recursive: true));
+    final initial = Uint8List.fromList(utf8.encode('original'));
+    final file = await File('${dir.path}/status.md').writeAsBytes(initial);
+    final writes = <Map>[];
+    final conn = _FnConn(key, (method, params) {
+      expect(method, 'fs.write');
+      writes.add(params as Map);
+      return {};
+    })..info = ServerInfo.fromJson({'checkedFileWrites': true});
+    final notices = NoticeStore();
+    addTearDown(notices.dispose);
+    final copy = await RemoteFileCopy.watch(conn, '/work/status.md', file, notices, initial);
+    addTearDown(copy.stop);
+    final ready = Completer<AppNotice>();
+    notices.addListener(() {
+      final notice = notices.entries.map((entry) => entry.value).where((notice) => notice.onUpload != null).firstOrNull;
+      if (notice != null && !ready.isCompleted) ready.complete(notice);
+    });
+
+    final replacement = await File('${dir.path}/edited').writeAsString('new text');
+    await replacement.rename(file.path);
+    final notice = await ready.future.timeout(const Duration(seconds: 5));
+    expect(writes, isEmpty);
+    await notice.onUpload!();
+    expect(writes.single['path'], '/work/status.md');
+    expect(utf8.decode(base64Decode(writes.single['data'] as String)), 'new text');
+    expect(writes.single['expectedSha256'], '0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5');
+    expect(writes.single['uploadId'], matches(RegExp(r'^[a-f0-9]{32}$')));
+  });
+
+  testWidgets('a Markdown file link previews the file on the session server', (tester) async {
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final reads = <String>[];
+    final data = utf8.encode('Status from the remote server');
+    final conn = _FnConn(key, (method, params) {
+      expect(method, 'fs.read');
+      reads.add((params as Map)['path'] as String);
+      return {'size': data.length, 'data': base64Encode(data)};
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: PortScope(
+            conn: conn,
+            workingDirectory: '/remote/project',
+            child: const MarkdownText('See [STATUS.md](STATUS.md#L2).'),
+          ),
+        ),
+      ),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(find.text('See STATUS.md.', findRichText: true));
+    final boxes = paragraph.getBoxesForSelection(const TextSelection(baseOffset: 4, extentOffset: 13));
+    await tester.tapAt(paragraph.localToGlobal(boxes.first.toRect().center));
+    await tester.pumpAndSettle();
+    expect(reads, ['/remote/project/STATUS.md']);
+    expect(find.text('Status from the remote server'), findsOneWidget);
+  });
+
   testWidgets('markdown code gives mixed-script glyphs room above and below the baseline', (tester) async {
     const inline = '원본의 `☆123`과 `かな`를 비교합니다.';
     const code = 'kana = "かな"\nmark = "☆123"\nlabel = "한글 é"';
@@ -116,8 +197,9 @@ void main() {
     expect(ctl.attachments.last.$2, 'notes.txt');
   });
 
-  test('a large pasted image uploads through the composer attachment queue', () async {
-    final server = _UploadServer();
+  test('a large pasted image uploads while the connection holds a timer', () async {
+    final server = _UploadServer()..retryTimer = Timer(const Duration(minutes: 1), () {});
+    addTearDown(() => server.retryTimer?.cancel());
     final ctl = SessionController(server, 's1', null);
     addTearDown(ctl.dispose);
     final bytes = Uint8List(transferPiece + 500);
@@ -126,10 +208,10 @@ void main() {
     // A real progress listener retains app state that cannot go to an isolate.
     final completion = Completer<void>();
     ctl.uploads.single.progress.addListener(() {
-      if (ctl.uploads.single.progress.value == 1) completion.complete();
+      if (ctl.uploads.single.progress.value == 1 && !completion.isCompleted) completion.complete();
     });
     expect(await upload, isEmpty);
-    await completion.future;
+    await completion.future.timeout(const Duration(seconds: 5));
     expect(ctl.attachments, [('test-upload', 'pasted.png')]);
     expect(server.uploaded.takeBytes(), bytes);
   });
@@ -190,7 +272,7 @@ void main() {
   });
 
   group('PairLink', () {
-    test('parses the link rcld prints', () {
+    test('parses the link sailboat prints', () {
       final key = base64Url.encode(List.filled(32, 7)).replaceAll('=', '');
       final l = PairLink.parse(
         'rcl://pair?c=ABCDEFGHJK&id=abc&k=$key&n=box&u=https%3A%2F%2Fa-b.trycloudflare.com&r=https%3A%2F%2Fr.example',
@@ -635,7 +717,7 @@ void main() {
         ..write('hello ${r.uri.path}')
         ..close(),
     );
-    // Stands in for rcld: port.open dials it, data comes back as pushes.
+    // Stands in for sailboat: port.open dials it, data comes back as pushes.
     late PortForwarder fw;
     final socks = <String, Socket>{};
     var n = 0;
@@ -1253,7 +1335,7 @@ void main() {
   });
 
   test('a conversation with rewound turns left out keeps going', () async {
-    // rcld's view after a rewind: seqs 4..6 were rewound away.
+    // sailboat's view after a rewind: seqs 4..6 were rewound away.
     var calls = 0;
     final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
       calls++;

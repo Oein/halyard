@@ -23,6 +23,8 @@ import 'ports_screen.dart';
 import 'palette.dart';
 import 'session_view.dart';
 import 'settings_screen.dart';
+import 'notification_center.dart';
+import '../state/notices.dart';
 import 'share_server.dart';
 import 'shells.dart';
 import 'sidebar.dart';
@@ -63,9 +65,6 @@ class _HomeScreenState extends State<HomeScreen> {
   late final Set<String> _terminals = conn.memory.putIfAbsent('terminals', () => <String>{}) as Set<String>;
   StreamSubscription<PermissionRequest>? _alerts;
   StreamSubscription<String>? _resolved;
-  // The "waiting for you" toast and the request it is about.
-  String? _alertReq;
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _alertToast;
 
   ServerConn get conn => widget.conn;
 
@@ -74,7 +73,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _alerts = conn.alerts.listen(_onAlert);
     _resolved = conn.resolved.listen((id) {
-      if (id == _alertReq) _hideAlert();
+      _app?.notices.remove((conn.profile.serverId, id));
     });
     HardwareKeyboard.instance.addHandler(_onKey);
     // Opened for another server (from the server menu, whose closing hands
@@ -369,23 +368,16 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     final s = conn.sessions[r.sessionId];
-    _alertReq = r.requestId;
-    final toast = _alertToast = showToast(
-      context,
-      '${s?.title ?? '세션'}에서 응답을 기다립니다',
-      actionLabel: '열기',
-      onAction: () => _open(r.sessionId),
+    final app = AppScope.read(context);
+    final serverId = conn.profile.serverId;
+    app.notices.add(
+      AppNotice(
+        '${s?.title ?? '세션'}에서 응답을 기다립니다',
+        actionLabel: '열기',
+        onAction: () => app.openFromNotification('$serverId|${r.sessionId}'),
+      ),
+      key: (serverId, r.requestId),
     );
-    toast?.closed.then((_) {
-      if (_alertToast == toast) _alertToast = _alertReq = null;
-    });
-  }
-
-  /// Takes the "waiting for you" toast down once it is answered.
-  void _hideAlert() {
-    _alertReq = null;
-    _alertToast?.close();
-    _alertToast = null;
   }
 
   /// Opens the session last shown for this server once it is known, and
@@ -672,7 +664,7 @@ class _HomeScreenState extends State<HomeScreen> {
     context: context,
     applicationName: 'Halyard',
     applicationIcon: Image.asset('assets/icon.png', width: 56, height: 56),
-    applicationVersion: conn.info == null ? null : 'rcld ${conn.info!.version}',
+    applicationVersion: conn.info == null ? null : 'Sailboat ${conn.info!.version}',
     applicationLegalese: '내 서버의 코딩 에이전트를 원격으로 씁니다.',
   );
 
@@ -1118,6 +1110,7 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: '응답을 기다리는 세션 $waiting개',
           ),
         ),
+      NotificationCenterButton(notices: AppScope.of(context).notices),
       IconBtn(
         icon: _inspector ? Icons.view_sidebar : Icons.view_sidebar_outlined,
         tooltip: _inspector ? '정보 패널 숨기기 (${modKey}I)' : '정보 패널 보기 (${modKey}I)',
@@ -1151,6 +1144,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       actions: [
         IconBtn(icon: Icons.search, tooltip: '검색', onPressed: _palette),
+        NotificationCenterButton(notices: AppScope.of(context).notices),
         IconBtn(icon: Icons.settings_outlined, tooltip: '설정', onPressed: _settings),
         const SizedBox(width: 6),
       ],

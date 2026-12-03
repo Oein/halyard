@@ -29,7 +29,7 @@ ServerProfile _profile(int i, String name) =>
 
 void main() {
   for (final (what, name) in [
-    // A cloud VM's default hostname, as rcld reports it.
+    // A cloud VM's default hostname, as sailboat reports it.
     ('EC2 hostname', 'ip-172-31-45-120.ap-northeast-2.compute.internal'),
     ('110-char name', 'my-extremely-long-server-name-${'x' * 80}'),
   ]) {

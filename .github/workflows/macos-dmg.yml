@@ -1,5 +1,5 @@
-# Builds Halyard.dmg for macOS, with rcld for both architectures inside
-# (client/macos/bundle_rcld.sh). The app is not notarized: open it the
+# Builds Halyard.dmg for macOS, with sailboat for both architectures inside
+# (client/macos/bundle_sailboat.sh). The app is not notarized: open it the
 # first time with right-click → Open. Run it by hand only.
 name: macOS DMG
 
@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # rcld's version comes from git describe
+          fetch-depth: 0 # sailboat's version comes from git describe
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
@@ -27,7 +27,7 @@ jobs:
       - name: Package
         run: |
           app=$(ls -d client/build/macos/Build/Products/Release/*.app | head -n 1)
-          test -f "$app/Contents/Resources/rcld-darwin-arm64"
+          test -f "$app/Contents/Resources/sailboat-darwin-arm64"
           mkdir dmg
           cp -R "$app" dmg/
           ln -s /Applications dmg/Applications

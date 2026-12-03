@@ -13,7 +13,7 @@ const BeforeStart = "^"
 
 // Active is the conversation as Claude Code sees it now: evs without the
 // branches rewound away. leaf is where the conversation ends, "" for the
-// newest event; rcld gives the point it rewound to until the next message
+// newest event; sailboat gives the point it rewound to until the next message
 // is written.
 //
 // Only what branches off at a prompt is dropped: a prompt off the path

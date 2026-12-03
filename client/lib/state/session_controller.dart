@@ -12,6 +12,10 @@ import '../core/transfer.dart';
 import '../core/upload_webp.dart';
 import 'server_conn.dart';
 
+// Keep the worker's closure outside the upload callback, including in AOT.
+@pragma('vm:never-inline')
+Future<String> _encodeLargeUploadPiece(Uint8List piece) => compute(base64Encode, piece);
+
 /// One file going up for the next message, as the input shows it.
 class UploadJob {
   UploadJob(this.source);
@@ -150,7 +154,7 @@ class SessionController extends ChangeNotifier {
         final r = await _server.call('session.subscribe', {'id': id, 'sinceSeq': since}) as Map<String, dynamic>;
         final s = SessionInfo.fromJson(r['session'] as Map<String, dynamic>);
         final evs = [for (final e in r['events'] as List) TimelineEvent.fromJson(e as Map<String, dynamic>)];
-        // A different transcript, or a different view of it (rcld names
+        // A different transcript, or a different view of it (sailboat names
         // the view by how much a rewind left out): fetch it whole. Within
         // the same view, numbers missing between events are what a rewind
         // left out, not events missed.
@@ -425,11 +429,12 @@ class SessionController extends ChangeNotifier {
     await sendPieces(src, (piece, offset, last) async {
       if (cancelled?.call() ?? false) throw const UploadCancelled();
       name ??= uploadName(src.name, piece);
+      final data = piece.length >= (256 << 10) ? await _encodeLargeUploadPiece(piece) : base64Encode(piece);
+      if (cancelled?.call() ?? false) throw const UploadCancelled();
       final r = await _server.call('upload.put', {
         'sessionId': id,
         'name': name,
-        // A big piece's base64 off the UI isolate: a megabyte of work.
-        'data': piece.length >= 256 << 10 ? await compute(base64Encode, piece) : base64Encode(piece),
+        'data': data,
         'id': ?upId,
         if (offset > 0) 'offset': offset,
         if (!last) 'more': true,

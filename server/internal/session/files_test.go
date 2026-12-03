@@ -2,7 +2,9 @@ package session
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,5 +67,48 @@ func TestFSWriteAndRead(t *testing.T) {
 	}
 	if _, err := FSRead(proto.FSReadParams{Path: dir}); err == nil {
 		t.Fatal("read a folder")
+	}
+}
+
+func TestCheckedFileUpload(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "status.md")
+	original := []byte("original")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	put := proto.FSWriteParams{
+		Path: path, Overwrite: true, UploadID: "00112233445566778899aabbccddeeff",
+		ExpectedSHA256: fmt.Sprintf("%x", sha256.Sum256(original)), Data: []byte("edited"),
+	}
+	if _, err := FSWrite(put); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("changed meanwhile"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	put.Offset, put.Data, put.Done = int64(len(put.Data)), nil, true
+	if _, err := FSWrite(put); !errors.Is(err, ErrFileChanged) {
+		t.Fatalf("expected a conflict: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "changed meanwhile" {
+		t.Fatalf("server file was changed: %q %v", got, err)
+	}
+	put.Offset, put.Data = 0, []byte("merged")
+	put.ExpectedSHA256 = fmt.Sprintf("%x", sha256.Sum256(got))
+	if _, err := FSWrite(put); err != nil {
+		t.Fatal(err)
+	}
+	got, err = os.ReadFile(path)
+	if err != nil || string(got) != "merged" {
+		t.Fatalf("edit not saved: %q %v", got, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("permissions changed: %v %v", info, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("upload left staging files: %v %v", entries, err)
 	}
 }

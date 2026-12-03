@@ -1,4 +1,4 @@
-// One encrypted connection to rcld: WebSocket, Noise IK handshake, the
+// One encrypted connection to sailboat: WebSocket, Noise IK handshake, the
 // chunked message framing, and request/response matching.
 // Mirrors server/internal/secure/conn.go and server/internal/client.
 import 'dart:async';

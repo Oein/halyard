@@ -14,12 +14,14 @@
 ```
 
 스크립트는 다음을 순서대로 합니다.
-1. `rcld`를 빌드해 `~/.local/bin/rcld`에 설치합니다.
-2. `cloudflared`가 없으면 `~/.local/share/rcld/bin/`에 내려받습니다. 직접 하려면 `rcld install-cloudflared`를 실행하세요.
-3. systemd 사용자 서비스를 등록하고 시작합니다. 직접 하려면 `rcld service install`을 실행하세요.
-4. `rcld doctor`로 설치 상태를 점검합니다.
+1. `sailboat`를 빌드해 `~/.local/bin/sailboat`에 설치합니다.
+2. `cloudflared`가 없으면 `~/.local/share/rcld/bin/`에 내려받습니다. 직접 하려면 `sailboat install-cloudflared`를 실행하세요.
+3. systemd 사용자 서비스를 등록하고 시작합니다. 직접 하려면 `sailboat service install`을 실행하세요.
+4. `sailboat doctor`로 설치 상태를 점검합니다.
 
-root로 설치하면 바이너리는 `/usr/local/bin/rcld`에, 서비스는 시스템 서비스(`/etc/systemd/system/rcld.service`)로 등록됩니다. 관리는 `systemctl status rcld`, 로그는 `journalctl -u rcld -f`로 합니다.
+root로 설치하면 바이너리는 `/usr/local/bin/sailboat`에, 서비스는 시스템 서비스(`/etc/systemd/system/sailboat.service`)로 등록됩니다. 관리는 `systemctl status sailboat`, 로그는 `journalctl -u sailboat -f`로 합니다.
+
+기존 `rcld.service`가 설치된 서버에서 설치 스크립트를 실행하면 `sailboat.service`로 전환합니다. 기존 설정, 저장 데이터, 페어링을 이어 사용하며 전환 중에는 서버 연결이 잠시 끊깁니다. 서비스 파일이나 드롭인에 직접 설정한 환경 변수는 새 서비스에도 적용해 주세요. 수동으로 전환할 때는 기존 서비스를 먼저 `systemctl --user disable --now rcld`로 중지한 뒤 Sailboat 서비스를 시작하세요. 시스템 서비스라면 `--user`를 빼고 실행합니다.
 
 일반 사용자로 설치한 경우, 로그아웃한 뒤에도 서비스가 계속 돌게 하려면 다음을 실행하세요.
 
@@ -27,26 +29,26 @@ root로 설치하면 바이너리는 `/usr/local/bin/rcld`에, 서비스는 시�
 loginctl enable-linger $USER
 ```
 
-서비스 없이 포그라운드로 실행하려면 `rcld serve`를 쓰면 됩니다.
+서비스 없이 포그라운드로 실행하려면 `sailboat serve`를 쓰면 됩니다.
 
 ### 기기 페어링
 
 ```sh
-rcld pair
+sailboat pair
 ```
 
-QR 코드와 `rcl://pair?...` 링크가 나옵니다. 코드는 기본적으로 **5분 동안 한 번만** 쓸 수 있습니다. 여러 기기를 한 번에 연결하려면 `rcld pair -uses 3 -ttl 30m`처럼 횟수와 유효 시간을 늘릴 수 있습니다(최대 20대, 24시간). 앱에서 QR을 스캔하거나(iOS·macOS) 링크를 붙여 넣으세요(모든 플랫폼).
+QR 코드와 `rcl://pair?...` 링크가 나옵니다. 코드는 기본적으로 **5분 동안 한 번만** 쓸 수 있습니다. 여러 기기를 한 번에 연결하려면 `sailboat pair -uses 3 -ttl 30m`처럼 횟수와 유효 시간을 늘릴 수 있습니다(최대 20대, 24시간). 앱에서 QR을 스캔하거나(iOS·macOS) 링크를 붙여 넣으세요(모든 플랫폼).
 
 페어링된 기기 관리:
 
 ```sh
-rcld devices                 # 목록
-rcld devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊김)
+sailboat devices                 # 목록
+sailboat devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊김)
 ```
 
 ### 설정 파일
 
-`~/.config/rcld/config.json`은 첫 실행 때 기본값으로 만들어집니다. 바꾼 뒤에는 `systemctl --user restart rcld`로 재시작하세요.
+`~/.config/rcld/config.json`은 첫 실행 때 기본값으로 만들어집니다. 바꾼 뒤에는 `systemctl --user restart sailboat`로 재시작하세요.
 
 ```json
 {
@@ -81,7 +83,7 @@ rcld devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊김)
 | `none` | 없음 | `127.0.0.1`만 | 개발할 때 |
 
 **quick 터널의 주소가 바뀌면** 앱은 연결이 끊긴 상태가 됩니다. 이때는 둘 중 하나로 해결합니다.
-- 서버에서 `rcld pair`를 다시 실행하고 앱에서 링크를 다시 입력합니다. 이미 페어링된 기기라면 주소만 갱신됩니다.
+- 서버에서 `sailboat pair`를 다시 실행하고 앱에서 링크를 다시 입력합니다. 이미 페어링된 기기라면 주소만 갱신됩니다.
 - rendezvous를 설정해 두면(아래 4번) 앱이 새 주소를 자동으로 찾아갑니다.
 
 **named 터널 설정 방법**
@@ -92,7 +94,7 @@ rcld devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊김)
    ```json
    "tunnel": { "mode": "named", "token": "eyJ...", "hostname": "rcl.example.com" }
    ```
-5. 재시작한 뒤 `rcld pair`를 실행합니다.
+5. 재시작한 뒤 `sailboat pair`를 실행합니다.
 
 Cloudflare Access 정책은 걸지 마세요. 앱은 브라우저 로그인 화면을 거칠 수 없습니다. 인증은 페어링 키와 Noise 핸드셰이크가 대신합니다.
 
@@ -115,16 +117,16 @@ gh auth login
 
 ### workspace (worktree)
 
-새 세션을 "격리된 workspace"로 시작하면 rcld가 `claude -w <이름>`으로 실행합니다.
+새 세션을 "격리된 workspace"로 시작하면 Sailboat가 `claude -w <이름>`으로 실행합니다.
 - worktree는 `<프로젝트>/.claude/worktrees/<이름>`에 생기고, 브랜치 이름은 `worktree-<이름>`입니다. 분기 기준은 지금 체크아웃된 브랜치입니다.
-- `claude -w`는 신뢰한 적 없는 폴더에서는 실행되지 않습니다. 그래서 rcld가 처음에 그 폴더의 신뢰를 먼저 처리합니다(`autoTrust`가 켜져 있을 때).
+- `claude -w`는 신뢰한 적 없는 폴더에서는 실행되지 않습니다. 그래서 Sailboat가 처음에 그 폴더의 신뢰를 먼저 처리합니다(`autoTrust`가 켜져 있을 때).
 - 세션을 삭제하면 worktree 폴더는 지우고 브랜치는 남깁니다.
 - `.claude/worktrees/`가 git 상태에 보이지 않게 하려면 프로젝트의 `.gitignore`에 추가하세요.
 
 ### 권한 건너뛰기 (bypass)
 
 모든 세션은 `--allow-dangerously-skip-permissions`로 시작합니다. 그래서 앱에서 언제든 bypass로 바꿀 수 있습니다.
-- rcld가 root로 실행 중이면 claude에 `IS_SANDBOX=1`을 붙입니다. Claude Code가 root에서 bypass를 거부하지 않게 하기 위해서입니다.
+- Sailboat가 root로 실행 중이면 claude에 `IS_SANDBOX=1`을 붙입니다. Claude Code가 root에서 bypass를 거부하지 않게 하기 위해서입니다.
 - 처음 bypass를 켤 때 뜨는 확인 창은 세션별 설정으로 건너뜁니다. 대신 앱이 직접 경고합니다.
 - bypass에서는 Claude가 묻지 않고 모든 명령을 실행합니다. 격리된 서버나 컨테이너에서만 쓰세요.
 
@@ -157,7 +159,7 @@ gh auth login
    }
    ```
    Xcode에서 실행한 디버그 빌드는 sandbox 토큰을 씁니다. 앱이 이를 자동으로 서버에 알립니다.
-4. rcld를 재시작한 뒤 앱을 실행하면 알림 권한을 묻습니다.
+4. Sailboat를 재시작한 뒤 앱을 실행하면 알림 권한을 묻습니다.
 
 알림은 **그 순간 앱이 서버에 연결되어 있지 않은 기기**에만 보냅니다.
 
@@ -184,8 +186,8 @@ Worker는 서버 ID별로 현재 주소 하나만 저장합니다. 앱은 그 �
 
 | 증상 | 확인할 것 |
 |---|---|
-| 앱에 "Offline"이 표시됨 | 서버에서 `rcld status`로 public URL을 확인합니다. quick 모드에서 주소가 바뀌었다면 다시 페어링하세요. |
-| "The server refused this device" | 기기가 해제(revoke)되었거나 페어링 코드가 만료되었습니다. `rcld pair`로 다시 페어링하세요. |
+| 앱에 "Offline"이 표시됨 | 서버에서 `sailboat status`로 public URL을 확인합니다. quick 모드에서 주소가 바뀌었다면 다시 페어링하세요. |
+| "The server refused this device" | 기기가 해제(revoke)되었거나 페어링 코드가 만료되었습니다. `sailboat pair`로 다시 페어링하세요. |
 | 세션이 계속 "Starting"에 머무름 | 앱의 터미널 화면을 열어 보세요. 로그인 요청 같은 대화상자가 떠 있을 수 있습니다. 서버에서 `claude`를 직접 한 번 실행해 로그인하세요. |
 | 권한 요청이 앱에 안 뜸 | 세션의 권한 모드가 `bypassPermissions`이거나 `auto`일 수 있습니다. `auto`에서는 Claude가 스스로 판단합니다. |
-| 전반적인 점검 | `rcld doctor`를 실행하세요. 로그는 `journalctl --user -u rcld -f`로 볼 수 있습니다. |
+| 전반적인 점검 | `sailboat doctor`를 실행하세요. 로그는 `journalctl --user -u sailboat -f`로 볼 수 있습니다. |

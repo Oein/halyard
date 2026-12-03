@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../core/models.dart';
 import '../core/transfer.dart';
 import '../platform/ios_drop.dart';
+import '../state/notices.dart';
 import 'theme.dart';
 
 bool get isMac => !kIsWeb && (Platform.isMacOS || Platform.isIOS);
@@ -419,6 +420,10 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showToast(
   VoidCallback? onAction,
 }) {
   if (!context.mounted) return null;
+  if (NoticeScope.maybeOf(context) case final notices?) {
+    notices.add(AppNotice(text, actionLabel: actionLabel, onAction: onAction));
+    return null;
+  }
   final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
   // A few lines at most: a long error (a command's whole output) would
   // fill the screen and push the action off it. Cut short, the rest is a

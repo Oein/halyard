@@ -1,6 +1,6 @@
 # Runs the real app on macOS, Windows and an iOS simulator against a live
-# rcld (see client/integration_test/app_test.dart). Needs the repository
-# secret RCL_TEST_LINK: a link from `rcld pair -uses 3 -ttl 2h` on a server
+# sailboat (see client/integration_test/app_test.dart). Needs the repository
+# secret RCL_TEST_LINK: a link from `sailboat pair -uses 3 -ttl 2h` on a server
 # that uses the fake claude from server/e2e. Run it by hand.
 name: App end-to-end
 

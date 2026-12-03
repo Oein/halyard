@@ -18,12 +18,12 @@ import (
 )
 
 // Claude Code's background sessions (`claude agents`) run under its own
-// daemon, not rcld. rcld lists them, and opens one in a terminal with
+// daemon, not sailboat. sailboat lists them, and opens one in a terminal with
 // `claude attach`, under the terminal id "job:<short id>".
 
 const jobPrefix = "job:"
 
-// jobs holds what rcld knows of the background sessions.
+// jobs holds what sailboat knows of the background sessions.
 type jobs struct {
 	mu    sync.Mutex
 	list  []proto.BackgroundJob
@@ -93,7 +93,7 @@ func (m *Manager) jobProcess(id string) (*claude.Process, error) {
 		case "missing":
 			return nil, fmt.Errorf("%w: this background session's folder %s no longer exists; remove the session", ErrStopped, j.Cwd)
 		case "denied":
-			return nil, fmt.Errorf("%w: the system does not let rcld open %s. On macOS, allow Halyard in System Settings → Privacy & Security → Files and Folders (or Full Disk Access), then try again", ErrStopped, j.Cwd)
+			return nil, fmt.Errorf("%w: the system does not let sailboat open %s. On macOS, allow Halyard in System Settings → Privacy & Security → Files and Folders (or Full Disk Access), then try again", ErrStopped, j.Cwd)
 		}
 		if m.cfg.AutoTrust {
 			if err := claude.EnsureTrusted(path, j.Cwd, nil); err != nil {

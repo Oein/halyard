@@ -1,4 +1,4 @@
-// Package proto defines the messages exchanged between rcld and clients.
+// Package proto defines the messages exchanged between sailboat and clients.
 // docs/PROTOCOL.md is the prose version; keep the two in step.
 package proto
 
@@ -271,7 +271,7 @@ type SessionInfo struct {
 	FastAvailable bool `json:"fastAvailable,omitempty"`
 	FastMode      bool `json:"fastMode,omitempty"`
 	// Chat: its conversation can show as a chat (Claude Code's, and the
-	// agents whose transcripts rcld reads); otherwise only its terminal.
+	// agents whose transcripts sailboat reads); otherwise only its terminal.
 	Chat bool `json:"chat,omitempty"`
 	// IdleStopped: stopped for sitting idle; a message starts it again.
 	IdleStopped bool `json:"idleStopped,omitempty"`
@@ -436,8 +436,8 @@ type BackgroundJob struct {
 	Needs     string `json:"needs,omitempty"`  // what it waits for
 	Result    string `json:"result,omitempty"` // its final report
 	Cwd       string `json:"cwd,omitempty"`
-	// CwdProblem says why rcld cannot reach Cwd: "missing" (it is gone)
-	// or "denied" (the system keeps rcld out, e.g. macOS's Downloads).
+	// CwdProblem says why sailboat cannot reach Cwd: "missing" (it is gone)
+	// or "denied" (the system keeps sailboat out, e.g. macOS's Downloads).
 	CwdProblem string    `json:"cwdProblem,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
@@ -459,6 +459,7 @@ type ServerInfo struct {
 	ProjectsDir       string `json:"projectsDir"`
 	PushEnabled       bool   `json:"pushEnabled"`
 	TerminalInputSize bool   `json:"terminalInputSize,omitempty"`
+	CheckedFileWrites bool   `json:"checkedFileWrites,omitempty"`
 	// IdleStopMinutes: sessions idle this long have their Claude stopped
 	// (0: never); server.setIdleStop sets it.
 	IdleStopMinutes int   `json:"idleStopMinutes"`
@@ -550,11 +551,13 @@ type FSReadResult struct {
 // pieces collect in a hidden file next to Path, which takes its place with
 // the last one (Done), so a broken upload never leaves half a file there.
 type FSWriteParams struct {
-	Path      string `json:"path"`
-	Data      []byte `json:"data"`
-	Offset    int64  `json:"offset"`
-	Done      bool   `json:"done"`
-	Overwrite bool   `json:"overwrite,omitempty"` // replace an existing file
+	Path           string `json:"path"`
+	Data           []byte `json:"data"`
+	Offset         int64  `json:"offset"`
+	Done           bool   `json:"done"`
+	Overwrite      bool   `json:"overwrite,omitempty"` // replace an existing file
+	ExpectedSHA256 string `json:"expectedSha256,omitempty"`
+	UploadID       string `json:"uploadId,omitempty"`
 }
 
 type FSWriteResult struct {
@@ -610,7 +613,7 @@ type UsageWindow struct {
 	Label       string    `json:"label,omitempty"`
 }
 
-// CodingAgent is a coding agent rcld can run (agent.list).
+// CodingAgent is a coding agent sailboat can run (agent.list).
 type CodingAgent struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -724,7 +727,7 @@ type SharedPort struct {
 	SharedAt time.Time `json:"sharedAt"`
 }
 
-// ShellInfo is a plain shell rcld runs in a project's folder, for the
+// ShellInfo is a plain shell sailboat runs in a project's folder, for the
 // app's terminal: its terminal is reached as session "shell:<id>".
 type ShellInfo struct {
 	ID        string    `json:"id"`
@@ -774,7 +777,7 @@ type GitHubRepoPage struct {
 }
 
 // SessionImportParams adopts a Claude Code session that was started
-// outside rcld (found with session.history) so it can be resumed here.
+// outside sailboat (found with session.history) so it can be resumed here.
 type SessionImportParams struct {
 	ProjectID       string `json:"projectId"`
 	ClaudeSessionID string `json:"claudeSessionId"` // a Codex thread's id, for Agent "codex"
@@ -787,7 +790,7 @@ type HistoryEntry struct {
 	FirstPrompt     string    `json:"firstPrompt,omitempty"`
 	ModifiedAt      time.Time `json:"modifiedAt"`
 	Size            int64     `json:"size"`
-	// Known is true when rcld already tracks this session; Archived when
+	// Known is true when sailboat already tracks this session; Archived when
 	// that session is in the archive.
 	Known    bool `json:"known"`
 	Archived bool `json:"archived,omitempty"`
@@ -827,7 +830,7 @@ type SessionSubscribeResult struct {
 }
 
 // Btw is a /btw side question. Claude Code answers it in an overlay and
-// keeps it out of the conversation and the transcript, so rcld records it.
+// keeps it out of the conversation and the transcript, so sailboat records it.
 type Btw struct {
 	ID       string    `json:"id"`
 	Question string    `json:"question"`

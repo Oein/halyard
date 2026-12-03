@@ -176,7 +176,7 @@ func TestCodexItemsMixed(t *testing.T) {
 	}
 }
 
-// The rest of the item kinds, and records rcld maps without a real run
+// The rest of the item kinds, and records sailboat maps without a real run
 // to copy (update_plan is not offered here): built from Codex 0.172's
 // protocol.
 func TestCodexItemsSynth(t *testing.T) {

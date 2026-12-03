@@ -45,7 +45,7 @@ func TestCodexCommands(t *testing.T) {
 		}
 	}
 
-	// With Codex's hooks, rcld follows it to another thread: the commands
+	// With Codex's hooks, sailboat follows it to another thread: the commands
 	// that start one are offered.
 	threads := map[string]proto.SlashCommand{}
 	for _, c := range CodexCommands("", "", true) {

@@ -18,7 +18,7 @@ import (
 // item_completed, codex-rs/protocol/src/items.rs): a command with its
 // output, a patch's files, an MCP call, a web search. In code mode one
 // exec script can run several of them, written after the script's call
-// and before its output; rcld shows each as a tool of its own, and the
+// and before its output; sailboat shows each as a tool of its own, and the
 // exec's row only when it says more than its items do.
 
 // codexExec is the tool call waiting for its output: the command its row
@@ -48,7 +48,7 @@ type codexCellRec struct {
 }
 
 // codexItem is an item_completed's item: the fields of all the kinds
-// rcld reads (each kind sets its own).
+// sailboat reads (each kind sets its own).
 type codexItem struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`

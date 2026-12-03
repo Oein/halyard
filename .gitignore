@@ -1,5 +1,6 @@
-# Go
 /server/rcld
+# Go
+/server/sailboat
 /dist/
 
 # Flutter

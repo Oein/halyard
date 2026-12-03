@@ -132,7 +132,7 @@ func (m *Manager) shellProcess(id string) (*claude.Process, error) {
 	return s.proc, nil
 }
 
-// CloseShells ends every shell, when rcld stops.
+// CloseShells ends every shell, when sailboat stops.
 func (m *Manager) CloseShells() {
 	m.shells.mu.Lock()
 	open := make([]*claude.Process, 0, len(m.shells.open))

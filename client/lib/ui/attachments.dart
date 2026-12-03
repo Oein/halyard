@@ -46,7 +46,7 @@ class Attachment {
 
 final _attachedLine = RegExp(r'\n*^Attached file: (.+)$', multiLine: true);
 
-/// Splits the `Attached file: <path>` lines rcld appends off a prompt.
+/// Splits the `Attached file: <path>` lines sailboat appends off a prompt.
 (String, List<Attachment>) splitAttachments(String text) {
   final files = [for (final m in _attachedLine.allMatches(text)) Attachment(m.group(1)!.trim().split('/').last)];
   if (files.isEmpty) return (text, files);

@@ -58,7 +58,7 @@ func (l *live) checkMenu() {
 	}
 	menu := l.screenMenuLocked()
 	if l.rewinding || l.driving {
-		// rcld is going through the rewind screens itself, or typing a
+		// sailboat is going through the rewind screens itself, or typing a
 		// command into the agent (codexdrive.go).
 		menu = nil
 	}

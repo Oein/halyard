@@ -117,6 +117,15 @@ void main() {
     expect(colorHex(const Color(0xFF0A0B0C)), '#0A0B0C');
   });
 
+  test('the default file editor is saved on this device', () async {
+    final storage = AppStorage(_Mem());
+    final key = await DhKeyPair.generate();
+    final app = await AppState.forTest(storage, key);
+    expect(app.fileEditor, FileEditor.preview);
+    app.setFileEditor(FileEditor.vscode);
+    expect((await AppState.forTest(storage, key)).fileEditor, FileEditor.vscode);
+  });
+
   test('choosing, saving and deleting themes, and the terminal font, last across launches', () async {
     final kv = _Mem();
     final key = await DhKeyPair.generate();
@@ -242,6 +251,9 @@ void main() {
 
     await choose('75%');
     expect(app.zoom, 0.75);
+    final dropdown = tester.widget<DropdownButton<double>>(chooser);
+    expect(dropdown.focusNode!.hasFocus, isFalse);
+    expect(dropdown.style!.fontWeight, FontWeight.normal);
     expect(MediaQuery.sizeOf(tester.element(chooser)).width, closeTo(320 / 0.75, 0.01));
     expect((await tester.runAsync(() => AppState.forTest(storage, key)))!.zoom, 0.75);
 

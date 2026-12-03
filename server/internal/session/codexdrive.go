@@ -12,14 +12,14 @@ import (
 )
 
 // Codex has no way in from outside to change a running thread's settings:
-// rcld types its slash commands into the TUI ("/model gpt-6.2-sol
+// sailboat types its slash commands into the TUI ("/model gpt-6.2-sol
 // --reasoning=high", session-only, so config.toml is left alone) and
 // waits for the rollout to confirm them (thread_settings_applied).
 
 // codexDriveTimeout is how long a settings change may take to confirm.
 const codexDriveTimeout = 10 * time.Second
 
-// errCodexUnconfirmed: Codex did not confirm a command rcld typed in time.
+// errCodexUnconfirmed: Codex did not confirm a command sailboat typed in time.
 var errCodexUnconfirmed = errors.New("Codex가 설정 변경을 확인해 주지 않았습니다. 터미널을 확인하세요")
 
 // procDone is closed when the process exits; nil (never) without one.
@@ -112,7 +112,7 @@ func (l *live) codexDriveWatch(cmd string, ok func(agents.CodexState) bool, onSc
 		l.mu.Unlock()
 		return errors.New("Codex 입력창에 쓰던 글이 있습니다. 비운 뒤 다시 시도하세요")
 	}
-	// Menus drawn meanwhile are rcld's own doing, no requests (menu.go).
+	// Menus drawn meanwhile are sailboat's own doing, no requests (menu.go).
 	l.driving = true
 	before := l.codex.SettingsSeq
 	l.mu.Unlock()
@@ -279,7 +279,7 @@ func (l *live) codexSetModel(model, effort, storedModel, storedEffort string) (s
 }
 
 // codexModeTimeout is how long a permission change may take to confirm:
-// full access asks first, and rcld answers it.
+// full access asks first, and sailboat answers it.
 var codexModeTimeout = 8 * time.Second
 
 // codexRefusals are what Codex prints when it will not switch permissions.

@@ -7,8 +7,11 @@ import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/platform/notifications.dart';
 import 'package:remote_cl/state/alerts.dart';
 import 'package:remote_cl/state/app_state.dart';
+import 'package:remote_cl/state/notices.dart';
+import 'package:remote_cl/ui/notification_center.dart';
 import 'package:remote_cl/ui/settings_screen.dart';
 import 'package:remote_cl/ui/theme.dart';
+import 'package:remote_cl/ui/widgets.dart';
 
 class _Mem implements KeyValueStore {
   final data = <String, String>{};
@@ -44,6 +47,44 @@ class _FakeNotifications extends Notifications {
 }
 
 void main() {
+  testWidgets('toasts and remote upload actions are available in the notification center', (tester) async {
+    final notices = NoticeStore();
+    addTearDown(notices.dispose);
+    var uploads = 0;
+    await tester.pumpWidget(
+      NoticeScope(
+        store: notices,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Scaffold(
+            body: Builder(builder: (context) => Column(
+              children: [
+                TextButton(onPressed: () => showToast(context, '일반 알림'), child: const Text('테스트 알림')),
+                NotificationCenterButton(notices: notices),
+              ],
+            )),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('테스트 알림'));
+    notices.add(AppNotice('원격 사본 수정', actionLabel: '서버에 업로드', onUpload: () async { uploads++; }));
+    await tester.pump();
+    expect(notices.unread, 2);
+    expect(find.byType(SnackBar), findsNothing);
+
+    await tester.tap(find.byTooltip('알림 센터'));
+    await tester.pumpAndSettle();
+    expect(notices.unread, 0);
+    expect(find.text('일반 알림'), findsOneWidget);
+    expect(find.text('원격 사본 수정'), findsOneWidget);
+    expect(uploads, 0);
+    await tester.tap(find.text('서버에 업로드'));
+    await tester.pumpAndSettle();
+    expect(uploads, 1);
+    expect(find.text('원격 사본 수정'), findsNothing);
+  });
+
   test('app-wide mute survives reload and stops blocking when it expires', () async {
     final before = DateTime.now();
     final key = await DhKeyPair.generate();

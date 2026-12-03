@@ -1,4 +1,4 @@
-// Command rcld is the remote-cl server: it runs Claude Code sessions on
+// Command sailboat is the remote-cl server: it runs Claude Code sessions on
 // this machine and serves them to the remote-cl app.
 package main
 
@@ -12,23 +12,23 @@ import (
 // version is set at build time with -ldflags "-X main.version=…".
 var version = "dev"
 
-const usage = `rcld — remote-cl server for Claude Code
+const usage = `sailboat — the server for Halyard
 
 Usage:
-  rcld serve                 run the server (foreground)
-  rcld pair [-ttl 5m -uses 1 -link] show a QR code to pair new devices
-  rcld devices [revoke ID]   list paired devices, or revoke one
-  rcld status                show what the running server is doing
-  rcld reload                apply a changed listen address or tunnel, keeping sessions
-  rcld doctor                check that everything rcld needs is in place
-  rcld service install [--system]  install a systemd service (on Windows, a scheduled task)
-  rcld install-cloudflared   download cloudflared into rcld's data directory
-  rcld dev chat [flags]      talk to a session from the terminal (testing)
-  rcld version
+  sailboat serve                 run the server (foreground)
+  sailboat pair [-ttl 5m -uses 1 -link] show a QR code to pair new devices
+  sailboat devices [revoke ID]   list paired devices, or revoke one
+  sailboat status                show what the running server is doing
+  sailboat reload                apply a changed listen address or tunnel, keeping sessions
+  sailboat doctor                check that everything sailboat needs is in place
+  sailboat service install [--system]  install a systemd service (on Windows, a scheduled task)
+  sailboat install-cloudflared   download cloudflared into sailboat's data directory
+  sailboat dev chat [flags]      talk to a session from the terminal (testing)
+  sailboat version
 
 Internal (run by Claude Code):
-  rcld hook <event>
-  rcld statusline
+  sailboat hook <event>
+  sailboat statusline
 
 Configuration: ~/.config/rcld/config.json (created on first run).
 `
@@ -44,9 +44,9 @@ func main() {
 	case "serve":
 		err = serve(args)
 	case "hook":
-		// rcld hook <event> [<socket> <session> <token>]
+		// sailboat hook <event> [<socket> <session> <token>]
 		if len(args) != 1 && len(args) != 4 {
-			fatal("usage: rcld hook <event> [<socket> <session> <token>]")
+			fatal("usage: sailboat hook <event> [<socket> <session> <token>]")
 		}
 		runHook(args[0], args[1:])
 		return
@@ -63,7 +63,7 @@ func main() {
 	case "status":
 		err = status()
 	case "reload":
-		// The desktop app, after changing how devices reach this rcld.
+		// The desktop app, after changing how devices reach this sailboat.
 		err = call(ipc.OpReload, "", nil)
 	case "doctor":
 		err = doctor()
@@ -80,10 +80,10 @@ func main() {
 		case len(args) > 0 && args[0] == "events":
 			err = devEvents(args[1:])
 		default:
-			fatal("usage: rcld dev chat|screen|events [flags]")
+			fatal("usage: sailboat dev chat|screen|events [flags]")
 		}
 	case "version", "--version", "-v":
-		fmt.Println("rcld", version)
+		fmt.Println("sailboat", version)
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 	default:
@@ -96,6 +96,6 @@ func main() {
 }
 
 func fatal(msg string) {
-	fmt.Fprintln(os.Stderr, "rcld: "+strings.TrimSpace(msg))
+	fmt.Fprintln(os.Stderr, "sailboat: "+strings.TrimSpace(msg))
 	os.Exit(1)
 }

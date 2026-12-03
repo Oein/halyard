@@ -184,7 +184,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
               LocalShare.network =>
                 '같은 Wi-Fi나 네트워크의 기기가 ${LocalServer.thisComputer} 주소로 바로 접속합니다. 다른 네트워크에서는 접속할 수 없고, 주소가 바뀌면 다시 페어링해야 합니다.',
               LocalShare.internet => 'cloudflared 터널로 어디서든 접속합니다. cloudflared가 설치되어 있어야 합니다.',
-              _ => '지금은 ${LocalServer.thisComputer}에서만 접속할 수 있습니다. 다른 기기를 연결하려면 방법을 고르세요. rcld가 다시 시작되며 세션이 잠시 끊깁니다.',
+              _ => '지금은 ${LocalServer.thisComputer}에서만 접속할 수 있습니다. 다른 기기를 연결하려면 방법을 고르세요. Sailboat가 다시 시작되며 세션이 잠시 끊깁니다.',
             }, style: TextStyle(fontSize: 12, color: p.muted)),
           ],
           const SizedBox(height: 20),

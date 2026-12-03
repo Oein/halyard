@@ -153,6 +153,6 @@ func TestCodexVersionGate(t *testing.T) {
 	}
 	write("0.99.0") // another executable: another size
 	if CodexHasHooks() {
-		t.Fatal("0.99 has rcld's hooks")
+		t.Fatal("0.99 has sailboat's hooks")
 	}
 }

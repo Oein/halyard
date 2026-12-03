@@ -45,7 +45,7 @@ func (r *codexRecorder) UsageChanged(u []proto.AgentUsage) {
 	r.usage = append(r.usage, u)
 }
 
-// fakeTTY records what rcld types; onWrite runs after each write, onKey
+// fakeTTY records what sailboat types; onWrite runs after each write, onKey
 // after each key.
 type fakeTTY struct {
 	mu      sync.Mutex
@@ -246,7 +246,7 @@ func TestCodexComposerText(t *testing.T) {
 	}
 }
 
-// waitWrites waits until rcld has typed n things.
+// waitWrites waits until sailboat has typed n things.
 func waitWrites(t *testing.T, tty *fakeTTY, n int) {
 	t.Helper()
 	for end := time.Now().Add(3 * time.Second); len(tty.got()) < n; time.Sleep(10 * time.Millisecond) {
@@ -382,7 +382,7 @@ func TestSetModelCodex(t *testing.T) {
 	}
 }
 
-// A menu on screen while rcld types a command is rcld's own doing.
+// A menu on screen while sailboat types a command is sailboat's own doing.
 func TestDrivingHidesMenu(t *testing.T) {
 	_, l, rec, _ := newCodexLive(t)
 	l.driving = true

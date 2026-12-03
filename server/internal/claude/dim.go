@@ -10,7 +10,7 @@ import (
 // vt10x keeps no "dim" attribute (SGR 2), and dim is how Claude Code
 // draws a prompt suggestion in its input box. DimMarker rewrites dim to
 // blink (SGR 5), which vt10x does keep and Claude Code does not use, for
-// the terminal rcld reads the screen from; clients get the output as it
+// the terminal sailboat reads the screen from; clients get the output as it
 // is.
 type DimMarker struct {
 	carry []byte // an escape sequence cut off at the end of the last chunk

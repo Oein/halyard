@@ -14,7 +14,7 @@ import (
 	"remotecl/server/internal/tunnel"
 )
 
-// How devices reach rcld: the address it listens on and the tunnel in
+// How devices reach sailboat: the address it listens on and the tunnel in
 // front of it. The desktop app switches these (this computer only, on
 // its network, over the internet) and asks for a reload, which applies
 // them without a restart: sessions keep running and connections made

@@ -78,7 +78,7 @@ func needsYou(s jobState) bool {
 }
 
 // CwdProblem says why dir cannot be used: "missing", "denied", or "" when
-// it is a folder rcld can open.
+// it is a folder sailboat can open.
 func CwdProblem(dir string) string {
 	if dir == "" {
 		return ""

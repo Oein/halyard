@@ -14,7 +14,7 @@ import (
 	"remotecl/server/internal/proto"
 )
 
-// HandleMCP serves a tool call from a session's MCP server (rcld mcp).
+// HandleMCP serves a tool call from a session's MCP server (sailboat mcp).
 func (m *Manager) HandleMCP(req ipc.Request) (any, error) {
 	l := m.get(req.Session)
 	if l == nil || req.Token != l.token {

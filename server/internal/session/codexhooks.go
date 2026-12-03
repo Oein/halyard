@@ -10,7 +10,7 @@ import (
 	"remotecl/server/internal/proto"
 )
 
-// Codex 0.172 runs Claude Code's kind of hooks, which rcld gives it for
+// Codex 0.172 runs Claude Code's kind of hooks, which sailboat gives it for
 // each run (hooks.CodexHookArgs): SessionStart tells the thread it is on
 // as soon as it starts one (/new, /clear, /fork, /resume), PreToolUse the
 // id of a command it is about to run, and PermissionRequest asks before

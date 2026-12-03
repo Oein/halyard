@@ -24,7 +24,7 @@ import (
 	"remotecl/server/internal/store"
 )
 
-// A fake APNs over HTTP/2 checks what rcld sends: the provider JWT must
+// A fake APNs over HTTP/2 checks what sailboat sends: the provider JWT must
 // verify against the key's public half, and the headers and payload must
 // be what Apple expects.
 func TestSendToFakeAPNs(t *testing.T) {

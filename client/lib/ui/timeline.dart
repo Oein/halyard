@@ -11,6 +11,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../core/models.dart';
 import 'attachments.dart';
+import 'file_links.dart';
 import 'ports_screen.dart';
 import 'sticky_fold.dart';
 import 'stream_text.dart';
@@ -163,7 +164,7 @@ List<TimelineItem> buildItems(
   );
   for (final e in events) {
     if (e.time != null) btwsBefore(e.time);
-    // Cut short by Esc before any reply, after the previous event: rcld
+    // Cut short by Esc before any reply, after the previous event: sailboat
     // saw it on screen, since the transcript has no trace of it.
     if (prev != null && interrupts.contains(prev.seq) && e.kind != EventKind.interrupted) out.add(cutShort(prev));
     prev = e;
@@ -850,7 +851,13 @@ class MarkdownText extends StatelessWidget {
               : HardwareKeyboard.instance.isControlPressed;
           // localhost is the server's own: open it through the connection,
           // in the app (⌘/Ctrl-click: in the browser).
-          final conn = PortScope.of(context);
+          final scope = PortScope.maybeOf(context);
+          final conn = scope?.conn;
+          final file = FileLink.parse(href, scope?.workingDirectory);
+          if (conn != null && file != null) {
+            guard(context, () => openFileLink(context, conn, file));
+            return;
+          }
           final local = uri == null ? null : localLink(uri);
           if (conn != null && local != null && !conn.profile.local) {
             final (port, path) = local;
@@ -2122,7 +2129,7 @@ class ShellView extends StatefulWidget {
   final String? output;
   final bool error;
 
-  /// rcld cut the output short.
+  /// sailboat cut the output short.
   final bool truncated;
   final bool running;
 

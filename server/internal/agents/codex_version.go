@@ -13,7 +13,7 @@ import (
 // Codex's hooks (codex-rs/hooks) take Claude Code's payloads and answers
 // from 0.172 on; an older Codex is run without them.
 
-// codexHooksSince is the first Codex version whose hooks rcld uses.
+// codexHooksSince is the first Codex version whose hooks sailboat uses.
 var codexHooksSince = [3]int{0, 172, 0}
 
 var codexVersion struct {
@@ -89,7 +89,7 @@ func CodexVersion() ([3]int, bool) {
 	return c.v, c.ok
 }
 
-// CodexHasHooks tells whether the installed Codex runs the hooks rcld
+// CodexHasHooks tells whether the installed Codex runs the hooks sailboat
 // gives it (hooks.CodexHookArgs).
 func CodexHasHooks() bool {
 	v, ok := CodexVersion()

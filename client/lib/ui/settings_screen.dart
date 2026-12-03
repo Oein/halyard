@@ -102,6 +102,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: app.uploadImagesAsWebp,
                 onChanged: app.setUploadImagesAsWebp,
               ),
+              if (isDesktop)
+                ListTile(
+                  title: const Text('기본 파일 편집기'),
+                  subtitle: const Text('채팅의 파일 링크에 사용합니다. 원격 파일은 사본으로 열립니다.'),
+                  trailing: _SettingsDropdown<FileEditor>(
+                    value: app.fileEditor,
+                    onChanged: (editor) {
+                      if (editor != null) app.setFileEditor(editor);
+                    },
+                    items: const [
+                      DropdownMenuItem(value: FileEditor.preview, child: Text('앱에서 보기')),
+                      DropdownMenuItem(value: FileEditor.vscode, child: Text('VS Code')),
+                      DropdownMenuItem(value: FileEditor.cursor, child: Text('Cursor')),
+                    ],
+                  ),
+                ),
             ],
           ),
           const _Section('세션'),
@@ -198,10 +214,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     '이 시간 동안 사용하지 않는 세션을 멈추고, 다음 메시지에서 다시 켭니다. '
                     '서브에이전트·백그라운드 작업·워크플로가 돌거나 공유한 포트가 있으면 끄지 않습니다.',
                   ),
-                  trailing: DropdownButton<int>(
+                  trailing: _SettingsDropdown<int>(
                     value: _idleChoices.any((c) => c.$1 == info.idleStopMinutes) ? info.idleStopMinutes : null,
                     hint: Text('${info.idleStopMinutes}분'),
-                    underline: const SizedBox.shrink(),
                     onChanged: conn.connected
                         ? (v) {
                             if (v != null) guard(context, () => conn.setIdleStop(v));
@@ -222,7 +237,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: () => showShareServer(context, conn),
               ),
               if (info != null) ...[
-                _Row('rcld', info.version),
+                _Row('Sailboat', info.version),
                 if (info.claudeVersion != null) _Row('Claude Code', info.claudeVersion!),
                 _Row(
                   '프로젝트 폴더',
@@ -301,7 +316,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     waitDuration: rowTooltipWait,
                     child: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
-                  subtitle: Text(s.local ? '앱에 들어 있는 rcld' : s.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(s.local ? '앱에 들어 있는 sailboat' : s.url, maxLines: 1, overflow: TextOverflow.ellipsis),
                   onTap: () {
                     app.select(s);
                     Navigator.pop(context);
@@ -327,7 +342,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ListTile(
                   leading: const Icon(Icons.computer, size: 18),
                   title: Text('${LocalServer.thisComputer}에서 실행'),
-                  subtitle: const Text('앱에 들어 있는 rcld를 띄워 연결합니다'),
+                  subtitle: const Text('앱에 들어 있는 Sailboat를 띄워 연결합니다'),
                   onTap: () async {
                     await guard(context, app.useLocal);
                     if (context.mounted) Navigator.pop(context);
@@ -572,6 +587,44 @@ class _ServerDevicesState extends State<_ServerDevices> {
   }
 }
 
+class _SettingsDropdown<T> extends StatefulWidget {
+  const _SettingsDropdown({required this.value, required this.items, required this.onChanged, this.hint});
+
+  final T? value;
+  final List<DropdownMenuItem<T>> items;
+  final ValueChanged<T?>? onChanged;
+  final Widget? hint;
+
+  @override
+  State<_SettingsDropdown<T>> createState() => _SettingsDropdownState<T>();
+}
+
+class _SettingsDropdownState<T> extends State<_SettingsDropdown<T>> {
+  final _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => DropdownButton<T>(
+    value: widget.value,
+    hint: widget.hint,
+    items: widget.items,
+    focusNode: _focus,
+    underline: const SizedBox.shrink(),
+    style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.normal),
+    onChanged: widget.onChanged == null
+        ? null
+        : (value) {
+            _focus.unfocus();
+            widget.onChanged!(value);
+          },
+  );
+}
+
 class _MobileZoomSetting extends StatelessWidget {
   const _MobileZoomSetting({required this.app});
 
@@ -583,10 +636,9 @@ class _MobileZoomSetting extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListTile(
     title: const Text('앱 화면 크기'),
-    trailing: DropdownButton<double>(
+    trailing: _SettingsDropdown<double>(
       value: _scales.contains(app.zoom) ? app.zoom : null,
       hint: Text(_percent(app.zoom)),
-      underline: const SizedBox.shrink(),
       onChanged: (scale) {
         if (scale != null) app.setZoom(scale);
       },

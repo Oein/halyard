@@ -15,9 +15,9 @@ Linux 서버에서 실행 중인 **Claude Code**를 macOS · Windows · iOS 앱 
 
 ```
  ┌──────────── 앱 (Flutter) ────────────┐            ┌──────────────── Linux 서버 ─────────────────┐
- │ macOS · Windows · iOS                │            │ rcld (Go)                                   │
+ │ macOS · Windows · iOS                │            │ Sailboat (Go)                               │
  │  채팅 · 권한 카드 · 터미널            │◀══ Noise ══▶│  ├─ PTY ── claude (대화형 TUI)              │
- └──────────────────────────────────────┘  over WSS  │  ├─ hooks ◀─ rcld hook <Event>  (unix sock) │
+ └──────────────────────────────────────┘  over WSS  │  ├─ hooks ◀─ sailboat hook <Event> (unix sock) │
                      ▲                               │  ├─ transcript JSONL tail → 채팅 타임라인    │
                      │      cloudflared 터널          │  └─ cloudflared (아웃바운드 전용)            │
                      └────── *.trycloudflare.com ────┘                                             │
@@ -30,8 +30,8 @@ Linux 서버에서 실행 중인 **Claude Code**를 macOS · Windows · iOS 앱 
 
 ```sh
 git clone <this repo> remote-cl && cd remote-cl
-./scripts/install.sh          # rcld 빌드·설치, cloudflared 설치, systemd 사용자 서비스 등록
-rcld pair                     # QR 코드와 rcl:// 링크 출력 (5분간 유효)
+./scripts/install.sh          # sailboat 빌드·설치, cloudflared 설치, systemd 사용자 서비스 등록
+sailboat pair                     # QR 코드와 rcl:// 링크 출력 (5분간 유효)
 ```
 
 앱: `client/`를 각 플랫폼용으로 빌드한 뒤 QR을 스캔하거나 링크를 붙여 넣습니다. 자세한 내용은 [docs/SETUP.md](docs/SETUP.md)에 있습니다.
@@ -40,7 +40,7 @@ rcld pair                     # QR 코드와 rcl:// 링크 출력 (5분간 유�
 
 | 경로 | 내용 |
 |---|---|
-| `server/` | `rcld` 데몬 (Go). 세션 실행, 훅, transcript, API, 터널, 푸시 |
+| `server/` | `sailboat` 데몬 (Go). 세션 실행, 훅, transcript, API, 터널, 푸시 |
 | `client/` | Flutter 앱 Halyard (macOS, Windows, iOS. 개발용으로 Linux 데스크톱도 지원) |
 | `rendezvous/` | (선택) quick 터널 주소가 바뀌어도 앱이 서버를 다시 찾게 해 주는 Cloudflare Worker |
 | `docs/` | [ARCHITECTURE](docs/ARCHITECTURE.md) · [PROTOCOL](docs/PROTOCOL.md) · [SETUP](docs/SETUP.md) |
@@ -50,7 +50,7 @@ rcld pair                     # QR 코드와 rcl:// 링크 출력 (5분간 유�
 
 ```sh
 make test          # Go 테스트(가짜 claude로 하는 종단 간 테스트 포함) + Flutter 테스트 + Dart↔Go 상호운용 테스트
-make rcld          # server/rcld 빌드
+make sailboat          # server/sailboat 빌드
 make release       # linux/amd64, linux/arm64 바이너리를 dist/에 생성
 ```
 
