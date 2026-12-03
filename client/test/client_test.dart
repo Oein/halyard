@@ -70,6 +70,26 @@ class _UploadServer implements ServerConn {
 }
 
 void main() {
+  testWidgets('markdown code gives mixed-script glyphs room above and below the baseline', (tester) async {
+    const inline = '원본의 `☆123`과 `かな`를 비교합니다.';
+    const code = 'kana = "かな"\nmark = "☆123"\nlabel = "한글 é"';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: const Scaffold(body: MarkdownText('$inline\n\n```text\n$code\n```')),
+      ),
+    );
+
+    final paragraph = find.text('원본의 ☆123과 かな를 비교합니다.', findRichText: true);
+    final prose = tester.widget<RichText>(paragraph);
+    expect(prose.strutStyle!.height, greaterThan(1.5));
+    final block = tester.widget<Text>(find.text(code));
+    expect(block.style!.height, kTextHeightNone);
+    expect(block.strutStyle!.forceStrutHeight, isNot(true));
+    expect(tester.getSize(find.text(code)).height, greaterThanOrEqualTo(3 * 12.5 * 1.5 - 1));
+    expect(tester.takeException(), isNull);
+  });
+
   test('chat uploads convert images to lossy WebP only when enabled', () async {
     final image = img.Image(width: 32, height: 32, numChannels: 4)..clear(img.ColorRgba8(20, 80, 150, 128));
     final png = img.encodePng(image);

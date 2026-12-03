@@ -215,7 +215,8 @@ void main() {
         'id': 'arc-$i',
         'title': 'arc-$i',
         'state': 'exited',
-        'scratch': true,
+        'scratch': i.isEven,
+        if (i.isOdd) 'projectId': 'a',
         'archived': true,
         'lastActiveAt': DateTime.now().subtract(Duration(hours: i + 1)).toUtc().toIso8601String(),
       });
@@ -227,6 +228,9 @@ void main() {
     await tester.pumpWidget(app(c));
     await tester.pump();
     expect(find.text('arc-7'), findsOneWidget);
+    final actions = find.byTooltip('보관 해제');
+    expect(actions, findsAtLeastNWidgets(8));
+    expect(tester.getCenter(actions.at(0)).dx, tester.getCenter(actions.at(1)).dx);
     expect(find.descendant(of: find.byType(ShaderMask), matching: find.text('arc-8')), findsOneWidget);
     expect(find.text('arc-9'), findsNothing);
     expect(find.text('4개 더 보기'), findsOneWidget);

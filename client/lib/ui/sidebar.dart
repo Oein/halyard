@@ -1025,15 +1025,13 @@ class SessionRow extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               if (subtitle != null) ...[
-                Flexible(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 90),
-                    child: Text(
-                      subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: p.muted),
-                    ),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: math.min(90, box.maxWidth * 0.25)),
+                  child: Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.muted),
                   ),
                 ),
                 const SizedBox(width: 6),

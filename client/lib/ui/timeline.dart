@@ -813,10 +813,15 @@ class MarkdownText extends StatelessWidget {
         // Not selectable on its own: the chat around it selects as one, so
         // a selection can run across paragraphs and messages.
         styleSheet: MarkdownStyleSheet.fromTheme(t).copyWith(
-          p: t.textTheme.bodyMedium,
+          // The Markdown renderer fixes the paragraph strut to this style.
+          // Leave room for inline code and its taller fallback glyphs.
+          p: t.textTheme.bodyMedium?.copyWith(height: 1.65),
           // See-through: the selection highlight is drawn under the text, and
           // an opaque background would hide it.
-          code: mono(context, size: 12.5).copyWith(backgroundColor: p.text.withValues(alpha: 0.09)),
+          code: mono(context, size: 12.5).copyWith(
+            height: kTextHeightNone,
+            backgroundColor: p.text.withValues(alpha: 0.09),
+          ),
           codeblockDecoration: BoxDecoration(
             color: p.code,
             borderRadius: BorderRadius.circular(8),
@@ -939,6 +944,7 @@ class _CodeBlockState extends State<_CodeBlock> {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final style = mono(context, size: 12.5);
     final (head, count) = _cut;
     final long = count > _maxLines;
     return Container(
@@ -972,7 +978,13 @@ class _CodeBlockState extends State<_CodeBlock> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.fromLTRB(10, 0, 10, long ? 2 : 10),
-            child: Text(long && !_all ? head : widget.code, style: mono(context, size: 12.5)),
+            child: Text(
+              long && !_all ? head : widget.code,
+              style: style.copyWith(height: kTextHeightNone),
+              // Keep regular rows readable while allowing a fallback font
+              // to increase the height of a line that needs extra room.
+              strutStyle: StrutStyle.fromTextStyle(style),
+            ),
           ),
           if (long)
             Padding(
