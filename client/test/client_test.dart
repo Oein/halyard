@@ -1269,6 +1269,54 @@ void main() {
     expect(josa('코덱스랑', '을', '를'), '코덱스랑을');
   });
 
+  testWidgets('session header puts crowded badges below the title and keeps the model visible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(950, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: SessionView(conn: conn, sessionId: 'header', embedded: true)),
+      ),
+    );
+    conn.controller('header').updateInfo(SessionInfo.fromJson({
+      'id': 'header',
+      'title': 'ARC Build Pipeline',
+      'cwd': '/projects/arc-android',
+      'agent': 'codex',
+      'chat': true,
+      'model': 'GPT-6.2 Ultra',
+      'state': 'working',
+      'permissionMode': 'bypassPermissions',
+      'agents': [
+        {'id': 'a1', 'type': 'Explore', 'running': true},
+        {'id': 'a2', 'type': 'Explore', 'running': true},
+      ],
+      'workflows': [
+        {'id': 'w1', 'running': true},
+      ],
+      'tasks': [
+        {'id': 't1', 'kind': 'shell', 'running': true},
+      ],
+    }));
+
+    final title = find.text('ARC Build Pipeline');
+    final model = find.text('GPT-6.2 Ultra').first;
+    final agents = find.byTooltip('실행 중인 에이전트 보기');
+    final tasks = find.byTooltip('실행 중인 백그라운드 작업 보기');
+    for (final width in [950.0, 375.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(tester.renderObject<RenderParagraph>(title).didExceedMaxLines, isFalse);
+      expect(tester.getTopLeft(agents).dy, greaterThan(tester.getBottomLeft(title).dy));
+      expect(tasks.hitTestable(), findsOneWidget);
+      expect(model.hitTestable(), findsOneWidget);
+      expect(tester.renderObject<RenderParagraph>(model).didExceedMaxLines, isFalse);
+    }
+  });
+
   testWidgets("on a phone the input's buttons fit: the mode reads whole, ultracode inside the effort", (tester) async {
     debugIsDesktop = false;
     addTearDown(() => debugIsDesktop = null);

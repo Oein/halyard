@@ -1336,9 +1336,6 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: p.border)),
       ),
-      // Narrow windows drop the less important bits rather than overflow:
-      // the controls at the end always show, the title keeps a share, and
-      // the pills between scroll sideways in what is left.
       child: LayoutBuilder(
         builder: (context, box) {
           final w = box.maxWidth;
@@ -1346,6 +1343,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           // more menu, the status to its icon.
           final tight = w < 300;
           final hidden = !widget.inspectorShown;
+          final model = info?.modelName ?? info?.model;
           final pills = <Widget>[
             Tooltip(
               message: w < 360 ? StatusIcon.label(state, agents: info?.agentsOnly ?? false) : '',
@@ -1404,62 +1402,39 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 tooltip: '실행 중인 백그라운드 작업 보기',
                 onTap: () => showTasks(context, ctl),
               ),
-            if ((info?.modelName ?? info?.model) != null && w >= 760)
-              Pill(info!.modelName ?? info.model!, color: p.muted, background: p.panel2, bold: false),
+            if (model != null) Pill(model, color: p.muted, background: p.panel2, bold: false),
           ];
-          return Row(
-            children: [
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, start) {
-                    // The title keeps at least this much; the pills get the rest
-                    // of the room they need, scrolling past it.
-                    final title = min(start.maxWidth, max(64.0, start.maxWidth * 0.4));
-                    return Row(
-                      children: [
-                        Expanded(
-                          child: Tooltip(
-                            message: compact ? '${info?.title ?? ''}\n$crumb' : info?.title ?? '',
-                            waitDuration: rowTooltipWait,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  info?.title ?? '',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600),
-                                ),
-                                if (!compact)
-                                  Text(
-                                    crumb,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: mono(context, color: p.muted),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: max(0.0, start.maxWidth - title - 12)),
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            primary: false,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                for (final (i, pill) in pills.indexed) ...[if (i > 0) const SizedBox(width: 6), pill],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
+          final badgesBelow = tight || (pills.length > 1 && (w < 760 || pills.length > 2));
+          final badges = Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: pills);
+          final title = Tooltip(
+            message: compact ? '${info?.title ?? ''}\n$crumb' : info?.title ?? '',
+            waitDuration: rowTooltipWait,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  info?.title ?? '',
+                  maxLines: !compact && w < 520 ? 2 : 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600),
                 ),
-              ),
+                if (!compact)
+                  Text(
+                    crumb,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context, color: p.muted),
+                  ),
+              ],
+            ),
+          );
+          final top = Row(
+            children: [
+              Expanded(child: title),
+              if (!badgesBelow) ...[
+                const SizedBox(width: 12),
+                ConstrainedBox(constraints: BoxConstraints(maxWidth: w * 0.33), child: badges),
+              ],
               const SizedBox(width: 8),
               if (info != null && !info.claude && info.chat) ...[
                 Tooltip(
@@ -1508,6 +1483,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 ),
               _moreMenu(info, folded: tight),
             ],
+          );
+          if (!badgesBelow) return top;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [top, SizedBox(height: compact ? 4 : 7), badges],
           );
         },
       ),
