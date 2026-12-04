@@ -19,6 +19,7 @@ import 'agent_icon.dart';
 import 'desktop_chrome.dart';
 import 'inspector.dart';
 import 'pair_screen.dart';
+import 'panel_swipe.dart';
 import 'ports_screen.dart';
 import 'palette.dart';
 import 'session_view.dart';
@@ -585,6 +586,35 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// How far in from the window's edge a swipe brings a hidden panel in.
+  static const _swipeEdge = 20.0;
+
+  /// Which swipe a touch at [at] in the body (of [size]) could be: from
+  /// the edge by a hidden panel, or across a shown one.
+  PanelSwipeKind? _swipeZone(AppState app, Offset at, Size size) {
+    if (_sidebarDrag) return null;
+    if (_sidebar) {
+      if (at.dx < app.sidebarWidth) return PanelSwipeKind.closeLeft;
+    } else if (at.dx < _swipeEdge) {
+      return PanelSwipeKind.openLeft;
+    }
+    if (_showInspector) {
+      if (at.dx > size.width - _inspectorShown) return PanelSwipeKind.closeRight;
+    } else if (_roomForInspector && _selected != null && at.dx > size.width - _swipeEdge) {
+      return PanelSwipeKind.openRight;
+    }
+    return null;
+  }
+
+  void _swiped(PanelSwipeKind kind) => setState(() {
+    switch (kind) {
+      case PanelSwipeKind.openLeft || PanelSwipeKind.closeLeft:
+        _sidebar = kind == PanelSwipeKind.openLeft;
+      case PanelSwipeKind.openRight || PanelSwipeKind.closeRight:
+        _inspector = kind == PanelSwipeKind.openRight;
+    }
+  });
+
   void _endSidebarDrag(AppState app) {
     setState(() {
       if (_sidebarFolded) _sidebar = false;
@@ -827,36 +857,40 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               Expanded(
-                child: Row(
-                  key: _bodyKey,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_sidebar || _sidebarDrag) ...[
-                      // Folded while dragged past its fold point: kept in
-                      // the tree (an empty box) so the drag goes on.
-                      if (_sidebarFolded)
-                        const SizedBox.shrink()
-                      else
-                        // Each pane its own layer: a scroll or a spinner in
-                        // one does not redraw the others, and Skia can keep
-                        // a still pane's picture between frames.
-                        SizedBox(
-                          width: app.sidebarWidth,
-                          child: RepaintBoundary(child: sidebar),
+                child: PanelSwipe(
+                  zoneAt: (at, size) => _swipeZone(app, at, size),
+                  onSwipe: _swiped,
+                  child: Row(
+                    key: _bodyKey,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_sidebar || _sidebarDrag) ...[
+                        // Folded while dragged past its fold point: kept in
+                        // the tree (an empty box) so the drag goes on.
+                        if (_sidebarFolded)
+                          const SizedBox.shrink()
+                        else
+                          // Each pane its own layer: a scroll or a spinner in
+                          // one does not redraw the others, and Skia can keep
+                          // a still pane's picture between frames.
+                          SizedBox(
+                            width: app.sidebarWidth,
+                            child: RepaintBoundary(child: sidebar),
+                          ),
+                        PaneResizer(
+                          onDrag: (_) {},
+                          onDragTo: (global) => _dragSidebar(app, global),
+                          onEnd: () => _endSidebarDrag(app),
+                          onReset: () => app.setPaneWidths(sidebar: AppState.defaultSidebarWidth, save: true),
                         ),
-                      PaneResizer(
-                        onDrag: (_) {},
-                        onDragTo: (global) => _dragSidebar(app, global),
-                        onEnd: () => _endSidebarDrag(app),
-                        onReset: () => app.setPaneWidths(sidebar: AppState.defaultSidebarWidth, save: true),
+                      ],
+                      // The panes show their sessions' titles and states:
+                      // they follow every push, the chrome above does not.
+                      Expanded(
+                        child: ListenableBuilder(listenable: conn, builder: (context, _) => _center(context)),
                       ),
                     ],
-                    // The panes show their sessions' titles and states:
-                    // they follow every push, the chrome above does not.
-                    Expanded(
-                      child: ListenableBuilder(listenable: conn, builder: (context, _) => _center(context)),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ],
@@ -1194,6 +1228,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _roomForInspector = room >= _minInspector;
     _showInspector = _inspector && _roomForInspector && sel != null;
     final inspectorWidth = app.inspectorWidth.clamp(_minInspector, room < _minInspector ? _minInspector : room);
+    _inspectorShown = inspectorWidth;
     final running = conn.sessions[sel]?.running ?? false;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1226,6 +1261,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   bool _roomForInspector = false, _showInspector = false;
+
+  /// The inspector's width as last laid out.
+  double _inspectorShown = 0;
 
   /// One pane: its tabs and the session it shows.
   Widget _pane(BuildContext context, PaneGroup g) {
