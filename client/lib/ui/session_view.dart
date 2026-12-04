@@ -1000,6 +1000,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                 onSendNow: info?.state == SessionState.working && info?.claude == true
                                     ? () async => guard(context, ctl.sendNow)
                                     : null,
+                                onDropQueued: info?.state == SessionState.working && info?.claude == true
+                                    ? (text) async => guard(context, () => ctl.dropQueued(text))
+                                    : null,
                                 agents: info?.agents ?? const [],
                                 onOpenAgent: (a) => showAgent(context, ctl, a),
                                 workflows: info?.workflows ?? const [],

@@ -473,6 +473,15 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return empty{}, m.SendNow(p.ID)
+	case "session.dropQueued":
+		p, err := decode[proto.SessionDropQueuedParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if p.Text == "" {
+			return nil, bad("text is empty")
+		}
+		return empty{}, m.DropQueued(p.ID, p.Text)
 	case "session.key":
 		p, err := decode[proto.SessionKeyParams](req.Params)
 		if err != nil {

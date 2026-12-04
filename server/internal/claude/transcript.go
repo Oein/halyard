@@ -373,7 +373,7 @@ func (p *Parser) parseQueue(l line, emit func(proto.Event)) {
 		// Every queued message back in the input (Esc, or the up arrow).
 		for _, q := range p.queue {
 			if q.shown {
-				emit(proto.Event{Kind: proto.KindUnqueued, Text: q.text})
+				emit(proto.Event{Kind: proto.KindUnqueued, Text: q.text, Input: proto.PoppedAll})
 			}
 		}
 		p.queue = nil

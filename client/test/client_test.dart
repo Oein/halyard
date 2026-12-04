@@ -2087,11 +2087,15 @@ void main() {
     await tester.tap(find.text('지금 보내기'));
     await tester.pump();
     expect(calls, contains('session.sendNow'));
+    await tester.tap(find.text('취소'));
+    await tester.pump();
+    expect(calls, contains('session.dropQueued'));
 
-    // Nothing to cut short once Claude is idle.
+    // Nothing to cut short or take back once Claude is idle.
     ctl.updateInfo(SessionInfo.fromJson({'id': 'sn', 'state': 'idle'}));
     await tester.pump();
     expect(find.text('지금 보내기'), findsNothing);
+    expect(find.text('취소'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

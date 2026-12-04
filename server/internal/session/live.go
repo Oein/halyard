@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,9 @@ type live struct {
 	gone      chan struct{} // closed after the process exits and is cleaned up
 	ready     chan struct{} // closed once the TUI accepts input
 	readyOnce sync.Once
+	// typing is held while sailboat types into the input box, so that a
+	// message sent and a queued one taken out (queue.go) do not mix keys.
+	typing sync.Mutex
 
 	mu         sync.Mutex
 	state      string
@@ -79,6 +83,8 @@ type live struct {
 	ports       map[int]proto.SharedPort // shared by Claude (share_port); gone with this live
 	agent       agents.Agent             // another agent than Claude Code (its ID set), see agent.go
 	codexQueue  []string                 // queued previews from the Codex TUI
+	queue       []string                 // Claude Code's queued messages, from the transcript
+	popAlls     int                      // times its queue was taken back into the input box
 	osc         string                   // the agent's last OSC 7501 state
 	sawWork     bool                     // the agent showed it was working since it was last idle or waiting
 	oscErr      bool                     // the agent reported an error not yet alerted (state=error)
@@ -373,6 +379,15 @@ func (l *live) onTranscriptEvents(ctx context.Context, evs []proto.Event, replay
 			}
 		case proto.KindInterrupted:
 			interrupted = true
+		case proto.KindQueued:
+			l.queue = append(l.queue, e.Text)
+		case proto.KindUnqueued:
+			if i := slices.Index(l.queue, e.Text); i >= 0 {
+				l.queue = slices.Delete(l.queue, i, i+1)
+			}
+			if bytes.Equal(e.Input, proto.PoppedAll) {
+				l.popAlls++
+			}
 		case proto.KindUltracode:
 			// Only this run's: a Claude Code started again starts with it
 			// off, whatever the transcript it resumes says.
@@ -1012,7 +1027,10 @@ func (l *live) input(text string) error {
 	if sh := l.startShell(text); sh != nil {
 		go l.watchShell(sh)
 	}
-	if err := l.proc.SendText(text); err != nil {
+	l.typing.Lock()
+	err := l.proc.SendText(text)
+	l.typing.Unlock()
+	if err != nil {
 		return err
 	}
 	// An Enter can be lost (typed before the input caught up with the

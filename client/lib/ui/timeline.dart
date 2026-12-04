@@ -398,12 +398,13 @@ class _ClaudeAvatar extends StatelessWidget {
 }
 
 /// What the chat's messages offer to do with the session: rewinding to
-/// before a prompt, and sending queued messages now.
+/// before a prompt, and sending queued messages now or taking one back.
 class ChatActions extends InheritedWidget {
   const ChatActions({
     super.key,
     required this.onRewind,
     this.onSendNow,
+    this.onDropQueued,
     this.agents = const [],
     this.onOpenAgent,
     this.workflows = const [],
@@ -433,12 +434,17 @@ class ChatActions extends InheritedWidget {
   /// the turn short; null while Claude is not working.
   final Future<void> Function()? onSendNow;
 
+  /// Takes one message out of Claude Code's queue, leaving the turn and
+  /// the other messages as they are; null while Claude is not working.
+  final Future<void> Function(String text)? onDropQueued;
+
   static ChatActions? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<ChatActions>();
 
   @override
   bool updateShouldNotify(ChatActions old) =>
       (old.onRewind == null) != (onRewind == null) ||
       (old.onSendNow == null) != (onSendNow == null) ||
+      (old.onDropQueued == null) != (onDropQueued == null) ||
       !identical(old.agents, agents) ||
       !identical(old.workflows, workflows);
 }
@@ -586,6 +592,25 @@ class _UserRowState extends State<_UserRow> {
                                 ),
                                 icon: const Icon(Icons.send, size: 12),
                                 label: const Text('지금 보내기'),
+                              ),
+                            ),
+                          ),
+                        // Only Claude Code's own queue: Codex's waiting
+                        // messages carry a label of their own.
+                        if (ChatActions.of(context)?.onDropQueued case final drop? when widget.queueLabel == null)
+                          SelectionContainer.disabled(
+                            child: Tooltip(
+                              message: '이 메시지를 대기열에서 뺍니다. 하던 일과 다른 대기 메시지는 그대로입니다',
+                              child: TextButton.icon(
+                                onPressed: () => drop(e.text),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  textStyle: const TextStyle(fontSize: 11),
+                                  foregroundColor: p.muted,
+                                ),
+                                icon: const Icon(Icons.close, size: 12),
+                                label: const Text('취소'),
                               ),
                             ),
                           ),

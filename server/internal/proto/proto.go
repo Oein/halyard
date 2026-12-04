@@ -123,7 +123,7 @@ const (
 	KindCommandOutput = "command_output" // Text
 	KindCompact       = "compact"        // context was compacted
 	KindQueued        = "queued"         // Text: typed while Claude was busy
-	KindUnqueued      = "unqueued"       // Text: left the queue, sent or dropped
+	KindUnqueued      = "unqueued"       // Text: left the queue, sent or dropped; Input: PoppedAll if taken back to the input
 	KindSummary       = "summary"        // Text: what compaction kept of the earlier conversation
 	KindShell         = "shell"          // Text: a command the user ran with "!"
 	KindShellOutput   = "shell_output"   // Text: its stdout and stderr
@@ -131,6 +131,11 @@ const (
 	KindGoal          = "goal"           // Text: the /goal condition; Input: GoalStatus
 	KindUltracode     = "ultracode"      // Text: "on" or "off", as Claude Code turned it
 )
+
+// PoppedAll is the Input of a KindUnqueued event for a message Claude Code
+// took back from its queue into its input box (the up arrow, or Esc),
+// rather than sent.
+var PoppedAll = json.RawMessage(`{"popAll":true}`)
 
 // TaskNote is a KindTask event's Input: Claude Code's notice about a
 // background task.
@@ -481,6 +486,13 @@ type ServerSetIdleStopParams struct {
 
 type IDParams struct {
 	ID string `json:"id"`
+}
+
+// SessionDropQueuedParams takes Text, a message typed while Claude
+// works, out of its queue.
+type SessionDropQueuedParams struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 type ProjectAddParams struct {

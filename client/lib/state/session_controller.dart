@@ -460,6 +460,11 @@ class SessionController extends ChangeNotifier {
   /// turn short (Ctrl+X Ctrl+S in Claude Code).
   Future<void> sendNow() => _server.call('session.sendNow', {'id': id});
 
+  /// Takes [text] out of the messages queued while Claude works; the
+  /// others go on waiting, and so does Claude's turn.
+  Future<void> dropQueued(String text) =>
+      _server.call('session.dropQueued', {'id': id, 'text': text}, const Duration(seconds: 30));
+
   Future<void> setFast(bool enabled) async {
     final result = await _server.call(
       'session.setFast',

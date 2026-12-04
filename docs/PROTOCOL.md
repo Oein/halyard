@@ -70,6 +70,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.resume` | `{id}` | `SessionInfo` (`claude --resume`으로 실행) |
 | `session.kill` | `{id}` | `{}` |
 | `session.sendNow` | `{id}` | `{}`. 작업 중에 대기열에 들어간 메시지를 바로 보냄(Claude Code의 Ctrl+X Ctrl+S): 진행 중인 턴은 거기서 끊긴다. `working`일 때만 |
+| `session.dropQueued` | `{id, text}` | `{}`. 작업 중에 대기열에 들어간 메시지 `text` 하나를 뺌: Claude Code는 대기열을 통째로만 입력창에 되돌리므로(↑, transcript의 `popAll`) 서버가 ↑로 꺼내 입력창을 비우고(Ctrl+U·Backspace, 턴은 끊지 않음) 나머지를 순서대로 다시 입력한다. Claude Code 세션이 `working`일 때만. 터미널 입력창에 쓰던 글이 있어 꺼내지 못하면 아무것도 지우지 않고 오류 |
 | `session.rewind` | `{id, uuid, restore?}` | `{text}`. 프롬프트(`uuid`) 전으로 되돌림(Claude Code의 Esc Esc 화면을 Sailboat가 조작). `restore`: `Restore code and conversation`(기본, 코드 변경이 없으면 대화만), `Restore conversation`, `Restore code`. 실행 중이고 `idle`일 때만. `text`는 그 프롬프트로, Claude Code가 입력창에 되돌려 놓은 것은 Sailboat가 지운다. transcript는 갈래로 남으므로 이벤트는 현재 갈래만 보내고(`uuid`/`parent`로 계산), 갈래에서 빠진 이벤트가 생기면 `transcriptId`가 `<id>#<빠진 수>`로 바뀌어 클라이언트가 다시 받는다 |
 | `session.delete` | `{id}` | `{}`. scratch 세션이면 폴더도 삭제 |
 | `session.rename` | `{id, title}` | `SessionInfo` |
@@ -153,7 +154,7 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 | `task` | `text`, `isError`, `toolUseId`, `input: {taskId, status?, event?, outputFile?}`. 백그라운드 명령·Monitor·에이전트가 끝났거나(`status`) Monitor가 이벤트를 보냈다는(`event`) Claude Code의 알림(`<task-notification>`). 실패하면 `isError` |
 | `goal` | `text`: `/goal` 조건, `input`: `{status, reason?, iterations?, durationMs?}`. `status`는 `set`(설정), `checked`(턴이 끝날 때 확인했지만 아직 — `reason`), `met`(달성), `failed`(불가능하다고 판단), `cleared`(사용자가 해제) |
 | `shell` / `shell_output` | `text`. 사용자가 `!`로 실행한 명령과 그 출력(stdout, stderr 합침) |
-| `queued` / `unqueued` | `text`. Claude가 일하는 동안 입력해 대기열에 든 메시지, 그리고 대기열에서 빠짐(보냈거나 버림) |
+| `queued` / `unqueued` | `text`. Claude가 일하는 동안 입력해 대기열에 든 메시지, 그리고 대기열에서 빠짐(보냈거나 버림). 입력창으로 되돌려진 `unqueued`(↑·Esc)에는 `input: {"popAll": true}` |
 
 모든 이벤트에 `time`이 있고, 서브에이전트 이벤트에는 `sidechain`도 붙습니다.
 

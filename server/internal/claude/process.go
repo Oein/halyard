@@ -220,21 +220,40 @@ func (p *Process) setsize(cols, rows int) error {
 // new line (CR submits), and the text goes in small pieces with a pause
 // between them, since a large piece arriving at once is taken for a paste
 // too. The Enter that submits follows separately.
-func (p *Process) SendText(text string) error {
+func (p *Process) SendText(text string) error { return TypeText(p, text) }
+
+// TypeText is SendText to any terminal input w.
+func TypeText(w interface{ Write([]byte) error }, text string) error {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if text == "" {
-		return p.Write([]byte("\r"))
+		return w.Write([]byte("\r"))
 	}
 	for i, piece := range typingPieces(text) {
 		if i > 0 {
 			time.Sleep(10 * time.Millisecond)
 		}
-		if err := p.Write([]byte(piece)); err != nil {
+		if err := w.Write([]byte(piece)); err != nil {
 			return err
 		}
 	}
 	time.Sleep(150 * time.Millisecond)
-	return p.Write([]byte("\r"))
+	return w.Write([]byte("\r"))
+}
+
+// ClearLines empties Claude Code's input box of up to n lines, with the
+// cursor at its end, and does not interrupt a turn as Ctrl+C or Esc
+// would: Ctrl+U takes a line's text, Backspace the line break before it.
+// Either does nothing in an empty box.
+func ClearLines(w interface{ Write([]byte) error }, n int) error {
+	for range n {
+		for _, k := range []byte{0x15, 0x7f} {
+			if err := w.Write([]byte{k}); err != nil {
+				return err
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return nil
 }
 
 // typingPieces cuts text into what SendText writes at a time: lines, and
