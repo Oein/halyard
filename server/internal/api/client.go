@@ -17,6 +17,7 @@ import (
 	"remotecl/server/internal/secure"
 	"remotecl/server/internal/session"
 	"remotecl/server/internal/store"
+	"remotecl/server/internal/sysstat"
 )
 
 type client struct {
@@ -550,6 +551,8 @@ func (c *client) handle(req proto.Request) (any, error) {
 			go m.RefreshUsage()
 		}
 		return orEmpty(m.Usage()), nil
+	case "system.get":
+		return sysstat.Get(), nil
 	case "agent.list":
 		return m.Agents(), nil
 	case "shell.list":

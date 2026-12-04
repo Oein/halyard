@@ -21,6 +21,7 @@ import 'shells.dart';
 import 'files_screen.dart';
 import 'history_screen.dart';
 import 'theme.dart';
+import 'server_stats.dart';
 import 'usage.dart';
 import 'widgets.dart';
 
@@ -410,8 +411,12 @@ class _SidebarState extends State<Sidebar> {
       case 'resume':
         await guard(context, ctl.resume);
       case 'doNotDisturb':
-        await editMute(context, name: s.title, until: s.muteUntil,
-          set: (minutes) => widget.conn.setMute('session', minutes, id: s.id));
+        await editMute(
+          context,
+          name: s.title,
+          until: s.muteUntil,
+          set: (minutes) => widget.conn.setMute('session', minutes, id: s.id),
+        );
       case 'archive':
         await guard(context, () => ctl.archive(!s.archived));
       case 'delete':
@@ -442,8 +447,7 @@ class _SidebarState extends State<Sidebar> {
             Expanded(
               child: Text('${_picked.length}개 선택됨', style: const TextStyle(fontWeight: FontWeight.w500)),
             ),
-            if (running)
-              IconBtn(icon: Icons.stop_circle_outlined, tooltip: '세션 멈추기', onPressed: () => _bulk('stop')),
+            if (running) IconBtn(icon: Icons.stop_circle_outlined, tooltip: '세션 멈추기', onPressed: () => _bulk('stop')),
             IconBtn(icon: Icons.archive_outlined, tooltip: '보관', onPressed: () => _bulk('archive')),
             IconBtn(icon: Icons.delete_outline, tooltip: '삭제…', color: p.red, onPressed: () => _bulk('delete')),
             IconBtn(icon: Icons.close, tooltip: '선택 해제', onPressed: () => setState(_picked.clear)),
@@ -800,25 +804,10 @@ class _SidebarState extends State<Sidebar> {
             conn: conn,
             agent: widget.selected == null ? null : (conn.sessions[widget.selected]?.agent ?? 'claude'),
           ),
-          Container(
+          DeviceFooter(
+            conn: conn,
+            deviceName: app.deviceName,
             padding: compact ? const EdgeInsets.fromLTRB(10, 6, 10, 8) : const EdgeInsets.fromLTRB(14, 8, 14, 10),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: p.border)),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.laptop_mac, size: 14, color: p.muted),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    app.deviceName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: p.muted),
-                  ),
-                ),
-              ],
-            ),
           ),
         ],
       ),
@@ -1107,8 +1096,12 @@ class _ProjectRow extends StatelessWidget {
         );
         if (id != null) onOpenSession(id);
       case 'doNotDisturb':
-        await editMute(context, name: project.name, until: project.muteUntil,
-          set: (minutes) => conn.setMute('project', minutes, id: project.id));
+        await editMute(
+          context,
+          name: project.name,
+          until: project.muteUntil,
+          set: (minutes) => conn.setMute('project', minutes, id: project.id),
+        );
       case 'worktree':
         await guard(context, () => conn.updateProject(project.id, alwaysWorktree: !project.alwaysWorktree));
       case 'rename':
