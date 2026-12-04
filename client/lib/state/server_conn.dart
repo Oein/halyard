@@ -227,6 +227,10 @@ class ServerConn extends ChangeNotifier {
 
   bool get connected => status == LinkStatus.connected;
 
+  /// The connection calls go over now, compared by identity: a reply
+  /// awaited on one since replaced may never come.
+  Object? get link => _conn;
+
   List<SessionInfo> sessionsOf(String? projectId) {
     final l =
         sessions.values.where((s) => !s.archived && (projectId == null ? s.scratch : s.projectId == projectId)).toList()

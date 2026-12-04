@@ -141,17 +141,37 @@ class SessionController extends ChangeNotifier {
   bool _syncing = false;
   final List<TimelineEvent> _held = [];
 
+  // A resync asked for while one runs is not dropped: it runs again once
+  // that one ends. One begun on a connection since gone (its reply may
+  // never come) is given up for one on the new connection, which is the
+  // only one the server pushes this session's events on once subscribed.
+  int _syncGen = 0;
+  Object? _syncLink;
+  bool _syncAgain = false;
+  Timer? _syncRetry;
+
   /// (Re)subscribes, fetching only what is missing.
   Future<void> resync() async {
-    if (_syncing) return;
+    final link = _server.link;
+    if (_syncing && identical(link, _syncLink)) {
+      _syncAgain = true;
+      return;
+    }
+    _syncRetry?.cancel();
+    _syncRetry = null;
+    final gen = ++_syncGen;
     _syncing = true;
+    _syncLink = link;
+    _syncAgain = false;
     loading = events.isEmpty;
     error = null;
     notifyListeners();
+    var timedOut = false;
     try {
       for (var attempt = 0; attempt < 2; attempt++) {
         final since = events.isEmpty ? 0 : events.last.seq;
         final r = await _server.call('session.subscribe', {'id': id, 'sinceSeq': since}) as Map<String, dynamic>;
+        if (gen != _syncGen || removed) return; // given up for a newer one
         final s = SessionInfo.fromJson(r['session'] as Map<String, dynamic>);
         final evs = [for (final e in r['events'] as List) TimelineEvent.fromJson(e as Map<String, dynamic>)];
         // A different transcript, or a different view of it (sailboat names
@@ -174,14 +194,34 @@ class SessionController extends ChangeNotifier {
         break;
       }
     } catch (e) {
-      error = e.toString();
+      if (gen == _syncGen) {
+        error = e.toString();
+        timedOut = e is TimeoutException;
+      }
     } finally {
-      _syncing = false;
-      loading = false;
-      final held = List.of(_held);
-      _held.clear();
-      if (held.isNotEmpty) addEvents(held);
-      notifyListeners();
+      if (gen == _syncGen) {
+        _syncing = false;
+        _syncLink = null;
+        loading = false;
+        final held = List.of(_held);
+        _held.clear();
+        if (held.isNotEmpty) addEvents(held);
+        if (!removed && _server.connected) {
+          if (_syncAgain) {
+            _syncAgain = false;
+            unawaited(resync());
+          } else if (timedOut) {
+            // The connection is up but the reply never came: the
+            // subscription may not have been made, and with none no event
+            // arrives to show a gap. Ask again.
+            _syncRetry = Timer(const Duration(seconds: 3), () {
+              _syncRetry = null;
+              if (!removed) unawaited(resync());
+            });
+          }
+        }
+        notifyListeners();
+      }
     }
   }
 
@@ -273,6 +313,7 @@ class SessionController extends ChangeNotifier {
   @override
   void dispose() {
     _promptTimer?.cancel();
+    _syncRetry?.cancel();
     super.dispose();
   }
 

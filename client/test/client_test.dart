@@ -484,6 +484,47 @@ void main() {
     expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
   });
 
+  test('a resync asked for while one runs is done after it, not dropped', () async {
+    final conn = _LinkConn(await DhKeyPair.generate());
+    final ctl = SessionController(conn, 's', null);
+    final first = ctl.resync();
+    expect(conn.calls, hasLength(1));
+    // Asked again before the first reply (a gap seen, a reconnect on the
+    // same link): it waits for the first rather than being lost.
+    final second = ctl.resync();
+    expect(conn.calls, hasLength(1));
+    conn.calls[0].reply.complete(_snapshot([1, 2]));
+    await first;
+    await second;
+    await pumpEventQueue();
+    expect(conn.calls, hasLength(2));
+    expect(conn.calls[1].params['sinceSeq'], 2);
+    conn.calls[1].reply.complete(_snapshot([3]));
+    await pumpEventQueue();
+    expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
+  });
+
+  test('a resync on a new connection is not held up by one stuck on the old', () async {
+    final conn = _LinkConn(await DhKeyPair.generate());
+    final ctl = SessionController(conn, 's', null);
+    unawaited(ctl.resync());
+    // The connection is replaced while the subscribe's reply is awaited.
+    conn.currentLink = Object();
+    unawaited(ctl.resync());
+    expect(conn.calls, hasLength(2), reason: 'subscribed again on the new connection');
+    conn.calls[1].reply.complete(_snapshot([1, 2, 3]));
+    await pumpEventQueue();
+    expect(ctl.events.map((e) => e.seq), [1, 2, 3]);
+    // Live events go on arriving, not held back by the stuck call.
+    ctl.addEvents([ev(4, EventKind.assistantText, text: 'd')]);
+    expect(ctl.events.map((e) => e.seq), [1, 2, 3, 4]);
+    // The old reply, coming at last, changes nothing.
+    conn.calls[0].reply.complete(_snapshot([1]));
+    await pumpEventQueue();
+    expect(ctl.events.map((e) => e.seq), [1, 2, 3, 4]);
+    expect(conn.calls, hasLength(2));
+  });
+
   testWidgets('zoom lays out a smaller window and maps taps and menus into it', (tester) async {
     tester.view.physicalSize = const Size(800, 600);
     tester.view.devicePixelRatio = 1;
@@ -2795,4 +2836,43 @@ class _SlowConn extends ServerConn {
 
   @override
   Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) => reply.future;
+}
+
+Map<String, dynamic> _snapshot(List<int> seqs) => {
+  'session': {'id': 's', 'state': 'idle', 'transcriptId': 's'},
+  'events': [
+    for (final n in seqs) {'seq': n, 'kind': 'assistant_text', 'text': 't$n'},
+  ],
+};
+
+class _LinkCall {
+  _LinkCall(this.params);
+  final Map<String, dynamic> params;
+  final reply = Completer<dynamic>();
+}
+
+/// A connected server whose connection can be swapped, answering each
+/// call when the test says.
+class _LinkConn extends ServerConn {
+  _LinkConn(DhKeyPair key)
+    : super(
+        profile: ServerProfile(serverId: 'x', name: 't', url: 'http://127.0.0.1:1', serverKey: Uint8List(32)),
+        identity: key,
+        deviceName: 't',
+        onProfileChanged: () async {},
+      ) {
+    status = LinkStatus.connected;
+  }
+  Object currentLink = Object();
+  final calls = <_LinkCall>[];
+
+  @override
+  Object? get link => currentLink;
+
+  @override
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) {
+    final c = _LinkCall(Map<String, dynamic>.from(params as Map));
+    calls.add(c);
+    return c.reply.future;
+  }
 }
