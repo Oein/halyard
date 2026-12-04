@@ -30,6 +30,9 @@ class MainFlutterWindow: NSWindow {
           self.nativeFullScreen = native
         }
         result(nil)
+      case "titleBarDoubleClick":
+        self.titleBarDoubleClick()
+        result(nil)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -106,6 +109,54 @@ class MainFlutterWindow: NSWindow {
       return true
     }
     return super.performKeyEquivalent(with: event)
+  }
+
+  /// AppKit zooms the window for a double click anywhere in the title
+  /// bar's strip, which here is the app's own bar: two quick presses of one
+  /// of its buttons would resize the window. Such a click reaches the app as
+  /// a single one (Flutter tells double clicks by itself), and the bar's
+  /// empty part asks for the system's double-click action when it sees one
+  /// (titleBarDoubleClick). The traffic lights keep theirs.
+  override func sendEvent(_ event: NSEvent) {
+    super.sendEvent(singleClickInTitleBar(event) ?? event)
+  }
+
+  private func singleClickInTitleBar(_ event: NSEvent) -> NSEvent? {
+    guard event.type == .leftMouseDown || event.type == .leftMouseUp,
+      event.clickCount > 1,
+      !styleMask.contains(.fullScreen),
+      event.locationInWindow.y >= frame.height - titleBarHeight
+    else { return nil }
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      if let button = standardWindowButton(kind), let bar = button.superview,
+        button.frame.contains(bar.convert(event.locationInWindow, from: nil))
+      {
+        return nil
+      }
+    }
+    return NSEvent.mouseEvent(
+      with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+      timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+      eventNumber: event.eventNumber, clickCount: 1, pressure: event.pressure)
+  }
+
+  /// A double click on the title bar's empty part does what System Settings
+  /// says (Desktop & Dock, "Double-click a window's title bar to").
+  private func titleBarDoubleClick() {
+    if simpleFullScreen || styleMask.contains(.fullScreen) { return }
+    let defaults = UserDefaults.standard
+    var action = defaults.string(forKey: "AppleActionOnDoubleClick")
+    if action == nil, defaults.bool(forKey: "AppleMiniaturizeOnDoubleClick") {
+      action = "Minimize"
+    }
+    switch action ?? "Maximize" {
+    case "None":
+      break
+    case "Minimize":
+      miniaturize(nil)
+    default:
+      zoom(nil)
+    }
   }
 
   /// macOS's own full screen (a Space of its own), the default. Off, the

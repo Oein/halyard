@@ -2,9 +2,11 @@
 // (drag to move, double-click to maximize, window buttons), and its menus
 // come from one list of commands — the macOS menu bar on a Mac, a menu
 // inside the title bar on Windows and Linux, and keyboard shortcuts on all.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
@@ -380,6 +382,28 @@ class InBarMenu extends StatelessWidget {
   }
 }
 
+/// A double click on the title bar's empty part. On a Mac it does what
+/// System Settings says (zoom, minimize or nothing: MainFlutterWindow.swift);
+/// elsewhere it maximizes the window or restores it.
+@visibleForTesting
+Future<void> Function() titleBarDoubleClick = _titleBarDoubleClick;
+
+Future<void> _titleBarDoubleClick() async {
+  if (!kIsWeb && Platform.isMacOS) {
+    try {
+      await const MethodChannel('remote_cl/window').invokeMethod('titleBarDoubleClick');
+      return;
+    } on MissingPluginException {
+      // An older runner: fall through.
+    }
+  }
+  if (await windowManager.isMaximized()) {
+    await windowManager.unmaximize();
+  } else {
+    await windowManager.maximize();
+  }
+}
+
 /// The app's title bar: drag to move, double-click to maximize, window
 /// buttons on Windows and Linux, room for the traffic lights on a Mac.
 class TitleBar extends StatefulWidget {
@@ -414,6 +438,25 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
   void dispose() {
     if (isDesktop) windowManager.removeListener(this);
     super.dispose();
+  }
+
+  // The bar's last press, to tell a double click: two presses of the
+  // primary button close in time and on (nearly) the same spot. Flutter's
+  // double tap lets the second land 100 px away, so quick presses on the
+  // gaps between the bar's buttons resized the window.
+  Duration? _lastDownAt;
+  Offset? _lastDownPos;
+
+  void _barPointerDown(PointerDownEvent e) {
+    if (e.buttons != kPrimaryButton) return;
+    final at = _lastDownAt, pos = _lastDownPos;
+    if (at != null && pos != null && e.timeStamp - at <= kDoubleTapTimeout && (e.position - pos).distance <= 4) {
+      _lastDownAt = _lastDownPos = null;
+      unawaited(titleBarDoubleClick());
+      return;
+    }
+    _lastDownAt = e.timeStamp;
+    _lastDownPos = e.position;
   }
 
   @override
@@ -482,16 +525,13 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
             ? Stack(
                 fit: StackFit.expand,
                 children: [
-                  GestureDetector(
+                  Listener(
                     behavior: HitTestBehavior.opaque,
-                    onPanStart: (_) => windowManager.startDragging(),
-                    onDoubleTap: () async {
-                      if (await windowManager.isMaximized()) {
-                        await windowManager.unmaximize();
-                      } else {
-                        await windowManager.maximize();
-                      }
-                    },
+                    onPointerDown: _barPointerDown,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (_) => windowManager.startDragging(),
+                    ),
                   ),
                   row,
                 ],
