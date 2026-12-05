@@ -212,21 +212,95 @@ abstract final class LocalServer {
 
   /// How other devices reach the local sailboat, from its config: not at all
   /// (loopback, no tunnel), on this network (direct, on every interface),
-  /// or over the internet (a cloudflared quick tunnel).
+  /// over the internet (a cloudflared quick tunnel), or at the user's own
+  /// domain (a cloudflared named tunnel).
   static Future<LocalShare> share() async {
     final mode = (await _readConfig())['tunnel'];
     return switch (mode is Map ? mode['mode'] : null) {
       'direct' => LocalShare.network,
       'quick' => LocalShare.internet,
+      'named' => LocalShare.domain,
       _ => LocalShare.off,
     };
   }
 
+  /// The own-domain tunnel in the config, to fill in the form with: its
+  /// hostname, and whether a token is saved.
+  static Future<({String hostname, bool hasToken})> domain() async {
+    final t = (await _readConfig())['tunnel'];
+    final tunnel = t is Map ? t : const {};
+    final host = tunnel['mode'] == 'direct' ? '' : '${tunnel['hostname'] ?? ''}';
+    return (hostname: host, hasToken: '${tunnel['token'] ?? ''}'.isNotEmpty);
+  }
+
+  /// The token in what the Cloudflare dashboard shows: the token alone, or a
+  /// command that ends in it ("cloudflared service install eyJ..."); null if
+  /// there is none.
+  static String? parseToken(String s) {
+    var tok = '';
+    for (final f in s.trim().split(RegExp(r'\s+'))) {
+      if (f.startsWith('eyJ') && f.length > tok.length) tok = f;
+    }
+    if (tok.isEmpty) return null;
+    try {
+      final m = jsonDecode(utf8.decode(base64.decode(base64.normalize(tok))));
+      if (m is Map && m['a'] is String && m['t'] is String && m['s'] is String) return tok;
+    } catch (_) {}
+    return null;
+  }
+
+  /// The hostname in what was typed ("https://rcl.example.com/"); null if it
+  /// is not one.
+  static String? parseHostname(String s) {
+    var h = s.trim();
+    final i = h.indexOf('://');
+    if (i >= 0) h = h.substring(i + 3);
+    h = h.replaceAll(RegExp(r'/+$'), '').toLowerCase();
+    if (h.isEmpty || !h.contains('.') || RegExp(r'[/:@\s]').hasMatch(h)) return null;
+    return h;
+  }
+
+  /// Why [url] does not reach the sailboat with [serverId] (any sailboat, if
+  /// empty), or null once it does. A new tunnel takes some seconds to come
+  /// up, so this keeps trying for [patience].
+  static Future<String?> probe(String url, String serverId, {Duration patience = const Duration(seconds: 30)}) async {
+    final deadline = DateTime.now().add(patience);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      while (true) {
+        String? why;
+        try {
+          final req = await client.getUrl(Uri.parse('${url.replaceAll(RegExp(r'/+$'), '')}/healthz'));
+          final res = await req.close().timeout(const Duration(seconds: 8));
+          final body = await res.transform(utf8.decoder).join();
+          if (res.statusCode != 200) {
+            why = 'HTTP ${res.statusCode}';
+          } else {
+            final m = jsonDecode(body);
+            final id = m is Map ? '${m['serverId'] ?? ''}' : '';
+            if (id.isEmpty) {
+              why = 'Sailboat가 아닌 것이 응답합니다';
+            } else if (serverId.isNotEmpty && id != serverId) {
+              why = '다른 Sailboat가 응답합니다';
+            }
+          }
+        } catch (e) {
+          why = e is SocketException || e is HandshakeException ? '접속할 수 없음' : '$e';
+        }
+        if (why == null || DateTime.now().isAfter(deadline)) return why;
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// Changes how devices reach sailboat while leaving the running process up.
-  /// A quick tunnel uses [rendezvous] if one has not been configured yet.
-  static Future<void> setShare(LocalShare mode, {String? rendezvous}) async {
+  /// A tunnel uses [rendezvous] if one has not been configured yet; the own
+  /// domain uses [hostname] and [token], or those saved before.
+  static Future<void> setShare(LocalShare mode, {String? rendezvous, String? hostname, String? token}) async {
     if (_switchingShare) throw const LocalServerException('공유 방식 변경이 진행 중입니다.');
-    if (mode == LocalShare.internet && cloudflared() == null) {
+    if ((mode == LocalShare.internet || mode == LocalShare.domain) && cloudflared() == null) {
       throw LocalServerException(
         _win
             ? 'cloudflared가 필요합니다. PowerShell에서 winget install Cloudflare.cloudflared로 설치하세요.'
@@ -237,7 +311,7 @@ abstract final class LocalServer {
     try {
       await _starting;
       final previous = await _config.exists() ? await _config.readAsString() : null;
-      if (!await _writeConfig(mode: mode, rendezvous: rendezvous)) return;
+      if (!await _writeConfig(mode: mode, rendezvous: rendezvous, hostname: hostname, token: token)) return;
       final changed = await _config.readAsString();
       try {
         if (await running() || await _listening()) {
@@ -307,18 +381,20 @@ abstract final class LocalServer {
   }
 
   /// Keeps the config in the shape [mode] needs (by default, the one it is
-  /// in), on a port picked once and kept: loopback for off and internet,
+  /// in), on a port picked once and kept: loopback for off and the tunnels,
   /// every interface plus this Mac's current address for the network.
   /// A config sailboat wrote with its own defaults (a quick tunnel, before the
   /// app wrote one) is set to off. Returns whether the file changed.
-  static Future<bool> _writeConfig({LocalShare? mode, String? rendezvous}) async {
+  static Future<bool> _writeConfig({LocalShare? mode, String? rendezvous, String? hostname, String? token}) async {
     final cfg = await _readConfig();
     final before = jsonEncode(cfg);
     final tunnel = cfg['tunnel'] is Map ? Map<String, dynamic>.from(cfg['tunnel'] as Map) : <String, dynamic>{};
+    final wasDirect = tunnel['mode'] == 'direct';
     final addr = cfg['listenAddr'] as String? ?? '';
     // sailboat's own default config has a quick tunnel on 127.0.0.1:7878; the
     // app always picks its own port, so that one is not a choice.
     final ours = RegExp(r'^(127\.0\.0\.1|0\.0\.0\.0):\d+$').hasMatch(addr) && addr != '127.0.0.1:7878';
+    final asked = mode != null;
     mode ??= ours ? await share() : LocalShare.off;
     var port = ours ? addr.substring(addr.lastIndexOf(':') + 1) : null;
     if (port == null) {
@@ -339,12 +415,26 @@ abstract final class LocalServer {
       case LocalShare.internet:
         cfg['listenAddr'] = '127.0.0.1:$port';
         tunnel['mode'] = 'quick';
-        final r = cfg['rendezvous'] is Map ? Map<String, dynamic>.from(cfg['rendezvous'] as Map) : <String, dynamic>{};
-        if ((r['url'] as String? ?? '').isEmpty && rendezvous != null && rendezvous.isNotEmpty) {
-          cfg['rendezvous'] = {...r, 'url': rendezvous};
+      case LocalShare.domain:
+        cfg['listenAddr'] = '127.0.0.1:$port';
+        if (hostname != null) tunnel['hostname'] = hostname;
+        if (token != null) tunnel['token'] = token;
+        if (wasDirect && hostname == null) tunnel.remove('hostname');
+        if (asked && ('${tunnel['hostname'] ?? ''}'.isEmpty || '${tunnel['token'] ?? ''}'.isEmpty)) {
+          throw const LocalServerException('도메인과 터널 토큰을 입력하세요.');
         }
+        tunnel['mode'] = 'named';
     }
-    if (mode != LocalShare.network) tunnel.remove('hostname');
+    if (mode == LocalShare.internet || mode == LocalShare.domain) {
+      // Devices paired at an earlier address find the new one through it.
+      final r = cfg['rendezvous'] is Map ? Map<String, dynamic>.from(cfg['rendezvous'] as Map) : <String, dynamic>{};
+      if ((r['url'] as String? ?? '').isEmpty && rendezvous != null && rendezvous.isNotEmpty) {
+        cfg['rendezvous'] = {...r, 'url': rendezvous};
+      }
+    }
+    // A direct address means nothing to a tunnel; the own domain's hostname
+    // is kept so that it is filled in next time.
+    if (wasDirect && mode != LocalShare.network && mode != LocalShare.domain) tunnel.remove('hostname');
     cfg['tunnel'] = tunnel;
     if (jsonEncode(cfg) == before) return false;
     await _saveConfig('${const JsonEncoder.withIndent('  ').convert(cfg)}\n');
@@ -410,7 +500,10 @@ abstract final class LocalServer {
       if (line.startsWith('p')) pid = line.substring(1);
       if (!line.startsWith('c') || pid == null) continue;
       final name = line.substring(1);
-      if (name == 'sailboat' || name == 'rcld' || name.startsWith('sailboat-darwin') || name.startsWith('rcld-darwin-')) {
+      if (name == 'sailboat' ||
+          name == 'rcld' ||
+          name.startsWith('sailboat-darwin') ||
+          name.startsWith('rcld-darwin-')) {
         final process = int.tryParse(pid);
         if (process != null) Process.killPid(process);
       }
@@ -426,7 +519,7 @@ abstract final class LocalServer {
   }
 }
 
-enum LocalShare { off, network, internet }
+enum LocalShare { off, network, internet, domain }
 
 class LocalServerException implements Exception {
   const LocalServerException(this.message);

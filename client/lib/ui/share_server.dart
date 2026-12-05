@@ -39,6 +39,16 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
   LocalShare? _share;
   Timer? _tick;
 
+  /// The own-domain form: open while the domain is being chosen, before it
+  /// is applied.
+  bool _domainForm = false;
+  final _host = TextEditingController();
+  final _token = TextEditingController();
+  bool _hasToken = false;
+  String? _service; // where the tunnel's public hostname should point
+  String? _reach; // whether the domain reaches this server; null: unchecked
+  bool _reached = false;
+
   ServerConn get conn => widget.conn;
   bool get _local => conn.profile.local;
 
@@ -56,14 +66,24 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
   void dispose() {
     conn.removeListener(_changed);
     _tick?.cancel();
+    _host.dispose();
+    _token.dispose();
     super.dispose();
   }
 
   Future<void> _start() async {
     if (_local) {
       final s = await LocalServer.share();
+      final d = await LocalServer.domain();
+      final service = await LocalServer.url();
       if (!mounted) return;
-      setState(() => _share = s);
+      setState(() {
+        _share = s;
+        _host.text = d.hostname;
+        _hasToken = d.hasToken;
+        _service = service;
+      });
+      if (s == LocalShare.domain) unawaited(_checkDomain());
       if (s == LocalShare.off) return;
     }
     await _make();
@@ -75,7 +95,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
     final scheme = Uri.tryParse(url ?? '')?.scheme;
     return switch (_share) {
       LocalShare.network => scheme == 'http',
-      LocalShare.internet => scheme == 'https',
+      LocalShare.internet || LocalShare.domain => scheme == 'https',
       _ => false,
     };
   }
@@ -122,8 +142,8 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
     }
   }
 
-  Future<void> _setShare(LocalShare s) async {
-    if (s == _share) return;
+  Future<void> _setShare(LocalShare s, {String? hostname, String? token}) async {
+    if (s == _share && s != LocalShare.domain) return;
     final app = AppScope.of(context);
     // A quick tunnel moves on every restart; borrow a rendezvous from a
     // server that has one so devices can follow it.
@@ -134,12 +154,20 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
       _error = null;
     });
     try {
-      await LocalServer.setShare(s, rendezvous: rendezvous);
+      await LocalServer.setShare(s, rendezvous: rendezvous, hostname: hostname, token: token);
+      final service = await LocalServer.url();
       if (!mounted) return;
       setState(() {
         _share = s;
+        _service = service;
         _error = s == LocalShare.off ? null : '외부 주소를 기다리는 중…';
+        if (s == LocalShare.domain) {
+          _domainForm = false;
+          _hasToken = true;
+          _token.clear();
+        }
       });
+      if (s == LocalShare.domain) unawaited(_checkDomain());
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
@@ -147,6 +175,119 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
     }
     // _changed makes a link when server.info reports the new address.
     if (mounted && s != LocalShare.off) _changed();
+  }
+
+  Future<void> _applyDomain() async {
+    final host = LocalServer.parseHostname(_host.text);
+    if (host == null) {
+      setState(() => _error = '도메인을 rcl.example.com 형식으로 입력하세요.');
+      return;
+    }
+    String? token;
+    if (_token.text.trim().isNotEmpty) {
+      token = LocalServer.parseToken(_token.text);
+      if (token == null) {
+        setState(() => _error = '터널 토큰이 아닙니다. Cloudflare 대시보드에서 설치 명령을 다시 복사하세요.');
+        return;
+      }
+    } else if (!_hasToken) {
+      setState(() => _error = '터널 토큰을 붙여 넣으세요.');
+      return;
+    }
+    _host.text = host;
+    await _setShare(LocalShare.domain, hostname: host, token: token);
+  }
+
+  /// Checks that the own domain reaches this server: the usual mistake is a
+  /// public hostname pointed at another port.
+  Future<void> _checkDomain() async {
+    final host = LocalServer.parseHostname(_host.text);
+    if (host == null) return;
+    setState(() {
+      _reach = '$host 확인 중…';
+      _reached = false;
+    });
+    final why = await LocalServer.probe('https://$host', conn.profile.serverId);
+    if (!mounted || _share != LocalShare.domain || LocalServer.parseHostname(_host.text) != host) return;
+    setState(() {
+      _reached = why == null;
+      _reach = why == null
+          ? 'https://$host 로 이 서버에 접속됩니다.'
+          : '아직 https://$host 에서 이 서버에 닿지 않습니다 ($why). '
+                'Cloudflare 대시보드에서 이 호스트 이름의 Service가 ${_service ?? '이 서버 주소'}인지, Access 정책이 걸려 있지 않은지 확인하세요.';
+    });
+  }
+
+  Widget _domainFields(BuildContext context) {
+    final p = Palette.of(context);
+    final saved = _share == LocalShare.domain && !_domainForm;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Cloudflare 대시보드 → Zero Trust → Networks → Tunnels에서 터널(Cloudflared)을 만들고, '
+            'Public hostname의 Service를 아래 주소로 지정하세요. 그다음 설치 명령(cloudflared service install eyJ…)을 '
+            '통째로 복사해 붙여 넣으면 됩니다.',
+            style: TextStyle(fontSize: 12, color: p.muted),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text('Service  ', style: TextStyle(fontSize: 12, color: p.muted)),
+              Expanded(child: SelectableText(_service ?? '…', style: mono(context))),
+              if (_service != null)
+                IconBtn(
+                  icon: Icons.copy,
+                  tooltip: '복사',
+                  onPressed: () => Clipboard.setData(ClipboardData(text: _service!)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _host,
+            enabled: !_busy,
+            onChanged: saved ? (_) => setState(() => _domainForm = true) : null,
+            decoration: const InputDecoration(isDense: true, labelText: '도메인', hintText: 'rcl.example.com'),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _token,
+            enabled: !_busy,
+            obscureText: true,
+            onChanged: (_) => setState(() => _domainForm = true),
+            onSubmitted: (_) => _applyDomain(),
+            decoration: InputDecoration(
+              isDense: true,
+              labelText: '터널 토큰',
+              hintText: _hasToken ? '저장된 토큰을 씁니다. 바꾸려면 붙여 넣으세요' : 'eyJ… 또는 설치 명령 전체',
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              FilledButton(onPressed: _busy || saved ? null : _applyDomain, child: const Text('적용')),
+              if (saved) ...[
+                const SizedBox(width: 8),
+                TextButton(onPressed: _busy ? null : _checkDomain, child: const Text('다시 확인')),
+              ],
+            ],
+          ),
+          if (saved && _reach != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _reach!,
+              style: TextStyle(
+                fontSize: 12,
+                color: _reached || _reach!.endsWith('…') ? p.muted : Theme.of(context).colorScheme.error,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   @override
@@ -174,18 +315,35 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
                   ButtonSegment(value: LocalShare.off, label: Text('끔')),
                   ButtonSegment(value: LocalShare.network, label: Text('같은 네트워크')),
                   ButtonSegment(value: LocalShare.internet, label: Text('인터넷')),
+                  ButtonSegment(value: LocalShare.domain, label: Text('내 도메인')),
                 ],
-                selected: {_share!},
+                selected: {_domainForm ? LocalShare.domain : _share!},
                 showSelectedIcon: false,
-                onSelectionChanged: _busy ? null : (s) => _setShare(s.first),
+                onSelectionChanged: _busy
+                    ? null
+                    : (s) {
+                        // The domain is applied from its form, once filled in.
+                        if (s.first == LocalShare.domain && _share != LocalShare.domain) {
+                          setState(() {
+                            _domainForm = true;
+                            _error = null;
+                          });
+                          return;
+                        }
+                        setState(() => _domainForm = false);
+                        unawaited(_setShare(s.first));
+                      },
               ),
             const SizedBox(height: 6),
             Text(switch (_share) {
+              _ when _domainForm || _share == LocalShare.domain => 'Cloudflare에 연결된 내 도메인으로 어디서든 접속합니다. 주소가 바뀌지 않고, trycloudflare.com을 막는 네트워크에서도 접속됩니다. cloudflared가 설치되어 있어야 합니다.',
               LocalShare.network =>
                 '같은 Wi-Fi나 네트워크의 기기가 ${LocalServer.thisComputer} 주소로 바로 접속합니다. 다른 네트워크에서는 접속할 수 없고, 주소가 바뀌면 다시 페어링해야 합니다.',
-              LocalShare.internet => 'cloudflared 터널로 어디서든 접속합니다. cloudflared가 설치되어 있어야 합니다.',
-              _ => '지금은 ${LocalServer.thisComputer}에서만 접속할 수 있습니다. 다른 기기를 연결하려면 방법을 고르세요. Sailboat가 다시 시작되며 세션이 잠시 끊깁니다.',
+              LocalShare.internet => 'cloudflared 임시 터널(trycloudflare.com)로 어디서든 접속합니다. 주소는 다시 시작할 때마다 바뀌고, 이 주소를 막는 네트워크도 있습니다. 그럴 땐 내 도메인을 쓰세요.',
+              _ =>
+                '지금은 ${LocalServer.thisComputer}에서만 접속할 수 있습니다. 다른 기기를 연결하려면 방법을 고르세요. Sailboat가 다시 시작되며 세션이 잠시 끊깁니다.',
             }, style: TextStyle(fontSize: 12, color: p.muted)),
+            if (_domainForm || _share == LocalShare.domain) _domainFields(context),
           ],
           const SizedBox(height: 20),
           if (link != null && !expired) ...[
