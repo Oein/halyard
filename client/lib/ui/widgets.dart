@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../core/models.dart';
 import '../core/transfer.dart';
@@ -1116,11 +1117,13 @@ Future<T?> showAppMenu<T>(BuildContext context, List<PopupMenuEntry<T>> items, {
   );
 }
 
-/// Picks files to upload. On an iPhone or iPad, first asks where from: the
-/// photo library or Files (the document picker shows no photos).
+/// Picks files to upload. On a phone or tablet, first asks where from: the
+/// photo library or files (the document picker shows no photos on iOS, and
+/// on Android opens on recent files rather than the gallery).
 Future<List<UploadSource>> pickUploads(BuildContext context) async {
+  final android = !kIsWeb && Platform.isAndroid;
   var type = FileType.any;
-  if (!kIsWeb && Platform.isIOS) {
+  if (!kIsWeb && (Platform.isIOS || android)) {
     final from = await showModalBottomSheet<FileType>(
       context: context,
       showDragHandle: true,
@@ -1130,14 +1133,14 @@ Future<List<UploadSource>> pickUploads(BuildContext context) async {
           children: [
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('사진 보관함'),
+              title: Text(android ? '갤러리' : '사진 보관함'),
               subtitle: const Text('사진과 동영상'),
               onTap: () => Navigator.pop(context, FileType.media),
             ),
             ListTile(
               leading: const Icon(Icons.folder_outlined),
               title: const Text('파일'),
-              subtitle: const Text('파일 앱과 iCloud Drive'),
+              subtitle: Text(android ? '내 파일과 Google Drive' : '파일 앱과 iCloud Drive'),
               onTap: () => Navigator.pop(context, FileType.any),
             ),
             const SizedBox(height: 8),
@@ -1147,6 +1150,12 @@ Future<List<UploadSource>> pickUploads(BuildContext context) async {
     );
     if (from == null) return const [];
     type = from;
+  }
+  // Android's photo picker: file_picker's media pick opens the documents
+  // UI instead.
+  if (android && type == FileType.media) {
+    final media = await ImagePicker().pickMultipleMedia(requestFullMetadata: false);
+    return [for (final m in media) UploadSource(m.name, m.length, m.openRead)];
   }
   final files = await FilePicker.pickFiles(type: type);
   return [for (final f in files) UploadSource(f.name, () async => await f.length() ?? 0, f.readAsByteStream)];
