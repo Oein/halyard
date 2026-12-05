@@ -21,6 +21,13 @@ const (
 	TunnelNone   = "none"   // loopback only (development)
 )
 
+// Protocols cloudflared may use to reach Cloudflare; empty lets it choose
+// (QUIC, falling back to HTTP/2 only when QUIC cannot connect at all).
+const (
+	ProtocolQUIC  = "quic"
+	ProtocolHTTP2 = "http2"
+)
+
 type Config struct {
 	claudeSeen atomic.Bool // Claude has found the executable before
 
@@ -62,6 +69,10 @@ type Tunnel struct {
 	// Hostname is the public hostname routed to a named tunnel, or the
 	// address clients use in direct mode, e.g. "100.64.0.3:7878".
 	Hostname string `json:"hostname"`
+	// Protocol is how cloudflared connects to Cloudflare: quic, http2, or
+	// empty for cloudflared's choice. http2 runs over TCP 443 and holds up
+	// on networks that drop or throttle UDP.
+	Protocol string `json:"protocol,omitempty"`
 }
 
 // Rendezvous publishes the server's current URL so that clients can find

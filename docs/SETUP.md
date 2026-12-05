@@ -86,15 +86,37 @@ sailboat devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊
 - 서버에서 `sailboat pair`를 다시 실행하고 앱에서 링크를 다시 입력합니다. 이미 페어링된 기기라면 주소만 갱신됩니다.
 - rendezvous를 설정해 두면(아래 4번) 앱이 새 주소를 자동으로 찾아갑니다.
 
+**quick 대신 named를 써야 하는 경우.** quick 터널은 Cloudflare가 테스트용으로 제공하는 것이라 보장이 없습니다.
+- 회사·학교·공용 Wi-Fi나 보안 DNS 중에는 `trycloudflare.com`을 통째로 막는 곳이 있습니다. 내 도메인은 이런 곳에서도 접속됩니다.
+- quick 터널은 Cloudflare와 연결을 하나만 맺습니다(`ha-connections: 1`). 그 연결이 끊기면 다시 붙을 때까지 접속이 안 됩니다. named 터널은 연결을 넷 맺어 하나가 끊겨도 버팁니다.
+- 주소가 바뀌지 않으므로 rendezvous 없이도 앱이 계속 같은 주소로 접속합니다.
+
+단, 서버에서 Cloudflare로 나가는 연결 자체가 불안정하면 named 터널도 영향을 받습니다. 그때는 아래 `-protocol http2`를 같이 쓰세요.
+
 **named 터널 설정 방법**
 1. Cloudflare 대시보드에서 Zero Trust → Networks → Tunnels → **Create a tunnel**을 선택하고 종류는 Cloudflared로 합니다.
-2. Public hostname을 `rcl.example.com`으로, Service를 `http://127.0.0.1:7878`로 지정합니다.
-3. 화면에 표시되는 토큰(`eyJ...`)을 복사합니다.
-4. 설정 파일에 다음을 넣습니다.
-   ```json
-   "tunnel": { "mode": "named", "token": "eyJ...", "hostname": "rcl.example.com" }
+2. Public hostname을 `rcl.example.com`으로, Service를 `http://127.0.0.1:7878`(설정 파일의 `listenAddr`)로 지정합니다.
+3. 설치 명령(`cloudflared service install eyJ...`)을 복사합니다. 명령 전체를 그대로 써도 되고 토큰만 써도 됩니다. 명령을 실제로 실행하지는 마세요. cloudflared는 Sailboat가 직접 실행합니다.
+4. 서버에서 다음을 실행합니다. 설정 파일에 저장하고, 실행 중인 Sailboat에 세션을 유지한 채 적용한 뒤, 그 도메인이 이 서버로 연결되는지 확인합니다.
+   ```sh
+   sailboat tunnel named -hostname rcl.example.com -token 'cloudflared service install eyJ...'
    ```
-5. 재시작한 뒤 `sailboat pair`를 실행합니다.
+   `-token`을 빼면 토큰을 입력하라고 묻습니다(셸 기록에 남지 않습니다). 이미 저장된 토큰이 있으면 그것을 씁니다.
+5. 이미 페어링된 기기는 rendezvous가 설정되어 있으면 새 주소를 자동으로 찾아갑니다. 아니면 `sailboat pair`로 다시 페어링하세요.
+
+`sailboat tunnel`만 실행하면 지금 설정과 공개 주소를 보여 주고, named 터널이면 접속되는지 확인합니다. `sailboat doctor`도 같은 확인을 합니다. quick으로 돌아가려면 `sailboat tunnel quick`을 실행합니다.
+
+직접 설정 파일을 고쳐도 됩니다. 고친 뒤 `sailboat reload`를 실행하세요.
+```json
+"tunnel": { "mode": "named", "token": "eyJ...", "hostname": "rcl.example.com", "protocol": "http2" }
+```
+
+**UDP가 불안정한 네트워크.** cloudflared는 기본적으로 QUIC(UDP 7844)으로 Cloudflare에 연결합니다. 로그에 `timeout: no recent network activity`나 `datagram manager error`가 자주 보이면 HTTP/2(TCP)로 바꿔 보세요. `-protocol`은 quick 터널에도 쓸 수 있습니다. `auto`는 cloudflared에 맡기는 기본값입니다.
+```sh
+sailboat tunnel named -protocol http2
+```
+
+**데스크톱 앱(이 Mac / 이 PC).** 서버 메뉴 → 다른 기기 연결 → **내 도메인**을 고르면 같은 설정을 할 수 있습니다. 화면에 Cloudflare에 넣을 Service 주소가 나오고, 적용한 뒤 도메인이 이 컴퓨터로 연결되는지 확인합니다.
 
 Cloudflare Access 정책은 걸지 마세요. 앱은 브라우저 로그인 화면을 거칠 수 없습니다. 인증은 페어링 키와 Noise 핸드셰이크가 대신합니다.
 

@@ -173,7 +173,8 @@ func doctor() error {
 		if cfg.Tunnel.Mode == config.TunnelNamed {
 			check(cfg.Tunnel.Token != "" && cfg.Tunnel.Hostname != "", "named tunnel is configured", "tunnel.token and tunnel.hostname")
 		} else {
-			fmt.Println("  note: a quick tunnel gets a new URL on every restart; set rendezvous.url or use a named tunnel for a stable one")
+			fmt.Println("  note: a quick tunnel gets a new URL on every restart and some networks block trycloudflare.com;")
+			fmt.Println("        for your own domain, run: sailboat tunnel named -hostname rcl.example.com")
 		}
 	case config.TunnelDirect:
 		check(true, "direct mode", "clients connect to "+cfg.Tunnel.Hostname)
@@ -186,8 +187,17 @@ func doctor() error {
 		fmt.Println("· push notifications — not configured (optional, see docs/SETUP.md)")
 	}
 
-	err = ipc.Call(cfg.SocketPath(), time.Second, ipc.Request{Op: ipc.OpInfo}, nil)
+	var s statusInfo
+	err = ipc.Call(cfg.SocketPath(), time.Second, ipc.Request{Op: ipc.OpInfo}, &s)
 	check(err == nil, "sailboat is running", map[bool]string{true: "", false: "start it with: sailboat serve"}[err == nil])
+	if err == nil && cfg.Tunnel.Mode == config.TunnelNamed && s.PublicURL != "" {
+		err := probe(s.PublicURL, s.ServerID)
+		detail := s.PublicURL
+		if err != nil {
+			detail = fmt.Sprintf("%v; its service in the Cloudflare dashboard should be http://%s", err, serviceAddr(cfg))
+		}
+		check(err == nil, "the public hostname reaches this server", detail)
+	}
 	if !ok {
 		return errors.New("some checks failed")
 	}
