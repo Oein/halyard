@@ -1984,6 +1984,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           ),
   );
 
+  /// Between the text of the input and its row of buttons.
+  static double _composerGap(bool dense) => dense ? 6 : 8;
+
   /// The input box, sized from what the conversation has: [room] is its
   /// height (below the header, above the keyboard or the shell panel),
   /// [most] what of it the input may take.
@@ -2023,6 +2026,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         2 +
         _composerControlHeight +
         12 +
+        _composerGap(dense) +
         (picker ? 44 : 0) +
         (suggest && !short && _input.text.isEmpty ? 40 : 0) +
         (files ? filesMax : 0);
@@ -2163,6 +2167,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               contentPadding: const EdgeInsets.symmetric(vertical: 4),
                             ),
                           ),
+                          // Some air between the text and the buttons under it.
+                          SizedBox(height: _composerGap(dense)),
                           LayoutBuilder(
                             // Narrow windows lose the hints first, then labels, so
                             // the buttons always stay on screen.
