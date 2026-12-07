@@ -428,7 +428,9 @@ String ago(DateTime? t) {
   return r.contains('/') || r == '방금' || r.isEmpty ? r : '$r 전';
 }
 
-/// A small notice: bottom-right on desktop, bottom on phones.
+/// A small notice. In the app it shows at the top of the screen for a
+/// moment (top-right on desktop), clear of the composer, and is kept in the
+/// notification center; without one it is a snack bar at the bottom.
 ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showToast(
   BuildContext context,
   String text, {
@@ -438,6 +440,30 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showToast(
   if (!context.mounted) return null;
   if (NoticeScope.maybeOf(context) case final notices?) {
     notices.add(AppNotice(text, actionLabel: actionLabel, onAction: onAction));
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay != null) {
+      late final TopToast toast;
+      toast = TopToast.show(
+        overlay,
+        Row(
+          children: [
+            Expanded(child: Text(text, maxLines: isDesktop ? 4 : 3, overflow: TextOverflow.ellipsis)),
+            if (actionLabel != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: TextButton(
+                  onPressed: () {
+                    toast.close();
+                    onAction?.call();
+                  },
+                  child: Text(actionLabel),
+                ),
+              ),
+          ],
+        ),
+        stay: _toastStay,
+      );
+    }
     return null;
   }
   final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
@@ -535,44 +561,48 @@ EdgeInsets? _toastMargin(BuildContext context) {
   return isDesktop && width > 600 ? EdgeInsets.only(left: width - 400, right: 16, bottom: 16) : null;
 }
 
+/// How long a toast stays up where a notification center keeps what it said.
+const _toastStay = Duration(seconds: 3);
+
 /// Runs [run]; if it is still going after [after], shows [label] and the
-/// progress it reports in a snack bar until it ends.
+/// progress it reports in a toast at the top of the screen, clear of the
+/// composer. Where there is a notification center the toast leaves after a
+/// moment and the progress stays there until the run ends; elsewhere the
+/// toast stays up until then.
 Future<T> withProgressToast<T>(
   BuildContext context,
   String label,
   Future<T> Function(void Function(double done) progress) run, {
   Duration after = const Duration(seconds: 1),
 }) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  final margin = _toastMargin(context);
+  final notices = context.mounted ? NoticeScope.maybeOf(context) : null;
+  final overlay = context.mounted ? Overlay.maybeOf(context, rootOverlay: true) : null;
   final done = ValueNotifier<double?>(null);
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? bar;
-  var gone = false;
+  final key = Object();
+  AppNotice? notice;
+  TopToast? toast;
   final timer = Timer(after, () {
-    bar = messenger?.showSnackBar(
-      SnackBar(
-        content: ProgressToast(label: label, done: done),
-        duration: const Duration(days: 1),
-        persist: true,
-        margin: margin,
-      ),
-    );
-    bar?.closed.whenComplete(() => gone = true);
+    if (notices != null) notices.add(notice = AppNotice(label, progress: done), key: key);
+    if (overlay != null && overlay.mounted) {
+      toast = TopToast.show(
+        overlay,
+        ProgressToast(label: label, done: done),
+        stay: notices == null ? null : _toastStay,
+      );
+    }
   });
   try {
     return await run((v) => done.value = v);
   } finally {
     timer.cancel();
-    // Another toast may already have pushed this one out.
-    if (!gone) {
-      try {
-        bar?.close();
-      } catch (_) {}
-    }
+    toast?.close();
+    // What came of it is the caller's to tell; the progress is over.
+    final shown = notice;
+    if (shown != null) notices?.remove(key, only: shown);
   }
 }
 
-/// A snack bar's body: what is going on, and how far along it is.
+/// A toast's body: what is going on, and how far along it is.
 class ProgressToast extends StatelessWidget {
   const ProgressToast({super.key, required this.label, required this.done});
   final String label;
@@ -596,6 +626,133 @@ class ProgressToast extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// A notice at the top of the screen, under the header: a snack bar at the
+/// bottom of a phone lies over the composer for as long as it is up. One at
+/// a time; a tap sends it away.
+class TopToast {
+  TopToast._();
+
+  static TopToast? _showing;
+
+  final _view = GlobalKey<_TopToastViewState>();
+  late final OverlayEntry _entry;
+  bool _gone = false;
+
+  /// Shows [content] in [overlay] until [close], or for [stay] if given.
+  static TopToast show(OverlayState overlay, Widget content, {Duration? stay}) {
+    _showing?.close();
+    final toast = TopToast._();
+    toast._entry = OverlayEntry(
+      builder: (context) => _TopToastView(key: toast._view, stay: stay, onGone: toast._remove, child: content),
+    );
+    overlay.insert(toast._entry);
+    return _showing = toast;
+  }
+
+  /// Sends away the one that is up, if any: what it says is on screen
+  /// another way (the notification center was opened).
+  static void dismiss() => _showing?.close();
+
+  /// Slides it away, if it is still up.
+  void close() {
+    final view = _view.currentState;
+    view == null ? _remove() : view.leave();
+  }
+
+  void _remove() {
+    if (_gone) return;
+    _gone = true;
+    if (identical(_showing, this)) _showing = null;
+    _entry.remove();
+    _entry.dispose();
+  }
+}
+
+class _TopToastView extends StatefulWidget {
+  const _TopToastView({super.key, required this.stay, required this.onGone, required this.child});
+  final Duration? stay;
+  final VoidCallback onGone;
+  final Widget child;
+
+  @override
+  State<_TopToastView> createState() => _TopToastViewState();
+}
+
+class _TopToastViewState extends State<_TopToastView> with SingleTickerProviderStateMixin {
+  late final _ctl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+    reverseDuration: const Duration(milliseconds: 160),
+  );
+  Timer? _timer;
+  bool _leaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl
+      ..addStatusListener((status) {
+        if (_leaving && status == AnimationStatus.dismissed) widget.onGone();
+      })
+      ..forward();
+    if (widget.stay case final stay?) _timer = Timer(stay, leave);
+  }
+
+  /// Slides back up towards the header, then takes itself out.
+  void leave() {
+    if (_leaving) return;
+    _leaving = true;
+    _timer?.cancel();
+    _ctl.reverse();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final wide = isDesktop && mq.size.width > 600;
+    final bar = Theme.of(context).snackBarTheme;
+    final motion = CurvedAnimation(parent: _ctl, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+    return Positioned(
+      // Under the header (a phone's app bar, a desktop panel's), whose
+      // buttons stay in reach.
+      top: mq.padding.top + (isDesktop ? 52 : kToolbarHeight) + 8,
+      left: wide ? null : 12,
+      right: wide ? 16 : 12,
+      width: wide ? 384 : null,
+      child: FadeTransition(
+        opacity: motion,
+        child: SlideTransition(
+          position: Tween(begin: const Offset(0, -0.5), end: Offset.zero).animate(motion),
+          child: Semantics(
+            container: true,
+            liveRegion: true,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: leave,
+              child: Material(
+                color: bar.backgroundColor,
+                shape: bar.shape,
+                elevation: 6,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: DefaultTextStyle.merge(style: bar.contentTextStyle, child: widget.child),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Runs [action], reporting failures in a snack bar.

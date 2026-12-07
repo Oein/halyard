@@ -71,7 +71,23 @@ void main() {
     notices.add(AppNotice('원격 사본 수정', actionLabel: '서버에 업로드', onUpload: () async { uploads++; }));
     await tester.pump();
     expect(notices.unread, 2);
+    // Up at the top for a moment, not a snack bar over the composer; one
+    // added without a toast (a changed remote copy) stays quiet.
     expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('일반 알림'), findsOneWidget);
+    expect(find.text('원격 사본 수정'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.getRect(find.text('일반 알림')).bottom, lessThan(200));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('일반 알림'), findsNothing);
+    expect(notices.unread, 2);
+
+    // Opening the center takes the toast away: the list says it.
+    await tester.tap(find.text('테스트 알림'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('일반 알림'), findsOneWidget);
+    notices.remove(notices.entries.first.key);
 
     await tester.tap(find.byTooltip('알림 센터'));
     await tester.pumpAndSettle();

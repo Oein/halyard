@@ -1,14 +1,24 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 class AppNotice {
-  AppNotice(this.text, {this.actionLabel, this.onAction, this.onUpload})
-    : time = DateTime.now();
+  AppNotice(
+    this.text, {
+    this.actionLabel,
+    this.onAction,
+    this.onUpload,
+    this.progress,
+  }) : time = DateTime.now();
 
   final String text;
   final DateTime time;
   final String? actionLabel;
   final VoidCallback? onAction;
   final Future<void> Function()? onUpload;
+
+  /// How far along what [text] tells of is, while it is still going on: null
+  /// inside until that is known.
+  final ValueListenable<double?>? progress;
   bool read = false;
 }
 

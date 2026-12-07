@@ -38,6 +38,7 @@ import 'package:remote_cl/ui/terminal_screen.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/themes.dart';
 import 'package:remote_cl/ui/timeline.dart';
+import 'package:remote_cl/ui/notification_center.dart';
 import 'package:remote_cl/ui/widgets.dart';
 
 TimelineEvent ev(
@@ -702,7 +703,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  testWidgets('a slow transfer shows its progress in a snack bar until it ends', (tester) async {
+  testWidgets('a slow transfer shows its progress in a toast at the top until it ends', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
@@ -721,9 +722,16 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('big.bin 올리는 중'), findsOneWidget);
+    // At the top: a snack bar at the bottom lay over the composer.
+    expect(find.byType(SnackBar), findsNothing);
+    final screen = tester.getSize(find.byType(MaterialApp));
+    expect(tester.getRect(find.byType(ProgressToast)).bottom, lessThan(screen.height / 3));
     report(0.42);
     await tester.pump();
     expect(find.text('42%'), findsOneWidget);
+    // No notification center to keep it: it stays up for as long as it takes.
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.text('big.bin 올리는 중'), findsOneWidget);
     gate.complete();
     await run;
     await tester.pump();
@@ -735,6 +743,98 @@ void main() {
     await withProgressToast(ctx, 'small', (_) async {});
     await tester.pump(const Duration(seconds: 2));
     expect(find.text('small'), findsNothing);
+  });
+
+  testWidgets('with a notification center the progress toast leaves and the progress stays there', (tester) async {
+    final notices = NoticeStore();
+    addTearDown(notices.dispose);
+    await tester.pumpWidget(
+      NoticeScope(
+        store: notices,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Scaffold(
+            appBar: AppBar(actions: [NotificationCenterButton(notices: notices)]),
+            body: const SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+    final ctx = tester.element(find.byType(SizedBox).last);
+    final gate = Completer<void>();
+    late void Function(double) report;
+    final run = withProgressToast(ctx, 'big.bin 내려받는 중', (p) {
+      report = p;
+      return gate.future;
+    });
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(ProgressToast), findsOneWidget);
+    expect(notices.unread, 1);
+    // Under the header, whose bell stays in reach.
+    expect(
+      tester.getRect(find.byType(ProgressToast)).top,
+      greaterThan(tester.getRect(find.byType(AppBar)).bottom),
+    );
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(ProgressToast), findsNothing);
+    expect(notices.entries.single.value.text, 'big.bin 내려받는 중');
+
+    report(0.42);
+    await tester.tap(find.byTooltip('알림 센터'));
+    await tester.pumpAndSettle();
+    expect(find.text('big.bin 내려받는 중'), findsOneWidget);
+    expect(find.text('42%'), findsOneWidget);
+    report(0.9);
+    await tester.pump();
+    expect(find.text('90%'), findsOneWidget);
+
+    gate.complete();
+    await run;
+    await tester.pumpAndSettle();
+    expect(notices.entries, isEmpty);
+    expect(find.text('알림이 없습니다'), findsOneWidget);
+  });
+
+  testWidgets('a progress toast goes at a tap, and when the transfer ends first', (tester) async {
+    final notices = NoticeStore();
+    addTearDown(notices.dispose);
+    await tester.pumpWidget(
+      NoticeScope(
+        store: notices,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: const Scaffold(body: SizedBox.expand()),
+        ),
+      ),
+    );
+    final ctx = tester.element(find.byType(SizedBox).last);
+    var gate = Completer<void>();
+    var run = withProgressToast(ctx, 'a.bin 내려받는 중', (_) => gate.future);
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byType(ProgressToast));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(ProgressToast), findsNothing);
+    expect(notices.entries, hasLength(1));
+    gate.complete();
+    await run;
+    expect(notices.entries, isEmpty);
+
+    gate = Completer<void>();
+    run = withProgressToast(ctx, 'b.bin 내려받는 중', (_) => gate.future);
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(ProgressToast), findsOneWidget);
+    gate.complete();
+    await run;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(ProgressToast), findsNothing);
+    expect(notices.entries, isEmpty);
   });
 
   test('a server remembers the session last shown, and its layout', () async {

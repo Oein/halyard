@@ -19,6 +19,8 @@ class NotificationCenterButton extends StatelessWidget {
         tooltip: '알림 센터',
         onPressed: () {
           notices.markRead();
+          // What it says is in the list about to open.
+          TopToast.dismiss();
           showPanel<void>(
             context,
             _NotificationCenter(notices),
@@ -76,6 +78,27 @@ class _NotificationCenter extends StatelessWidget {
                       ],
                     ),
                     SelectableText(notice.text),
+                    if (notice.progress case final progress?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10, bottom: 2),
+                        child: ValueListenableBuilder<double?>(
+                          valueListenable: progress,
+                          builder: (context, done, _) => Row(
+                            children: [
+                              Expanded(
+                                child: LinearProgressIndicator(value: done),
+                              ),
+                              if (done != null) ...[
+                                const SizedBox(width: 10),
+                                Text(
+                                  '${(done * 100).floor()}%',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
                     if (notice.onUpload != null)
                       TextButton(
                         onPressed: sending
