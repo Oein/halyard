@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../core/transfer.dart';
+import '../platform/downloads.dart';
 import '../state/server_conn.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
@@ -103,8 +104,26 @@ class _FilesScreenState extends State<FilesScreen> {
       () => _transfer('${e.name} 내려받는 중', (p) => widget.conn.readFile(_join(e.name), progress: p)),
     );
     if (data == null || !mounted) return;
-    final saved = await guard(context, () => FilePicker.saveFile(fileName: e.name, bytes: data));
-    if (saved != null && mounted) showToast(context, '${e.name}을 저장했습니다');
+    // Straight into the Downloads folder, as a browser does. Where the app
+    // may not write there (iOS, Android 9 and older), or it fails, the
+    // system asks where to save.
+    SavedDownload? saved;
+    try {
+      saved = await Downloads.save(e.name, data);
+    } catch (_) {}
+    if (!mounted) return;
+    if (saved != null) {
+      final file = saved;
+      showToast(
+        context,
+        '다운로드 폴더에 저장했습니다: ${file.name}',
+        actionLabel: file.path == null ? null : '폴더에서 보기',
+        onAction: file.path == null ? null : () => Downloads.reveal(file),
+      );
+      return;
+    }
+    final picked = await guard(context, () => FilePicker.saveFile(fileName: e.name, bytes: data));
+    if (picked != null && mounted) showToast(context, '${e.name}을 저장했습니다');
   }
 
   Future<void> _pickAndUpload() async {

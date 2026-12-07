@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
+import 'package:remote_cl/platform/downloads.dart';
+import 'package:remote_cl/state/notices.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/ui/attachments.dart';
 import 'package:remote_cl/ui/files_screen.dart';
@@ -102,6 +104,55 @@ void main() {
     await tester.binding.handlePopRoute();
     await _settle(tester);
     expect(find.byType(FilesScreen), findsNothing, reason: 'back at the root closes the browser');
+  });
+
+  testWidgets('files: a download goes straight to the Downloads folder, and says so at the top', (tester) async {
+    await _phone(tester);
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final data = utf8.encode('void main() {}');
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'fs.read') return {'size': data.length, 'data': base64Encode(data)};
+      return {
+        'path': '/srv/app',
+        'parent': '/srv',
+        'entries': [
+          {'name': 'main.dart', 'dir': false, 'size': data.length},
+        ],
+      };
+    });
+    final saved = <String, List<int>>{};
+    final real = Downloads.save;
+    addTearDown(() => Downloads.save = real);
+    // Taken already: the folder gave it another name.
+    Downloads.save = (name, bytes) async {
+      saved[name] = bytes;
+      return const SavedDownload('main (1).dart');
+    };
+    final notices = NoticeStore();
+    addTearDown(notices.dispose);
+    await tester.pumpWidget(
+      NoticeScope(
+        store: notices,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: FilesScreen(conn: conn, root: '/srv/app', title: 'app'),
+        ),
+      ),
+    );
+    await _settle(tester);
+    await tester.tap(find.byTooltip('내려받기'));
+    await _settle(tester);
+
+    expect(saved, {'main.dart': data});
+    const said = '다운로드 폴더에 저장했습니다: main (1).dart';
+    expect(notices.entries.single.value.text, said);
+    // Nothing at the bottom, where a phone's composer is.
+    expect(find.byType(SnackBar), findsNothing);
+    expect(tester.getRect(find.text(said)).bottom, lessThan(844 / 3));
+    await tester.pump(const Duration(seconds: 3));
+    await _settle(tester);
+    expect(find.text(said), findsNothing);
+    expect(notices.entries.single.value.text, said);
   });
 
   testWidgets('preview: a file of short lines fills the width', (tester) async {
