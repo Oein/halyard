@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:web_socket_channel/io.dart';
@@ -18,6 +19,29 @@ const _maxChunk = 60000;
 const _bigMessage = 256 << 10;
 const _flagFinal = 0;
 const _flagMore = 1;
+
+// Messages are JSON, with what is not text in them as base64: they deflate
+// to a fraction, and a file's pieces back to about the size of the file.
+// A side compresses a message when both said in the handshake that they
+// read that ("deflate") and it comes out smaller: its last frame then
+// carries this flag. Each message is compressed on its own.
+const _flagDeflate = 2;
+
+/// The least worth compressing: below it a message fits a packet anyway.
+const _minDeflate = 128;
+
+// Quick for a large message, which is mostly a file's piece and does not
+// compress past its base64; thorough for the rest.
+final _quick = ZLibCodec(raw: true, level: 1);
+final _thorough = ZLibCodec(raw: true);
+
+List<int> _deflate(List<int> msg) => (msg.length >= _bigMessage ? _quick : _thorough).encode(msg);
+List<int> _inflate(List<int> z) => _thorough.decode(z);
+
+/// [work] on [data] off the UI isolate, for a message large enough to
+/// stall the app. Out here, where the closure takes nothing of a
+/// connection along to the other isolate.
+Future<List<int>> _apart(List<int> Function(List<int>) work, List<int> data) => Isolate.run(() => work(data));
 
 class Push {
   Push(this.event, this.data);
@@ -48,7 +72,10 @@ String wsUrl(String base) {
 }
 
 class RclConnection {
-  RclConnection._(this._ws, this._send, this._recv, this.welcome);
+  RclConnection._(this._ws, this._send, this._recv, this.welcome) : compressed = welcome['deflate'] == true;
+
+  /// Whether the two sides agreed to compress messages.
+  final bool compressed;
 
   final IOWebSocketChannel _ws;
   final CipherState _send;
@@ -99,6 +126,7 @@ class RclConnection {
           if (pairCode != null && pairCode.isNotEmpty) 'pair': pairCode,
           'protocol': protocolVersion,
           'app': app,
+          'deflate': true,
         }),
       );
       ws.sink.add(await hs.writeMessage1(hello));
@@ -157,10 +185,25 @@ class RclConnection {
       return;
     }
     if (plain.isEmpty) return;
-    _partial.add(plain.sublist(1));
-    if (plain[0] != _flagFinal) return;
-    final msg = _partial.takeBytes();
+    _partial.add(Uint8List.sublistView(plain, 1));
+    if (plain[0] == _flagMore) return;
+    List<int> msg = _partial.takeBytes();
     final Map<String, dynamic> j;
+    try {
+      if (plain[0] == _flagDeflate) {
+        if (!compressed) throw const FormatException('a compressed message, which was not agreed on');
+        // A large one off the UI isolate, as it was sent.
+        final z = msg;
+        msg = z.length >= _bigMessage ? await _apart(_inflate, z) : _inflate(z);
+      } else if (plain[0] != _flagFinal) {
+        throw FormatException('unknown frame flag ${plain[0]}');
+      }
+    } catch (e) {
+      // Not a message of this protocol: nothing after it can be trusted.
+      _closeError = e;
+      await close();
+      return;
+    }
     try {
       j = jsonDecode(utf8.decode(msg)) as Map<String, dynamic>;
     } catch (_) {
@@ -195,6 +238,15 @@ class RclConnection {
 
   Future<void> _sendMessage(List<int> msg) {
     final next = _sendChain.then((_) async {
+      var flagFinal = _flagFinal;
+      if (compressed && msg.length >= _minDeflate) {
+        final plain = msg;
+        final z = plain.length >= _bigMessage ? await _apart(_deflate, plain) : _deflate(plain);
+        if (z.length < plain.length) {
+          msg = z;
+          flagFinal = _flagDeflate;
+        }
+      }
       if (msg.length >= _bigMessage) {
         // Its frames encrypted together on another isolate, in order: the
         // chain keeps any other message from taking nonces between them.
@@ -204,7 +256,7 @@ class RclConnection {
           final last = off + n >= msg.length;
           frames.add(
             Uint8List(n + 1)
-              ..[0] = last ? _flagFinal : _flagMore
+              ..[0] = last ? flagFinal : _flagMore
               ..setRange(1, n + 1, msg, off),
           );
           if (last) break;
@@ -219,7 +271,7 @@ class RclConnection {
         final n = (msg.length - off).clamp(0, _maxChunk);
         final last = off + n >= msg.length;
         final plain = Uint8List(n + 1)
-          ..[0] = last ? _flagFinal : _flagMore
+          ..[0] = last ? flagFinal : _flagMore
           ..setRange(1, n + 1, msg, off);
         _ws.sink.add(await _send.encrypt(plain));
         off += n;
@@ -235,6 +287,9 @@ class RclConnection {
     if (isClosed) throw const SocketException('Not connected');
     final id = ++_nextId;
     final c = Completer<dynamic>();
+    // The connection may go while the request is still being sent, before
+    // anyone waits for the answer: that is told below, not as a stray error.
+    c.future.ignore();
     _waiting[id] = c;
     final req = {'id': id, 'method': method, if (params != null) 'params': params};
     await _sendMessage(utf8.encode(jsonEncode(req)));
