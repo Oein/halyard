@@ -9,21 +9,27 @@ import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "remote_cl/downloads")
             .setMethodCallHandler { call, result ->
-                if (call.method != "save") {
+                // "save" takes the bytes themselves; "saveFile" the path of
+                // a file of the app's own, copied stream to stream: a large
+                // download does not fit in memory, let alone twice.
+                if (call.method != "save" && call.method != "saveFile") {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
                 val name = call.argument<String>("name")
                 val bytes = call.argument<ByteArray>("bytes")
-                if (name == null || bytes == null) {
-                    result.error("save", "name and bytes are required", null)
+                val path = call.argument<String>("path")
+                if (name == null || (bytes == null && path == null)) {
+                    result.error("save", "name and bytes or path are required", null)
                     return@setMethodCallHandler
                 }
                 // Before Android 10 the public Downloads folder takes a
@@ -34,7 +40,13 @@ class MainActivity : FlutterActivity() {
                 }
                 Thread {
                     try {
-                        val saved = saveToDownloads(name, bytes)
+                        val saved = saveToDownloads(name) { out ->
+                            if (bytes != null) {
+                                out.write(bytes)
+                            } else {
+                                File(path!!).inputStream().use { input -> input.copyTo(out, 1 shl 16) }
+                            }
+                        }
                         runOnUiThread { result.success(saved) }
                     } catch (e: Exception) {
                         runOnUiThread { result.error("save", e.message ?: e.toString(), null) }
@@ -43,10 +55,11 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    // Writes bytes as name into the Downloads collection, returning the name
-    // it got there (MediaStore renames what is already taken).
+    // Writes what write puts out as name into the Downloads collection,
+    // returning the name it got there (MediaStore renames what is already
+    // taken).
     @TargetApi(Build.VERSION_CODES.Q)
-    private fun saveToDownloads(name: String, bytes: ByteArray): String {
+    private fun saveToDownloads(name: String, write: (OutputStream) -> Unit): String {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
@@ -61,7 +74,7 @@ class MainActivity : FlutterActivity() {
             ?: throw IOException("Downloads 폴더에 파일을 만들 수 없습니다")
         try {
             (contentResolver.openOutputStream(uri) ?: throw IOException("Downloads 폴더에 쓸 수 없습니다"))
-                .use { it.write(bytes) }
+                .use { write(it) }
             contentResolver.update(
                 uri,
                 ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },

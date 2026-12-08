@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/transfer.dart';
 import '../state/notices.dart';
 import 'desktop_chrome.dart';
 import 'widgets.dart';
@@ -81,20 +82,39 @@ class _NotificationCenter extends StatelessWidget {
                     if (notice.progress case final progress?)
                       Padding(
                         padding: const EdgeInsets.only(top: 10, bottom: 2),
-                        child: ValueListenableBuilder<double?>(
+                        child: ValueListenableBuilder<TransferProgress?>(
                           valueListenable: progress,
-                          builder: (context, done, _) => Row(
+                          builder: (context, at, _) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                child: LinearProgressIndicator(value: done),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: LinearProgressIndicator(
+                                      value: at?.fraction,
+                                    ),
+                                  ),
+                                  if (at?.fraction case final part?) ...[
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      '${(part * 100).floor()}%',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ],
                               ),
-                              if (done != null) ...[
-                                const SizedBox(width: 10),
-                                Text(
-                                  '${(done * 100).floor()}%',
-                                  style: Theme.of(context).textTheme.bodySmall,
+                              if (at != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: TransferFigures(
+                                    at,
+                                    color: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall?.color,
+                                  ),
                                 ),
-                              ],
                             ],
                           ),
                         ),

@@ -10,6 +10,7 @@ import 'package:xterm/xterm.dart';
 import '../core/models.dart';
 import '../core/transfer.dart';
 import '../core/upload_webp.dart';
+import '../platform/background_transfer.dart';
 import 'server_conn.dart';
 
 // Keep the worker's closure outside the upload callback, including in AOT.
@@ -48,21 +49,44 @@ class SessionController extends ChangeNotifier {
     uploads.addAll(jobs);
     notifyListeners();
     final errors = <Object>[];
-    for (final job in jobs) {
-      if (job.cancelled) continue;
+    // More than a piece takes a while: kept going while the app is not in
+    // front, where the system has a way (see BackgroundTransfer).
+    var size = 0;
+    for (final f in files) {
       try {
-        final source = imagesAsWebp ? await webpUploadSource(job.source) : job.source;
+        size += await f.length();
+      } catch (_) {}
+    }
+    final shown = size > transferPiece
+        ? BackgroundTransfer.start(
+            files.length == 1 ? '${files.single.name} 올리는 중' : '파일 ${files.length}개 올리는 중',
+            size: size,
+          )
+        : null;
+    try {
+      for (final job in jobs) {
         if (job.cancelled) continue;
-        final id = await upload(source, progress: (p) => job.progress.value = p, cancelled: () => job.cancelled);
-        if (!job.cancelled) attachments.add((id, source.name));
-      } on UploadCancelled {
-        // as asked
-      } catch (e) {
-        errors.add(e);
-      } finally {
-        uploads.remove(job);
-        notifyListeners();
+        try {
+          final source = imagesAsWebp ? await webpUploadSource(job.source) : job.source;
+          if (job.cancelled) continue;
+          final id = await upload(
+            source,
+            progress: (p) => job.progress.value = p,
+            cancelled: () => job.cancelled,
+            detail: (at) => shown?.update(at, label: '${source.name} 올리는 중'),
+          );
+          if (!job.cancelled) attachments.add((id, source.name));
+        } on UploadCancelled {
+          // as asked
+        } catch (e) {
+          errors.add(e);
+        } finally {
+          uploads.remove(job);
+          notifyListeners();
+        }
       }
+    } finally {
+      unawaited(shown?.end());
     }
     return errors;
   }
@@ -465,23 +489,42 @@ class SessionController extends ChangeNotifier {
   }();
 
   /// Attaches [src] to the session in pieces and returns its upload id.
-  Future<String> upload(UploadSource src, {void Function(double done)? progress, bool Function()? cancelled}) async {
+  /// [detail] learns the same as [progress] with its sizes and speed, and
+  /// when the upload waits for its connection.
+  Future<String> upload(
+    UploadSource src, {
+    void Function(double done)? progress,
+    bool Function()? cancelled,
+    void Function(TransferProgress at)? detail,
+  }) async {
     String? upId, name;
-    await sendPieces(src, (piece, offset, last) async {
-      if (cancelled?.call() ?? false) throw const UploadCancelled();
-      name ??= uploadName(src.name, piece);
-      final data = piece.length >= (256 << 10) ? await _encodeLargeUploadPiece(piece) : base64Encode(piece);
-      if (cancelled?.call() ?? false) throw const UploadCancelled();
-      final r = await _server.call('upload.put', {
-        'sessionId': id,
-        'name': name,
-        'data': data,
-        'id': ?upId,
-        if (offset > 0) 'offset': offset,
-        if (!last) 'more': true,
-      }, const Duration(minutes: 2)) as Map<String, dynamic>;
-      upId = r['id'] as String;
-    }, progress);
+    // A piece whose connection went is sent again when that is back: the
+    // file goes on where it was.
+    await _server.sendFile(
+      src,
+      (piece, offset, last) async {
+        if (cancelled?.call() ?? false) throw const UploadCancelled();
+        if (offset == 0) upId = null;
+        name ??= uploadName(src.name, piece);
+        final data = piece.length >= (256 << 10) ? await _encodeLargeUploadPiece(piece) : base64Encode(piece);
+        if (cancelled?.call() ?? false) throw const UploadCancelled();
+        final r = await _server.call('upload.put', {
+          'sessionId': id,
+          'name': name,
+          'data': data,
+          'id': ?upId,
+          if (offset > 0) 'offset': offset,
+          if (!last) 'more': true,
+        }, const Duration(minutes: 2)) as Map<String, dynamic>;
+        upId = r['id'] as String;
+      },
+      progress: (at) {
+        // The ring stays where it is while the upload waits.
+        if (!at.waiting) progress?.call(at.fraction ?? 0);
+        detail?.call(at);
+      },
+      stop: cancelled,
+    );
     return upId!;
   }
 

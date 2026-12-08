@@ -38,4 +38,11 @@ void main() {
     expect(Downloads.safeName(''), 'download');
     expect(Downloads.safeName('..'), 'download');
   });
+
+  test('the Files app is opened at the folder a download went to, whatever is in its name', () {
+    expect(
+      '${Downloads.filesAppUri('/var/mobile/Containers/Data/Application/AB-CD/Documents/새 폴더 #1')}',
+      'shareddocuments:///var/mobile/Containers/Data/Application/AB-CD/Documents/%EC%83%88%20%ED%8F%B4%EB%8D%94%20%231',
+    );
+  });
 }

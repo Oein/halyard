@@ -26,6 +26,14 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- The app's Documents folder shows in the Files app, under "On My
+	     iPhone": downloads are saved there (lib/platform/downloads.dart).
+	     Nothing of the app's own is kept in it, and what is there stays
+	     out of backups (DownloadsFolder in AppDelegate.swift). -->
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

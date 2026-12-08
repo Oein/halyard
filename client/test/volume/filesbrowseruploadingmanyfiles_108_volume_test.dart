@@ -43,7 +43,9 @@ class _Conn extends ServerConn {
     String path,
     UploadSource src, {
     bool overwrite = false,
-    void Function(double done)? progress,
+    String? expectedSha256,
+    String? uploadId,
+    void Function(TransferProgress at)? progress,
   }) async {
     writes++;
     if (!overwrite) throw RpcException('conflict', 'exists');

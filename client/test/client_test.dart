@@ -71,6 +71,15 @@ class _UploadServer implements ServerConn {
     return {'id': 'test-upload'};
   }
 
+  /// A connection that never breaks: every piece goes up once.
+  @override
+  Future<void> sendFile(
+    UploadSource src,
+    Future<void> Function(Uint8List piece, int offset, bool last) put, {
+    void Function(TransferProgress at)? progress,
+    bool Function()? stop,
+  }) => sendPieces(src, put, progress);
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -712,7 +721,7 @@ void main() {
     );
     final ctx = tester.element(find.byType(SizedBox).last);
     final gate = Completer<void>();
-    late void Function(double) report;
+    late void Function(TransferProgress) report;
     final run = withProgressToast(ctx, 'big.bin 올리는 중', (p) {
       report = p;
       return gate.future;
@@ -726,9 +735,10 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
     final screen = tester.getSize(find.byType(MaterialApp));
     expect(tester.getRect(find.byType(ProgressToast)).bottom, lessThan(screen.height / 3));
-    report(0.42);
+    report(TransferProgress(42 << 20, 100 << 20, speed: 2.5 * (1 << 20)));
     await tester.pump();
     expect(find.text('42%'), findsOneWidget);
+    expect(find.text('42.0 MB / 100.0 MB · 2.5 MB/s'), findsOneWidget);
     // No notification center to keep it: it stays up for as long as it takes.
     await tester.pump(const Duration(seconds: 10));
     expect(find.text('big.bin 올리는 중'), findsOneWidget);
@@ -762,7 +772,7 @@ void main() {
     );
     final ctx = tester.element(find.byType(SizedBox).last);
     final gate = Completer<void>();
-    late void Function(double) report;
+    late void Function(TransferProgress) report;
     final run = withProgressToast(ctx, 'big.bin 내려받는 중', (p) {
       report = p;
       return gate.future;
@@ -782,12 +792,13 @@ void main() {
     expect(find.byType(ProgressToast), findsNothing);
     expect(notices.entries.single.value.text, 'big.bin 내려받는 중');
 
-    report(0.42);
+    report(TransferProgress(42 << 20, 100 << 20, speed: 2.5 * (1 << 20)));
     await tester.tap(find.byTooltip('알림 센터'));
     await tester.pumpAndSettle();
     expect(find.text('big.bin 내려받는 중'), findsOneWidget);
     expect(find.text('42%'), findsOneWidget);
-    report(0.9);
+    expect(find.text('42.0 MB / 100.0 MB · 2.5 MB/s'), findsOneWidget);
+    report(TransferProgress(90, 100));
     await tester.pump();
     expect(find.text('90%'), findsOneWidget);
 

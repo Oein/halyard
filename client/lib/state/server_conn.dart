@@ -13,6 +13,7 @@ import '../core/models.dart';
 import '../core/noise.dart';
 import '../core/transfer.dart';
 import '../data/storage.dart';
+import '../platform/download_parts.dart';
 import '../platform/push.dart';
 import 'local_server.dart';
 import 'port_forward.dart';
@@ -368,7 +369,8 @@ class ServerConn extends ChangeNotifier {
   void _scheduleRetry() {
     if (_disposed) return;
     _attempt++;
-    final secs = focused ? 2 : min(30, pow(2, min(_attempt, 5)).toInt());
+    // A transfer waits for the connection, in front or not.
+    final secs = focused || _transfers > 0 ? 2 : min(30, pow(2, min(_attempt, 5)).toInt());
     _retry = Timer(Duration(seconds: secs), _connect);
   }
 
@@ -704,19 +706,209 @@ class ServerConn extends ChangeNotifier {
   Future<FsListing> listDir(String path, {bool hidden = false}) async =>
       FsListing.fromJson(await call('fs.list', {'path': path, 'showHidden': hidden}) as Map<String, dynamic>);
 
-  /// Downloads a server file in pieces; [progress] gets the fraction done.
-  Future<Uint8List> readFile(String path, {void Function(double done)? progress, int? maxBytes}) async {
-    final out = BytesBuilder(copy: false);
-    for (;;) {
-      final r = await call('fs.read', {'path': path, 'offset': out.length}, const Duration(minutes: 2)) as Map;
-      final size = r['size'] as int;
-      final data = base64Decode(r['data'] as String? ?? '');
-      if (maxBytes != null && (size > maxBytes || out.length + data.length > maxBytes)) {
-        throw StateError('파일이 너무 커서 열 수 없습니다');
+  /// How long a transfer waits for a lost connection before it gives up,
+  /// in time the app runs: a phone that held the app still for an hour
+  /// has not used any of it.
+  Duration transferPatience = const Duration(minutes: 3);
+
+  static const _transferTick = Duration(seconds: 1);
+
+  /// How often one piece is asked for before the transfer gives up: a
+  /// connection that breaks under the same piece every time will again.
+  static const _pieceTries = 8;
+
+  /// The pieces of transfers under way.
+  int _transfers = 0;
+
+  bool get _up => connected && !(_conn?.isClosed ?? false);
+
+  /// Runs [piece], one step of a transfer, again when the connection went
+  /// from under it, once that is back: the transfer goes on where it was
+  /// instead of failing. What the server answers, an error too, ends it.
+  /// [onWait] learns when the wait starts (true) and ends; a wait ends
+  /// early when [stop] says so, for [piece] to end the transfer itself.
+  Future<T> held<T>(Future<T> Function() piece, {void Function(bool waiting)? onWait, bool Function()? stop}) async {
+    _transfers++;
+    try {
+      for (var tries = 1; ; tries++) {
+        final link = _conn;
+        try {
+          return await piece();
+        } on RpcException {
+          rethrow;
+        } catch (e) {
+          final lost =
+              e is SocketException || e is TimeoutException || (link != null && (link.isClosed || link != _conn));
+          if (!lost || tries >= _pieceTries || _disposed) rethrow;
+          onWait?.call(true);
+          try {
+            await _linkBack(e, stop);
+          } finally {
+            onWait?.call(false);
+          }
+        }
       }
-      out.add(data);
-      progress?.call(size == 0 ? 1 : out.length / size);
-      if (data.isEmpty || out.length >= size) return out.takeBytes();
+    } finally {
+      _transfers--;
+    }
+  }
+
+  /// Completes when the connection is up again; with [cause] when it is
+  /// not coming back, or not in time.
+  Future<void> _linkBack(Object cause, bool Function()? stop) {
+    final done = Completer<void>();
+    var waited = Duration.zero;
+    void look() {
+      if (done.isCompleted) return;
+      if (_disposed || status == LinkStatus.rejected) {
+        done.completeError(cause);
+      } else if (_up || (stop?.call() ?? false)) {
+        done.complete();
+      } else if (waited >= transferPatience) {
+        done.completeError(cause);
+      }
+    }
+
+    look();
+    if (done.isCompleted) return done.future;
+    wake();
+    addListener(look);
+    final tick = Timer.periodic(_transferTick, (_) {
+      waited += _transferTick;
+      look();
+    });
+    return done.future.whenComplete(() {
+      tick.cancel();
+      removeListener(look);
+    });
+  }
+
+  /// A server file, in pieces; [progress] learns how far it is, and how
+  /// fast it goes, after each.
+  Future<Uint8List> readFile(String path, {void Function(TransferProgress at)? progress, int? maxBytes}) async =>
+      (await _fetch(path, progress: progress, maxBytes: maxBytes)).bytes!;
+
+  /// Downloads a server file to keep. What comes is kept on disk where the
+  /// device has a place for it: the download goes on from there if it
+  /// broke off the last time, and the file is the caller's when done.
+  Future<Downloaded> download(String path, {void Function(TransferProgress at)? progress}) async =>
+      _fetch(path, progress: progress, part: await DownloadPart.open(profile.serverId, path));
+
+  Future<Downloaded> _fetch(
+    String path, {
+    void Function(TransferProgress at)? progress,
+    int? maxBytes,
+    DownloadPart? part,
+  }) async {
+    final out = BytesBuilder(copy: false);
+    final meter = TransferMeter();
+    int have() => part?.length ?? out.length;
+    // The file that what is here is of: its size, and when it last changed
+    // where the server tells. Looked at again after a wait, long or short:
+    // the file may be another by now, and its pieces do not go together.
+    // While pieces keep coming it is not, so a log still being written
+    // downloads to where it has got to.
+    var size = part?.size ?? 0;
+    var modTime = part?.modTime;
+    var check = have() > 0;
+    if (check) meter.resumed(have());
+    Future<void> startOver() async {
+      check = false;
+      out.clear();
+      await part?.drop();
+      meter.resumed(0);
+    }
+
+    var keep = true;
+    // Asked for in pieces of about half a second: see [pieceFor].
+    double? speed;
+    try {
+      for (;;) {
+        final Map r;
+        try {
+          final limit = pieceFor(speed, most: 4 << 20, unknown: 256 << 10);
+          r = await held(
+            () => call('fs.read', {'path': path, 'offset': have(), 'limit': limit}, const Duration(minutes: 2)),
+            onWait: (waiting) {
+              if (!waiting) return meter.resumed();
+              check = true;
+              progress?.call(meter.held());
+            },
+          ) as Map;
+        } on RpcException {
+          // Shorter now than what is here of it.
+          if (!check || have() == 0) rethrow;
+          await startOver();
+          continue;
+        }
+        final total = r['size'] as int;
+        final changed = r['modTime'] as int?;
+        if (check && have() > 0 && (total != size || changed != modTime)) {
+          await startOver();
+          continue;
+        }
+        check = false;
+        final data = base64Decode(r['data'] as String? ?? '');
+        if (maxBytes != null && (total > maxBytes || have() + data.length > maxBytes)) {
+          throw StateError('파일이 너무 커서 열 수 없습니다');
+        }
+        if (have() == 0) {
+          size = total;
+          modTime = changed;
+          await part?.begin(total, changed);
+        }
+        part == null ? out.add(data) : await part.add(data);
+        final at = meter.at(have(), total, last: total == 0);
+        speed = at.speed;
+        progress?.call(at);
+        if (data.isEmpty || have() >= total) {
+          return part == null ? Downloaded.bytes(out.takeBytes()) : Downloaded.file(await part.finish(), have());
+        }
+      }
+    } on RpcException {
+      // No such file any more, or not one to read: nothing to go on with.
+      keep = false;
+      rethrow;
+    } finally {
+      await part?.close(discard: !keep);
+    }
+  }
+
+  /// Sends [src] in pieces through [put], which takes each to the server.
+  /// A piece whose connection went is sent again once that is back.
+  Future<void> sendFile(
+    UploadSource src,
+    Future<void> Function(Uint8List piece, int offset, bool last) put, {
+    void Function(TransferProgress at)? progress,
+    bool Function()? stop,
+  }) async {
+    final meter = TransferMeter();
+    for (var again = false; ; again = true) {
+      var resent = false;
+      try {
+        await sendPieces(
+          src,
+          (piece, offset, last) {
+            resent = false;
+            return held(
+              () => put(piece, offset, last),
+              onWait: (waiting) {
+                if (!waiting) return meter.resumed();
+                resent = true;
+                progress?.call(meter.held());
+              },
+              stop: stop,
+            );
+          },
+          progress,
+          meter,
+        );
+        return;
+      } on RpcException {
+        // The piece had arrived the first time, and a server from before
+        // it took one twice says to start again: once, from the start.
+        if (!resent || again) rethrow;
+      }
     }
   }
 
@@ -728,8 +920,8 @@ class ServerConn extends ChangeNotifier {
     bool overwrite = false,
     String? expectedSha256,
     String? uploadId,
-    void Function(double done)? progress,
-  }) => sendPieces(
+    void Function(TransferProgress at)? progress,
+  }) => sendFile(
     src,
     (piece, offset, last) => call('fs.write', {
       'path': path,
@@ -737,10 +929,10 @@ class ServerConn extends ChangeNotifier {
       'offset': offset,
       'done': last,
       'overwrite': overwrite,
-      if (expectedSha256 != null) 'expectedSha256': expectedSha256,
-      if (uploadId != null) 'uploadId': uploadId,
+      'expectedSha256': ?expectedSha256,
+      'uploadId': ?uploadId,
     }, const Duration(minutes: 2)),
-    progress,
+    progress: progress,
   );
 
   Future<List<HistoryEntry>> history(String projectId) async => [

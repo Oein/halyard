@@ -21,6 +21,7 @@ import '../platform/notifications.dart';
 import 'alerts.dart';
 import 'local_server.dart';
 import 'notices.dart';
+import '../platform/download_parts.dart';
 import 'server_conn.dart';
 
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
@@ -57,6 +58,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (p.paired && p != pick) s._connect(p);
     }
     s._watchLocal();
+    unawaited(DownloadPart.sweep());
     return s;
   }
 

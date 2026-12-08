@@ -1,11 +1,16 @@
 // Browses a project's folder on the server: preview files, download them,
 // and upload files into the folder being shown.
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../core/transfer.dart';
+import '../platform/background_transfer.dart';
+import '../platform/download_parts.dart';
 import '../platform/downloads.dart';
+import '../state/notices.dart';
 import '../state/server_conn.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
@@ -32,7 +37,7 @@ class _FilesScreenState extends State<FilesScreen> {
 
   /// What is being transferred, and how far along it is.
   String? _busy;
-  double? _progress;
+  TransferProgress? _progress;
 
   /// Larger files download before they open; past this, only download.
   static const _previewLimit = 32 << 20;
@@ -61,7 +66,7 @@ class _FilesScreenState extends State<FilesScreen> {
 
   bool get _atRoot => _path == widget.root || !_path.startsWith(widget.root);
 
-  void _setBusy(String? label, [double? progress]) {
+  void _setBusy(String? label, [TransferProgress? progress]) {
     if (!mounted) return;
     setState(() {
       _busy = label;
@@ -69,8 +74,25 @@ class _FilesScreenState extends State<FilesScreen> {
     });
   }
 
-  /// Runs a download or upload with a progress bar under the path.
-  Future<T> _transfer<T>(String label, Future<T> Function(void Function(double) progress) run) async {
+  /// Runs a download or upload with a progress bar under the path. One
+  /// that starts after the page was left (the next file of several) shows
+  /// in the notification center, which [notices] is, instead.
+  Future<T> _transfer<T>(
+    String label,
+    Future<T> Function(void Function(TransferProgress) progress) run, {
+    NoticeStore? notices,
+  }) async {
+    if (!mounted) {
+      final done = ValueNotifier<TransferProgress?>(null);
+      final key = Object();
+      final notice = AppNotice(label, progress: done);
+      notices?.add(notice, key: key);
+      try {
+        return await run((v) => done.value = v);
+      } finally {
+        notices?.remove(key, only: notice);
+      }
+    }
     _setBusy(label);
     try {
       return await withProgressToast(
@@ -98,32 +120,96 @@ class _FilesScreenState extends State<FilesScreen> {
     showAttachment(context, e.name, () => widget.conn.readFile(_join(e.name)));
   }
 
+  /// Downloads [e]. The download is the server connection's, not this
+  /// page's: it goes on when the page is left or another server is shown,
+  /// waits out a connection that went, and what came of it is told in the
+  /// notification center when the page is no longer there to tell it.
   Future<void> _download(FsEntry e) async {
-    final data = await guard(
-      context,
-      () => _transfer('${e.name} 내려받는 중', (p) => widget.conn.readFile(_join(e.name), progress: p)),
-    );
-    if (data == null || !mounted) return;
-    // Straight into the Downloads folder, as a browser does. Where the app
-    // may not write there (iOS, Android 9 and older), or it fails, the
-    // system asks where to save.
+    final label = '${e.name} 내려받는 중';
+    final notices = NoticeScope.maybeOf(context);
+    // A file of more than one piece takes a while: Android shows it in the
+    // notifications too, and keeps at it while the app is not in front.
+    final shown = e.size > transferPiece ? BackgroundTransfer.start(label, size: e.size) : null;
+    Downloaded? got;
     SavedDownload? saved;
     try {
-      saved = await Downloads.save(e.name, data);
-    } catch (_) {}
-    if (!mounted) return;
-    if (saved != null) {
-      final file = saved;
-      showToast(
+      got = await guard(
         context,
-        '다운로드 폴더에 저장했습니다: ${file.name}',
-        actionLabel: file.path == null ? null : '폴더에서 보기',
-        onAction: file.path == null ? null : () => Downloads.reveal(file),
+        () => _transfer(
+          label,
+          (p) => widget.conn.download(
+            _join(e.name),
+            progress: (at) {
+              p(at);
+              shown?.update(at);
+            },
+          ),
+        ),
+      );
+      // Straight into the Downloads folder, as a browser does (on iOS the
+      // app's folder in the Files app). Where the app may not write there
+      // (Android 9 and older), or it fails, the system asks where to save.
+      if (got != null) {
+        try {
+          saved = got.file != null
+              ? await Downloads.saveFile(e.name, got.file!)
+              : await Downloads.save(e.name, got.bytes!);
+        } catch (_) {}
+      }
+    } finally {
+      unawaited(
+        shown?.end(
+          title: e.name,
+          body: saved != null
+              ? '${Downloads.folderName}에 저장했습니다 · ${formatSize(got!.length)}'
+              : got == null
+              ? '내려받지 못했습니다'
+              : null,
+        ),
+      );
+    }
+    final file = got;
+    if (file == null) return;
+    if (saved != null) {
+      final said = '${Downloads.folderName}에 저장했습니다: ${saved.name}';
+      final reveal = saved.path == null ? null : () => Downloads.reveal(saved!);
+      if (mounted) {
+        showToast(context, said, actionLabel: reveal == null ? null : '폴더에서 보기', onAction: reveal);
+      } else {
+        notices?.add(AppNotice(said, actionLabel: reveal == null ? null : '폴더에서 보기', onAction: reveal));
+      }
+      return;
+    }
+    Future<bool> ask() async {
+      final picked = await FilePicker.saveFile(fileName: e.name, bytes: await file.read());
+      if (picked != null) await file.discard();
+      return picked != null;
+    }
+
+    if (!mounted) {
+      // Asked from the notification center, when the user is there for it.
+      // Not taken up, the file goes with the other parts no one came for.
+      if (notices == null) return file.discard();
+      final key = Object();
+      notices.add(
+        AppNotice(
+          '${e.name}을 내려받았습니다',
+          actionLabel: '저장',
+          onAction: () async {
+            try {
+              if (await ask()) notices.add(AppNotice('${e.name}을 저장했습니다'), key: key);
+            } catch (err) {
+              notices.add(AppNotice('$err'));
+            }
+          },
+        ),
+        key: key,
       );
       return;
     }
-    final picked = await guard(context, () => FilePicker.saveFile(fileName: e.name, bytes: data));
-    if (picked != null && mounted) showToast(context, '${e.name}을 저장했습니다');
+    final picked = await guard(context, ask);
+    if (picked != true) await file.discard();
+    if (picked == true && mounted) showToast(context, '${e.name}을 저장했습니다');
   }
 
   Future<void> _pickAndUpload() async {
@@ -135,62 +221,113 @@ class _FilesScreenState extends State<FilesScreen> {
   /// Uploads [files], asking once about all that are already there and
   /// telling of all failures in one toast at the end (dozens of dropped
   /// files would otherwise ask, or fail, one dialog or toast at a time).
+  /// Like a download, the upload goes on when the page is left: the files
+  /// already on the server are then left as they are.
   Future<void> _upload(List<UploadSource> files) async {
     var sent = 0;
     final conflicts = <UploadSource>[];
     final failed = <String>[];
     Object? lastError;
-    Future<void> put(UploadSource f, bool overwrite) =>
-        _transfer('${f.name} 올리는 중', (p) => widget.conn.writeFile(_join(f.name), f, overwrite: overwrite, progress: p));
+    final notices = NoticeScope.maybeOf(context);
+    var size = 0;
     for (final f in files) {
-      if (!mounted) return;
       try {
-        await put(f, false);
-        sent++;
-      } on RpcException catch (e) {
-        if (e.code == 'conflict') {
-          conflicts.add(f);
-        } else {
-          failed.add(f.name);
-          lastError = e;
-        }
-      } catch (e) {
-        failed.add(f.name);
-        lastError = e;
-      }
+        size += await f.length();
+      } catch (_) {}
     }
-    if (!mounted) return;
-    if (conflicts.isNotEmpty) {
-      final replace = conflicts.length == 1
-          ? await confirmAction(
-              context,
-              title: '${conflicts.first.name}이 이미 있습니다',
-              body: '서버의 파일을 올린 파일로 바꿀까요?',
-              confirm: '바꾸기',
-              destructive: true,
-            )
-          : await _confirmReplaceAll([for (final f in conflicts) f.name]);
-      for (final f in replace ? conflicts : const <UploadSource>[]) {
-        if (!mounted) return;
+    final shown = size > transferPiece
+        ? BackgroundTransfer.start(
+            files.length == 1 ? '${files.single.name} 올리는 중' : '파일 ${files.length}개 올리는 중',
+            size: size,
+          )
+        : null;
+    var n = 0;
+    Future<void> put(UploadSource f, bool overwrite) {
+      final label = '${f.name} 올리는 중';
+      final title = files.length == 1 ? label : '$label (${++n}/${files.length})';
+      return _transfer(
+        label,
+        (p) => widget.conn.writeFile(
+          _join(f.name),
+          f,
+          overwrite: overwrite,
+          progress: (at) {
+            p(at);
+            shown?.update(at, label: title);
+          },
+        ),
+        notices: notices,
+      );
+    }
+
+    var said = '';
+    try {
+      for (final f in files) {
         try {
-          await put(f, true);
+          await put(f, false);
           sent++;
+        } on RpcException catch (e) {
+          if (e.code == 'conflict') {
+            conflicts.add(f);
+          } else {
+            failed.add(f.name);
+            lastError = e;
+          }
         } catch (e) {
           failed.add(f.name);
           lastError = e;
         }
       }
+      if (conflicts.isNotEmpty && mounted) {
+        n -= conflicts.length;
+        final replace = conflicts.length == 1
+            ? await confirmAction(
+                context,
+                title: '${conflicts.first.name}이 이미 있습니다',
+                body: '서버의 파일을 올린 파일로 바꿀까요?',
+                confirm: '바꾸기',
+                destructive: true,
+              )
+            : await _confirmReplaceAll([for (final f in conflicts) f.name]);
+        for (final f in replace ? conflicts : const <UploadSource>[]) {
+          try {
+            await put(f, true);
+            sent++;
+          } catch (e) {
+            failed.add(f.name);
+            lastError = e;
+          }
+        }
+      } else if (conflicts.isNotEmpty) {
+        // No one to ask whether to replace them.
+        failed.addAll([for (final f in conflicts) f.name]);
+        lastError = RpcException('conflict', '${conflicts.first.name}이 이미 있습니다');
+      }
+      if (failed.isEmpty) {
+        said = sent == 0
+            ? ''
+            : sent == 1
+            ? '올렸습니다'
+            : '$sent개 파일을 올렸습니다';
+      } else if (failed.length == 1 && sent == 0) {
+        said = '${failed.single}을 올리지 못했습니다: $lastError';
+      } else {
+        final names = [...failed.take(3), if (failed.length > 3) '외 ${failed.length - 3}개'].join(', ');
+        said = '${sent > 0 ? '$sent개를 올렸고 ' : ''}${failed.length}개 파일을 올리지 못했습니다: $names';
+      }
+    } finally {
+      unawaited(shown?.end(title: '파일 올리기', body: said.isEmpty ? null : said));
     }
-    if (files.isEmpty || !mounted) return;
+    if (!mounted) {
+      if (said.isNotEmpty) notices?.add(AppNotice(said));
+      return;
+    }
     await _load();
-    if (!mounted) return;
-    if (failed.isEmpty) {
-      if (sent > 0) showToast(context, sent == 1 ? '올렸습니다' : '$sent개 파일을 올렸습니다');
-    } else if (failed.length == 1 && sent == 0) {
+    if (!mounted || said.isEmpty) return;
+    if (failed.length == 1 && sent == 0) {
       await showError(context, lastError!);
     } else {
-      final names = [...failed.take(3), if (failed.length > 3) '외 ${failed.length - 3}개'].join(', ');
-      showToast(context, '${sent > 0 ? '$sent개를 올렸고 ' : ''}${failed.length}개 파일을 올리지 못했습니다: $names');
+      showToast(context, said);
     }
   }
 
@@ -262,9 +399,10 @@ class _FilesScreenState extends State<FilesScreen> {
     final crumbs = rel.split('/').where((s) => s.isNotEmpty).toList();
     final listing = _listing;
     final canGoUp = !_atRoot && listing?.parent != null;
-    // On a phone the browser is a page of its own: back (the system's or
-    // the app bar's) goes up a folder before it leaves. In a desktop
-    // dialog, Esc and the close button still close it.
+    // On a phone the browser is a page of its own: the system's back goes
+    // up a folder before it leaves, and the app bar's leaves at once (the
+    // arrow beside the path goes up). In a desktop dialog, Esc and the
+    // close button still close it.
     return PopScope(
       canPop: isDesktop || !canGoUp,
       onPopInvokedWithResult: (didPop, _) {
@@ -273,6 +411,7 @@ class _FilesScreenState extends State<FilesScreen> {
       child: Scaffold(
         appBar: PanelHeader(
           title: widget.title,
+          onBack: () => Navigator.pop(context),
           actions: [
             IconBtn(
               icon: _hidden ? Icons.visibility : Icons.visibility_off_outlined,
@@ -328,17 +467,25 @@ class _FilesScreenState extends State<FilesScreen> {
               if (_busy != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: Text(
-                          _busy!,
-                          style: TextStyle(fontSize: 12, color: p.muted),
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _busy!,
+                              style: TextStyle(fontSize: 12, color: p.muted),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(width: 120, child: LinearProgressIndicator(value: _progress?.fraction)),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      SizedBox(width: 120, child: LinearProgressIndicator(value: _progress)),
+                      // Its line is there from the start, so the list
+                      // below does not jump when the first piece arrives.
+                      TransferFigures(_progress, color: p.muted),
                     ],
                   ),
                 ),

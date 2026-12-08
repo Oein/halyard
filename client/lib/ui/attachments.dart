@@ -436,12 +436,6 @@ class _PreviewState extends State<_Preview> {
   }
 }
 
-String formatSize(int n) => n < 1024
-    ? '$n B'
-    : n < 1 << 20
-    ? '${(n / 1024).toStringAsFixed(1)} KB'
-    : '${(n / (1 << 20)).toStringAsFixed(1)} MB';
-
 /// Plays a video or audio file where video_player works (macOS, iOS).
 class _Player extends StatefulWidget {
   const _Player({required this.file, required this.audio});

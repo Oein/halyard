@@ -104,18 +104,128 @@ String composeHangul(String s) {
 /// The most one piece of an upload or download carries.
 const transferPiece = 1 << 20;
 
+/// A size as people read it: "812 B", "3.4 MB".
+String formatSize(int n) => n < 1024
+    ? '$n B'
+    : n < 1 << 20
+    ? '${(n / 1024).toStringAsFixed(1)} KB'
+    : n < 1 << 30
+    ? '${(n / (1 << 20)).toStringAsFixed(1)} MB'
+    : '${(n / (1 << 30)).toStringAsFixed(2)} GB';
+
+/// How far along a transfer is, and how fast it goes.
+class TransferProgress {
+  TransferProgress(this.done, this.total, {this.speed, double? fraction, this.waiting = false})
+    : fraction = fraction ?? (total > 0 ? min(done / total, 1.0) : null);
+
+  /// Bytes moved so far.
+  final int done;
+
+  /// Of how many; 0 when that is not known.
+  final int total;
+
+  /// Bytes a second over the last moments; null until there is one to tell.
+  final double? speed;
+
+  /// The part done, 0 to 1; null while the size is not known.
+  final double? fraction;
+
+  /// Whether it stands still for now: the connection is gone, and it goes
+  /// on from here once that is back.
+  final bool waiting;
+
+  /// "12.3 MB / 45.0 MB · 2.1 MB/s", with what of it is known.
+  String get label => [
+    total > 0 ? '${formatSize(done)} / ${formatSize(total)}' : formatSize(done),
+    if (waiting) '연결을 기다리는 중' else if (speed case final s?) '${formatSize(s.round())}/s',
+  ].join(' · ');
+}
+
+/// Tells how far a transfer is as its pieces go by, with the speed of the
+/// last few seconds: a stall or a burst shows, and one slow piece does not
+/// make the number jump.
+class TransferMeter {
+  TransferMeter({Duration Function()? clock}) : _clock = clock ?? _stopwatch() {
+    _marks.add((_clock(), 0));
+  }
+
+  static Duration Function() _stopwatch() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
+
+  /// How far back the speed looks.
+  static const window = Duration(seconds: 5);
+
+  final Duration Function() _clock;
+
+  /// When how many bytes were done.
+  final _marks = <(Duration, int)>[];
+  int _done = 0;
+  int _total = 0;
+
+  /// The transfer standing where it is, while its connection is gone.
+  TransferProgress held() => TransferProgress(_done, _total, waiting: true);
+
+  /// Going again after a wait, which is not counted into the speed; from
+  /// [done] bytes when it starts over somewhere else.
+  void resumed([int? done]) {
+    _done = done ?? _done;
+    _marks
+      ..clear()
+      ..add((_clock(), _done));
+  }
+
+  /// The transfer with [done] of [total] bytes moved; [last] when that is
+  /// all of it, whatever size was expected.
+  TransferProgress at(int done, int total, {bool last = false}) {
+    _done = done;
+    _total = total;
+    final now = _clock();
+    _marks.add((now, done));
+    // Measured from the newest mark that is a whole window old, or from
+    // the start until there is one.
+    while (_marks.length > 2 && now - _marks[1].$1 >= window) {
+      _marks.removeAt(0);
+    }
+    final (since, from) = _marks.first;
+    final micros = (now - since).inMicroseconds;
+    return TransferProgress(
+      done,
+      total,
+      speed: micros > 0 && done > from ? (done - from) * 1e6 / micros : null,
+      fraction: last ? 1 : null,
+    );
+  }
+}
+
+/// The least a piece carries, however slow the connection.
+const smallestPiece = 64 << 10;
+
+/// How much a piece should carry at [speed] bytes a second, at most
+/// [most]: about half a second's worth. A connection sends one message at
+/// a time, so everything else (what is typed, what Claude says) waits
+/// behind a piece: on a slow connection a megabyte is seconds of that. A
+/// fast one takes large pieces, and is not slowed by asking for each.
+/// [unknown] is the size while no speed is known.
+int pieceFor(double? speed, {required int most, required int unknown}) =>
+    speed == null ? unknown : (speed / 2).round().clamp(smallestPiece, most);
+
 /// Cuts [src] into pieces of [size] bytes (the last may be shorter, and an
-/// empty stream gives one empty piece).
-Stream<Uint8List> pieces(Stream<List<int>> src, int size) async* {
+/// empty stream gives one empty piece); of what [next] says, asked before
+/// each piece, when that is given.
+Stream<Uint8List> pieces(Stream<List<int>> src, int size, {int Function()? next}) async* {
   var buf = BytesBuilder(copy: false);
   var any = false;
+  var cut = next?.call() ?? size;
   await for (final b in src) {
     buf.add(b);
-    while (buf.length >= size) {
+    while (buf.length >= cut) {
       final all = buf.takeBytes();
       any = true;
-      yield Uint8List.sublistView(all, 0, size);
-      buf = BytesBuilder(copy: false)..add(Uint8List.sublistView(all, size));
+      yield Uint8List.sublistView(all, 0, cut);
+      buf = BytesBuilder(copy: false)..add(Uint8List.sublistView(all, cut));
+      cut = next?.call() ?? size;
     }
   }
   if (buf.isNotEmpty || !any) yield buf.takeBytes();
@@ -123,22 +233,31 @@ Stream<Uint8List> pieces(Stream<List<int>> src, int size) async* {
 
 /// Sends [src] one piece at a time through [send], which learns where each
 /// piece starts and whether it is the last. Only one piece is read ahead.
+/// [progress] learns how far it is after each piece, as [meter] measures.
 Future<void> sendPieces(
   UploadSource src,
   Future<void> Function(Uint8List piece, int offset, bool last) send, [
-  void Function(double done)? progress,
+  void Function(TransferProgress at)? progress,
+  TransferMeter? meter,
 ]) async {
   final total = await src.length();
+  meter ??= TransferMeter();
+  meter.resumed(0);
   Uint8List? held;
   var off = 0;
-  await for (final piece in pieces(src.open(), transferPiece)) {
+  // Smaller pieces on a slow connection, never larger than the usual.
+  double? speed;
+  int size() => pieceFor(speed, most: transferPiece, unknown: transferPiece);
+  await for (final piece in pieces(src.open(), transferPiece, next: size)) {
     if (held != null) {
       await send(held, off, false);
       off += held.length;
-      progress?.call(total <= 0 ? 0 : min(off / total, 1));
+      final at = meter.at(off, total);
+      speed = at.speed;
+      progress?.call(at);
     }
     held = piece;
   }
   await send(held ?? Uint8List(0), off, true);
-  progress?.call(1);
+  progress?.call(meter.at(off + (held?.length ?? 0), total, last: true));
 }

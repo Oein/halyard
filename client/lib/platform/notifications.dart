@@ -28,6 +28,22 @@ abstract class Notifications {
   /// Shows a notification; one with the same [id] replaces it.
   Future<void> show({required int id, required String title, required String body, String? payload});
 
+  /// Whether a transfer can go on while the app is not in front, with an
+  /// ongoing notification that shows how far it is: Android, where a
+  /// foreground service keeps the app running for it.
+  bool get keepsTransfers => false;
+
+  /// Shows a transfer under way as an ongoing notification with [done] of
+  /// it (0 to 1, null while unknown) as a bar, and keeps the app running
+  /// behind it. Called again, it brings the notification up to date.
+  Future<void> showTransfer({required String title, required String body, double? done}) async {}
+
+  /// Takes that notification down and lets the app rest again.
+  Future<void> endTransfer() async {}
+
+  /// Tells what came of a transfer in a quiet notification that stays.
+  Future<void> tellTransfer({required String title, required String body}) async {}
+
   /// Shows a sample notification right away, asking for permission first
   /// if need be. False when there is no permission.
   Future<bool> sendTest() async {
@@ -140,6 +156,121 @@ class PluginNotifications extends Notifications {
       debugPrint('notifications: $e');
       return false;
     }
+  }
+
+  @override
+  bool get keepsTransfers => !kIsWeb && Platform.isAndroid;
+
+  static const _transferId = 2;
+
+  /// What transfers came to: a few ids in turn, so that one does not
+  /// replace the one before it.
+  static const _resultIds = 16;
+  int _results = 0;
+
+  /// When the foreground service was started, while it runs.
+  DateTime? _keeping;
+
+  /// One at a time, in the order asked for: an end never overtakes the
+  /// start before it.
+  Future<void> _transfers = Future.value();
+
+  Future<void> _transfer(Future<void> Function() step) => _transfers = _transfers.then((_) async {
+    try {
+      await step();
+    } catch (e) {
+      // No permission, or the system did not let the service start: the
+      // transfer goes on without it for as long as the app is kept.
+      debugPrint('transfer notification: $e');
+    }
+  });
+
+  AndroidNotificationDetails _transferDetails({double? done, bool ongoing = true}) => AndroidNotificationDetails(
+    'transfers',
+    '파일 전송',
+    channelDescription: '파일을 내려받는 동안의 진행 상황과 결과',
+    // In the shade, without a sound or a banner for every step.
+    importance: Importance.low,
+    priority: Priority.low,
+    playSound: false,
+    enableVibration: false,
+    onlyAlertOnce: true,
+    ongoing: ongoing,
+    autoCancel: !ongoing,
+    showProgress: ongoing,
+    maxProgress: 1000,
+    progress: ((done ?? 0) * 1000).round(),
+    indeterminate: ongoing && done == null,
+    category: ongoing ? AndroidNotificationCategory.progress : null,
+  );
+
+  @override
+  Future<void> showTransfer({required String title, required String body, double? done}) {
+    if (!keepsTransfers) return Future.value();
+    return _transfer(() async {
+      await init();
+      final details = _transferDetails(done: done);
+      if (_keeping != null) {
+        // The service's notification, brought up to date under its id.
+        await _plugin.show(
+          id: _transferId,
+          title: title,
+          body: body,
+          notificationDetails: NotificationDetails(android: details),
+        );
+        return;
+      }
+      _keeping = DateTime.now();
+      await _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.startForegroundService(
+            id: _transferId,
+            title: title,
+            body: body,
+            notificationDetails: details,
+            // Not brought back after the app was killed: the transfer
+            // died with it.
+            startType: AndroidServiceStartType.startNotSticky,
+            foregroundServiceTypes: {AndroidServiceForegroundType.foregroundServiceTypeDataSync},
+          );
+    });
+  }
+
+  @override
+  Future<void> endTransfer() {
+    if (!keepsTransfers) return Future.value();
+    return _transfer(() async {
+      final since = _keeping;
+      if (since == null) return;
+      // Android kills an app that stops a foreground service before the
+      // service got to start, so one just asked for is given a moment.
+      final left = const Duration(seconds: 1) - DateTime.now().difference(since);
+      if (left > Duration.zero) await Future<void>.delayed(left);
+      _keeping = null;
+      try {
+        await _plugin
+            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+            ?.stopForegroundService();
+      } finally {
+        // Left over when the service could not start and the progress
+        // was shown as a plain notification.
+        await _plugin.cancel(id: _transferId);
+      }
+    });
+  }
+
+  @override
+  Future<void> tellTransfer({required String title, required String body}) {
+    if (!keepsTransfers) return Future.value();
+    return _transfer(() async {
+      await init();
+      await _plugin.show(
+        id: _transferId + 1 + _results++ % _resultIds,
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(android: _transferDetails(ongoing: false)),
+      );
+    });
   }
 
   @override

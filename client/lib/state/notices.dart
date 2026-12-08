@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../core/transfer.dart';
+
 class AppNotice {
   AppNotice(
     this.text, {
@@ -18,7 +20,7 @@ class AppNotice {
 
   /// How far along what [text] tells of is, while it is still going on: null
   /// inside until that is known.
-  final ValueListenable<double?>? progress;
+  final ValueListenable<TransferProgress?>? progress;
   bool read = false;
 }
 

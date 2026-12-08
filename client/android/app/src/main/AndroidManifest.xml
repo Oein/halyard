@@ -6,6 +6,10 @@
     <!-- Sessions' alerts (a turn done, a question, a permission request, an
          error) as notifications; asked for at runtime on Android 13+. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- A download goes on while the app is not in front, behind a
+         notification that shows how far it is. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Servers on the same network are reached over plain ws:// (their
          traffic is encrypted end to end by the app either way). -->
     <application
@@ -35,6 +39,14 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- flutter_local_notifications' service, started for a download
+             (lib/platform/notifications.dart). The download runs in the
+             app, so the service goes when the app is swiped away. -->
+        <service
+            android:name="com.dexterous.flutterlocalnotifications.ForegroundService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="dataSync" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

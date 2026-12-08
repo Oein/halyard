@@ -572,12 +572,12 @@ const _toastStay = Duration(seconds: 3);
 Future<T> withProgressToast<T>(
   BuildContext context,
   String label,
-  Future<T> Function(void Function(double done) progress) run, {
+  Future<T> Function(void Function(TransferProgress at) progress) run, {
   Duration after = const Duration(seconds: 1),
 }) async {
   final notices = context.mounted ? NoticeScope.maybeOf(context) : null;
   final overlay = context.mounted ? Overlay.maybeOf(context, rootOverlay: true) : null;
-  final done = ValueNotifier<double?>(null);
+  final done = ValueNotifier<TransferProgress?>(null);
   final key = Object();
   AppNotice? notice;
   TopToast? toast;
@@ -602,11 +602,12 @@ Future<T> withProgressToast<T>(
   }
 }
 
-/// A toast's body: what is going on, and how far along it is.
+/// A toast's body: what is going on, how far along it is, and at what
+/// speed.
 class ProgressToast extends StatelessWidget {
   const ProgressToast({super.key, required this.label, required this.done});
   final String label;
-  final ValueListenable<double?> done;
+  final ValueListenable<TransferProgress?> done;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
@@ -618,13 +619,34 @@ class ProgressToast extends StatelessWidget {
         Row(
           children: [
             Expanded(child: Text(label, overflow: TextOverflow.ellipsis)),
-            if (v != null) Text('${(v * 100).floor()}%'),
+            if (v?.fraction case final part?) Text('${(part * 100).floor()}%'),
           ],
         ),
         const SizedBox(height: 8),
-        LinearProgressIndicator(value: v),
+        LinearProgressIndicator(value: v?.fraction),
+        if (v != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Opacity(opacity: 0.75, child: TransferFigures(v)),
+          ),
       ],
     ),
+  );
+}
+
+/// A transfer's sizes and speed in small figures that keep their width as
+/// they count.
+class TransferFigures extends StatelessWidget {
+  const TransferFigures(this.at, {super.key, this.color});
+  final TransferProgress? at;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    at?.label ?? '',
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: TextStyle(fontSize: 12, color: color, fontFeatures: const [FontFeature.tabularFigures()]),
   );
 }
 

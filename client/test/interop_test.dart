@@ -113,6 +113,56 @@ void main() {
     await c.close();
   });
 
+  test('messages are compressed, and a file goes up and down across pieces sent twice', skip: skip, () async {
+    final link = await pairLink();
+    final c = await RclConnection.connect(
+      baseUrl: link.url,
+      key: await DhKeyPair.generate(),
+      serverKey: link.serverKey,
+      deviceName: 'files',
+      pairCode: link.code,
+    );
+    expect(c.compressed, isTrue, reason: 'this server reads compressed messages');
+    final path = '${dir.path}/up.bin';
+    // Text, which compresses, then bytes that do not: both arrive as sent.
+    final rnd = Random(7);
+    final data = Uint8List.fromList([
+      ...utf8.encode('the same line again and again\n' * 20000),
+      for (var i = 0; i < 700000; i++) rnd.nextInt(256),
+    ]);
+    const piece = 400000;
+    Future<void> put(int off) => c.call('fs.write', {
+      'path': path,
+      'data': base64Encode(Uint8List.sublistView(data, off, min(off + piece, data.length))),
+      'offset': off,
+      'done': off + piece >= data.length,
+    });
+    // Each piece twice, as when its answer is lost with the connection and
+    // it is sent again: the last one too, which has made the file by then.
+    for (var off = 0; off < data.length; off += piece) {
+      await put(off);
+      await put(off);
+    }
+    expect(await File(path).readAsBytes(), data);
+    expect(dir.listSync().map((f) => f.path.split('/').last), isNot(contains(startsWith('.up.bin'))));
+
+    final back = BytesBuilder();
+    int? modTime;
+    while (back.length < data.length) {
+      final r = await c.call('fs.read', {'path': path, 'offset': back.length, 'limit': 300000}) as Map;
+      expect(r['size'], data.length);
+      // What a download that goes on later knows the file by.
+      modTime ??= r['modTime'] as int;
+      expect(r['modTime'], modTime);
+      final got = base64Decode(r['data'] as String);
+      expect(got.length, lessThanOrEqualTo(300000));
+      back.add(got);
+    }
+    expect(back.toBytes(), data);
+    expect(DateTime.now().millisecondsSinceEpoch - modTime!, inInclusiveRange(0, 60000));
+    await c.close();
+  });
+
   test('unpaired keys and wrong server keys are refused', skip: skip, () async {
     final link = await pairLink();
     final key = await DhKeyPair.generate();

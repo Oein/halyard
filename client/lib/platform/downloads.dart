@@ -1,10 +1,12 @@
 // Saving a file from the server straight into this device's Downloads
-// folder, the way a browser does: no dialog to answer for each file.
+// folder, the way a browser does: no dialog to answer for each file. On
+// iOS that folder is the app's own in the Files app.
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'reveal.dart';
 
@@ -15,7 +17,8 @@ class SavedDownload {
   /// The name it got there: not the one asked for when that was taken.
   final String name;
 
-  /// Where it is, on a computer; a phone only says which folder.
+  /// Where it is, on a computer or an iPhone; Android only says which
+  /// folder.
   final String? path;
 }
 
@@ -25,9 +28,21 @@ class Downloads {
   /// Replaced in tests.
   static Future<SavedDownload?> Function(String name, Uint8List bytes) save = _save;
 
+  /// What the folder downloads go to is called, for "saved to …".
+  static String get folderName => !kIsWeb && Platform.isIOS ? '파일 앱의 Halyard 폴더' : '다운로드 폴더';
+
+  /// The folder downloads go to, where it is one the app writes files to
+  /// itself: Downloads on a computer, and on iOS the app's Documents, which
+  /// the Files app shows under "On My iPhone" (see Info.plist).
+  static Future<Directory?> _folder() async {
+    if (Platform.isIOS) return getApplicationDocumentsDirectory();
+    if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) return getDownloadsDirectory();
+    return null;
+  }
+
   /// Saves [bytes] as [name] in the system's Downloads folder. Null where
-  /// the app has no such folder to write to without asking (iOS, Android 9
-  /// and older): the caller asks where to save instead.
+  /// the app has no such folder to write to without asking (Android 9 and
+  /// older): the caller asks where to save instead.
   static Future<SavedDownload?> _save(String name, Uint8List bytes) async {
     if (kIsWeb) return null;
     if (Platform.isAndroid) {
@@ -36,13 +51,49 @@ class Downloads {
       final saved = await _channel.invokeMethod<String>('save', {'name': safeName(name), 'bytes': bytes});
       return saved == null ? null : SavedDownload(saved);
     }
-    if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-      final dir = await getDownloadsDirectory();
-      if (dir == null) return null;
-      final file = await saveInto(dir, name, bytes);
-      return SavedDownload(file.uri.pathSegments.last, path: file.path);
+    final dir = await _folder();
+    if (dir == null) return null;
+    return _saved(dir, await saveInto(dir, name, bytes));
+  }
+
+  /// Replaced in tests.
+  static Future<SavedDownload?> Function(String name, File file) saveFile = _saveFile;
+
+  /// Moves [file], a finished download of the app's own, into the system's
+  /// Downloads folder as [name]: a large one is never read into memory to
+  /// get there. Null, with the file left where it is, where the app has no
+  /// such folder to write to without asking.
+  static Future<SavedDownload?> _saveFile(String name, File file) async {
+    if (kIsWeb) return null;
+    if (Platform.isAndroid) {
+      // Copied there by the system's side, stream to stream.
+      final saved = await _channel.invokeMethod<String>('saveFile', {'name': safeName(name), 'path': file.path});
+      if (saved == null) return null;
+      try {
+        await file.delete();
+      } catch (_) {}
+      return SavedDownload(saved);
     }
-    return null;
+    final dir = await _folder();
+    if (dir == null) return null;
+    return _saved(dir, await moveInto(dir, name, file));
+  }
+
+  /// [file], now in [dir]. On iOS neither goes into the device's backups,
+  /// to iCloud or a computer: a download is the server's file, there to be
+  /// had again, and would take the room of what is not. The folder is
+  /// marked for what is put in it later, and the file for itself.
+  static Future<SavedDownload> _saved(Directory dir, File file) async {
+    if (Platform.isIOS) {
+      try {
+        await _channel.invokeMethod<void>('keepFromBackup', {
+          'paths': [dir.path, file.path],
+        });
+      } catch (_) {
+        // Saved all the same.
+      }
+    }
+    return SavedDownload(file.uri.pathSegments.last, path: file.path);
   }
 
   /// Shows [saved] in the file manager: selected in its folder where the
@@ -50,12 +101,36 @@ class Downloads {
   static Future<bool> reveal(SavedDownload saved) async {
     final path = saved.path;
     if (path == null) return false;
+    if (Platform.isIOS) {
+      try {
+        return await launchUrl(filesAppUri(File(path).parent.path), mode: LaunchMode.externalApplication);
+      } catch (_) {
+        return false;
+      }
+    }
     return revealFolder(Platform.isMacOS ? path : File(path).parent.path);
   }
 
+  /// What opens the iOS Files app at [dir], a folder it shows.
+  static Uri filesAppUri(String dir) => Uri(scheme: 'shareddocuments', host: '', path: dir);
+
   /// Writes [bytes] into [dir] as [name], or as "name (1).ext" and so on
   /// when that is taken: a download never replaces a file.
-  static Future<File> saveInto(Directory dir, String name, Uint8List bytes) async {
+  static Future<File> saveInto(Directory dir, String name, Uint8List bytes) =>
+      _into(dir, name, (file) => file.writeAsBytes(bytes));
+
+  /// Moves [from] into [dir] under a name found the same way.
+  static Future<File> moveInto(Directory dir, String name, File from) => _into(dir, name, (file) async {
+    try {
+      await from.rename(file.path);
+    } on FileSystemException {
+      // Another disk than the one it was downloaded to.
+      await from.copy(file.path);
+      await from.delete();
+    }
+  });
+
+  static Future<File> _into(Directory dir, String name, Future<void> Function(File file) fill) async {
     await dir.create(recursive: true);
     final safe = safeName(name);
     // ".bashrc" and "Makefile" have no extension to keep at the end.
@@ -71,7 +146,7 @@ class Downloads {
         continue;
       }
       try {
-        await file.writeAsBytes(bytes);
+        await fill(file);
       } catch (_) {
         // Not half a file left behind under the name asked for.
         try {

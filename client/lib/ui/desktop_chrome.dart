@@ -563,16 +563,32 @@ Future<T?> showPanel<T>(BuildContext context, Widget child, {double width = 760,
 
 /// Header for a panel opened with [showPanel] (or the app bar on a phone).
 class PanelHeader extends StatelessWidget implements PreferredSizeWidget {
-  const PanelHeader({super.key, required this.title, this.actions = const []});
+  const PanelHeader({super.key, required this.title, this.actions = const [], this.onBack});
   final String title;
   final List<Widget> actions;
+
+  /// What the app bar's back button does on a phone, for a panel whose
+  /// system back does something else first (goes up a folder).
+  final VoidCallback? onBack;
 
   @override
   Size get preferredSize => const Size.fromHeight(52);
 
   @override
   Widget build(BuildContext context) {
-    if (!isDesktop) return AppBar(title: Text(title), actions: actions);
+    if (!isDesktop) {
+      final route = ModalRoute.of(context);
+      return AppBar(
+        title: Text(title),
+        actions: actions,
+        // Only where the app bar would have had a back button anyway.
+        leading: onBack != null && (route?.impliesAppBarDismissal ?? false)
+            ? (route is PageRoute && route.fullscreenDialog
+                  ? CloseButton(onPressed: onBack)
+                  : BackButton(onPressed: onBack))
+            : null,
+      );
+    }
     final p = Palette.of(context);
     return Container(
       height: 52,

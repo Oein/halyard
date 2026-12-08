@@ -30,6 +30,12 @@ import UserNotifications
     if let dropRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "RemoteClDrop") {
       DropBridge.shared.start(messenger: dropRegistrar.messenger())
     }
+    if let backgroundRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "RemoteClBackground") {
+      BackgroundTime.shared.start(messenger: backgroundRegistrar.messenger())
+    }
+    if let downloadsRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "RemoteClDownloads") {
+      DownloadsFolder.shared.start(messenger: downloadsRegistrar.messenger())
+    }
   }
 
   private func registerForPush(_ result: @escaping FlutterResult) {
@@ -65,6 +71,80 @@ import UserNotifications
       $0(FlutterError(code: "register_failed", message: error.localizedDescription, details: nil))
     }
     tokenWaiters.removeAll()
+  }
+}
+
+/// Time to go on with a transfer after the app leaves the front, over
+/// "remote_cl/background": "begin" asks iOS for it (about half a minute,
+/// as much as it gives an app without a background mode) and "end" gives
+/// it back. See lib/platform/background_transfer.dart.
+final class BackgroundTime {
+  static let shared = BackgroundTime()
+  private var channel: FlutterMethodChannel?
+  private var task: UIBackgroundTaskIdentifier = .invalid
+
+  func start(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "remote_cl/background", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "begin":
+        self?.begin()
+        result(nil)
+      case "end":
+        self?.end()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.channel = channel
+  }
+
+  private func begin() {
+    guard task == .invalid else { return }
+    // When the time runs out the app is suspended either way: the
+    // transfer goes on from where it was once the app is back.
+    task = UIApplication.shared.beginBackgroundTask(withName: "transfer") { [weak self] in
+      self?.end()
+    }
+  }
+
+  private func end() {
+    guard task != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(task)
+    task = .invalid
+  }
+}
+
+/// The folder downloads are saved to, the app's Documents, over
+/// "remote_cl/downloads": "keepFromBackup" marks each of "paths" as not
+/// to go into the device's backups, a folder for all that is in it. See
+/// lib/platform/downloads.dart.
+final class DownloadsFolder {
+  static let shared = DownloadsFolder()
+  private var channel: FlutterMethodChannel?
+
+  func start(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "remote_cl/downloads", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "keepFromBackup" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let paths = (call.arguments as? [String: Any])?["paths"] as? [String] ?? []
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      do {
+        for path in paths {
+          var url = URL(fileURLWithPath: path)
+          try url.setResourceValues(values)
+        }
+        result(nil)
+      } catch {
+        result(FlutterError(code: "backup", message: error.localizedDescription, details: nil))
+      }
+    }
+    self.channel = channel
   }
 }
 

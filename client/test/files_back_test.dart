@@ -1,13 +1,17 @@
 // Files browser on a phone: back goes up a folder before it closes, and a
 // previewed source file fills the page's width.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
+import 'package:remote_cl/core/transfer.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/platform/downloads.dart';
+import 'package:remote_cl/platform/notifications.dart';
 import 'package:remote_cl/state/notices.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/ui/attachments.dart';
@@ -28,6 +32,31 @@ class _FnConn extends ServerConn {
   @override
   Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async =>
       fn(method, params);
+}
+
+/// Android's side of a download: an ongoing notification, and what stays
+/// of it.
+class _TransferNotifications extends Notifications {
+  final log = <String>[];
+
+  @override
+  bool get supported => true;
+  @override
+  bool get keepsTransfers => true;
+  @override
+  Future<void> init({void Function(String payload)? onTap}) async {}
+  @override
+  Future<bool> requestPermission() async => true;
+  @override
+  Future<void> show({required int id, required String title, required String body, String? payload}) async {}
+
+  @override
+  Future<void> showTransfer({required String title, required String body, double? done}) async =>
+      log.add('show $title | $body | ${done == null ? '?' : (done * 100).floor()}');
+  @override
+  Future<void> endTransfer() async => log.add('end');
+  @override
+  Future<void> tellTransfer({required String title, required String body}) async => log.add('tell $title | $body');
 }
 
 Future<void> _phone(WidgetTester tester) async {
@@ -80,7 +109,9 @@ void main() {
               child: TextButton(
                 onPressed: () => Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => FilesScreen(conn: conn, root: '/srv/app', title: 'app')),
+                  MaterialPageRoute(
+                    builder: (_) => FilesScreen(conn: conn, root: '/srv/app', title: 'app'),
+                  ),
                 ),
                 child: const Text('open'),
               ),
@@ -153,6 +184,193 @@ void main() {
     await _settle(tester);
     expect(find.text(said), findsNothing);
     expect(notices.entries.single.value.text, said);
+  });
+
+  testWidgets('files: the app bar\'s back leaves at once, from however deep', (tester) async {
+    await _phone(tester);
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final conn = _FnConn(key, (method, params) {
+      final path = (params as Map)['path'] as String;
+      return {
+        'path': path,
+        'parent': path.substring(0, path.lastIndexOf('/')),
+        'entries': [
+          {'name': 'lib', 'dir': true, 'size': 0},
+        ],
+      };
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => FilesScreen(conn: conn, root: '/srv/app', title: 'app'),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await _settle(tester);
+    await tester.tap(find.text('lib'));
+    await _settle(tester);
+    // The row, under the crumb of the same name.
+    await tester.tap(find.text('lib').last);
+    await _settle(tester);
+    expect(find.text('lib'), findsNWidgets(3), reason: 'two folders down: two crumbs and the row');
+
+    // The arrow beside the path is what goes up a folder.
+    await tester.tap(find.byTooltip('상위 폴더'));
+    await _settle(tester);
+    expect(find.byType(FilesScreen), findsOneWidget);
+    expect(find.text('lib'), findsNWidgets(2));
+
+    await tester.tap(find.byType(BackButton));
+    await _settle(tester);
+    expect(find.byType(FilesScreen), findsNothing);
+    expect(find.text('open'), findsOneWidget);
+  });
+
+  testWidgets('files: Android shows a long download in a notification and keeps at it out of sight', (tester) async {
+    await _phone(tester);
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final data = Uint8List(transferPiece + 5);
+    final rest = Completer<void>();
+    final conn = _FnConn(key, (method, params) async {
+      if (method == 'fs.read') {
+        final offset = (params as Map)['offset'] as int;
+        if (offset > 0) await rest.future;
+        final end = offset == 0 ? transferPiece : data.length;
+        return {'size': data.length, 'data': base64Encode(Uint8List.sublistView(data, offset, end))};
+      }
+      return {
+        'path': '/srv/app',
+        'parent': '/srv',
+        'entries': [
+          {'name': 'big.bin', 'dir': false, 'size': data.length},
+          {'name': 'small.txt', 'dir': false, 'size': 4},
+        ],
+      };
+    });
+    final system = _TransferNotifications();
+    final realNotifications = Notifications.instance;
+    Notifications.instance = system;
+    addTearDown(() => Notifications.instance = realNotifications);
+    final saved = <String, int>{};
+    final realSave = Downloads.save;
+    addTearDown(() => Downloads.save = realSave);
+    Downloads.save = (name, bytes) async {
+      saved[name] = bytes.length;
+      return SavedDownload(name);
+    };
+    final notices = NoticeStore();
+    addTearDown(notices.dispose);
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    await tester.pumpWidget(
+      NoticeScope(
+        store: notices,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: FilesScreen(conn: conn, root: '/srv/app', title: 'app'),
+        ),
+      ),
+    );
+    await _settle(tester);
+
+    await tester.tap(find.byTooltip('내려받기').first);
+    await _settle(tester);
+    // Up from the start, then with how far it is and how fast it goes.
+    expect(system.log.first, 'show big.bin 내려받는 중 | 1.0 MB | ?');
+    expect(system.log, hasLength(2));
+    expect(system.log.last, matches(RegExp(r'^show big\.bin 내려받는 중 \| 99% · 1\.0 MB / 1\.0 MB · .+/s \| 99$')));
+    // In the page too, beside the bar.
+    expect(find.textContaining('1.0 MB / 1.0 MB · '), findsWidgets);
+
+    // The rest arrives with the app out of sight: the notification that
+    // was kept up goes, and one that stays tells what came of it.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    rest.complete();
+    await _settle(tester);
+    expect(saved, {'big.bin': data.length});
+    expect(system.log.skip(2), ['end', 'tell big.bin | 다운로드 폴더에 저장했습니다 · 1.0 MB']);
+
+    // A file of one piece is there before a notification could tell of it;
+    // and in front the app says what came of it itself.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    system.log.clear();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.tap(find.byTooltip('내려받기').last);
+    await _settle(tester);
+    expect(saved.keys, ['big.bin', 'small.txt']);
+    expect(system.log, isEmpty);
+  });
+
+  testWidgets('files: an upload goes on after the page is left, and tells what came of it', (tester) async {
+    await _phone(tester);
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final written = <String>[];
+    final first = Completer<void>();
+    final conn = _FnConn(key, (method, params) async {
+      final p = params as Map;
+      if (method == 'fs.write') {
+        if (written.isEmpty) await first.future;
+        written.add(p['path'] as String);
+        // One is there already: no one is left to ask about replacing it.
+        if ((p['path'] as String).endsWith('c.txt')) throw RpcException('conflict', 'exists');
+        return {'path': p['path'], 'size': 3};
+      }
+      return {'path': '/srv/app', 'parent': '/srv', 'entries': const []};
+    });
+    final notices = NoticeStore();
+    addTearDown(notices.dispose);
+    await tester.pumpWidget(
+      NoticeScope(
+        store: notices,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => FilesScreen(conn: conn, root: '/srv/app', title: 'app'),
+                    ),
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await _settle(tester);
+    tester.widget<FileDropZone>(find.byType(FileDropZone)).onFiles([
+      for (final name in ['a.txt', 'b.txt', 'c.txt']) UploadSource.bytes(name, Uint8List.fromList([1, 2, 3])),
+    ]);
+    await _settle(tester);
+    expect(written, isEmpty);
+
+    // Off to another server, the first file still on its way.
+    await tester.tap(find.byType(BackButton));
+    await _settle(tester);
+    expect(find.byType(FilesScreen), findsNothing);
+    first.complete();
+    await _settle(tester);
+    expect(written, ['/srv/app/a.txt', '/srv/app/b.txt', '/srv/app/c.txt']);
+    expect(notices.entries.single.value.text, '2개를 올렸고 1개 파일을 올리지 못했습니다: c.txt');
   });
 
   testWidgets('preview: a file of short lines fills the width', (tester) async {
