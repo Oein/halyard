@@ -450,11 +450,19 @@ class _StatsPanel extends StatelessWidget {
           children: [
             Row(
               children: [
-                Flexible(
-                  child: Text(d.mount, maxLines: 1, overflow: TextOverflow.ellipsis, style: value),
+                // The name and its kind take the room left of the numbers,
+                // whole: a Spacer beside a Flexible would share it, and a
+                // short name would leave its half unused, the numbers adrift.
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(d.mount, maxLines: 1, overflow: TextOverflow.ellipsis, style: value),
+                      ),
+                      if (d.fs.isNotEmpty) Text('  ${d.fs}', style: muted),
+                    ],
+                  ),
                 ),
-                if (d.fs.isNotEmpty) Text('  ${d.fs}', style: muted),
-                const Spacer(),
                 const SizedBox(width: 8),
                 Text('${formatBytes(d.total - d.used)} 남음', style: muted),
                 const SizedBox(width: 8),

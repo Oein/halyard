@@ -129,6 +129,15 @@ void main() {
     expect(find.text('68°C'), findsOneWidget);
     expect(find.text('↓ 1.2 KB/s  ↑ 3.0 MB/s'), findsNWidgets(2));
     expect(find.text('box · Linux · 켜진 지 1일 1시간'), findsOneWidget);
+    // Every line's number ends at one edge, a short mount's as a long one's.
+    final edge = tester.getTopRight(find.text('68°C')).dx;
+    final left = find.textContaining('남음');
+    expect(left, findsNWidgets(2));
+    for (var i = 0; i < 2; i++) {
+      final row = find.ancestor(of: left.at(i), matching: find.byType(Row)).first;
+      final percent = find.descendant(of: row, matching: find.byType(Text)).last;
+      expect(tester.getTopRight(percent).dx, edge, reason: tester.widget<Text>(percent).data);
+    }
     await mouse.moveTo(const Offset(800, 100));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('저장 공간'), findsNothing);

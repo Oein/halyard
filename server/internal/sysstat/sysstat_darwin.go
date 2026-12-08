@@ -33,7 +33,7 @@ func diskCounts(p disk.PartitionStat) bool {
 func ifaceCounts(name string) bool { return strings.HasPrefix(name, "en") }
 
 // Intel Macs' SMC keys, by what they measure; Apple silicon's sensors
-// come named already.
+// come named, and [appleSensorName] names them for a person.
 var smcNames = map[string]string{
 	"TA0P": "Ambient", "TA1P": "Ambient 2",
 	"TC0D": "CPU die", "TC0E": "CPU die (virtual)", "TC0F": "CPU die (filtered)",
@@ -50,11 +50,9 @@ func sensorName(key string) string {
 	if n, ok := smcNames[key]; ok {
 		return n
 	}
-	return key
+	return appleSensorName(key)
 }
 
-// isCPUSensor: on Intel the SMC's CPU keys; on Apple silicon the CPU
-// clusters' ("pACC MTR Temp Sensor0", "eACC ...") and the dies' ("PMU tdie1").
-func isCPUSensor(name string) bool {
-	return strings.HasPrefix(name, "CPU ") || strings.Contains(name, "ACC MTR") || strings.Contains(name, "tdie")
-}
+// isCPUSensor, by the names [sensorName] gives: on Intel the SMC's CPU
+// keys; on Apple silicon the CPU clusters' and the dies'.
+func isCPUSensor(name string) bool { return isAppleCPUSensor(name) }
