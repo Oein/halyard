@@ -198,6 +198,8 @@ type Hello struct {
 	Pair     string `json:"pair,omitempty"` // pairing code, first connection only
 	Protocol int    `json:"protocol"`
 	App      string `json:"app,omitempty"` // client version, for logs
+	// Deflate says the client reads compressed messages (see Conn.Send).
+	Deflate bool `json:"deflate,omitempty"`
 }
 
 // Welcome is the server's handshake payload.
@@ -207,4 +209,6 @@ type Welcome struct {
 	DeviceID string `json:"deviceId,omitempty"`
 	ServerID string `json:"serverId,omitempty"`
 	Name     string `json:"name,omitempty"`
+	// Deflate answers Hello.Deflate: both sides may compress from here on.
+	Deflate bool `json:"deflate,omitempty"`
 }

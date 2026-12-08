@@ -9,19 +9,22 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
    - 클라이언트가 initiator이고, 서버의 정적 공개키는 페어링 링크(`k=`)로 미리 압니다.
    - 메시지 1 (C→S, 프레임 1개): `e, es, s, ss` + payload `Hello`
      ```json
-     {"name": "iPhone", "pair": "ABCDEFGHJK", "protocol": 1, "app": "remote-cl/ios"}
+     {"name": "iPhone", "pair": "ABCDEFGHJK", "protocol": 1, "app": "remote-cl/ios", "deflate": true}
      ```
-     `pair`는 처음 페어링할 때만 넣습니다.
+     `pair`는 처음 페어링할 때만 넣습니다. `deflate`는 압축된 메시지를 읽을 수 있다는 뜻입니다(아래 3).
    - 메시지 2 (S→C, 프레임 1개): `e, ee, se` + payload `Welcome`
      ```json
-     {"ok": true, "deviceId": "…", "serverId": "…", "name": "hostname"}
+     {"ok": true, "deviceId": "…", "serverId": "…", "name": "hostname", "deflate": true}
      ```
+     `deflate`는 클라이언트가 `deflate`를 보냈고 서버도 지원할 때만 `true`입니다.
      거부할 때는 `{"ok": false, "error": "…"}`를 보내고 연결을 닫습니다.
    - 서버는 등록된 기기 키이거나, 유효한 페어링 코드가 함께 온 경우에만 받아들입니다.
 3. 이후의 애플리케이션 메시지는 UTF-8 JSON입니다. 메시지 하나를 여러 청크로 나눠 보냅니다.
    - 각 청크의 평문은 `[flag(1바이트)] + 데이터(최대 60000바이트)`이고, 이를 암호화해 WebSocket 프레임 하나에 담습니다.
    - `flag`는 `0`이면 마지막 청크, `1`이면 뒤에 청크가 더 있다는 뜻입니다.
-   - 메시지 하나의 최대 크기는 64 MiB입니다.
+   - `flag`가 `2`이면 마지막 청크이고, 청크들을 이어 붙인 것이 raw deflate(RFC 1951)로 압축된 메시지라는 뜻입니다. 핸드셰이크에서 양쪽이 `deflate`에 합의했을 때만 보낼 수 있습니다. 메시지마다 따로 압축하며(앞 메시지의 사전을 이어 쓰지 않음), 128바이트 이상이고 압축해서 줄어드는 메시지에만 씁니다. 파일 조각처럼 base64가 대부분인 메시지도 원본 크기 근처까지 줄어듭니다.
+   - 메시지 하나의 최대 크기는 64 MiB입니다(압축을 푼 크기 기준).
+   - 연결은 한 번에 메시지 하나를 보내므로, 큰 메시지가 가는 동안 다른 메시지는 기다립니다. 그래서 파일은 회선 속도에 맞춰 약 0.5초 분량(64 KiB~4 MiB)의 조각으로 나눠 주고받습니다.
 
 ## 2. 메시지
 
@@ -58,8 +61,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 sailboat 밖에서 시작한 세션도 포함. `known`은 앱에 이미 있는 세션, `archived`는 그 세션이 보관함에 있음 |
 | `fs.complete` | `{sessionId, query}` | `[{path, dir?}]`. `@` 언급용. 세션 폴더 안에서 `query`와 맞는 파일·폴더 최대 50개, 잘 맞는 순서. 경로는 세션 폴더 기준이고 폴더는 `/`로 끝남. git 저장소면 `git ls-files`(무시된 파일 제외), 아니면 폴더를 훑음. `query`가 비면 맨 위 단계 |
 | `fs.list` | `{path, showHidden?}` | `{path, parent, entries:[{name, dir, git, size}]}` |
-| `fs.read` | `{path, offset?, limit?}` | `{data(base64), size}`. 한 번에 최대 4 MB. 큰 파일은 `offset`을 늘려 가며 나눠 받음. `size`는 파일 전체 크기 |
-| `fs.write` | `{path, data, offset, done, overwrite?}` | `{path, size}`. 업로드. 4 MB 이하 조각을 `offset` 0부터 순서대로 보내고 마지막 조각에 `done`. 조각은 옆의 숨김 파일에 모였다가 `done`에서 `path`로 바뀜. 이미 있는 파일은 `overwrite` 없이는 `conflict` |
+| `fs.read` | `{path, offset?, limit?}` | `{data(base64), size, modTime}`. 한 번에 최대 4 MB(`limit`으로 더 작게). 큰 파일은 `offset`을 늘려 가며 나눠 받음. `size`는 파일 전체 크기, `modTime`은 마지막으로 바뀐 시각(Unix ms). 연결이 끊겼다 이어받을 때 `size`와 `modTime`이 그대로면 같은 `offset`부터 계속 받고, 달라졌으면 처음부터 다시 받음 |
+| `fs.write` | `{path, data, offset, done, overwrite?}` | `{path, size}`. 업로드. 4 MB 이하 조각을 `offset` 0부터 순서대로 보내고 마지막 조각에 `done`. 조각은 옆의 숨김 파일에 모였다가 `done`에서 `path`로 바뀜. 이미 있는 파일은 `overwrite` 없이는 `conflict`. 응답을 못 받은 조각은 같은 `offset`으로 다시 보내면 됨(마지막 조각 포함, 10분 안). 다음 조각이 1시간 동안 오지 않으면 숨김 파일은 지워짐 |
 | `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
 | `session.get` | `{id}` | `SessionInfo` |
 | `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?, lazy?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름. `lazy`면 claude를 띄우지 않고 `new` 상태로 만들며, 첫 `session.input`이 그 메시지로 시작함 (worktree 이름도 그 메시지에서) |
@@ -88,7 +91,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `terminal.detach` | `{id}` | `{}` |
 | `terminal.resize` | `{id, cols, rows}` | `{}` |
 | `terminal.input` | `{id, data(base64)}` | `{}` |
-| `upload.put` | `{sessionId, name, data(base64), id?, offset?, more?}` | `{id, path}`. 한 번에 20 MB 이하. 큰 파일은 조각으로 순서대로 보낸다: 첫 조각은 `id` 없이, 나머지는 받은 `id`와 시작 `offset`으로. 마지막 조각만 `more`를 뺀다. 마지막 조각이 들어와야 파일이 생긴다 |
+| `upload.put` | `{sessionId, name, data(base64), id?, offset?, more?}` | `{id, path}`. 한 번에 20 MB 이하. 큰 파일은 조각으로 순서대로 보낸다: 첫 조각은 `id` 없이, 나머지는 받은 `id`와 시작 `offset`으로. 마지막 조각만 `more`를 뺀다. 마지막 조각이 들어와야 파일이 생긴다. 응답을 못 받은 조각은 `fs.write`처럼 다시 보낼 수 있다 |
 | `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |
 | `job.list` | | `BackgroundJob[]`: Claude Code 백그라운드 세션(`claude agents`), 최근 것부터. `{id, sessionId?, name?, intent?, state, detail?, tempo?, needsYou?, needs?, result?, cwd?, cwdProblem?, createdAt, updatedAt}`. `cwdProblem`: 폴더가 없으면 `missing`, 접근이 막히면 `denied`. 이때 `terminal.attach`는 이유를 담은 오류 |
 | `job.remove` | `{id}` | `{}`. `claude rm`으로 백그라운드 세션을 지우고 `jobs.changed` push |

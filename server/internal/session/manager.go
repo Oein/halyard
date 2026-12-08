@@ -1331,6 +1331,10 @@ func (m *Manager) SaveUpload(p proto.UploadPutParams) (proto.UploadPutResult, er
 	}
 	path := filepath.Join(dir, id)
 	part := filepath.Join(dir, "."+id+".part")
+	// The last piece again, of a file that is attached already.
+	if p.ID != "" && !p.More && sentAlready(part, path, p.Offset, p.Data) {
+		return proto.UploadPutResult{ID: id, Path: path}, nil
+	}
 	flags := os.O_WRONLY | os.O_CREATE
 	if p.Offset == 0 {
 		flags |= os.O_TRUNC
@@ -1339,10 +1343,7 @@ func (m *Manager) SaveUpload(p proto.UploadPutParams) (proto.UploadPutResult, er
 	if err != nil {
 		return proto.UploadPutResult{}, err
 	}
-	fi, err := f.Stat()
-	if err == nil && fi.Size() != p.Offset {
-		err = fmt.Errorf("upload is at %d bytes, not %d; start again", fi.Size(), p.Offset)
-	}
+	err = pieceAt(f, p.Offset)
 	if err == nil {
 		_, err = f.WriteAt(p.Data, p.Offset)
 	}
@@ -1353,8 +1354,14 @@ func (m *Manager) SaveUpload(p proto.UploadPutParams) (proto.UploadPutResult, er
 		err = os.Rename(part, path)
 	}
 	if err != nil {
-		_ = os.Remove(part)
+		dropPart(part)
 		return proto.UploadPutResult{}, err
+	}
+	if p.More {
+		keepPart(part)
+	} else {
+		forgetPart(part)
+		noteSent(part, path, p.Offset, p.Data)
 	}
 	return proto.UploadPutResult{ID: id, Path: path}, nil
 }

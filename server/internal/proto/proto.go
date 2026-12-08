@@ -557,6 +557,9 @@ type FSReadParams struct {
 type FSReadResult struct {
 	Data []byte `json:"data"`
 	Size int64  `json:"size"` // of the whole file
+	// When the file last changed, in Unix milliseconds: with Size, how a
+	// download that goes on later knows it is still of the same file.
+	ModTime int64 `json:"modTime,omitempty"`
 }
 
 // FSWriteParams uploads a file in pieces, in order from offset 0. The

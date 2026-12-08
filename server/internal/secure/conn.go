@@ -1,11 +1,14 @@
 package secure
 
 import (
+	"bytes"
+	"compress/flate"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 
 	"github.com/coder/websocket"
@@ -21,12 +24,26 @@ type Transport interface {
 
 // Noise messages are limited to 64 KiB, so larger application messages
 // travel as several frames. Each plaintext frame starts with a flag byte.
+//
+// Messages are JSON, and what is not text in them is base64: they deflate
+// to a fraction, a file's pieces back to about the size of the file. A
+// side compresses a message when both said in the handshake that they
+// read that (Hello.Deflate, Welcome.Deflate) and it comes out smaller; its
+// last frame then carries flagDeflate. Each message is compressed on its
+// own, so one lost with its connection leaves nothing out of step.
 const (
-	maxChunk  = 60000
-	flagFinal = 0
-	flagMore  = 1
+	maxChunk    = 60000
+	flagFinal   = 0
+	flagMore    = 1
+	flagDeflate = 2 // final, of a message that is raw deflate
 	// maxMessage bounds what a peer can make us buffer.
 	maxMessage = 64 << 20
+	// minDeflate is the least worth compressing: below it the message
+	// fits a packet either way.
+	minDeflate = 128
+	// bigDeflate is where speed counts for more than the last percent: a
+	// file's pieces, which are mostly not compressible past their base64.
+	bigDeflate = 64 << 10
 )
 
 // Conn is an established, encrypted connection.
@@ -35,7 +52,52 @@ type Conn struct {
 	wmu     sync.Mutex
 	send    *noise.CipherState
 	recv    *noise.CipherState
+	deflate bool // agreed in the handshake
 	PeerKey []byte
+}
+
+// Compressed reports whether the two sides agreed to compress messages.
+func (c *Conn) Compressed() bool { return c.deflate }
+
+// A flate.Writer is a megabyte to set up: they are used again.
+var deflaters = [2]sync.Pool{
+	{New: func() any { w, _ := flate.NewWriter(nil, flate.DefaultCompression); return w }},
+	{New: func() any { w, _ := flate.NewWriter(nil, flate.BestSpeed); return w }},
+}
+
+// deflated returns msg compressed, or nil when that is not smaller.
+func deflated(msg []byte) []byte {
+	pool := &deflaters[0]
+	if len(msg) >= bigDeflate {
+		pool = &deflaters[1]
+	}
+	var out bytes.Buffer
+	out.Grow(len(msg)/2 + 64)
+	w := pool.Get().(*flate.Writer)
+	defer pool.Put(w)
+	w.Reset(&out)
+	if _, err := w.Write(msg); err != nil {
+		return nil
+	}
+	if err := w.Close(); err != nil || out.Len() >= len(msg) {
+		return nil
+	}
+	return out.Bytes()
+}
+
+// inflated returns what z was compressed from, of at most maxMessage bytes.
+func inflated(z []byte) ([]byte, error) {
+	r := flate.NewReader(bytes.NewReader(z))
+	defer r.Close()
+	var out bytes.Buffer
+	n, err := io.Copy(&out, io.LimitReader(r, maxMessage+1))
+	if err != nil {
+		return nil, fmt.Errorf("inflate: %w", err)
+	}
+	if n > maxMessage {
+		return nil, errors.New("message too large")
+	}
+	return out.Bytes(), nil
 }
 
 var ErrRejected = errors.New("handshake rejected")
@@ -67,6 +129,7 @@ func Accept(ctx context.Context, t Transport, kp Keypair, auth Authorize) (*Conn
 	}
 	peer := append([]byte(nil), hs.PeerStatic()...)
 	w := auth(peer, hello)
+	w.Deflate = w.OK && hello.Deflate
 	wb, _ := json.Marshal(w)
 	msg2, cs1, cs2, err := hs.WriteMessage(nil, wb)
 	if err != nil {
@@ -79,11 +142,16 @@ func Accept(ctx context.Context, t Transport, kp Keypair, auth Authorize) (*Conn
 		return nil, hello, fmt.Errorf("%w: %s", ErrRejected, w.Error)
 	}
 	// cs1 carries initiator-to-responder traffic.
-	return &Conn{t: t, send: cs2, recv: cs1, PeerKey: peer}, hello, nil
+	return &Conn{t: t, send: cs2, recv: cs1, deflate: w.Deflate, PeerKey: peer}, hello, nil
 }
 
 // Dial runs the initiator side over an open transport.
 func Dial(ctx context.Context, t Transport, kp Keypair, serverKey []byte, hello Hello) (*Conn, Welcome, error) {
+	hello.Deflate = true
+	return dial(ctx, t, kp, serverKey, hello)
+}
+
+func dial(ctx context.Context, t Transport, kp Keypair, serverKey []byte, hello Hello) (*Conn, Welcome, error) {
 	hs, err := noise.NewHandshakeState(noise.Config{
 		CipherSuite: Suite, Random: rand.Reader, Pattern: noise.HandshakeIK,
 		Initiator: true, StaticKeypair: kp, PeerStatic: serverKey, Prologue: []byte(Prologue),
@@ -114,16 +182,23 @@ func Dial(ctx context.Context, t Transport, kp Keypair, serverKey []byte, hello 
 	if !w.OK {
 		return nil, w, fmt.Errorf("%w: %s", ErrRejected, w.Error)
 	}
-	return &Conn{t: t, send: cs1, recv: cs2, PeerKey: serverKey}, w, nil
+	return &Conn{t: t, send: cs1, recv: cs2, deflate: w.Deflate, PeerKey: serverKey}, w, nil
 }
 
 // Send encrypts and writes one application message.
 func (c *Conn) Send(ctx context.Context, msg []byte) error {
+	final := byte(flagFinal)
+	// Before the lock: others send while this one is compressed.
+	if c.deflate && len(msg) >= minDeflate {
+		if z := deflated(msg); z != nil {
+			msg, final = z, flagDeflate
+		}
+	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	for {
 		n := len(msg)
-		flag := byte(flagFinal)
+		flag := final
 		if n > maxChunk {
 			n, flag = maxChunk, flagMore
 		}
@@ -138,7 +213,7 @@ func (c *Conn) Send(ctx context.Context, msg []byte) error {
 			return err
 		}
 		msg = msg[n:]
-		if flag == flagFinal {
+		if flag != flagMore {
 			return nil
 		}
 	}
@@ -164,8 +239,17 @@ func (c *Conn) Recv(ctx context.Context) ([]byte, error) {
 		if len(msg) > maxMessage {
 			return nil, errors.New("message too large")
 		}
-		if plain[0] == flagFinal {
+		switch plain[0] {
+		case flagMore:
+		case flagFinal:
 			return msg, nil
+		case flagDeflate:
+			if !c.deflate {
+				return nil, errors.New("a compressed message, which was not agreed on")
+			}
+			return inflated(msg)
+		default:
+			return nil, fmt.Errorf("unknown frame flag %d", plain[0])
 		}
 	}
 }
