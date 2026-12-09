@@ -2674,7 +2674,7 @@ bool _sameItem(TimelineItem a, TimelineItem b) {
     (RunItem a, RunItem b) =>
       identical(a.e, b.e) && a.shell == b.shell && a.running == b.running && identical(a.output, b.output),
     (OutputItem a, OutputItem b) => identical(a.e, b.e),
-    (StreamItem a, StreamItem b) => a.text == b.text && a.cut == b.cut,
+    (StreamItem a, StreamItem b) => a.text == b.text && a.cut == b.cut && a.repairTables == b.repairTables,
     _ => false,
   };
 }

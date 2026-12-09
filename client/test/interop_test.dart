@@ -93,7 +93,7 @@ void main() {
     await c.close();
   });
 
-  test('large messages are split into frames both ways', skip: skip, () async {
+  test('large compressed messages and concurrent replies are decoded intact', skip: skip, () async {
     final link = await pairLink();
     final key = await DhKeyPair.generate();
     final c = await RclConnection.connect(
@@ -103,13 +103,21 @@ void main() {
       deviceName: 'big',
       pairCode: link.code,
     );
-    // A long fs.list response, and a long request (an unknown session id
-    // padded to 300 KB) that must arrive intact to be rejected properly.
+    // A highly compressible 300 KB request and response, alongside a
+    // small RPC on the same connection.
     final big = 'x' * 300000;
     await expectLater(
       c.call('session.rename', {'id': big, 'title': 'y'}),
       throwsA(isA<RpcException>().having((e) => e.code, 'code', 'not_found')),
     );
+    final path = '${dir.path}/large.txt';
+    await File(path).writeAsString(big);
+    final (read, projects) = await (
+      c.call('fs.read', {'path': path, 'offset': 0, 'limit': big.length}),
+      c.call('project.list'),
+    ).wait;
+    expect(base64Decode((read as Map)['data'] as String), utf8.encode(big));
+    expect(projects, isA<List>());
     await c.close();
   });
 

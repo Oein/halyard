@@ -15,7 +15,7 @@ import 'noise.dart';
 const protocolVersion = 1;
 const _maxChunk = 60000;
 
-/// Messages this long are encrypted off the UI isolate.
+/// Move expensive processing for large messages off the UI isolate.
 const _bigMessage = 256 << 10;
 const _flagFinal = 0;
 const _flagMore = 1;
@@ -36,12 +36,21 @@ final _quick = ZLibCodec(raw: true, level: 1);
 final _thorough = ZLibCodec(raw: true);
 
 List<int> _deflate(List<int> msg) => (msg.length >= _bigMessage ? _quick : _thorough).encode(msg);
-List<int> _inflate(List<int> z) => _thorough.decode(z);
+
+Map<String, dynamic>? _decodeMessage(List<int> msg) {
+  try {
+    return jsonDecode(utf8.decode(msg)) as Map<String, dynamic>;
+  } catch (_) {
+    return null;
+  }
+}
+
+Map<String, dynamic>? _inflateAndDecode(List<int> msg) => _decodeMessage(_thorough.decode(msg));
 
 /// [work] on [data] off the UI isolate, for a message large enough to
 /// stall the app. Out here, where the closure takes nothing of a
 /// connection along to the other isolate.
-Future<List<int>> _apart(List<int> Function(List<int>) work, List<int> data) => Isolate.run(() => work(data));
+Future<T> _apart<T>(T Function(List<int>) work, List<int> data) => Isolate.run(() => work(data));
 
 class Push {
   Push(this.event, this.data);
@@ -87,7 +96,6 @@ class RclConnection {
   final _done = Completer<void>();
   int _nextId = 0;
   Future<void> _sendChain = Future.value();
-  Future<void> _recvChain = Future.value();
   final _partial = BytesBuilder(copy: false);
   Object? _closeError;
 
@@ -159,56 +167,49 @@ class RclConnection {
   void _listen(StreamIterator<dynamic> frames) {
     () async {
       try {
-        while (await frames.moveNext()) {
-          final f = frames.current;
-          if (f is List<int>) {
-            // Decryption is asynchronous, but nonces must be used in order.
-            _recvChain = _recvChain.then((_) => _onFrame(f));
-          }
+        while (!isClosed && await frames.moveNext()) {
+          final frame = frames.current;
+          // Keep nonce order and let the stream pause between frames while
+          // processing is in flight, including an isolate's work.
+          if (!isClosed && frame is List<int>) await _onFrame(frame);
         }
       } catch (e) {
         _closeError = e;
+      } finally {
+        _finish();
+        _partial.clear();
+        try {
+          await frames.cancel();
+        } finally {
+          await _ws.sink.close();
+        }
       }
-      await _recvChain.catchError((_) {});
-      _finish();
-    }();
+    }().ignore();
   }
 
   Future<void> _onFrame(List<int> frame) async {
-    if (isClosed) return;
-    final Uint8List plain;
-    try {
-      plain = await _recv.decrypt(frame);
-    } catch (e) {
-      _closeError = e;
-      await close();
-      return;
-    }
-    if (plain.isEmpty) return;
+    final plain = await _recv.decrypt(frame);
+    if (isClosed || plain.isEmpty) return;
     _partial.add(Uint8List.sublistView(plain, 1));
     if (plain[0] == _flagMore) return;
-    List<int> msg = _partial.takeBytes();
-    final Map<String, dynamic> j;
-    try {
-      if (plain[0] == _flagDeflate) {
-        if (!compressed) throw const FormatException('a compressed message, which was not agreed on');
-        // A large one off the UI isolate, as it was sent.
-        final z = msg;
-        msg = z.length >= _bigMessage ? await _apart(_inflate, z) : _inflate(z);
-      } else if (plain[0] != _flagFinal) {
-        throw FormatException('unknown frame flag ${plain[0]}');
+
+    final msg = _partial.takeBytes();
+    final Map<String, dynamic>? j;
+    if (plain[0] == _flagDeflate && compressed) {
+      if (msg.length >= _bigMessage) {
+        j = await _apart(_inflateAndDecode, msg);
+      } else {
+        final inflated = _thorough.decode(msg);
+        j = inflated.length >= _bigMessage ? await _apart(_decodeMessage, inflated) : _decodeMessage(inflated);
       }
-    } catch (e) {
-      // Not a message of this protocol: nothing after it can be trusted.
-      _closeError = e;
-      await close();
-      return;
+    } else if (plain[0] == _flagFinal) {
+      j = msg.length >= _bigMessage ? await _apart(_decodeMessage, msg) : _decodeMessage(msg);
+    } else if (plain[0] == _flagDeflate) {
+      throw const FormatException('a compressed message, which was not agreed on');
+    } else {
+      throw FormatException('unknown frame flag ${plain[0]}');
     }
-    try {
-      j = jsonDecode(utf8.decode(msg)) as Map<String, dynamic>;
-    } catch (_) {
-      return;
-    }
+    if (isClosed || j == null) return;
     final event = j['event'];
     if (event is String) {
       _pushes.add(Push(event, j['data']));
@@ -292,7 +293,12 @@ class RclConnection {
     c.future.ignore();
     _waiting[id] = c;
     final req = {'id': id, 'method': method, if (params != null) 'params': params};
-    await _sendMessage(utf8.encode(jsonEncode(req)));
+    try {
+      await _sendMessage(utf8.encode(jsonEncode(req)));
+    } catch (_) {
+      _waiting.remove(id);
+      rethrow;
+    }
     return c.future.timeout(
       timeout,
       onTimeout: () {

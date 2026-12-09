@@ -68,9 +68,8 @@ class _SidebarState extends State<Sidebar> {
 
   /// A project's sessions under its row: those running and its shells,
   /// then the stopped ones fading into "N개 더 보기".
-  List<_Item> _projectItems(Project pr, List<SessionInfo> sessions) {
+  List<_Item> _projectItems(Project pr, List<SessionInfo> sessions, List<ShellInfo> shells) {
     final conn = widget.conn;
-    final shells = conn.shellsOf(pr.id);
     if (sessions.isEmpty && shells.isEmpty) {
       return [
         (
@@ -500,8 +499,9 @@ class _SidebarState extends State<Sidebar> {
     // Every list's sessions sorted once a build: the build runs on every
     // push, and sorting each project's sessions for each use of them cost
     // seconds with hundreds of projects.
+    final unknownTime = DateTime(0);
     int recent(SessionInfo a, SessionInfo b) =>
-        (b.lastActiveAt ?? DateTime(0)).compareTo(a.lastActiveAt ?? DateTime(0));
+        (b.lastActiveAt ?? unknownTime).compareTo(a.lastActiveAt ?? unknownTime);
     final byProject = <String, List<SessionInfo>>{};
     final scratch = <SessionInfo>[], archived = <SessionInfo>[], waiting = <SessionInfo>[];
     for (final s in conn.sessions.values) {
@@ -523,7 +523,7 @@ class _SidebarState extends State<Sidebar> {
     final projectById = {for (final pr in conn.projects) pr.id: pr};
     // The project whose sessions were active most recently first; one with
     // none goes by when it was added.
-    DateTime at(Project pr) => byProject[pr.id]?.first.lastActiveAt ?? pr.createdAt ?? DateTime(0);
+    DateTime at(Project pr) => byProject[pr.id]?.first.lastActiveAt ?? pr.createdAt ?? unknownTime;
     final projects = [...conn.projects]..sort((a, b) => at(b).compareTo(at(a)));
     // Jobs waiting for an answer first, then those still going.
     final jobs = conn.recentJobs;
@@ -533,6 +533,10 @@ class _SidebarState extends State<Sidebar> {
       ...jobs.where((j) => !j.needsYou && j.done),
     ];
     final app = AppScope.of(context);
+    final shellsByProject = <String, List<ShellInfo>>{};
+    for (final shell in conn.shells) {
+      if (shell.projectId case final id?) (shellsByProject[id] ??= []).add(shell);
+    }
     final groups = <_ProjectGroup>[];
     for (final pr in projects) {
       final sessions = byProject[pr.id] ?? const <SessionInfo>[];
@@ -542,7 +546,7 @@ class _SidebarState extends State<Sidebar> {
           project: pr,
           sessions: sessions,
           open: open,
-          items: open ? _projectItems(pr, sessions) : const [],
+          items: open ? _projectItems(pr, sessions, shellsByProject[pr.id] ?? const []) : const [],
           header: _ProjectRow(
             conn: conn,
             project: pr,

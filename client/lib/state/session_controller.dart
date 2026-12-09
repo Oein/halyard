@@ -730,7 +730,12 @@ class _TerminalSink implements StringSink {
 
   @override
   void write(Object? obj) {
-    var s = _carry + '$obj';
+    final text = '$obj';
+    if (_carry.isEmpty && !text.contains('\x1b')) {
+      if (text.isNotEmpty) _t.write(text);
+      return;
+    }
+    var s = _carry + text;
     _carry = '';
     final cut = _partial.firstMatch(s);
     if (cut != null) {

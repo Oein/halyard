@@ -10,6 +10,8 @@ import 'dart:math';
 String screenToMarkdown(String screen, {bool repairTables = true}) {
   final lines = screen.replaceAll('\r\n', '\n').split('\n');
   final out = <String>[];
+  // Without a later rule, a run of field-like lines cannot be a table.
+  final lastRule = screen.contains('────────') ? lines.lastIndexWhere((l) => _rule.hasMatch(l.trim())) : -1;
   for (var i = 0; i < lines.length;) {
     final l = lines[i];
     if ((repairTables ? _pipeTable(lines, i) : null) case (final rows, final next)) {
@@ -43,7 +45,7 @@ String screenToMarkdown(String screen, {bool repairTables = true}) {
     }
     // A table drawn as records on a narrow screen: "Name: value" lines,
     // a long value going on indented, records apart by rules.
-    if (_records(lines, i) case (final rows, final next)) {
+    if ((i < lastRule ? _records(lines, i) : null) case (final rows, final next)) {
       out.addAll(_table(rows));
       i = next;
       continue;
@@ -210,4 +212,6 @@ bool _drawn(String l) {
 }
 
 /// [s] shown as it is, not read as Markdown.
-String _literal(String s) => s.replaceAllMapped(RegExp(r'[\\`*_\[\]<>#|~]'), (m) => '\\${m[0]}');
+String _literal(String s) => s.replaceAllMapped(_markdownPunctuation, (m) => '\\${m[0]}');
+
+final _markdownPunctuation = RegExp(r'[\\`*_\[\]<>#|~]');

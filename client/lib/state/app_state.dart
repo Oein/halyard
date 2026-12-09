@@ -44,14 +44,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   static Future<AppState> load() async {
     final storage = await AppStorage.open();
     final identity = await storage.identity();
-    final servers = await storage.servers();
-    final name = await storage.get('deviceName') ?? _defaultDeviceName();
-    final s = AppState._(storage, identity, servers, name, ThemeMode.dark);
+    final (servers, name, last) = await (storage.servers(), storage.get('deviceName'), storage.get('lastServer')).wait;
+    final s = AppState._(storage, identity, servers, name ?? _defaultDeviceName(), ThemeMode.dark);
     await s._loadPrefs();
     WidgetsBinding.instance.addObserver(s);
     final life = WidgetsBinding.instance.lifecycleState;
     s.foreground = life == null || life == AppLifecycleState.resumed;
-    final last = await storage.get('lastServer');
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
     if (pick != null) s._open(pick);
     for (final p in servers) {
@@ -72,54 +70,83 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// This device's display preferences.
   Future<void> _loadPrefs() async {
-    final storage = _storage;
-    themeMode = switch (await storage.get('theme')) {
+    const optional = {'keybindings', 'sessionViews', 'themes', 'terminalPrefs'};
+    final keys = [
+      'theme',
+      'zoom',
+      'sidebarWidth',
+      'inspectorWidth',
+      'unfocusedDim',
+      'terminalDefault',
+      'muteUntil',
+      'uploadImagesAsWebp',
+      'fileEditor',
+      'compactHeader',
+      'nativeFullScreen',
+      'keepInTray',
+      'lastAgent',
+      'sidebarOpen',
+      'inspectorOpen',
+      'darkTheme',
+      'lightTheme',
+      'terminalTheme',
+      ...optional,
+      for (final kind in AlertKind.values) 'notify.${kind.name}',
+    ];
+    final values = await Future.wait(keys.map((key) async {
+      try {
+        return await _storage.get(key);
+      } catch (_) {
+        if (optional.contains(key)) return null;
+        rethrow;
+      }
+    }));
+    final prefs = Map.fromIterables(keys, values);
+    themeMode = switch (prefs['theme']) {
       'light' => ThemeMode.light,
       'system' => ThemeMode.system,
       _ => ThemeMode.dark,
     };
-    zoom = double.tryParse(await storage.get('zoom') ?? '') ?? 1;
-    sidebarWidth = double.tryParse(await storage.get('sidebarWidth') ?? '') ?? defaultSidebarWidth;
-    inspectorWidth = double.tryParse(await storage.get('inspectorWidth') ?? '') ?? defaultInspectorWidth;
-    unfocusedDim = (double.tryParse(await storage.get('unfocusedDim') ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
-    terminalDefault = await storage.get('terminalDefault') == 'true';
-    muteUntil = int.tryParse(await storage.get('muteUntil') ?? '') ?? 0;
-    uploadImagesAsWebp = await storage.get('uploadImagesAsWebp') == 'true';
-    final editor = await storage.get('fileEditor');
+    zoom = double.tryParse(prefs['zoom'] ?? '') ?? 1;
+    sidebarWidth = double.tryParse(prefs['sidebarWidth'] ?? '') ?? defaultSidebarWidth;
+    inspectorWidth = double.tryParse(prefs['inspectorWidth'] ?? '') ?? defaultInspectorWidth;
+    unfocusedDim = (double.tryParse(prefs['unfocusedDim'] ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
+    terminalDefault = prefs['terminalDefault'] == 'true';
+    muteUntil = int.tryParse(prefs['muteUntil'] ?? '') ?? 0;
+    uploadImagesAsWebp = prefs['uploadImagesAsWebp'] == 'true';
+    final editor = prefs['fileEditor'];
     fileEditor = FileEditor.values.where((value) => value.name == editor).firstOrNull ?? FileEditor.preview;
     for (final k in AlertKind.values) {
-      if (await storage.get('notify.${k.name}') == 'false') _notifyOff.add(k);
+      if (prefs['notify.${k.name}'] == 'false') _notifyOff.add(k);
     }
-    compactHeader = await storage.get('compactHeader') == 'true';
-    nativeFullScreen = await storage.get('nativeFullScreen') != 'false';
-    keepInTray = await storage.get('keepInTray') != 'false';
+    compactHeader = prefs['compactHeader'] == 'true';
+    nativeFullScreen = prefs['nativeFullScreen'] != 'false';
+    keepInTray = prefs['keepInTray'] != 'false';
     unawaited(_tellNativeFullScreen());
-    lastAgent = await storage.get('lastAgent') ?? 'claude';
+    lastAgent = prefs['lastAgent'] ?? 'claude';
     try {
-      final kb = await storage.get('keybindings');
+      final kb = prefs['keybindings'];
       if (kb != null) keybindings = Map<String, String>.from(jsonDecode(kb) as Map);
     } catch (_) {
       keybindings = {};
     }
-    sidebarOpen = await storage.get('sidebarOpen') != 'false';
-    inspectorOpen = await storage.get('inspectorOpen') != 'false';
+    sidebarOpen = prefs['sidebarOpen'] != 'false';
+    inspectorOpen = prefs['inspectorOpen'] != 'false';
     try {
-      final v = jsonDecode(await storage.get('sessionViews') ?? '{}') as Map<String, dynamic>;
+      final v = jsonDecode(prefs['sessionViews'] ?? '{}') as Map<String, dynamic>;
       _views.addAll(v.map((k, v) => MapEntry(k, v == true)));
     } catch (_) {}
     try {
-      for (final t in jsonDecode(await storage.get('themes') ?? '[]') as List) {
+      for (final t in jsonDecode(prefs['themes'] ?? '[]') as List) {
         customThemes.add(AppTheme.fromJson(t as Map<String, dynamic>));
       }
     } catch (_) {}
-    darkThemeId = await storage.get('darkTheme') ?? darkThemeId;
-    lightThemeId = await storage.get('lightTheme') ?? lightThemeId;
-    final term = await storage.get('terminalTheme');
+    darkThemeId = prefs['darkTheme'] ?? darkThemeId;
+    lightThemeId = prefs['lightTheme'] ?? lightThemeId;
+    final term = prefs['terminalTheme'];
     terminalThemeId = term == null || term.isEmpty ? null : term;
     try {
-      terminalPrefs = TerminalPrefs.fromJson(
-        jsonDecode(await storage.get('terminalPrefs') ?? '{}') as Map<String, dynamic>,
-      );
+      terminalPrefs = TerminalPrefs.fromJson(jsonDecode(prefs['terminalPrefs'] ?? '{}') as Map<String, dynamic>);
     } catch (_) {}
   }
 
