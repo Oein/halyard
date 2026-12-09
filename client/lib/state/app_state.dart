@@ -78,6 +78,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'inspectorWidth',
       'unfocusedDim',
       'terminalDefault',
+      'bypassPermissionsByDefault',
       'muteUntil',
       'uploadImagesAsWebp',
       'fileEditor',
@@ -112,6 +113,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     inspectorWidth = double.tryParse(prefs['inspectorWidth'] ?? '') ?? defaultInspectorWidth;
     unfocusedDim = (double.tryParse(prefs['unfocusedDim'] ?? '') ?? defaultUnfocusedDim).clamp(0, maxDim);
     terminalDefault = prefs['terminalDefault'] == 'true';
+    bypassPermissionsByDefault = prefs['bypassPermissionsByDefault'] == 'true';
     muteUntil = int.tryParse(prefs['muteUntil'] ?? '') ?? 0;
     uploadImagesAsWebp = prefs['uploadImagesAsWebp'] == 'true';
     final editor = prefs['fileEditor'];
@@ -582,6 +584,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// chat (false). Sessions nobody chose for follow [terminalDefault].
   final Map<String, bool> _views = {};
   bool terminalDefault = false;
+
+  bool bypassPermissionsByDefault = false;
+
+  Future<void> setBypassPermissionsByDefault(bool on) async {
+    bypassPermissionsByDefault = on;
+    notifyListeners();
+    await _storage.set('bypassPermissionsByDefault', '$on');
+  }
 
   bool terminalView(String sessionId) => _views[sessionId] ?? terminalDefault;
 

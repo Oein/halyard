@@ -2304,6 +2304,82 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets(
+    'touch selection follows the visible chat text after scrolling and zooming',
+    (tester) async {
+      debugIsDesktop = false;
+      addTearDown(() => debugIsDesktop = null);
+      const target = 'alpha beta gamma delta';
+      final controller = ScrollController(initialScrollOffset: 600);
+      addTearDown(controller.dispose);
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Zoom(
+            zoom: 0.75,
+            child: Scaffold(
+              body: TimelineList(
+                controller: controller,
+                items: [
+                  for (var i = 0; i < 40; i++)
+                    UserItem(ev(i, EventKind.user, text: '$target $i')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rows = find
+          .textContaining(target, findRichText: true)
+          .hitTestable();
+      final row = rows.at(rows.evaluate().length ~/ 2);
+      final paragraph = tester.renderObject<RenderParagraph>(row);
+      Offset at(int index) {
+        final rect = paragraph
+            .getBoxesForSelection(
+              TextSelection(baseOffset: index, extentOffset: index + 1),
+            )
+            .single;
+        return paragraph.localToGlobal(rect.toRect().center);
+      }
+
+      final region = tester.state<SelectableRegionState>(
+        find.byType(SelectableRegion),
+      );
+      final gesture = await tester.startGesture(
+        at(7),
+        kind: PointerDeviceKind.touch,
+      );
+      await tester.pump(kLongPressTimeout);
+      expect(
+        region.contextMenuButtonItems.map((button) => button.type),
+        contains(ContextMenuButtonType.copy),
+      );
+      await gesture.moveTo(at(13));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      region.contextMenuButtonItems
+          .firstWhere((button) => button.type == ContextMenuButtonType.copy)
+          .onPressed!();
+      await tester.pump();
+      expect(copied, 'beta gamma');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('a selection runs across lines and messages, and copies as one', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = _FnConn(key, (method, params) => method.endsWith('.list') ? const [] : {});
@@ -2743,6 +2819,61 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('line 4'), findsOneWidget);
   });
+
+  testWidgets(
+    'a folded edit stays folded after new replies move it offscreen',
+    (tester) async {
+      debugIsDesktop = false;
+      addTearDown(() => debugIsDesktop = null);
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      final edit = ToolItem(
+        ev(
+          1,
+          EventKind.toolUse,
+          id: 'edit',
+          name: 'Edit',
+          input: {
+            'file_path': 'example.dart',
+            'old_string': 'oldCode()',
+            'new_string': 'newCode()',
+          },
+        ),
+        ev(2, EventKind.toolResult, id: 'edit', text: 'Done'),
+      );
+      Future<void> show(int replies) => tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Scaffold(
+            body: TimelineList(
+              controller: controller,
+              items: [
+                edit,
+                for (var i = 0; i < replies; i++)
+                  UserItem(ev(i + 3, EventKind.user, text: 'Reply $i')),
+              ],
+            ),
+          ),
+        ),
+      );
+      final code = find.textContaining('newCode()', findRichText: true);
+      await show(0);
+      expect(code, findsOneWidget);
+      final header = find.textContaining('example.dart', findRichText: true).hitTestable();
+      await tester.tap(header.first);
+      await tester.pumpAndSettle();
+      expect(code, findsNothing);
+
+      await show(50);
+      await tester.pumpAndSettle();
+      expect(header, findsNothing);
+      await tester.dragUntilVisible(header, find.byType(ListView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(header, findsOneWidget);
+      expect(code, findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('background sessions list what needs you, and recent ones only', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;

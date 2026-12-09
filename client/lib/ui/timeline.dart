@@ -7,12 +7,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart' show ScrollCacheExtent, ViewportOffset;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../core/models.dart';
 import 'attachments.dart';
+import 'desktop_chrome.dart';
 import 'file_links.dart';
 import 'ports_screen.dart';
 import 'sticky_fold.dart';
@@ -1315,19 +1316,23 @@ class _Expandable extends StatefulWidget {
 
 class _ExpandableState extends State<_Expandable> with Foldable, AutomaticKeepAliveClientMixin {
   late bool _open = widget.open;
+  bool _closedByUser = false;
 
   @override
   void didUpdateWidget(_Expandable old) {
     super.didUpdateWidget(old);
-    if (widget.open && !old.open) _open = true;
+    if (widget.open && !old.open && !_closedByUser) _open = true;
   }
 
-  // An opened block stays open when scrolled out of sight and back.
+  // Keep the user's override when an open-by-default block leaves the viewport.
   @override
-  bool get wantKeepAlive => _open;
+  bool get wantKeepAlive => _open || _closedByUser;
 
   void _set(bool open) {
-    setState(() => _open = open);
+    setState(() {
+      _open = open;
+      _closedByUser = !open && widget.open;
+    });
     updateKeepAlive();
   }
 
@@ -1537,16 +1542,17 @@ class ToolRow extends StatefulWidget {
 
 class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClientMixin {
   late bool _open = _defaultOpen();
-  bool _openedByUser = false;
+  bool _changedByUser = false;
 
-  // An opened row stays open when scrolled out of sight and back.
+  // Keep a manually folded row if recreating it would open it again.
   @override
-  bool get wantKeepAlive => _open && (isDesktop || _openedByUser);
+  bool get wantKeepAlive =>
+      _open ? isDesktop || _changedByUser : _changedByUser && _defaultOpen();
 
   void _set(bool open) {
     setState(() {
       _open = open;
-      _openedByUser = open;
+      _changedByUser = true;
     });
     updateKeepAlive();
   }
@@ -2631,29 +2637,57 @@ class _TimelineListState extends State<TimelineList> {
     }
     final positions = _positions;
     final count = items.length;
-    // One selection for the whole chat, across lines and messages.
+    final zoomed = (context.findAncestorWidgetOfExactType<Zoom>()?.zoom ?? 1) != 1;
+    final buildList = zoomed ? _SelectableViewportList.new : ListView.builder;
+    final list = buildList(
+      controller: widget.controller,
+      reverse: true,
+      // On a phone, dragging the conversation puts the keyboard away.
+      keyboardDismissBehavior: isDesktop
+          ? ScrollViewKeyboardDismissBehavior.manual
+          : ScrollViewKeyboardDismissBehavior.onDrag,
+      scrollCacheExtent: isDesktop ? null : const ScrollCacheExtent.pixels(120),
+      findChildIndexCallback: (key) {
+        if (key is! ValueKey<int>) return null;
+        if (key.value == reply?.seq) return 0;
+        final position = positions[key.value];
+        return position == null ? null : count - 1 - position;
+      },
+      padding: widget.padding,
+      itemCount: count + (widget.older != null ? 1 : 0),
+      itemBuilder: (context, i) {
+        if (i == count) return widget.older;
+        return _row(items[count - 1 - i]);
+      },
+    );
+    return zoomed ? list : SelectionArea(child: list);
+  }
+}
+
+class _SelectableViewportList extends ListView {
+  _SelectableViewportList({
+    super.controller,
+    required super.reverse,
+    required super.keyboardDismissBehavior,
+    super.scrollCacheExtent,
+    super.findChildIndexCallback,
+    super.padding,
+    required super.itemCount,
+    required super.itemBuilder,
+  }) : super.builder();
+
+  @override
+  Widget buildViewport(
+    BuildContext context,
+    ViewportOffset offset,
+    AxisDirection axisDirection,
+    List<Widget> slivers,
+  ) {
+    // The scrollable selection delegate subtracts unscaled scroll pixels
+    // from global drag coordinates. Inside the viewport, the paragraphs
+    // resolve the pointer against their own scaled and scrolled transforms.
     return SelectionArea(
-      child: ListView.builder(
-        controller: widget.controller,
-        reverse: true,
-        // On a phone, dragging the conversation puts the keyboard away.
-        keyboardDismissBehavior: isDesktop
-            ? ScrollViewKeyboardDismissBehavior.manual
-            : ScrollViewKeyboardDismissBehavior.onDrag,
-        scrollCacheExtent: isDesktop ? null : const ScrollCacheExtent.pixels(120),
-        findChildIndexCallback: (key) {
-          if (key is! ValueKey<int>) return null;
-          if (key.value == reply?.seq) return 0;
-          final position = positions[key.value];
-          return position == null ? null : count - 1 - position;
-        },
-        padding: widget.padding,
-        itemCount: count + (widget.older != null ? 1 : 0),
-        itemBuilder: (context, i) {
-          if (i == count) return widget.older;
-          return _row(items[count - 1 - i]);
-        },
-      ),
+      child: super.buildViewport(context, offset, axisDirection, slivers),
     );
   }
 }

@@ -672,12 +672,18 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!conn.connected) return;
     if (!scratch) project ??= conn.projectById(conn.sessions[_selected]?.projectId);
     // Opens straight into the conversation; Claude Code starts with the
-    // first message, in the project's default mode and worktree setting.
+    // first message, using the saved permission and project worktree settings.
     await guard(context, () async {
       // The agent picked last, if the server has it.
-      final last = AppScope.of(context).lastAgent;
+      final app = AppScope.of(context);
+      final last = app.lastAgent;
       final agent = conn.installedAgents.any((a) => a.id == last) ? last : null;
-      final s = await conn.createSession(projectId: project?.id, lazy: true, agent: agent);
+      final s = await conn.createSession(
+        projectId: project?.id,
+        lazy: true,
+        agent: agent,
+        permissionMode: app.bypassPermissionsByDefault ? PermissionMode.bypass : null,
+      );
       if (mounted) _open(s.id);
     });
   }

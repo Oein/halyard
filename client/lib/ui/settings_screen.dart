@@ -145,6 +145,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: app.terminalDefault,
                 onChanged: app.setTerminalDefault,
               ),
+              SwitchListTile(
+                title: const Text('새 세션에서 권한 건너뛰기'),
+                subtitle: const Text('새 세션은 도구 실행 권한을 묻지 않는 모드로 시작합니다.'),
+                value: app.bypassPermissionsByDefault,
+                onChanged: app.setBypassPermissionsByDefault,
+              ),
             ],
           ),
         ],
