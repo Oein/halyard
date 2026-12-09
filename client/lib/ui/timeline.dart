@@ -49,9 +49,15 @@ class TextItem extends TimelineItem {
 /// [items] with the reply Claude is writing at their end, if any. Kept
 /// apart from [buildItems] so the rest of the list stays the same while
 /// the reply streams in.
-List<TimelineItem> withStreaming(List<TimelineItem> items, int lastSeq, String? streaming, {bool cut = false}) {
+List<TimelineItem> withStreaming(
+  List<TimelineItem> items,
+  int lastSeq,
+  String? streaming, {
+  bool cut = false,
+  bool repairTables = true,
+}) {
   if (streaming == null || streaming.isEmpty) return items;
-  final s = StreamItem(streaming, lastSeq + 2, cut: cut);
+  final s = StreamItem(streaming, lastSeq + 2, cut: cut, repairTables: repairTables);
   final last = items.lastOrNull;
   s.lead =
       last == null ||
@@ -88,9 +94,10 @@ class _StreamingRows extends ListBase<TimelineItem> {
 
 /// The reply Claude is writing, before the transcript has it.
 class StreamItem extends TimelineItem {
-  StreamItem(this.text, this.seq, {this.cut = false});
+  StreamItem(this.text, this.seq, {this.cut = false, this.repairTables = true});
   final String text;
   final bool cut;
+  final bool repairTables;
   @override
   final int seq;
 }
@@ -366,7 +373,7 @@ class _Streaming extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 4),
             child: Text('… 앞부분은 답변이 끝나면 보입니다', style: TextStyle(fontSize: 12, color: p.idle)),
           ),
-        MarkdownText(screenToMarkdown(it.text)),
+        MarkdownText(screenToMarkdown(it.text, repairTables: it.repairTables)),
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Row(

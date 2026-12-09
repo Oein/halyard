@@ -965,6 +965,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                     ctl.events.lastOrNull?.seq ?? 0,
                     info?.streaming,
                     cut: info?.streamingCut ?? false,
+                    repairTables: info?.claude == true || info?.agent == 'codex',
                   );
             return Scaffold(
               backgroundColor: p.bg,

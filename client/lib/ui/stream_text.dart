@@ -1,23 +1,30 @@
 import 'dart:math';
 
-/// The reply Claude is writing, as read off its screen, as Markdown to show
-/// it with.
+/// Converts a live terminal reply to Markdown for display.
 ///
 /// Claude Code draws a reply already rendered: no `**` or backticks, a code
 /// block as plain lines, a table in box-drawing characters. Read as
 /// Markdown as it is, the lines would run together into paragraphs and
-/// the table into a jumble. So each line stays a line (with its indent),
-/// lists stay lists, a drawn table becomes a table, and everything else is
-/// taken literally.
-String screenToMarkdown(String screen) {
-  final lines = screen.split('\n');
+/// the table into a jumble. Keep line breaks and lists, and restore tables
+/// from box drawing, records, or Markdown pipe syntax.
+String screenToMarkdown(String screen, {bool repairTables = true}) {
+  final lines = screen.replaceAll('\r\n', '\n').split('\n');
   final out = <String>[];
   for (var i = 0; i < lines.length;) {
     final l = lines[i];
+    if ((repairTables ? _pipeTable(lines, i) : null) case (final rows, final next)) {
+      out.addAll(rows);
+      i = next;
+      continue;
+    }
     if (_drawn(l)) {
       // Rows run between the rules (├─┼─┤); a cell wrapped over several
       // lines is one cell.
       final rows = <List<String>>[];
+      final top = l.trim();
+      final columns = repairTables && top.startsWith('┌') && top.endsWith('┐')
+          ? top.split('┬').length
+          : null;
       List<List<String>>? row;
       for (; i < lines.length && _drawn(lines[i]); i++) {
         final t = lines[i].trim();
@@ -31,7 +38,7 @@ String screenToMarkdown(String screen) {
         (row ??= []).add([for (final c in inner.split('│')) c.trim()]);
       }
       if (row != null) rows.add(_cells(row));
-      out.addAll(_table(rows));
+      out.addAll(_table(rows, columns: columns));
       continue;
     }
     // A table drawn as records on a narrow screen: "Name: value" lines,
@@ -73,11 +80,74 @@ List<String> _cells(List<List<String>> lines) {
 }
 
 /// [rows] (the first the header) as a Markdown table.
-List<String> _table(List<List<String>> rows) {
+List<String> _table(List<List<String>> rows, {int? columns}) {
   if (rows.isEmpty) return const [];
-  final n = rows.map((r) => r.length).reduce(max);
-  String row(List<String> r) => '| ${[for (var c = 0; c < n; c++) c < r.length ? _literal(r[c]) : ''].join(' | ')} |';
+  final n = columns ?? rows.map((r) => r.length).reduce(max);
+  String row(List<String> r) =>
+      '| ${[for (var c = 0; c < n; c++) c < r.length ? _literal(r[c]) : ''].join(' | ')} |';
   return ['', row(rows.first), '|${List.filled(n, ' --- ').join('|')}|', ...rows.skip(1).map(row), ''];
+}
+
+// A backslash and its next character are one token, so an escaped pipe
+// inside a cell doesn't count as a column boundary.
+final _pipeToken = RegExp(r'\\.|\||[^\\|]+|\\');
+final _pipeDivider = RegExp(r'^:?-+:?$');
+
+List<String> _pipeCells(String line) {
+  final cells = <String>[];
+  var cell = StringBuffer();
+  for (final token in _pipeToken.allMatches(line)) {
+    if (token[0] == '|') {
+      cells.add(cell.toString().trim());
+      cell = StringBuffer();
+    } else {
+      cell.write(token[0]);
+    }
+  }
+  cells.add(cell.toString().trim());
+  if (line.startsWith('|')) cells.removeAt(0);
+  if (cells.length > 1 && cells.last.isEmpty) cells.removeLast();
+  return cells;
+}
+
+/// Pipe tables can arrive with half a divider or half a body row. The header
+/// fixes the column count as soon as there is evidence of a divider.
+(List<String>, int)? _pipeTable(List<String> lines, int from) {
+  final head = lines[from].trim();
+  if (!head.contains('|') || from + 1 >= lines.length) return null;
+  final headers = _pipeCells(head);
+  if (headers.every((s) => s.isEmpty) || (headers.length < 2 && !head.startsWith('|'))) return null;
+  final divider = lines[from + 1].trim();
+  if (headers.length > 1 && !divider.contains('|')) return null;
+  if (!divider.contains('-') && !divider.contains(':')) return null;
+  final marks = _pipeCells(divider);
+  final partial = from + 2 == lines.length;
+  if (marks.length > headers.length || (!partial && marks.length != headers.length)) return null;
+  for (var i = 0; i < marks.length; i++) {
+    if (!_pipeDivider.hasMatch(marks[i]) && !(partial && i == marks.length - 1 && marks[i] == ':')) return null;
+  }
+  final separators = [
+    for (var i = 0; i < headers.length; i++)
+      if (i >= marks.length)
+        '---'
+      else
+        '${marks[i].startsWith(':') ? ':' : ''}---${marks[i].endsWith('-:') ? ':' : ''}',
+  ];
+  String row(List<String> cells) =>
+      '| ${[for (var i = 0; i < headers.length; i++) i < cells.length ? cells[i] : ''].join(' | ')} |';
+  final out = ['', row(headers), row(separators)];
+  var next = from + 2;
+  for (; next < lines.length; next++) {
+    final line = lines[next].trim();
+    if (!line.contains('|')) break;
+    final cells = _pipeCells(line);
+    if (!line.startsWith('|') && cells.length < 2) break;
+    if (cells.length > headers.length) break;
+    if (cells.every((s) => s.isEmpty)) continue;
+    out.add(row(cells));
+  }
+  out.add('');
+  return (out, next);
 }
 
 final _field = RegExp(r'^([^\s:][^:]{0,40}): (.*)$');

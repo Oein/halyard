@@ -56,6 +56,59 @@ void main() {
     expect(find.textContaining('main_go', findRichText: true), findsOneWidget);
   });
 
+  testWidgets(
+    'a streamed pipe table stays a table as the divider and rows arrive',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const header = '| 항목 | 설명 | 상태 |';
+      const divider = '| :--- | --- | ---: |';
+      const updates = [
+        '$header\n| :-',
+        '$header\n$divider\n| Go',
+        '$header\n$divider\n| Go | 빠름 | 완료 |\n| Rust | 스트리밍 중',
+        '$header\n$divider\n| Go | 빠름 | 완료 |\n| Rust | 스트리밍 중 | 확인 |\n다음 문단',
+      ];
+      for (final screen in updates) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            home: Scaffold(body: MarkdownText(screenToMarkdown(screen))),
+          ),
+        );
+        final table = find.byType(Table);
+        expect(table, findsOneWidget);
+        expect(
+          tester
+              .widget<Table>(table)
+              .children
+              .every((row) => row.children.length == 3),
+          isTrue,
+        );
+      }
+      expect(find.text('다음 문단', findRichText: true), findsOneWidget);
+      expect(find.text('스트리밍 중', findRichText: true), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test('escaped pipes stay in their cells and plain pipes stay in prose', () {
+    const screen = '| 표현식 | 결과 |\n| --- | ---: |\n| `a\\|b` | true';
+    expect(screenToMarkdown(screen), '$screen |');
+    expect(screenToMarkdown('a | b\n---'), isNot(contains('| --- | --- |')));
+    expect(screenToMarkdown(screen, repairTables: false), startsWith(r'\|'));
+  });
+
+  test(
+    'a partial drawn header keeps the columns signaled by the top border',
+    () {
+      expect(
+        screenToMarkdown('┌──────┬──────┬──────┐\n│ 이름 │ 설명'),
+        '| 이름 | 설명 |  |\n| --- | --- | --- |',
+      );
+    },
+  );
+
   testWidgets('tools show their input as fields, not JSON', (tester) async {
     TimelineEvent use(String name, Map<String, dynamic> input) =>
         TimelineEvent(seq: 1, kind: EventKind.toolUse, toolName: name, toolUseId: name, input: input);

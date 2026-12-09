@@ -10,6 +10,7 @@ import 'package:remote_cl/state/app_state.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/ui/sidebar.dart';
 import 'package:remote_cl/ui/theme.dart';
+import 'package:remote_cl/ui/widgets.dart';
 
 class _Mem implements KeyValueStore {
   final data = <String, String>{};
@@ -104,6 +105,21 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('mobile session menu opens from the row button', (tester) async {
+    final wasDesktop = debugIsDesktop;
+    debugIsDesktop = false;
+    addTearDown(() => debugIsDesktop = wasDesktop);
+    final c = await conn(tester);
+    c.memory['sidebar.open'] = <String, bool>{'a': true, 'b': false};
+    await tester.pumpWidget(app(c));
+
+    final row = find.ancestor(of: find.text('a-run'), matching: find.byType(SessionRow));
+    await tester.tap(find.descendant(of: row, matching: find.byTooltip('세션 메뉴')));
+    await tester.pump();
+    expect(find.text('이름 바꾸기…'), findsOneWidget);
+    expect(find.text('보관'), findsOneWidget);
+  });
 
   testWidgets('project do not disturb can be turned on and off from its menu', (tester) async {
     final c = await conn(tester);

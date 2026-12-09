@@ -948,7 +948,7 @@ class SessionRow extends StatelessWidget {
   final bool picked;
   final VoidCallback? onLongPress;
 
-  /// Right-click: a context menu at that point.
+  /// Opens the context menu at the pointer or below the touch button.
   final void Function(Offset at)? onMenu;
 
   /// Where the session lives, shown after the title (archived sessions).
@@ -1040,6 +1040,18 @@ class SessionRow extends StatelessWidget {
               if (s.muteUntil != 0) MuteStatusIcon(until: s.muteUntil),
               trailing,
               if (action != null) ...[const SizedBox(width: 2), action!],
+              if (!isDesktop && onMenu != null)
+                Builder(
+                  builder: (buttonContext) => IconBtn(
+                    icon: Icons.more_horiz,
+                    tooltip: '세션 메뉴',
+                    boxSize: 44,
+                    onPressed: () {
+                      final box = buttonContext.findRenderObject()! as RenderBox;
+                      onMenu!(box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+                    },
+                  ),
+                ),
             ],
           );
         },
