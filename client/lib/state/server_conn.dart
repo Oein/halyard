@@ -207,6 +207,7 @@ class ServerConn extends ChangeNotifier {
   bool _connecting = false;
   int _attempt = 0;
   Timer? _retry;
+  RclConnection? _probing;
 
   /// Whether the app is in front. A server the user is looking at is
   /// retried every couple of seconds instead of backing off.
@@ -283,17 +284,37 @@ class ServerConn extends ChangeNotifier {
     unawaited(onProfileChanged());
   }
 
-  /// Reconnects at once, e.g. when the app returns to the foreground.
+  /// Checks the socket or reconnects when the app returns to the foreground.
   void wake() {
-    if (status != LinkStatus.connected && !_connecting && status != LinkStatus.rejected) {
+    if (_disposed) return;
+    if (connected) {
+      final c = _conn;
+      if (c != null && _probing != c) unawaited(_checkConnection(c));
+    } else if (!_connecting && status != LinkStatus.rejected) {
       _retry?.cancel();
       _attempt = 0;
       _connect();
     }
   }
 
+  Future<void> _checkConnection(RclConnection c) async {
+    _probing = c;
+    try {
+      await c.call('server.info', null, const Duration(seconds: 3));
+    } catch (_) {
+      if (_disposed || !focused) return;
+      if (_conn == c) {
+        _onDisconnected(c);
+        c.close().ignore();
+      }
+      if (_conn == null) wake();
+    } finally {
+      if (_probing == c) _probing = null;
+    }
+  }
+
   Future<void> _connect() async {
-    if (_disposed || _connecting) return;
+    if (_disposed || _connecting || _conn != null) return;
     _connecting = true;
     status = LinkStatus.connecting;
     notifyListeners();
@@ -375,6 +396,10 @@ class ServerConn extends ChangeNotifier {
   }
 
   Future<void> _onConnected(RclConnection c) async {
+    if (_disposed) {
+      c.close().ignore();
+      return;
+    }
     _conn = c;
     _attempt = 0;
     error = null;
@@ -392,6 +417,7 @@ class ServerConn extends ChangeNotifier {
         await onProfileChanged();
       }
       await refresh();
+      if (_disposed || _conn != c) return;
       status = LinkStatus.connected;
       notifyListeners();
       for (final ctl in _controllers.values) {
@@ -462,9 +488,28 @@ class ServerConn extends ChangeNotifier {
   Future<void> renameServer(String name) => call('server.rename', {'name': name});
 
   Future<void> refresh() async {
-    final ps = await call('project.list') as List;
+    final c = _conn;
+    Future<dynamic> optionalList(String method) async {
+      try {
+        return await call(method);
+      } on RpcException {
+        return const [];
+      }
+    }
+
+    final [ps as List, ss as List, jobList as List, u, a, shellList as List] = await Future.wait(
+      [
+        call('project.list'),
+        call('session.list', {'archived': true}),
+        optionalList('job.list'),
+        optionalList('usage.get'),
+        optionalList('agent.list'),
+        optionalList('shell.list'),
+      ],
+      eagerError: true,
+    );
+    if (_disposed || _conn != c) return;
     projects = [for (final p in ps) Project.fromJson(p as Map<String, dynamic>)];
-    final ss = await call('session.list', {'archived': true}) as List;
     _streamingStates.clear();
     sessions
       ..clear()
@@ -475,34 +520,16 @@ class ServerConn extends ChangeNotifier {
       final s = sessions[ctl.id];
       if (s != null) ctl.updateInfo(s);
     }
-    try {
-      jobs = [for (final j in await call('job.list') as List) BackgroundJob.fromJson(j as Map<String, dynamic>)];
-    } on RpcException {
-      jobs = []; // an sailboat from before background sessions
-    }
-    try {
-      final u = await call('usage.get');
-      usage = [
-        if (u is List)
-          for (final x in u) AgentUsage.fromJson(x as Map<String, dynamic>),
-      ];
-    } on RpcException {
-      usage = [];
-    }
-    try {
-      final a = await call('agent.list');
-      agents = [
-        if (a is List)
-          for (final x in a) CodingAgent.fromJson(x as Map<String, dynamic>),
-      ];
-    } on RpcException {
-      agents = []; // an sailboat from before other agents
-    }
-    try {
-      _setShells([for (final s in await call('shell.list') as List) ShellInfo.fromJson(s as Map<String, dynamic>)]);
-    } on RpcException {
-      _setShells([]); // an sailboat from before shells
-    }
+    jobs = [for (final j in jobList) BackgroundJob.fromJson(j as Map<String, dynamic>)];
+    usage = [
+      if (u is List)
+        for (final x in u) AgentUsage.fromJson(x as Map<String, dynamic>),
+    ];
+    agents = [
+      if (a is List)
+        for (final x in a) CodingAgent.fromJson(x as Map<String, dynamic>),
+    ];
+    _setShells([for (final s in shellList) ShellInfo.fromJson(s as Map<String, dynamic>)]);
     notifyListeners();
   }
 
