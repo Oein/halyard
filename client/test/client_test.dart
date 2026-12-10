@@ -262,7 +262,7 @@ void main() {
     expect((items[2] as RunItem).shell, isFalse);
   });
 
-  test('the goal follows its checks, and only its changes show in the timeline', () {
+  test('the goal follows its checks and shows them in the timeline', () {
     var seq = 0;
     TimelineEvent goal(String text, String status, [String? reason]) =>
         TimelineEvent(seq: ++seq, kind: EventKind.goal, text: text, input: {'status': status, 'reason': ?reason});
@@ -275,7 +275,13 @@ void main() {
     ];
     var g = Goal.latest(evs)!;
     expect((g.condition, g.active, g.checks, g.reason), ('tests pass', true, 2, '1 fails'));
-    expect(buildItems(evs, {}).map((i) => (i as NoteItem).text), ['목표 설정: old', '목표 해제: old', '목표 설정: tests pass']);
+    expect(buildItems(evs, {}).map((i) => (i as NoteItem).text), [
+      '목표 설정: old',
+      '목표 해제: old',
+      '목표 설정: tests pass',
+      '목표 미달성 · 계속 진행',
+      '목표 미달성 · 계속 진행',
+    ]);
     g = Goal.latest([...evs, goal('tests pass', 'met', 'all pass')])!;
     expect((g.active, g.status, g.reason), (false, 'met', 'all pass'));
     expect(Goal.latest(const []), isNull);

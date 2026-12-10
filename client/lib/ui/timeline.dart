@@ -232,7 +232,10 @@ List<TimelineItem> buildItems(
       case EventKind.task:
         out.add(NoteItem(e, e.isError ? Icons.error_outline : Icons.task_alt, e.text));
       case EventKind.goal:
-        // Checks that find it not met yet are left to the goal card.
+        if (e.input?['status'] == 'checked') {
+          out.add(NoteItem(e, Icons.flag_outlined, '목표 미달성 · 계속 진행'));
+          break;
+        }
         final (icon, label) = switch (e.input?['status']) {
           'set' => (Icons.flag_outlined, '목표 설정'),
           'met' => (Icons.flag, '목표 달성'),
