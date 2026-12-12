@@ -961,9 +961,6 @@ class PairLink {
   }
 }
 
-/// The agents the server's Docker mode can run in a container.
-const dockerAgents = {'claude', 'codex'};
-
 /// A Sailfile the server offers a project to start from.
 class SailTemplate {
   SailTemplate({required this.id, required this.name, required this.description, required this.content});

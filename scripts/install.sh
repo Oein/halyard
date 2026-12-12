@@ -20,7 +20,7 @@ for arg in "$@"; do
 done
 
 if ! command -v claude >/dev/null 2>&1; then
-  echo "warning: claude is not in PATH. Install Claude Code and log in before starting sessions." >&2
+  echo "note: claude is not in PATH. Claude Code sessions need it; other agents (Codex, ...) work without it." >&2
 fi
 
 if ! command -v go >/dev/null 2>&1; then

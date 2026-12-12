@@ -37,9 +37,6 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	if path == "" {
 		return fmt.Errorf("%s is not installed on the server", a.Name)
 	}
-	if s.Docker && !dockerAgent(a.ID) {
-		return errDockerAgent
-	}
 	if s.Docker && s.ProjectID != "" && !hasSailfile(m.sailRoot(s)) {
 		return errSailfileMissing(filepath.Base(m.sailRoot(s)))
 	}
@@ -113,7 +110,12 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	spec := claude.Spec{Path: path, Args: args, Dir: dir}
 	if s.Docker {
 		link := hooks.Link{Socket: m.cfg.HookSocketPath(), Session: s.ID, Token: l.token}
-		if spec, err = m.sailCodex(s, dir, link, path, args); err != nil {
+		if a.ID == "codex" {
+			spec, err = m.sailCodex(s, dir, link, path, args)
+		} else {
+			spec, err = m.sailAgent(s, dir, link, path, args)
+		}
+		if err != nil {
 			m.mu.Lock()
 			delete(m.lives, s.ID)
 			m.mu.Unlock()
@@ -604,9 +606,6 @@ func (m *Manager) SetAgent(id, agent string) (proto.SessionInfo, error) {
 	}
 	if agent == agents.Claude {
 		agent = ""
-	}
-	if s.Docker && !dockerAgent(agent) {
-		return proto.SessionInfo{}, errDockerAgent
 	}
 	if agent != "" {
 		a, ok := agents.Find(agent)

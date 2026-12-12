@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"remotecl/server/internal/agents"
 	"text/tabwriter"
 	"time"
 
@@ -148,8 +150,26 @@ func doctor() error {
 	}
 	fmt.Printf("config: %s\ndata:   %s\n\n", cfg.Path(), cfg.DataDir())
 
+	// Any one agent will do: Claude Code is not required.
+	var installed []string
+	for _, a := range agents.Catalog {
+		if a.ID != agents.Claude && a.Path() != "" {
+			installed = append(installed, a.Name)
+		}
+	}
 	claude, err := cfg.Claude()
-	check(err == nil, "claude is installed", claude)
+	switch {
+	case err == nil:
+		check(true, "claude is installed", claude)
+	case len(installed) > 0:
+		fmt.Println("  -  claude is not installed (Claude Code sessions will not start)")
+	}
+	if len(installed) > 0 {
+		check(true, "other agents installed", strings.Join(installed, ", "))
+	}
+	if err != nil && len(installed) == 0 {
+		check(false, "a coding agent is installed", "install Claude Code, Codex or another agent")
+	}
 	if err == nil {
 		v := claudeVersion(cfg)
 		check(v != "", "claude runs", "version "+v)

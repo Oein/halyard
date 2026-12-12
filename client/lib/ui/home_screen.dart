@@ -678,10 +678,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // The agent picked last, if the server has it.
       final app = AppScope.of(context);
       final last = app.lastAgent;
-      // Docker mode runs Claude Code and Codex only.
-      final docker = conn.info?.dockerMode ?? false;
-      bool usable(String id) =>
-          (!docker || dockerAgents.contains(id)) && conn.installedAgents.any((a) => a.id == id);
+      bool usable(String id) => conn.installedAgents.any((a) => a.id == id);
       // Without Claude Code on the server, the first agent that is there.
       final agent = usable(last)
           ? last

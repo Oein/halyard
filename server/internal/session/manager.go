@@ -122,6 +122,9 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
 	}
+	if p.Agent == "" {
+		p.Agent = m.defaultAgent()
+	}
 	agent := ""
 	if p.Agent != "" && p.Agent != agents.Claude {
 		a, ok := agents.Find(p.Agent)
@@ -135,7 +138,7 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 	}
 	docker := m.DockerMode()
 	if docker {
-		if err := m.checkDocker(p.ProjectID, agent); err != nil {
+		if err := m.checkDocker(p.ProjectID); err != nil {
 			if p.ProjectID == "" {
 				_ = os.Remove(cwd)
 			}
@@ -1529,6 +1532,28 @@ func transcriptExists(cwd, id string) bool {
 	}
 	_, err := os.Stat(claude.FindTranscript(cwd, id))
 	return err == nil
+}
+
+// defaultAgent is the agent of a session that asked for none: Claude
+// Code ("") where it is installed, else the first agent that is. With
+// none at all it is Claude Code again, whose start says what is missing.
+func (m *Manager) defaultAgent() string {
+	if m.cfg == nil {
+		return ""
+	}
+	if name := m.cfg.ClaudePath; name == "" {
+		if _, err := exec.LookPath("claude"); err == nil {
+			return ""
+		}
+	} else if _, err := exec.LookPath(name); err == nil {
+		return ""
+	}
+	for _, a := range agents.Catalog {
+		if a.ID != agents.Claude && a.Path() != "" {
+			return a.ID
+		}
+	}
+	return ""
 }
 
 // Agents lists the coding agents sailboat knows, and whether each is

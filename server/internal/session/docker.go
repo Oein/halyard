@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"remotecl/server/internal/agents"
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/ipc"
@@ -130,23 +129,12 @@ func (m *Manager) PutSailfile(p proto.SailfilePutParams) (proto.Sailfile, error)
 	return proto.Sailfile{Path: path, Exists: true, Content: content}, nil
 }
 
-// dockerAgent reports whether sessions of agent can run in a container:
-// Claude Code's and Codex's, whose executables and folders sailboat knows
-// how to bring there.
-func dockerAgent(agent string) bool {
-	return agent == "" || agent == agents.Claude || agent == "codex"
-}
-
-// errDockerAgent is what the other agents get.
-var errDockerAgent = errors.New("Docker 모드에서는 Claude Code와 Codex 세션만 실행할 수 있습니다")
-
 // checkDocker is what Create asks before making a Docker mode session: a
 // project needs its Sailfile first (a scratch session runs in the default
-// one), and its agent has to be one that runs in a container.
-func (m *Manager) checkDocker(projectID, agent string) error {
-	if !dockerAgent(agent) {
-		return errDockerAgent
-	}
+// one). Any agent runs in a container: Claude Code and Codex with this
+// machine's executable and login (sailSession, sailCodex), the others as
+// sailAgent finds them.
+func (m *Manager) checkDocker(projectID string) error {
 	if prob := m.DockerProblem(); prob != "" {
 		return errors.New(prob)
 	}
@@ -332,7 +320,10 @@ func (m *Manager) sailCodex(s store.Session, cwd string, link hooks.Link, codexP
 		return claude.Spec{}, err
 	}
 	mounts := []sail.Mount{same(home, false), same(folder, true)}
-	cmd := append([]string{exe}, args...)
+	// The executable is this machine's, mounted read-only: Codex cannot
+	// update itself in the container, so it does not stop at its start to
+	// offer to.
+	cmd := append([]string{exe, "-c", "check_for_update_on_startup=false"}, args...)
 	// Codex trusts the system's certificate authorities, which a bare
 	// image does not have (it then fails to sign in): this machine's
 	// stand in where the image has none of its own.
@@ -364,6 +355,26 @@ const (
 	hostCA   = "/run/sailboat/ca-certificates.crt"
 	caScript = `for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do [ -e "$f" ] && exec "$@"; done; SSL_CERT_FILE=` + hostCA + ` exec "$@"`
 )
+
+// sailAgent is sailSession for an agent sailboat knows only by its
+// command: this machine's executable, mounted, when it is one that runs
+// as it is; otherwise the command by its name, which the image then has
+// to have (installed in the Sailfile). Its login and settings are not
+// brought along: sailboat does not know where each agent keeps them. They
+// come from the image, or from mounts in the config's docker.runArgs.
+func (m *Manager) sailAgent(s store.Session, cwd string, link hooks.Link, path string, args []string) (claude.Spec, error) {
+	dir := filepath.Join(m.cfg.SessionsDir(), s.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return claude.Spec{}, err
+	}
+	// By the name it has here: an agent can go by more than one.
+	run := sailRun{dir: cwd, cmd: append([]string{filepath.Base(path)}, args...)}
+	if real, err := filepath.EvalSymlinks(path); err == nil && isELF(real) {
+		run.mounts = []sail.Mount{same(filepath.Dir(real), true)}
+		run.cmd[0] = real
+	}
+	return m.sailRun(s, dir, link, run)
+}
 
 // sailRun is what differs between the agents run in a session's container.
 type sailRun struct {

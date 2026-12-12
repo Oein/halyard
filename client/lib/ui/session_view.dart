@@ -2042,11 +2042,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     // On a short phone the suggestion goes in the button row rather than
     // a line of its own.
     final short = !isDesktop && room < 200;
-    // A Docker mode session runs Claude Code or Codex only.
-    final pickable = [
-      for (final a in widget.conn.installedAgents)
-        if (!(info?.docker ?? false) || dockerAgents.contains(a.id)) a,
-    ];
+    final pickable = widget.conn.installedAgents;
     final picker = info != null && info.fresh && pickable.length > 1;
     final suggest = !isDesktop && !busy && _suggestion != null;
     final files = _attachments.isNotEmpty || _uploading;

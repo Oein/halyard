@@ -293,3 +293,82 @@ func TestRealDockerCodex(t *testing.T) {
 	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
 	awaitContainer(t, s.ID, "exited")
 }
+
+// fakeAgent puts a script named as the agent "aider" on PATH: it prompts,
+// and answers each line typed.
+func fakeAgent(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf 'fake agent ready\\r\\n> '\n" +
+		"while IFS= read -r line; do printf '\\r\\nworking on %s (esc to interrupt)\\r\\n' \"$line\"; sleep 1; " +
+		"printf '\\033[2J\\033[Hdone: %s\\r\\n> ' \"$line\"; done\n"
+	path := filepath.Join(bin, "aider")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return path
+}
+
+// Docker mode is for any agent: one sailboat knows only by its command
+// runs in the container by that name, from the image.
+func TestDockerOtherAgent(t *testing.T) {
+	needDocker(t)
+	agent := fakeAgent(t)
+	e := start(t)
+	// The image "has" the agent: its script, where the image's PATH finds it.
+	e.cfg.Docker.RunArgs = []string{"-v", agent + ":/usr/local/bin/aider:ro"}
+	c, _ := e.pair("desk")
+	call[proto.ServerInfo](t, c, "server.setDockerMode", proto.ServerSetDockerModeParams{Enabled: true})
+	dir := filepath.Join(t.TempDir(), "repo")
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir, Create: true})
+	call[proto.Sailfile](t, c, "sailfile.put", proto.SailfilePutParams{ProjectID: p.ID, Content: "FROM " + dockerImage})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Agent: "aider"})
+	if !s.Docker || s.Agent != "aider" {
+		t.Fatalf("session %+v", s)
+	}
+	t.Cleanup(func() {
+		_ = sail.Remove("docker", sail.ContainerName(s.ID))
+		_ = sail.RemoveImage("docker", "sailboat-env:p-"+p.ID)
+	})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	awaitFor(t, c, "idle", 60*time.Second, stateIs(s.ID, proto.StateIdle))
+	awaitContainer(t, s.ID, "running")
+	if got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: s.ID}); got.Preparing != "" {
+		t.Fatalf("still preparing: %+v", got)
+	}
+	// The prompt reaches the agent in the container, not the image's build.
+	call[struct{}](t, c, "terminal.attach", proto.TerminalAttachParams{ID: s.ID, Cols: 80, Rows: 24})
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "hello there"})
+	var seen strings.Builder
+	await(t, c, "the agent's answer", func(p client.Push) bool {
+		if p.Event != proto.PushTerminalData {
+			return false
+		}
+		var d proto.TerminalData
+		_ = json.Unmarshal(p.Data, &d)
+		seen.Write(d.Data)
+		return strings.Contains(seen.String(), "done: hello there")
+	})
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	awaitContainer(t, s.ID, "exited")
+}
+
+// A server without Claude Code: a session that names no agent gets the
+// first one installed, not an error about claude.
+func TestDefaultAgentWithoutClaude(t *testing.T) {
+	fakeAgent(t)
+	e := start(t)
+	e.cfg.ClaudePath = filepath.Join(t.TempDir(), "no-claude-here")
+	c, _ := e.pair("desk")
+	for _, a := range call[[]proto.CodingAgent](t, c, "agent.list", nil) {
+		if a.ID == "claude" && a.Installed {
+			t.Fatal("claude passes for installed")
+		}
+	}
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{})
+	if s.Agent == "" || s.Agent == "claude" {
+		t.Fatalf("the session's agent is %q", s.Agent)
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
