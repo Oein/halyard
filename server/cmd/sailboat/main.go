@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"remotecl/server/internal/ipc"
+	"remotecl/server/internal/sail"
 	"strings"
 )
 
@@ -30,6 +31,7 @@ Usage:
 Internal (run by Claude Code):
   sailboat hook <event>
   sailboat statusline
+  sailboat sail <spec>      (Docker mode: a session's container)
 
 Configuration: ~/.config/rcld/config.json (created on first run).
 `
@@ -56,6 +58,19 @@ func main() {
 		return
 	case "mcp":
 		runMCP(args)
+		return
+	case "sail":
+		// sailboat sail <spec>: a Docker mode session's terminal.
+		if len(args) != 1 {
+			fatal("usage: sailboat sail <spec>")
+		}
+		spec, err := sail.Read(args[0])
+		if err != nil {
+			fatal(err.Error())
+		}
+		os.Exit(sail.Run(spec))
+	case sail.IdleCommand:
+		sail.Idle()
 		return
 	case "pair":
 		err = pair(args)

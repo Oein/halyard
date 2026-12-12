@@ -54,6 +54,9 @@ type Config struct {
 
 	Rendezvous Rendezvous `json:"rendezvous"`
 	APNs       APNs       `json:"apns"`
+	// Docker tunes Docker mode, in which each session runs in a container
+	// built from its project's Sailfile. The app turns the mode on and off.
+	Docker Docker `json:"docker"`
 
 	dataDir   string
 	configDir string
@@ -73,6 +76,20 @@ type Tunnel struct {
 	// empty for cloudflared's choice. http2 runs over TCP 443 and holds up
 	// on networks that drop or throttle UDP.
 	Protocol string `json:"protocol,omitempty"`
+}
+
+// Docker is how sessions' containers are made in Docker mode.
+type Docker struct {
+	// Path is the docker executable; empty means
+	// "docker" in PATH.
+	Path string `json:"path,omitempty"`
+	// Network is the containers' network; empty means "host", so that the
+	// servers a session starts listen on the machine's own ports and the
+	// app's port forwarding reaches them.
+	Network string `json:"network,omitempty"`
+	// RunArgs are added to docker create: more mounts ("-v", "~/.ssh:..."),
+	// "--gpus", limits.
+	RunArgs []string `json:"runArgs,omitempty"`
 }
 
 // Rendezvous publishes the server's current URL so that clients can find
@@ -153,7 +170,7 @@ func Load() (*Config, error) {
 			c.PermissionTimeoutSec = 0
 		}
 	}
-	for _, d := range []string{c.dataDir, c.ScratchDir(), c.SessionsDir(), c.UploadsDir()} {
+	for _, d := range []string{c.dataDir, c.ScratchDir(), c.SessionsDir(), c.UploadsDir(), filepath.Dir(c.HookSocketPath())} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
@@ -175,8 +192,21 @@ func (c *Config) ScratchDir() string  { return filepath.Join(c.dataDir, "scratch
 func (c *Config) SessionsDir() string { return filepath.Join(c.dataDir, "sessions") }
 func (c *Config) UploadsDir() string  { return filepath.Join(c.dataDir, "uploads") }
 func (c *Config) SocketPath() string  { return filepath.Join(c.dataDir, "rcld.sock") }
-func (c *Config) StatePath() string   { return filepath.Join(c.dataDir, "state.json") }
-func (c *Config) KeyPath() string     { return filepath.Join(c.configDir, "server_key.json") }
+
+// HookSocketPath is the socket sessions in containers reach sailboat by. It
+// serves hooks only, none of the control socket's administration, and has
+// a folder of its own to mount into them.
+func (c *Config) HookSocketPath() string { return filepath.Join(c.dataDir, "hook", "rcld.sock") }
+
+// DockerPath is the docker executable's name or path.
+func (c *Config) DockerPath() string {
+	if c.Docker.Path != "" {
+		return c.Docker.Path
+	}
+	return "docker"
+}
+func (c *Config) StatePath() string { return filepath.Join(c.dataDir, "state.json") }
+func (c *Config) KeyPath() string   { return filepath.Join(c.configDir, "server_key.json") }
 
 // MaxPermissionWait bounds the PermissionRequest hook's timeout: Claude
 // Code runs it on a Node timer, which fires at once past about 24 days.

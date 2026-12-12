@@ -30,6 +30,7 @@ import (
 	"remotecl/server/internal/ipc"
 	"remotecl/server/internal/mcp"
 	"remotecl/server/internal/proto"
+	"remotecl/server/internal/sail"
 	"remotecl/server/internal/secure"
 	"remotecl/server/internal/session"
 	"remotecl/server/internal/store"
@@ -37,6 +38,17 @@ import (
 
 // The test binary doubles as claude and as "sailboat hook".
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "sail" {
+		spec, err := sail.Read(os.Args[2])
+		if err != nil {
+			os.Exit(1)
+		}
+		os.Exit(sail.Run(spec))
+	}
+	if len(os.Args) == 2 && os.Args[1] == sail.IdleCommand {
+		sail.Idle()
+		return
+	}
 	if len(os.Args) >= 3 && os.Args[1] == "hook" {
 		hooks.RunHook(os.Args[2], os.Args[3:]...)
 		return
@@ -95,6 +107,15 @@ func start(t *testing.T) *env {
 	go ipc.Serve(ctx, cfg.SocketPath(), func(ctx context.Context, req ipc.Request) (any, error) {
 		if req.Op == ipc.OpMCP {
 			return mgr.HandleMCP(req)
+		}
+		return mgr.HandleHook(ctx, req)
+	})
+	go ipc.Serve(ctx, cfg.HookSocketPath(), func(ctx context.Context, req ipc.Request) (any, error) {
+		switch req.Op {
+		case ipc.OpMCP:
+			return mgr.HandleMCP(req)
+		case ipc.OpSail:
+			return mgr.HandleSail(req)
 		}
 		return mgr.HandleHook(ctx, req)
 	})

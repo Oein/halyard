@@ -28,6 +28,7 @@ import (
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/ipc"
 	"remotecl/server/internal/proto"
+	"remotecl/server/internal/sail"
 	"remotecl/server/internal/store"
 )
 
@@ -77,6 +78,7 @@ type Manager struct {
 	jobs   jobs
 	shells shells
 	usage  usage
+	docker dockerCheck
 }
 
 type seqCache struct {
@@ -89,6 +91,7 @@ type seqCache struct {
 func New(cfg *config.Config, st *store.Store, self string, n Notifier) *Manager {
 	m := &Manager{cfg: cfg, store: st, self: self, n: n, lives: map[string]*live{}, seqs: map[string]seqCache{}}
 	go m.watchIdle()
+	go m.watchContainers()
 	return m
 }
 
@@ -130,10 +133,19 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 		}
 		agent = a.ID
 	}
+	docker := m.DockerMode()
+	if docker {
+		if err := m.checkDocker(p.ProjectID, agent); err != nil {
+			if p.ProjectID == "" {
+				_ = os.Remove(cwd)
+			}
+			return proto.SessionInfo{}, err
+		}
+	}
 	now := time.Now()
 	s := store.Session{
-		Agent: agent,
-		ID:    id, ClaudeID: id, ProjectID: p.ProjectID, Cwd: cwd,
+		Agent: agent, Docker: docker,
+		ID: id, ClaudeID: id, ProjectID: p.ProjectID, Cwd: cwd,
 		Title: strings.TrimSpace(p.Title), TitleSet: strings.TrimSpace(p.Title) != "",
 		PermissionMode: p.PermissionMode, Model: p.Model,
 		CreatedAt: now, LastActiveAt: now,
@@ -239,6 +251,13 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	}
 	token := randHex(16)
 	link := hooks.Link{Socket: m.cfg.SocketPath(), Session: s.ID, Token: token}
+	if s.Docker {
+		// The one socket a container gets: hooks, none of the administration.
+		link.Socket = m.cfg.HookSocketPath()
+		if s.ProjectID != "" && !hasSailfile(m.sailRoot(s)) {
+			return errSailfileMissing(filepath.Base(m.sailRoot(s)))
+		}
+	}
 	settings, err := hooks.WriteSettings(dir, m.self, link, m.cfg.PermissionTimeout(), uploads)
 	if err != nil {
 		return err
@@ -248,7 +267,7 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		return err
 	}
 	env := []string{}
-	if os.Geteuid() == 0 {
+	if os.Geteuid() == 0 && !s.Docker {
 		// Claude Code refuses bypass mode as root unless told it is in a
 		// sandbox.
 		env = append(env, "IS_SANDBOX=1")
@@ -279,7 +298,12 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		}
 		if s.Worktree != "" {
 			// claude -w refuses folders whose trust was never accepted.
-			if err := claude.EnsureTrusted(path, s.Cwd, env); err != nil {
+			if s.Docker {
+				err = sailTrust(s.Cwd)
+			} else {
+				err = claude.EnsureTrusted(path, s.Cwd, env)
+			}
+			if err != nil {
 				return fmt.Errorf("trusting %s: %w", s.Cwd, err)
 			}
 			args = append(args, "--worktree", s.Worktree)
@@ -295,7 +319,28 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		args = append(args, "--effort", s.Effort)
 	}
 
+	env = append(env,
+		hooks.EnvSocket+"="+link.Socket,
+		hooks.EnvSession+"="+s.ID,
+		hooks.EnvToken+"="+token,
+	)
+	spec := claude.Spec{Path: path, Args: args, Dir: s.Cwd, Env: env}
+	if s.Docker {
+		if m.cfg.AutoTrust {
+			// The dialog would be answered anyway, once it shows.
+			if err := sailTrust(s.Cwd); err != nil {
+				log.Printf("session %s: trusting %s: %v", s.ID, s.Cwd, err)
+			}
+		}
+		if spec, err = m.sailSession(s, dir, link, path, args, env); err != nil {
+			return err
+		}
+	}
+
 	l := newLive(m, s, token)
+	if s.Docker {
+		l.preparing, l.prepared = sail.PhaseStart, make(chan struct{})
+	}
 	m.mu.Lock()
 	if m.lives[s.ID] != nil {
 		m.mu.Unlock()
@@ -304,14 +349,7 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	m.lives[s.ID] = l
 	m.mu.Unlock()
 
-	proc, err := claude.Start(claude.Spec{
-		Path: path, Args: args, Dir: s.Cwd,
-		Env: append(env,
-			hooks.EnvSocket+"="+m.cfg.SocketPath(),
-			hooks.EnvSession+"="+s.ID,
-			hooks.EnvToken+"="+token,
-		),
-	})
+	proc, err := claude.Start(spec)
 	if err != nil {
 		m.mu.Lock()
 		delete(m.lives, s.ID)
@@ -348,8 +386,12 @@ func (m *Manager) exited(l *live) {
 	if info, err := m.Info(l.id); err == nil {
 		m.n.SessionState(info)
 	}
-	if s, err := m.store.Session(l.id); err == nil && s.ProjectID != "" {
+	s, err := m.store.Session(l.id)
+	if err == nil && s.ProjectID != "" {
 		m.n.ProjectsChanged()
+	}
+	if err == nil && s.Docker {
+		go m.stopContainer(s.ID)
 	}
 }
 
@@ -408,7 +450,7 @@ func baseInfo(s store.Session) proto.SessionInfo {
 		LastActiveAt: s.LastActiveAt, Archived: s.Archived, TranscriptID: s.ClaudeID,
 		Interrupts: s.Interrupts, Agent: s.Agent, Effort: s.Effort,
 		Chat:        s.Agent == "" || s.Agent == agents.Claude || agents.HasTranscript(s.Agent),
-		IdleStopped: s.IdleStopped, MuteUntil: s.MuteUntil,
+		IdleStopped: s.IdleStopped, MuteUntil: s.MuteUntil, Docker: s.Docker,
 	}
 	if s.Agent != "" && s.Agent != agents.Claude {
 		info.TranscriptID = transcriptID(s.AgentTranscript)
@@ -741,6 +783,14 @@ func (m *Manager) Delete(id string) error {
 	if s.WorktreePath != "" {
 		m.removeWorktree(s)
 	}
+	if s.Docker {
+		go func() {
+			m.removeContainer(id)
+			if s.Scratch() {
+				_ = sail.RemoveImage(m.cfg.DockerPath(), "sailboat-env:s-"+strings.ToLower(id))
+			}
+		}()
+	}
 	_ = os.RemoveAll(filepath.Join(m.cfg.SessionsDir(), id))
 	_ = os.RemoveAll(filepath.Join(m.cfg.UploadsDir(), id))
 	if err := m.store.DeleteSession(id); err != nil {
@@ -965,6 +1015,13 @@ func (m *Manager) Promote(p proto.SessionPromoteParams) (proto.SessionInfo, erro
 	}
 	if real, err := filepath.EvalSymlinks(dest); err == nil {
 		dest = real
+	}
+	if s.Docker && !hasSailfile(dest) {
+		// A project's Docker mode sessions need its Sailfile: the default
+		// one the session ran in so far, now the project's to change.
+		if err := os.WriteFile(filepath.Join(dest, sail.FileName), []byte(sail.Default()), 0o644); err != nil {
+			log.Printf("session %s: writing the project's %s: %v", s.ID, sail.FileName, err)
+		}
 	}
 	oldT := filepath.Join(claude.ProjectsRoot(), claude.ProjectKey(s.Cwd))
 	newT := filepath.Join(claude.ProjectsRoot(), claude.ProjectKey(dest))

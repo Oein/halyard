@@ -21,6 +21,7 @@ import 'inspector.dart';
 import 'pair_screen.dart';
 import 'panel_swipe.dart';
 import 'ports_screen.dart';
+import 'sailfile_dialog.dart';
 import 'palette.dart';
 import 'session_view.dart';
 import 'settings_screen.dart';
@@ -677,13 +678,27 @@ class _HomeScreenState extends State<HomeScreen> {
       // The agent picked last, if the server has it.
       final app = AppScope.of(context);
       final last = app.lastAgent;
-      final agent = conn.installedAgents.any((a) => a.id == last) ? last : null;
-      final s = await conn.createSession(
+      // Docker mode runs Claude Code and Codex only.
+      final docker = conn.info?.dockerMode ?? false;
+      final agent = (!docker || dockerAgents.contains(last)) && conn.installedAgents.any((a) => a.id == last)
+          ? last
+          : null;
+      Future<SessionInfo> create() => conn.createSession(
         projectId: project?.id,
         lazy: true,
         agent: agent,
         permissionMode: app.bypassPermissionsByDefault ? PermissionMode.bypass : null,
       );
+      SessionInfo s;
+      try {
+        s = await create();
+      } on RpcException catch (e) {
+        // Docker mode, and the project has no Sailfile yet: pick or write
+        // one, then the session.
+        if (e.code != RpcException.sailfileMissing || project == null || !mounted) rethrow;
+        if (!await showSailfileDialog(context, conn, project)) return;
+        s = await create();
+      }
       if (mounted) _open(s.id);
     });
   }

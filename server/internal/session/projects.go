@@ -180,8 +180,12 @@ func (m *Manager) RemoveProject(id string) error {
 			_ = m.Kill(s.ID) // archived ones may still run, out of sight
 		}
 	}
+	var containers []string
 	for _, s := range m.store.Sessions() {
 		if s.ProjectID == id {
+			if s.Docker {
+				containers = append(containers, s.ID)
+			}
 			_ = m.store.DeleteSession(s.ID)
 			_ = os.RemoveAll(filepath.Join(m.cfg.SessionsDir(), s.ID))
 			_ = os.RemoveAll(filepath.Join(m.cfg.UploadsDir(), s.ID))
@@ -191,6 +195,7 @@ func (m *Manager) RemoveProject(id string) error {
 	if err := m.store.DeleteProject(id); err != nil {
 		return err
 	}
+	go m.removeProjectImage(id, containers)
 	m.n.ProjectsChanged()
 	return nil
 }

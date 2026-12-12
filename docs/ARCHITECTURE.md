@@ -56,6 +56,19 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 - SessionStart 훅의 `cwd`로 세션 경로를 worktree로 바꿉니다. 재개는 그 안에서 `--resume`으로 합니다.
 - 세션을 삭제하면 `git worktree remove --force --force`로 폴더를 지우고 브랜치는 남깁니다.
 
+### Docker 모드
+
+앱에서 켜는 서버 설정입니다(`state.json`의 `dockerMode`, `server.setDockerMode`). 켜진 동안 만든 세션은 `Session.Docker`로 기록되어, 이후에도 컨테이너에서 실행됩니다. 사용법은 [SETUP](SETUP.md)의 "Docker 모드"에 있습니다.
+
+- 데몬은 docker를 직접 몰지 않습니다. 세션의 PTY에서 claude 대신 `sailboat sail <spec>`(`internal/sail`)을 실행합니다. 이 래퍼가 그 터미널에서 ① 프로젝트의 `Sailfile`로 `docker build`, ② `docker create`/`start`, ③ `docker exec -it … claude …`를 차례로 합니다. 빌드 출력이 세션 터미널에 그대로 보이고, 오래 걸려도 데몬은 막히지 않습니다. PTY, 화면 감지, 키 입력은 일반 모드와 같은 경로를 씁니다.
+- 래퍼는 단계마다 데몬에 알립니다(`ipc.OpSail`: `build` → `start` → `run`). `run` 전에는 `SessionInfo.preparing`이 채워지고, 첫 프롬프트와 "15초 뒤 준비된 것으로 간주" 타이머는 `run`을 기다립니다.
+- 컨테이너의 PID 1은 마운트된 `sailboat sail-idle`입니다(이미지의 ENTRYPOINT는 무시). 아무것도 하지 않고 고아 프로세스만 거둡니다. claude는 `docker exec`로 들어가므로 컨테이너가 세션보다 오래 남아 재개 때 다시 쓰입니다.
+- 컨테이너에는 무엇으로 만들었는지의 해시(`sailboat.spec` 라벨: Sailfile 내용, 마운트, 네트워크, `runArgs`)를 붙입니다. 시작할 때 해시가 같으면 빌드 없이 `docker start`만 하고, 다르면 지우고 다시 만듭니다.
+- 경로는 모두 서버와 같게 마운트합니다. 그래서 훅 명령(`<sailboat 경로> hook …`), transcript 경로(`~/.claude/projects/<cwd 키>/…`), 첨부 파일 경로, worktree 경로가 일반 모드와 똑같고, 데몬 쪽 코드는 컨테이너를 의식하지 않습니다.
+- 컨테이너에 주는 소켓은 `hook/rcld.sock` 하나입니다. 훅·상태줄·MCP·단계 보고만 받고, 제어 소켓(`rcld.sock`)의 페어링·기기 관리는 받지 않습니다.
+- Codex 세션도 같은 래퍼로 실행합니다(`sailCodex`). npm의 `codex`는 Node 스크립트라서, 그것이 실행하는 네이티브 바이너리(패키지의 `vendor/<triple>/bin/codex`, 정적 링크)를 찾아 그 폴더를 마운트하고 `CODEX_HOME`으로 `~/.codex`를 같은 경로에 둡니다. rollout 파일이 서버의 평소 위치에 쓰이므로 transcript 추적, 훅, `agents.Trust`가 일반 모드와 같습니다. Codex의 bwrap 샌드박스 때문에 컨테이너를 `seccomp=unconfined`로 만듭니다. 화면으로 상태를 읽는 로직은 `run` 단계 전의 출력(빌드)을 무시합니다.
+- 세션이 끝나면 래퍼가 `docker stop`을 하고, 래퍼가 강제 종료된 경우를 대비해 데몬도 한 번 더 합니다. 데몬이 시작할 때는 이전 실행이 남긴(`sailboat.data` 라벨이 자기 데이터 폴더인) 컨테이너를 멈춥니다.
+
 ### 입력
 
 - 프롬프트는 `ESC[200~ … ESC[201~`(bracketed paste)로 보내고, 150 ms 뒤에 `\r`을 따로 보냅니다.

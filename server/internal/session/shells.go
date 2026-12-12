@@ -73,13 +73,27 @@ func (m *Manager) OpenShell(p proto.ShellOpenParams) (proto.ShellInfo, error) {
 	if path == "" {
 		return proto.ShellInfo{}, errors.New("no shell found")
 	}
-	proc, err := claude.Start(claude.Spec{Path: path, Args: args, Dir: dir})
+	id := randHex(8)
+	spec, name := claude.Spec{Path: path, Args: args, Dir: dir}, filepath.Base(path)
+	docker := false
+	if p.ProjectID != "" && m.DockerMode() && hasSailfile(dir) {
+		// The project's tools are in its image, not on this machine.
+		proj, err := m.store.Project(p.ProjectID)
+		if err != nil {
+			return proto.ShellInfo{}, err
+		}
+		if spec, err = m.sailShell(id, proj); err != nil {
+			return proto.ShellInfo{}, err
+		}
+		docker, name = true, "docker"
+	}
+	proc, err := claude.Start(spec)
 	if err != nil {
 		return proto.ShellInfo{}, err
 	}
 	info := proto.ShellInfo{
-		ID: randHex(8), ProjectID: p.ProjectID, Cwd: dir,
-		Shell: filepath.Base(path), StartedAt: time.Now(),
+		ID: id, ProjectID: p.ProjectID, Cwd: dir,
+		Shell: name, StartedAt: time.Now(),
 	}
 	m.shells.mu.Lock()
 	if m.shells.open == nil {
@@ -94,6 +108,10 @@ func (m *Manager) OpenShell(p proto.ShellOpenParams) (proto.ShellInfo, error) {
 		delete(m.shells.open, info.ID)
 		m.shells.mu.Unlock()
 		log.Printf("shell %s: exited", info.ID)
+		if docker {
+			m.removeContainer("shell-" + info.ID)
+			_ = os.RemoveAll(filepath.Join(m.cfg.SessionsDir(), "shell-"+info.ID))
+		}
 		m.n.ShellsChanged(m.Shells())
 	}()
 	m.n.ShellsChanged(m.Shells())

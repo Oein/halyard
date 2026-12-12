@@ -125,6 +125,17 @@ func (h *Hub) projectsDir() string {
 
 func (h *Hub) info(c *client) proto.ServerInfo {
 	home, _ := os.UserHomeDir()
+	info := h.baseInfo(c, home)
+	if h.mgr != nil {
+		info.Sailfiles = true
+		info.DockerMode = h.mgr.DockerMode()
+		info.DockerProblem = h.mgr.DockerProblem()
+		info.ContainerRetentionMinutes = h.Store.ContainerRetentionMinutes()
+	}
+	return info
+}
+
+func (h *Hub) baseInfo(c *client, home string) proto.ServerInfo {
 	return proto.ServerInfo{
 		Version: h.Version, ProtocolVersion: proto.ProtocolVersion, Hostname: h.Name(),
 		PublicURL: h.PublicURL(), ClaudeVersion: h.ClaudeVersion, DeviceID: c.device.ID,

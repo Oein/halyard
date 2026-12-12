@@ -231,6 +231,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     items: [for (final (m, label) in _idleChoices) DropdownMenuItem(value: m, child: Text(label))],
                   ),
                 ),
+              if (info != null && info.sailfiles)
+                SwitchListTile(
+                  title: const Text('Docker 모드'),
+                  subtitle: Text(
+                    info.dockerProblem != null && !info.dockerMode
+                        ? info.dockerProblem!
+                        : '새 세션을 세션마다 따로 띄운 Docker 컨테이너에서 실행합니다. 개발 환경은 프로젝트의 Sailfile로 정하고, '
+                              '서버에는 프로젝트 파일만 둡니다. 이미 만든 세션은 만들 때의 방식 그대로 실행합니다.'
+                              '${info.dockerProblem != null ? '\n${info.dockerProblem}' : ''}',
+                  ),
+                  value: info.dockerMode,
+                  onChanged: conn.connected && (info.dockerMode || info.dockerProblem == null)
+                      ? (v) => guard(context, () => conn.setDockerMode(v))
+                      : null,
+                ),
+              if (info != null && info.sailfiles && (info.dockerMode || info.containerRetentionMinutes > 0))
+                ListTile(
+                  title: const Text('멈춘 컨테이너 자동 삭제'),
+                  subtitle: const Text(
+                    '세션이 멈춘 뒤 이 시간이 지나면 그 세션의 컨테이너를 지워 디스크를 비웁니다. 세션과 프로젝트 파일은 그대로이고, '
+                    '다시 시작하면 Sailfile로 컨테이너를 새로 만듭니다. 컨테이너 안에만 설치해 둔 것은 사라집니다.',
+                  ),
+                  trailing: _SettingsDropdown<int>(
+                    value: _containerChoices.any((c) => c.$1 == info.containerRetentionMinutes)
+                        ? info.containerRetentionMinutes
+                        : null,
+                    hint: Text('${info.containerRetentionMinutes}분'),
+                    onChanged: conn.connected
+                        ? (v) {
+                            if (v != null) guard(context, () => conn.setContainerRetention(v));
+                          }
+                        : null,
+                    items: [
+                      for (final (m, label) in _containerChoices) DropdownMenuItem(value: m, child: Text(label)),
+                    ],
+                  ),
+                ),
               ListTile(
                 title: const Text('다른 기기 연결'),
                 subtitle: Text(
@@ -825,4 +862,13 @@ Future<void> editAlias(BuildContext context, ServerProfile p) async {
 }
 
 /// How long a session may sit idle before its Claude is stopped.
+const _containerChoices = [
+  (0, '삭제하지 않음'),
+  (60, '1시간 뒤'),
+  (360, '6시간 뒤'),
+  (1440, '하루 뒤'),
+  (4320, '3일 뒤'),
+  (10080, '7일 뒤'),
+  (43200, '30일 뒤'),
+];
 const _idleChoices = [(0, '끄지 않음'), (15, '15분'), (30, '30분'), (60, '1시간'), (120, '2시간'), (360, '6시간'), (1440, '하루')];

@@ -123,6 +123,24 @@ func serve(args []string) error {
 	log.Printf("sailboat %s listening on %s (server id %s, tunnel %s)", version, cfg.ListenAddr, hub.ServerID(), cfg.Tunnel.Mode)
 
 	go mgr.RunCleanup(ctx)
+	go mgr.StopContainers()
+	go func() {
+		// What a session in a container may ask: its hooks, no more.
+		err := ipc.Serve(ctx, cfg.HookSocketPath(), func(ctx context.Context, req ipc.Request) (any, error) {
+			switch req.Op {
+			case ipc.OpHook, ipc.OpStatus:
+				return mgr.HandleHook(ctx, req)
+			case ipc.OpMCP:
+				return mgr.HandleMCP(req)
+			case ipc.OpSail:
+				return mgr.HandleSail(req)
+			}
+			return nil, fmt.Errorf("unknown op %q", req.Op)
+		})
+		if err != nil {
+			log.Printf("hook socket: %v", err)
+		}
+	}()
 	go mgr.RunJobs(ctx)
 	nw.startTunnel()
 	go func() {
@@ -165,6 +183,8 @@ func control(ctx context.Context, req ipc.Request, nw *network, hub *api.Hub, mg
 		return mgr.HandleHook(ctx, req)
 	case ipc.OpMCP:
 		return mgr.HandleMCP(req)
+	case ipc.OpSail:
+		return mgr.HandleSail(req)
 	case ipc.OpPair:
 		ttl, uses := secure.PairingTTL, 1
 		if req.Arg != "" {

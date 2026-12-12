@@ -82,6 +82,9 @@ type Session struct {
 	// message starts it again.
 	IdleStopped bool  `json:"idleStopped,omitempty"`
 	MuteUntil   int64 `json:"muteUntil,omitempty"`
+	// Docker: the session runs in a container of its own (Docker mode was
+	// on when it was made), built from its project's Sailfile.
+	Docker bool `json:"docker,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }
@@ -111,6 +114,12 @@ type state struct {
 	// projectsDir: where clones and new projects go. Empty: the config's.
 	ProjectsDir string `json:"projectsDir,omitempty"`
 	MuteUntil   int64  `json:"muteUntil,omitempty"`
+	// DockerMode runs new sessions in containers (see Session.Docker).
+	DockerMode bool `json:"dockerMode,omitempty"`
+	// ContainerRetentionMinutes removes a Docker mode session's container
+	// once it has been stopped this long; 0 keeps it for as long as the
+	// session.
+	ContainerRetentionMinutes int `json:"containerRetentionMinutes,omitempty"`
 }
 
 type Store struct {
@@ -380,5 +389,34 @@ func (s *Store) DeleteDevice(id string) error {
 		return ErrNotFound
 	}
 	delete(s.st.Devices, id)
+	return s.saveLocked()
+}
+
+// DockerMode reports whether new sessions run in containers.
+func (s *Store) DockerMode() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.DockerMode
+}
+
+func (s *Store) SetDockerMode(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.DockerMode = on
+	return s.saveLocked()
+}
+
+// ContainerRetentionMinutes is how long a stopped session's container is
+// kept; 0: for as long as the session.
+func (s *Store) ContainerRetentionMinutes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.ContainerRetentionMinutes
+}
+
+func (s *Store) SetContainerRetentionMinutes(n int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.ContainerRetentionMinutes = n
 	return s.saveLocked()
 }

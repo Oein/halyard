@@ -21,6 +21,7 @@ import (
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/proto"
+	"remotecl/server/internal/sail"
 	"remotecl/server/internal/store"
 )
 
@@ -34,6 +35,11 @@ type live struct {
 	gone      chan struct{} // closed after the process exits and is cleaned up
 	ready     chan struct{} // closed once the TUI accepts input
 	readyOnce sync.Once
+	// A Docker mode session: prepared closes once the agent runs in its
+	// container; until then preparing says what its terminal is doing.
+	prepared     chan struct{}
+	preparedOnce sync.Once
+	preparing    string
 	// typing is held while sailboat types into the input box, so that a
 	// message sent and a queued one taken out (queue.go) do not mix keys.
 	typing sync.Mutex
@@ -176,6 +182,15 @@ func (l *live) start(proc *claude.Process, firstPrompt string) {
 	l.broadcast()
 
 	go func() {
+		// A Docker mode session's terminal builds its image first, which
+		// takes as long as it takes.
+		if l.prepared != nil {
+			select {
+			case <-l.prepared:
+			case <-proc.Done():
+				return
+			}
+		}
 		// Without hooks (a broken install, say) nothing would ever mark the
 		// session ready; let input through after a while regardless.
 		select {
@@ -188,6 +203,13 @@ func (l *live) start(proc *claude.Process, firstPrompt string) {
 	}()
 	if firstPrompt != "" {
 		go func() {
+			if l.prepared != nil {
+				select {
+				case <-l.prepared:
+				case <-proc.Done():
+					return
+				}
+			}
 			if err := l.input(firstPrompt); err != nil {
 				log.Printf("session %s: first prompt: %v", l.id, err)
 			}
@@ -603,6 +625,55 @@ func (l *live) removePendingLocked(id string) {
 	}
 }
 
+// awaitPrepared waits until a Docker mode session's agent runs in its
+// container (at once for any other session), and reports false when the
+// terminal ended first.
+func (l *live) awaitPrepared() bool {
+	if l.prepared == nil {
+		return true
+	}
+	select {
+	case <-l.prepared:
+		return true
+	case <-l.proc.Done():
+		return false
+	}
+}
+
+// isPrepared reports whether the agent itself is on the terminal.
+func (l *live) isPrepared() bool {
+	if l.prepared == nil {
+		return true
+	}
+	select {
+	case <-l.prepared:
+		return true
+	default:
+		return false
+	}
+}
+
+// sailPhase hears how far a Docker mode session's terminal is (package
+// sail): building, starting, or running the agent at last.
+func (l *live) sailPhase(phase string) {
+	l.mu.Lock()
+	if l.prepared == nil {
+		l.mu.Unlock()
+		return
+	}
+	switch phase {
+	case sail.PhaseBuild, sail.PhaseStart:
+		l.preparing = phase
+	case sail.PhaseRun:
+		l.preparing = ""
+		// The agent's screen starts here: what settled before was the build.
+		l.settleSince = time.Time{}
+		l.preparedOnce.Do(func() { close(l.prepared) })
+	}
+	l.mu.Unlock()
+	l.broadcast()
+}
+
 func (l *live) markReady() {
 	l.readyOnce.Do(func() { close(l.ready) })
 }
@@ -995,6 +1066,14 @@ func (l *live) respond(r proto.PermissionRespondParams) error {
 // input waits until the TUI is ready, then types text into it.
 func (l *live) input(text string) error {
 	l.touch()
+	if l.prepared != nil {
+		// Typed now, it would go to the image's build.
+		select {
+		case <-l.prepared:
+		default:
+			return errors.New("개발 환경을 준비하는 중입니다. 준비가 끝난 뒤 다시 보내 주세요")
+		}
+	}
 	select {
 	case <-l.ready:
 	case <-l.proc.Done():
@@ -1215,6 +1294,7 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 	info.Held = l.held
 	info.Ports = l.portsLocked()
 	info.CodexQueue = l.codexQueue
+	info.Preparing = l.preparing
 	if l.state == proto.StateIdle {
 		info.Suggestion = l.suggestion
 	}

@@ -25,6 +25,7 @@ const (
 	OpInfo    = "info"
 	OpReload  = "reload" // reread the config: listen address, tunnel, rendezvous
 	OpMCP     = "mcp" // a tool call to the session's MCP server: Event names the tool
+	OpSail    = "sail" // a Docker mode session's progress: Event names the phase
 )
 
 type Request struct {

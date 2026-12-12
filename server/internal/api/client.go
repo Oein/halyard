@@ -674,6 +674,45 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return h.info(c), nil
+	case "server.setDockerMode":
+		p, err := decode[proto.ServerSetDockerModeParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.SetDockerMode(p.Enabled); err != nil {
+			return nil, err
+		}
+		log.Printf("api: %s turned Docker mode %s", c.device.Name, map[bool]string{true: "on", false: "off"}[p.Enabled])
+		h.each(func(o *client) { o.push(proto.PushServerInfo, h.info(o)) })
+		return h.info(c), nil
+	case "server.setContainerRetention":
+		p, err := decode[proto.ServerSetContainerRetentionParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if p.Minutes < 0 || p.Minutes > 365*24*60 {
+			return nil, bad("container retention must be 0 to a year of minutes")
+		}
+		if err := h.Store.SetContainerRetentionMinutes(p.Minutes); err != nil {
+			return nil, err
+		}
+		go m.RemoveIdleContainers(time.Now())
+		h.each(func(o *client) { o.push(proto.PushServerInfo, h.info(o)) })
+		return h.info(c), nil
+	case "sailfile.templates":
+		return m.SailTemplates(), nil
+	case "sailfile.get":
+		p, err := decode[proto.SailfileGetParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Sailfile(p.ProjectID)
+	case "sailfile.put":
+		p, err := decode[proto.SailfilePutParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.PutSailfile(p)
 	case "server.setProjectsDir":
 		p, err := decode[proto.ServerSetProjectsDirParams](req.Params)
 		if err != nil {

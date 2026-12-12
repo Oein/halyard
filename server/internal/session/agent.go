@@ -17,6 +17,7 @@ import (
 	"remotecl/server/internal/claude"
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/proto"
+	"remotecl/server/internal/sail"
 	"remotecl/server/internal/store"
 )
 
@@ -36,6 +37,12 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	if path == "" {
 		return fmt.Errorf("%s is not installed on the server", a.Name)
 	}
+	if s.Docker && !dockerAgent(a.ID) {
+		return errDockerAgent
+	}
+	if s.Docker && s.ProjectID != "" && !hasSailfile(m.sailRoot(s)) {
+		return errSailfileMissing(filepath.Base(m.sailRoot(s)))
+	}
 	s, err := m.agentWorktree(s, firstPrompt)
 	if err != nil {
 		return err
@@ -48,6 +55,9 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	l := newLive(m, s, randHex(16))
 	l.agent = a
 	l.mode = s.PermissionMode
+	if s.Docker {
+		l.preparing, l.prepared = sail.PhaseStart, make(chan struct{})
+	}
 	l.transcript = ""
 	if agents.HasTranscript(a.ID) && s.Started && s.AgentSession != "" {
 		l.transcript = agents.TranscriptPath(a.ID, s.AgentSession)
@@ -74,6 +84,10 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	}
 	if a.ID == "codex" && m.self != "" && m.cfg != nil {
 		link := hooks.Link{Socket: m.cfg.SocketPath(), Session: s.ID, Token: l.token}
+		if s.Docker {
+			// The one socket a container gets.
+			link.Socket = m.cfg.HookSocketPath()
+		}
 		if agents.CodexHasHooks() {
 			// Note: the flag that runs sailboat's hooks untrusted runs the
 			// user's own untrusted ones (~/.codex/hooks.json) too.
@@ -96,7 +110,17 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	}
 	m.lives[s.ID] = l
 	m.mu.Unlock()
-	proc, err := claude.Start(claude.Spec{Path: path, Args: args, Dir: dir})
+	spec := claude.Spec{Path: path, Args: args, Dir: dir}
+	if s.Docker {
+		link := hooks.Link{Socket: m.cfg.HookSocketPath(), Session: s.ID, Token: l.token}
+		if spec, err = m.sailCodex(s, dir, link, path, args); err != nil {
+			m.mu.Lock()
+			delete(m.lives, s.ID)
+			m.mu.Unlock()
+			return err
+		}
+	}
+	proc, err := claude.Start(spec)
 	if err != nil {
 		m.mu.Lock()
 		delete(m.lives, s.ID)
@@ -260,6 +284,9 @@ func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 	}
 	l.broadcast()
 	go func() {
+		if !l.awaitPrepared() {
+			return
+		}
 		// An agent that never settles (a spinner from the start) still
 		// takes input after a while.
 		select {
@@ -272,6 +299,9 @@ func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 	}()
 	if firstPrompt != "" {
 		go func() {
+			if !l.awaitPrepared() {
+				return
+			}
 			// A trust dialog first would take the paste as its answer:
 			// the prompt waits for it to be answered in the terminal.
 			for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
@@ -356,6 +386,9 @@ func (l *live) watchAgentScreenLocked(b []byte) {
 // report, waits for an approval): a half-drawn frame without its spinner
 // must not pass for the end of a turn.
 func (l *live) checkAgentScreen() {
+	if !l.isPrepared() {
+		return // its image's build is on the screen, not the agent yet
+	}
 	l.mu.Lock()
 	settled := time.Since(l.outAt) >= agentSettle
 	if settled {
@@ -571,6 +604,9 @@ func (m *Manager) SetAgent(id, agent string) (proto.SessionInfo, error) {
 	}
 	if agent == agents.Claude {
 		agent = ""
+	}
+	if s.Docker && !dockerAgent(agent) {
+		return proto.SessionInfo{}, errDockerAgent
 	}
 	if agent != "" {
 		a, ok := agents.Find(agent)

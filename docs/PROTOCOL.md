@@ -49,6 +49,11 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `server.info` | — | `ServerInfo`. `hostname`은 서버 이름(정했으면 그 이름, 아니면 호스트 이름) |
 | `server.rename` | `{name}` | `{}`. 빈 이름이면 호스트 이름으로 돌아감. 모든 클라이언트에 `server.info` push |
 | `server.pair` | `{ttlSec?, uses?}` | `{uri, code, url, expires}`. 다른 기기를 페어링할 링크 (QR에 `uri`). 기본 5분·1대, 최대 24시간·20대. 공개 주소가 아직 없으면 오류 |
+| `server.setDockerMode` | `{enabled}` | `ServerInfo`. Docker 모드(`ServerInfo.dockerMode`)를 켜거나 끔. 이후에 만드는 세션에만 적용되고, 모든 클라이언트에 `server.info` push. 서버에서 docker를 쓸 수 없으면(`ServerInfo.dockerProblem`) 켤 때 오류 |
+| `server.setContainerRetention` | `{minutes}` | `ServerInfo`. 멈춘 Docker 모드 세션의 컨테이너를 지우기까지의 시간(`ServerInfo.containerRetentionMinutes`, 0이면 지우지 않음). 세션은 남고 다음 시작 때 컨테이너를 새로 만듦. 모든 클라이언트에 `server.info` push |
+| `sailfile.templates` | — | `[{id, name, description, content}]`. Sailfile이 없는 프로젝트에 권할 템플릿 |
+| `sailfile.get` | `{projectId}` | `{path, exists, content?}`. 프로젝트 폴더의 `Sailfile` |
+| `sailfile.put` | `{projectId, content}` | `{path, exists, content}`. `Sailfile`을 씀. `FROM` 줄이 없으면 오류 |
 | `project.list` | — | `Project[]` |
 | `project.add` | `{path, name?, create?}` | `Project` (같은 경로가 이미 있으면 기존 것을 돌려줌) |
 | `project.clone` | `{repo?, url?, name?}` | `Project`. `repo`(`owner/name`)는 서버의 `gh`로, `url`은 git으로 `projectsDir/name`에 clone |
@@ -65,7 +70,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `fs.write` | `{path, data, offset, done, overwrite?}` | `{path, size}`. 업로드. 4 MB 이하 조각을 `offset` 0부터 순서대로 보내고 마지막 조각에 `done`. 조각은 옆의 숨김 파일에 모였다가 `done`에서 `path`로 바뀜. 이미 있는 파일은 `overwrite` 없이는 `conflict`. 응답을 못 받은 조각은 같은 `offset`으로 다시 보내면 됨(마지막 조각 포함, 10분 안). 다음 조각이 1시간 동안 오지 않으면 숨김 파일은 지워짐 |
 | `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
 | `session.get` | `{id}` | `SessionInfo` |
-| `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?, lazy?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름. `lazy`면 claude를 띄우지 않고 `new` 상태로 만들며, 첫 `session.input`이 그 메시지로 시작함 (worktree 이름도 그 메시지에서) |
+| `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?, lazy?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름. `lazy`면 claude를 띄우지 않고 `new` 상태로 만들며, 첫 `session.input`이 그 메시지로 시작함 (worktree 이름도 그 메시지에서). Docker 모드에서 프로젝트에 Sailfile이 없으면 세션을 만들지 않고 오류 코드 `sailfile_missing`: 클라이언트가 `sailfile.templates`로 고르게 하거나 직접 쓰게 해서 `sailfile.put`한 뒤 다시 요청한다. Docker 모드에서는 `agent`가 Claude Code나 `codex`여야 함. Docker 모드로 만든 세션은 `SessionInfo.docker`가 true |
 | `session.commands` | `{id}` | `[{name, description, hint?, source?, terminal?}]`. "/" 자동완성용. Claude Code 기본 명령 + 프로젝트·사용자의 `.claude/commands/*.md`와 `skills/*/SKILL.md`(`source` `project`·`user`), claude.ai에서 동기화된 skill(`anthropic-skills:<이름>`, `synced`), 설치된 플러그인의 명령과 skill(`<플러그인>:<이름>`, `plugin`). `terminal`은 결과가 TUI에만 나오는 명령 |
 | `session.setWorktree` | `{id, on}` | `SessionInfo`. 시작 전(`new`) 세션의 worktree 사용 여부 (`wantWorktree`) |
 | `session.setMode` | `{id, mode}` | `{}`. `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions` 중 하나. 화면 하단 표시가 그 모드가 될 때까지 Shift+Tab을 보냄. `new` 세션이면 그 모드로 시작하도록 저장만 함 |
@@ -167,6 +172,7 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 
 `SessionInfo.permissionMode`는 실행 중에는 TUI 하단 표시에서 읽은 실제 모드이고, 멈춘 세션은 마지막으로 본 모드입니다. 재개하면 그 모드로 시작합니다. worktree 세션은 `worktree`(이름)와 `branch`(`worktree-<이름>`)를 가지며, `cwd`는 worktree 경로입니다.
 
+- Docker 모드 세션(`docker`)은 claude가 뜨기 전에 터미널에서 이미지를 빌드하고 컨테이너를 시작합니다. 그동안 상태는 `starting`이고 `SessionInfo.preparing`이 `build`(이미지 빌드) 또는 `start`(컨테이너 시작)입니다. 이때 `session.input`은 오류이고, `session.create`의 `prompt`는 준비가 끝난 뒤 전달됩니다.
 - 세션 상태는 훅으로 정합니다. `SessionStart`가 오면 `idle`, `UserPromptSubmit`이 오면 `working`, `PermissionRequest`가 오면 `waiting`, `Stop`이 오면 `idle`이 됩니다.
 - transcript에 interrupted 항목이 기록되면 `idle`이 됩니다.
 - 대기 중인 요청이 하나라도 남아 있으면 상태는 계속 `waiting`입니다.

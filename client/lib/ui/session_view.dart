@@ -1204,6 +1204,35 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         if (info != null && !info.running && !info.fresh && !info.idleStopped)
           _stoppedBar(context, info, compact)
         else ...[
+          // Docker mode: its image builds, or its container starts, in its
+          // terminal.
+          if (info != null && info.preparing != null && info.running)
+            Padding(
+              padding: EdgeInsets.fromLTRB(compact ? 10 : 24, 6, compact ? 10 : 24, 0),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 860),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 12),
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            info.preparing == 'build'
+                                ? 'Sailfile로 개발 환경 이미지를 빌드하는 중입니다 · 처음에는 몇 분 걸릴 수 있습니다'
+                                : '컨테이너를 시작하는 중입니다',
+                            style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
+                          ),
+                        ),
+                        if (!_termView) TextButton(onPressed: _showClaudeScreen, child: const Text('진행 상황 보기')),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           // Stopped for sitting idle: the input stays; a message restarts it.
           if (info != null && info.idleStopped && !info.running)
             Padding(
@@ -1399,6 +1428,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 icon: Icon(Icons.flag_outlined, size: 11, color: p.accent),
                 tooltip: goal.condition,
                 onTap: () => showGoal(context, ctl),
+              ),
+            if (info?.docker ?? false)
+              Pill(
+                'Docker',
+                color: p.muted,
+                icon: Icon(Icons.directions_boat_outlined, size: 11, color: p.muted),
+                tooltip: '이 세션만의 컨테이너에서 실행합니다 (프로젝트의 Sailfile)',
               ),
             if ((info?.runningAgents ?? 0) > 0 && hidden)
               Pill(
@@ -2006,7 +2042,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     // On a short phone the suggestion goes in the button row rather than
     // a line of its own.
     final short = !isDesktop && room < 200;
-    final picker = info != null && info.fresh && widget.conn.installedAgents.length > 1;
+    // A Docker mode session runs Claude Code or Codex only.
+    final pickable = [
+      for (final a in widget.conn.installedAgents)
+        if (!(info?.docker ?? false) || dockerAgents.contains(a.id)) a,
+    ];
+    final picker = info != null && info.fresh && pickable.length > 1;
     final suggest = !isDesktop && !busy && _suggestion != null;
     final files = _attachments.isNotEmpty || _uploading;
     // Many files scroll in a few rows of their own: on a phone (chips 48
@@ -2047,7 +2088,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               children: [
                 if (picker)
                   AgentPicker(
-                    agents: widget.conn.installedAgents,
+                    agents: pickable,
                     selected: info.agent ?? 'claude',
                     onPick: (a) async {
                       AppScope.maybeOf(context)?.setLastAgent(a.id);

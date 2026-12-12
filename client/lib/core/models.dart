@@ -89,6 +89,8 @@ class SessionInfo {
     this.fastMode = false,
     this.chatView,
     this.idleStopped = false,
+    this.docker = false,
+    this.preparing,
     this.shell,
     this.shellOutput,
     this.interrupts = const {},
@@ -154,6 +156,13 @@ class SessionInfo {
 
   /// Stopped for sitting idle: a message starts it again.
   final bool idleStopped;
+
+  /// Runs in a container of its own (the server's Docker mode).
+  final bool docker;
+
+  /// What a Docker session's terminal is doing before the agent is up:
+  /// "build" (its image) or "start" (its container); null once it runs.
+  final String? preparing;
 
   /// Whether its conversation shows as a chat (Claude Code's, Codex's,
   /// agy's); otherwise only its terminal.
@@ -238,6 +247,8 @@ class SessionInfo {
     ports: [for (final p in (j['ports'] as List? ?? const [])) SharedPort.fromJson(p as Map<String, dynamic>)],
     chatView: j['chat'] as bool?,
     idleStopped: j['idleStopped'] as bool? ?? false,
+    docker: j['docker'] as bool? ?? false,
+    preparing: (j['preparing'] as String?)?.isEmpty ?? true ? null : j['preparing'] as String,
     effort: switch (j['effort']) {
       final String e when e.isNotEmpty => e,
       _ => null,
@@ -588,7 +599,24 @@ class ServerInfo {
     this.checkedFileWrites = false,
     this.idleStopMinutes = 0,
     this.muteUntil = 0,
+    this.sailfiles = false,
+    this.dockerMode = false,
+    this.dockerProblem,
+    this.containerRetentionMinutes = 0,
   });
+
+  /// A stopped Docker session's container is removed after this long; 0:
+  /// kept with the session.
+  final int containerRetentionMinutes;
+
+  /// The server knows Docker mode (an older one does not).
+  final bool sailfiles;
+
+  /// New sessions run in containers built from their projects' Sailfiles.
+  final bool dockerMode;
+
+  /// Why the server cannot run Docker mode; null when it can.
+  final String? dockerProblem;
 
   /// Sessions idle this long have their Claude stopped; 0: never.
   final int idleStopMinutes;
@@ -609,6 +637,10 @@ class ServerInfo {
   factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
     muteUntil: (j['muteUntil'] as num?)?.toInt() ?? 0,
     idleStopMinutes: (j['idleStopMinutes'] as num?)?.toInt() ?? 0,
+    sailfiles: j['sailfiles'] as bool? ?? false,
+    dockerMode: j['dockerMode'] as bool? ?? false,
+    containerRetentionMinutes: (j['containerRetentionMinutes'] as num?)?.toInt() ?? 0,
+    dockerProblem: (j['dockerProblem'] as String?)?.isEmpty ?? true ? null : j['dockerProblem'] as String,
     version: j['version'] as String? ?? '',
     protocolVersion: j['protocolVersion'] as int? ?? 0,
     hostname: j['hostname'] as String? ?? '',
@@ -929,7 +961,26 @@ class PairLink {
   }
 }
 
+/// The agents the server's Docker mode can run in a container.
+const dockerAgents = {'claude', 'codex'};
+
+/// A Sailfile the server offers a project to start from.
+class SailTemplate {
+  SailTemplate({required this.id, required this.name, required this.description, required this.content});
+  final String id, name, description, content;
+
+  factory SailTemplate.fromJson(Map<String, dynamic> j) => SailTemplate(
+    id: j['id'] as String? ?? '',
+    name: j['name'] as String? ?? '',
+    description: j['description'] as String? ?? '',
+    content: j['content'] as String? ?? '',
+  );
+}
+
 class RpcException implements Exception {
+  /// session.create in Docker mode, for a project without a Sailfile.
+  static const sailfileMissing = 'sailfile_missing';
+
   RpcException(this.code, this.message);
   final String code;
   final String message;

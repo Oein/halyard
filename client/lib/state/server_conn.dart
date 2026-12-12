@@ -477,6 +477,37 @@ class ServerConn extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Turns the server's Docker mode on or off, for every device: sessions
+  /// made from then on run in containers built from their projects'
+  /// Sailfiles.
+  Future<void> setDockerMode(bool enabled) async {
+    info = ServerInfo.fromJson(await call('server.setDockerMode', {'enabled': enabled}) as Map<String, dynamic>);
+    notifyListeners();
+  }
+
+  /// Sets how long a stopped Docker session's container is kept before
+  /// the server removes it (0: with the session), for every device.
+  Future<void> setContainerRetention(int minutes) async {
+    info = ServerInfo.fromJson(
+      await call('server.setContainerRetention', {'minutes': minutes}) as Map<String, dynamic>,
+    );
+    notifyListeners();
+  }
+
+  /// The Sailfiles a project can start from.
+  Future<List<SailTemplate>> sailTemplates() async => [
+    for (final t in await call('sailfile.templates') as List) SailTemplate.fromJson(t as Map<String, dynamic>),
+  ];
+
+  /// A project's Sailfile; null when it has none.
+  Future<String?> sailfile(String projectId) async {
+    final r = await call('sailfile.get', {'projectId': projectId}) as Map<String, dynamic>;
+    return r['exists'] == true ? r['content'] as String? ?? '' : null;
+  }
+
+  Future<void> putSailfile(String projectId, String content) =>
+      call('sailfile.put', {'projectId': projectId, 'content': content});
+
   /// Where clones and new projects go on the server (made if missing);
   /// empty goes back to its config's folder.
   Future<void> setProjectsDir(String path) async {

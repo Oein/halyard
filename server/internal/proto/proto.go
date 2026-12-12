@@ -36,6 +36,10 @@ const (
 	ErrNotFound   = "not_found"
 	ErrConflict   = "conflict"
 	ErrInternal   = "internal"
+	// ErrSailfileMissing: session.create in Docker mode, for a project
+	// without a Sailfile. The app offers one (sailfile.templates,
+	// sailfile.put) and asks again.
+	ErrSailfileMissing = "sailfile_missing"
 )
 
 // Push is an unsolicited server message. Responses never carry Event, so
@@ -287,6 +291,11 @@ type SessionInfo struct {
 	StreamingCut bool   `json:"streamingCut,omitempty"`
 	// CodexQueue holds live previews of inputs waiting for the next turn.
 	CodexQueue []string `json:"codexQueue,omitempty"`
+	// Docker: the session runs in a container of its own (Docker mode).
+	// Preparing says what its terminal is doing before the agent is up
+	// there: "build" (the image) or "start" (the container).
+	Docker    bool   `json:"docker,omitempty"`
+	Preparing string `json:"preparing,omitempty"`
 	// Held are the messages Codex holds for its turn's next tool call
 	// (typed while it works); Esc interrupts and sends them at once.
 	Held []string `json:"held,omitempty"`
@@ -469,6 +478,57 @@ type ServerInfo struct {
 	// (0: never); server.setIdleStop sets it.
 	IdleStopMinutes int   `json:"idleStopMinutes"`
 	MuteUntil       int64 `json:"muteUntil,omitempty"`
+	// DockerMode: new sessions run in containers built from their
+	// projects' Sailfiles; server.setDockerMode sets it. DockerProblem is
+	// why this server cannot do that (no docker, say); empty when it can.
+	DockerMode    bool   `json:"dockerMode"`
+	DockerProblem string `json:"dockerProblem,omitempty"`
+	// ContainerRetentionMinutes: a Docker mode session's container is
+	// removed once it has been stopped this long (0: kept with the
+	// session); server.setContainerRetention sets it. The session stays,
+	// and gets a new container from its Sailfile when it next starts.
+	ContainerRetentionMinutes int `json:"containerRetentionMinutes"`
+	// Sailfiles: the server knows Docker mode at all.
+	Sailfiles bool `json:"sailfiles,omitempty"`
+}
+
+// ServerSetDockerModeParams sets ServerInfo.DockerMode.
+type ServerSetDockerModeParams struct {
+	Enabled bool `json:"enabled"`
+}
+
+// ServerSetContainerRetentionParams sets
+// ServerInfo.ContainerRetentionMinutes.
+type ServerSetContainerRetentionParams struct {
+	Minutes int `json:"minutes"`
+}
+
+// SailTemplate is a Sailfile to start a project's from (sailfile.templates).
+type SailTemplate struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+}
+
+// Sailfile is a project's Sailfile (sailfile.get, sailfile.put): the
+// development environment its Docker mode sessions run in, in Dockerfile
+// syntax.
+type Sailfile struct {
+	Path    string `json:"path"`
+	Exists  bool   `json:"exists"`
+	Content string `json:"content,omitempty"`
+}
+
+// SailfileGetParams reads a project's Sailfile.
+type SailfileGetParams struct {
+	ProjectID string `json:"projectId"`
+}
+
+// SailfilePutParams writes a project's Sailfile.
+type SailfilePutParams struct {
+	ProjectID string `json:"projectId"`
+	Content   string `json:"content"`
 }
 
 // ServerSetProjectsDirParams sets ServerInfo.ProjectsDir: where clones and
