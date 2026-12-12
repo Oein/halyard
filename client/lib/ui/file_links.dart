@@ -22,20 +22,32 @@ class FileLink {
   static final _drive = RegExp(r'^[a-zA-Z]:[/\\]');
   static final _location = RegExp(r':([1-9][0-9]*)(?::([1-9][0-9]*))?$');
   static final _fragment = RegExp(
-    r'^[Ll]([1-9][0-9]*)(?:[Cc]([1-9][0-9]*))?(?:-[Ll]?[1-9][0-9]*)?$',
+    r'^[Ll]([1-9][0-9]*)(?:[Cc]([1-9][0-9]*))?'
+    r'(?:-[Ll]?[1-9][0-9]*(?:[Cc][1-9][0-9]*)?)?$',
   );
 
   static FileLink? parse(String href, String? cwd) {
-    final windowsAbsolute = _drive.hasMatch(href);
-    final location = href.contains('#') ? null : _location.firstMatch(href);
-    final target = location == null ? href : href.substring(0, location.start);
-    final uri = Uri.tryParse(windowsAbsolute ? target.substring(2) : target);
+    final fragmentStart = href.indexOf('#');
+    final destination = fragmentStart == -1
+        ? href
+        : href.substring(0, fragmentStart);
+    final windowsAbsolute = _drive.hasMatch(destination);
+    final location = _location.firstMatch(destination);
+    final target = location == null
+        ? destination
+        : destination.substring(0, location.start);
+    final pathTarget = windowsAbsolute ? target.substring(2) : target;
+    final anchor = fragmentStart == -1 ? '' : href.substring(fragmentStart);
+    final uri = Uri.tryParse('$pathTarget$anchor');
     if (uri == null || uri.hasQuery) return null;
-    if (uri.hasScheme && uri.scheme != 'file') return null;
+    if (uri.hasScheme && uri.scheme != 'file' && uri.scheme != 'sandbox') {
+      return null;
+    }
     if (uri.hasAuthority &&
         (uri.scheme != 'file' ||
-            uri.host.isNotEmpty && uri.host != 'localhost'))
+            uri.host.isNotEmpty && uri.host != 'localhost')) {
       return null;
+    }
 
     String path;
     try {
@@ -51,10 +63,8 @@ class FileLink {
       path = path.substring(1);
     }
     if (path.isEmpty || path.contains('\u0000')) return null;
-    final fragment = uri.hasFragment
-        ? _fragment.firstMatch(uri.fragment)
-        : null;
-    if (uri.hasFragment && fragment == null) return null;
+    if (uri.scheme == 'sandbox' && !path.startsWith('/')) return null;
+    final fragment = _fragment.firstMatch(uri.fragment);
 
     if (!path.startsWith('/') &&
         !path.startsWith('~/') &&

@@ -114,6 +114,14 @@ void main() {
     expect((windows.path, windows.line), ('C:/work/STATUS.md', 3));
     final absolute = FileLink.parse('/srv/status.md#L8C2', '/remote/work')!;
     expect((absolute.path, absolute.line, absolute.column), ('/srv/status.md', 8, 2));
+    final range = FileLink.parse('/srv/status.md#L8C2-L10C4', null)!;
+    expect((range.path, range.line, range.column), ('/srv/status.md', 8, 2));
+    final heading = FileLink.parse('STATUS.md:9#support-table', '/remote/work')!;
+    expect((heading.path, heading.line), ('/remote/work/STATUS.md', 9));
+    final artifact = FileLink.parse('sandbox:/mnt/data/Status%20Report.md', null)!;
+    expect(artifact.path, '/mnt/data/Status Report.md');
+    expect(FileLink.parse('sandbox://other-host/report.md', '/remote/work'), isNull);
+    expect(FileLink.parse('sandbox:report.md', '/remote/work'), isNull);
     expect(FileLink.parse('https://example.com/STATUS.md', '/remote/work'), isNull);
     expect(FileLink.parse('file://other-host/srv/status.md', '/remote/work'), isNull);
     expect(FileLink.parse('#heading', '/remote/work'), isNull);
@@ -168,7 +176,7 @@ void main() {
           body: PortScope(
             conn: conn,
             workingDirectory: '/remote/project',
-            child: const MarkdownText('See [STATUS.md](STATUS.md#L2).'),
+            child: const MarkdownText('See [STATUS.md](</remote/project/Status Report.md:2#support-table>).'),
           ),
         ),
       ),
@@ -177,7 +185,7 @@ void main() {
     final boxes = paragraph.getBoxesForSelection(const TextSelection(baseOffset: 4, extentOffset: 13));
     await tester.tapAt(paragraph.localToGlobal(boxes.first.toRect().center));
     await tester.pumpAndSettle();
-    expect(reads, ['/remote/project/STATUS.md']);
+    expect(reads, ['/remote/project/Status Report.md']);
     expect(find.text('Status from the remote server'), findsOneWidget);
   });
 
