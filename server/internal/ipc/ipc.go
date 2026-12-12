@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -62,6 +63,15 @@ func Serve(ctx context.Context, path string, h Handler) error {
 		ln.Close()
 		return err
 	}
+	err = accept(ctx, ln, h)
+	if err == nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
+// accept serves ln's connections until ctx ends.
+func accept(ctx context.Context, ln net.Listener, h Handler) error {
 	go func() {
 		<-ctx.Done()
 		ln.Close()
@@ -70,13 +80,34 @@ func Serve(ctx context.Context, path string, h Handler) error {
 		c, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
-				_ = os.Remove(path)
 				return nil
 			}
 			return err
 		}
 		go serveConn(ctx, c, h)
 	}
+}
+
+// TCPPrefix marks an address Call dials over TCP, "tcp:host:port", in
+// place of a socket's path: how a container on a machine whose sockets it
+// cannot share (Docker on macOS) reaches sailboat.
+const TCPPrefix = "tcp:"
+
+// ServeTCP listens on addr (a loopback address; port 0 picks one) until
+// ctx ends, in the background, and returns the port. Unlike a socket no
+// file permission guards it: h must trust nothing but what a request
+// proves (a session's token).
+func ServeTCP(ctx context.Context, addr string, h Handler) (int, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return 0, err
+	}
+	go func() {
+		if err := accept(ctx, ln, h); err != nil {
+			log.Printf("ipc: %s: %v", addr, err)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
 func serveConn(ctx context.Context, c net.Conn, h Handler) {
@@ -123,7 +154,11 @@ var ErrNotRunning = errors.New("sailboat is not running")
 
 // Call sends req and decodes the result into out (which may be nil).
 func Call(path string, timeout time.Duration, req Request, out any) error {
-	c, err := net.DialTimeout("unix", path, 2*time.Second)
+	network, addr := "unix", path
+	if rest, ok := strings.CutPrefix(path, TCPPrefix); ok {
+		network, addr = "tcp", rest
+	}
+	c, err := net.DialTimeout(network, addr, 2*time.Second)
 	if err != nil {
 		return ErrNotRunning
 	}

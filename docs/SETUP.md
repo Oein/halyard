@@ -73,8 +73,9 @@ sailboat devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊
 | `permissionTimeoutSec` | 앱에서 권한 요청에 답하지 않을 때 기다리는 시간(초). 지나면 터미널 프롬프트로 넘겨 앱에서는 답할 수 없게 됩니다. `0`(기본값)이면 답할 때까지 기다립니다(최대 7일). |
 | `autoTrust` | Claude Code의 "이 폴더를 신뢰합니까" 질문에 자동으로 '예'라고 답할지 여부. 프로젝트를 등록했다는 것 자체가 그 폴더를 신뢰한다는 뜻이므로 기본값은 켜짐입니다. |
 | `claudePath` | 비워 두면 `PATH`에서 `claude`를 찾습니다. |
-| `docker.path` | Docker 모드에서 쓸 실행 파일. 비워 두면 `PATH`의 `docker`입니다. |
-| `docker.network` | 세션 컨테이너의 네트워크. 비워 두면 `host`입니다. 아래 "Docker 모드" 참고 |
+| `docker.path` | Docker 모드에서 쓸 실행 파일. 비워 두면 `PATH`의 `docker`이고, 없으면 macOS의 Docker 앱들이 두는 위치에서 찾습니다. |
+| `docker.network` | 세션 컨테이너의 네트워크. 비워 두면 Linux에서는 `host`, macOS에서는 Docker의 기본 네트워크입니다. 아래 "Docker 모드" 참고 |
+| `docker.hookHost` | (macOS) 컨테이너가 이 Mac에 닿을 때 쓰는 이름. 비워 두면 `host.docker.internal`입니다. |
 | `docker.runArgs` | 컨테이너를 만들 때(`docker create`) 덧붙일 인자 목록. 예: `["-v", "/home/me/.ssh:/root/.ssh:ro", "--gpus", "all"]` |
 
 ### 터널 모드
@@ -176,7 +177,7 @@ gh auth login
 알아 둘 점:
 
 - 서버의 `claude`는 glibc용 실행 파일이라 **Debian·Ubuntu 계열 이미지**를 써야 합니다(Alpine은 안 됩니다). 서버의 `claude`가 실행 파일이 아닌 스크립트라면(오래된 npm 설치) 마운트하지 않으니, 이미지에 직접 설치해 `PATH`에 두세요.
-- 네트워크는 기본이 `host`입니다. 세션에서 띄운 개발 서버가 서버의 포트에서 그대로 열리므로 앱의 포트 열기·공유가 일반 모드와 똑같이 동작합니다. 세션끼리 포트가 겹칠 수 있는 것도 일반 모드와 같습니다.
+- 네트워크는 Linux에서 기본이 `host`입니다. 세션에서 띄운 개발 서버가 서버의 포트에서 그대로 열리므로 앱의 포트 열기·공유가 일반 모드와 똑같이 동작합니다. 세션끼리 포트가 겹칠 수 있는 것도 일반 모드와 같습니다.
 - 컨테이너 안의 사용자는 이미지의 기본 사용자(보통 root)입니다. Sailboat를 root가 아닌 사용자로 돌리면 컨테이너에서 만든 파일이 root 소유가 될 수 있습니다. rootless Docker에서는 컨테이너의 root가 서버의 그 사용자에 대응하므로 이 문제가 없습니다.
 - SSH 키나 `gh` 로그인은 컨테이너에 들어가지 않습니다. 필요하면 `docker.runArgs`로 마운트하세요.
 - **보안 샌드박스가 아닙니다.** 개발 환경을 나누는 기능입니다. 컨테이너는 Claude Code 로그인 정보와 host 네트워크에 접근할 수 있습니다.
@@ -185,6 +186,21 @@ gh auth login
 - Codex의 네이티브 바이너리는 정적 링크라 Alpine 이미지에서도 실행됩니다. 이미지에 CA 인증서(`ca-certificates`)가 없으면 서버의 CA 묶음을 대신 씁니다.
 - 서버의 `~/.claude/settings.json`이나 `~/.codex/config.toml`에 서버에만 있는 프로그램을 부르는 훅·MCP 서버가 있으면 컨테이너 안에서는 실패할 수 있습니다.
 - 이미지 이름은 `sailboat-env:p-<프로젝트 ID>`입니다. 프로젝트를 앱에서 제거하면 이미지와 그 세션들의 컨테이너를 지웁니다(Sailfile과 폴더는 남깁니다).
+
+#### macOS에서의 Docker 모드
+
+macOS에서 Sailboat를 실행할 때("이 Mac에서 실행" 포함)도 Docker 모드를 쓸 수 있습니다. Docker Desktop, OrbStack, Colima처럼 Linux 컨테이너를 실행하는 Docker가 필요합니다. macOS의 Docker는 Linux 가상 머신에서 컨테이너를 돌리므로 Linux 서버와 다음이 다릅니다.
+
+- **실행 파일을 내려받습니다.** Mac용 실행 파일은 컨테이너에서 실행할 수 없어서, Mac에 설치된 것과 같은 버전의 Linux용 Claude Code(`downloads.claude.ai`)와 Codex(npm 레지스트리)를 처음 한 번 내려받아 데이터 폴더의 `docker/`에 둡니다(각각 수백 MB, 체크섬 확인). Mac의 Claude Code·Codex가 업데이트되면 새 버전을 다시 받고 이전 것은 서버를 다시 시작할 때 지웁니다. 진행 상황은 세션의 터미널에 나옵니다.
+- **컨테이너용 Sailboat**: 컨테이너의 훅에는 Linux용 `sailboat`가 필요합니다. Halyard 앱에는 들어 있고, `scripts/install.sh`도 함께 빌드해 둡니다. 실행 파일 옆에 `sailboat-linux-arm64`(또는 `amd64`)가 없으면 같은 버전의 GitHub 릴리즈에서 받습니다.
+- **Claude Code 로그인**: Mac의 Claude Code는 로그인 정보를 키체인에 두므로 컨테이너가 쓸 수 없습니다. 처음 만든 Docker 세션의 터미널 화면에서 한 번 로그인하세요. 그 로그인은 `~/.claude/.credentials.json`에 남아 이후의 컨테이너가 함께 씁니다. `claude setup-token`으로 만든 토큰을 Sailboat의 환경 변수 `CLAUDE_CODE_OAUTH_TOKEN`으로 주어도 됩니다. Codex는 `~/.codex/auth.json`을 그대로 씁니다(로그인 정보를 키체인에 두도록 설정했다면 컨테이너에서 다시 로그인해야 합니다).
+- **훅은 TCP로 받습니다.** 컨테이너는 Mac의 소켓 파일을 쓸 수 없어서, Sailboat가 `127.0.0.1`의 임의 포트에서 훅을 받고 컨테이너는 `host.docker.internal`로 접속합니다. 이 포트는 세션의 토큰이 있는 요청만 처리하며, 페어링이나 기기 관리는 받지 않습니다.
+- **네트워크와 포트**: 기본 네트워크가 `host`가 아니라 Docker의 기본(bridge)입니다. 컨테이너에서 띄운 개발 서버는 Mac의 포트에 열리지 않지만, 앱의 포트 열기와 공유는 컨테이너 안으로 연결해 주므로 그대로 쓸 수 있습니다. 다만 앱의 "열려 있는 포트" 목록에는 나오지 않으니 포트 번호를 직접 입력하거나 에이전트에게 공유해 달라고 하세요. Mac의 브라우저에서 직접 열려면 `docker.runArgs`에 `-p`를 주어야 합니다.
+- **폴더 공유**: 프로젝트 폴더가 Docker가 공유하는 위치(Docker Desktop의 기본은 `/Users`, `/Volumes`, `/private`, `/tmp`) 안에 있어야 합니다.
+- `~/.gitconfig`의 `credential.helper = osxkeychain` 같은 Mac 전용 설정은 컨테이너의 git에서 동작하지 않습니다.
+- Windows에서는 Docker 모드를 쓸 수 없습니다.
+
+Linux 서버에서도 `docker.network`를 `host`가 아닌 값으로 두면 포트는 같은 방식(컨테이너 안으로 연결)으로 열립니다.
 
 ### 권한 건너뛰기 (bypass)
 

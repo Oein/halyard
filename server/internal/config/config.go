@@ -83,10 +83,14 @@ type Docker struct {
 	// Path is the docker executable; empty means
 	// "docker" in PATH.
 	Path string `json:"path,omitempty"`
-	// Network is the containers' network; empty means "host", so that the
-	// servers a session starts listen on the machine's own ports and the
-	// app's port forwarding reaches them.
+	// Network is the containers' network; empty means "host" on Linux, so
+	// that the servers a session starts listen on the machine's own ports
+	// and the app's port forwarding reaches them, and docker's default
+	// elsewhere (macOS, where the host is docker's virtual machine).
 	Network string `json:"network,omitempty"`
+	// HookHost is the name containers reach this machine by where they
+	// cannot share its sockets (macOS); empty means host.docker.internal.
+	HookHost string `json:"hookHost,omitempty"`
 	// RunArgs are added to docker create: more mounts ("-v", "~/.ssh:..."),
 	// "--gpus", limits.
 	RunArgs []string `json:"runArgs,omitempty"`
@@ -202,6 +206,21 @@ func (c *Config) HookSocketPath() string { return filepath.Join(c.dataDir, "hook
 func (c *Config) DockerPath() string {
 	if c.Docker.Path != "" {
 		return c.Docker.Path
+	}
+	if _, err := exec.LookPath("docker"); err == nil {
+		return "docker"
+	}
+	// Where the macOS docker apps put it, which a server started from the
+	// desktop does not have in PATH.
+	dirs := []string{"/usr/local/bin", "/opt/homebrew/bin", "/Applications/Docker.app/Contents/Resources/bin"}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".docker", "bin"), filepath.Join(home, ".orbstack", "bin"))
+	}
+	for _, dir := range dirs {
+		path := filepath.Join(dir, "docker")
+		if fi, err := os.Stat(path); err == nil && !fi.IsDir() {
+			return path
+		}
 	}
 	return "docker"
 }

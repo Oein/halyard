@@ -110,7 +110,7 @@ func TestTemplatesBuild(t *testing.T) {
 	if which == "" {
 		t.Skip("set SAIL_TEMPLATES=1 to build the templates with docker")
 	}
-	if err := Check("docker"); err != nil {
+	if _, err := Check("docker"); err != nil {
 		t.Skip(err)
 	}
 	for _, tpl := range Templates {

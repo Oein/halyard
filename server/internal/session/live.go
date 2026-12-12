@@ -662,7 +662,7 @@ func (l *live) sailPhase(phase string) {
 		return
 	}
 	switch phase {
-	case sail.PhaseBuild, sail.PhaseStart:
+	case sail.PhaseFetch, sail.PhaseBuild, sail.PhaseStart:
 		l.preparing = phase
 	case sail.PhaseRun:
 		l.preparing = ""

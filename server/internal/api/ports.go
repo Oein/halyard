@@ -35,6 +35,11 @@ func (c *client) portOpen(p proto.PortOpenParams) (proto.PortOpenResult, error) 
 			break
 		}
 	}
+	if err != nil && c.hub.mgr != nil {
+		// In a Docker mode session's container, when that has ports of its
+		// own (macOS, or a network that is not the machine's).
+		conn, err = c.hub.mgr.DialContainer(p.Port)
+	}
 	if err != nil {
 		return proto.PortOpenResult{}, &proto.Error{Code: proto.ErrNotFound, Message: fmt.Sprintf("nothing is listening on port %d", p.Port)}
 	}

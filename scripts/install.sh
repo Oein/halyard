@@ -37,6 +37,12 @@ mkdir -p "$bindir"
 version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)
 (cd "$root/server" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$bindir/sailboat" ./cmd/sailboat)
 echo "    installed $bindir/sailboat ($version)"
+if [ "$(uname -s)" = Darwin ]; then
+  # Docker mode's containers are Linux: the sailboat that runs in them.
+  for arch in arm64 amd64; do
+    (cd "$root/server" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$bindir/sailboat-linux-$arch" ./cmd/sailboat)
+  done
+fi
 
 case ":$PATH:" in
   *":$bindir:"*) ;;

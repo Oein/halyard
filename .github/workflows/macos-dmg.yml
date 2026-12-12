@@ -28,6 +28,7 @@ jobs:
         run: |
           app=$(ls -d client/build/macos/Build/Products/Release/*.app | head -n 1)
           test -f "$app/Contents/Resources/sailboat-darwin-arm64"
+          test -f "$app/Contents/Resources/sailboat-linux-arm64"
           mkdir dmg
           cp -R "$app" dmg/
           ln -s /Applications dmg/Applications

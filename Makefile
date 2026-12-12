@@ -27,8 +27,9 @@ release:
 	done
 
 # The sailboat the macOS app bundles (client/macos/bundle_sailboat.sh uses these
-# when Go is not installed on the Mac that builds the app).
-darwin:
+# when Go is not installed on the Mac that builds the app), with the Linux
+# builds Docker mode runs in its containers there.
+darwin: release
 	mkdir -p dist
 	cd server && for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=darwin GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o ../dist/sailboat-darwin-$$arch ./cmd/sailboat || exit 1; \

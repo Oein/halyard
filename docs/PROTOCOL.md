@@ -172,7 +172,7 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 
 `SessionInfo.permissionMode`는 실행 중에는 TUI 하단 표시에서 읽은 실제 모드이고, 멈춘 세션은 마지막으로 본 모드입니다. 재개하면 그 모드로 시작합니다. worktree 세션은 `worktree`(이름)와 `branch`(`worktree-<이름>`)를 가지며, `cwd`는 worktree 경로입니다.
 
-- Docker 모드 세션(`docker`)은 claude가 뜨기 전에 터미널에서 이미지를 빌드하고 컨테이너를 시작합니다. 그동안 상태는 `starting`이고 `SessionInfo.preparing`이 `build`(이미지 빌드) 또는 `start`(컨테이너 시작)입니다. 이때 `session.input`은 오류이고, `session.create`의 `prompt`는 준비가 끝난 뒤 전달됩니다.
+- Docker 모드 세션(`docker`)은 claude가 뜨기 전에 터미널에서 이미지를 빌드하고 컨테이너를 시작합니다. 그동안 상태는 `starting`이고 `SessionInfo.preparing`이 `fetch`(Linux용 실행 파일 내려받기, macOS 서버에서만), `build`(이미지 빌드) 또는 `start`(컨테이너 시작)입니다. 이때 `session.input`은 오류이고, `session.create`의 `prompt`는 준비가 끝난 뒤 전달됩니다.
 - 세션 상태는 훅으로 정합니다. `SessionStart`가 오면 `idle`, `UserPromptSubmit`이 오면 `working`, `PermissionRequest`가 오면 `waiting`, `Stop`이 오면 `idle`이 됩니다.
 - transcript에 interrupted 항목이 기록되면 `idle`이 됩니다.
 - 대기 중인 요청이 하나라도 남아 있으면 상태는 계속 `waiting`입니다.

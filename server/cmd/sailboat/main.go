@@ -72,6 +72,8 @@ func main() {
 	case sail.IdleCommand:
 		sail.Idle()
 		return
+	case sail.DialCommand:
+		os.Exit(sail.DialMain(args))
 	case "pair":
 		err = pair(args)
 	case "devices":

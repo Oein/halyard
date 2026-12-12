@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -49,6 +50,9 @@ func TestMain(m *testing.M) {
 		sail.Idle()
 		return
 	}
+	if len(os.Args) >= 3 && os.Args[1] == sail.DialCommand {
+		os.Exit(sail.DialMain(os.Args[2:]))
+	}
 	if len(os.Args) >= 3 && os.Args[1] == "hook" {
 		hooks.RunHook(os.Args[2], os.Args[3:]...)
 		return
@@ -76,6 +80,9 @@ type env struct {
 	st     *store.Store
 	url    string
 	cancel context.CancelFunc
+	// hookPort is where the containers' hooks are served over TCP, as on
+	// a machine that is not Linux.
+	hookPort int
 }
 
 func start(t *testing.T) *env {
@@ -110,7 +117,7 @@ func start(t *testing.T) *env {
 		}
 		return mgr.HandleHook(ctx, req)
 	})
-	go ipc.Serve(ctx, cfg.HookSocketPath(), func(ctx context.Context, req ipc.Request) (any, error) {
+	containerHooks := func(ctx context.Context, req ipc.Request) (any, error) {
 		switch req.Op {
 		case ipc.OpMCP:
 			return mgr.HandleMCP(req)
@@ -118,14 +125,24 @@ func start(t *testing.T) *env {
 			return mgr.HandleSail(req)
 		}
 		return mgr.HandleHook(ctx, req)
-	})
+	}
+	go ipc.Serve(ctx, cfg.HookSocketPath(), containerHooks)
+	hookPort, err := ipc.ServeTCP(ctx, "127.0.0.1:0", containerHooks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "linux" {
+		// As serve does: containers there share none of this machine's
+		// sockets. (The fake claude is not fetched: see fakeInDocker.)
+		mgr.SetForeign(hookPort, false)
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &http.Server{Handler: hub.Handler()}
 	go srv.Serve(ln)
-	e := &env{t: t, cfg: cfg, hub: hub, mgr: mgr, st: st, url: "http://" + ln.Addr().String(), cancel: cancel}
+	e := &env{t: t, cfg: cfg, hub: hub, mgr: mgr, st: st, url: "http://" + ln.Addr().String(), cancel: cancel, hookPort: hookPort}
 	hub.SetPublicEndpoint(e.url, "")
 	t.Cleanup(func() {
 		mgr.Shutdown()

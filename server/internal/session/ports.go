@@ -12,6 +12,7 @@ import (
 
 	"remotecl/server/internal/ipc"
 	"remotecl/server/internal/proto"
+	"remotecl/server/internal/sail"
 )
 
 // HandleMCP serves a tool call from a session's MCP server (sailboat mcp).
@@ -64,7 +65,7 @@ func (l *live) sharePort(port int, label, path string) (string, error) {
 	if port < 1 || port > 65535 {
 		return "", errors.New("port must be 1 to 65535")
 	}
-	if !listening(port) {
+	if !listening(port) && !l.m.listeningIn(l, port) {
 		return "", fmt.Errorf("nothing is listening on port %d; start the server first", port)
 	}
 	if path == "" || path[0] != '/' {
@@ -107,4 +108,59 @@ func (l *live) portsLocked() []proto.SharedPort {
 	}
 	slices.SortFunc(out, func(a, b proto.SharedPort) int { return a.Port - b.Port })
 	return out
+}
+
+// ownNetwork reports whether Docker mode's containers keep their ports to
+// themselves: any network but the machine's own.
+func (m *Manager) ownNetwork() bool {
+	if m.cfg == nil {
+		return false
+	}
+	if network := m.cfg.Docker.Network; network != "" {
+		return network != "host"
+	}
+	foreign, _ := m.foreign()
+	return foreign
+}
+
+// listeningIn reports whether something listens on port inside the
+// container of l, a Docker mode session whose ports are its own.
+func (m *Manager) listeningIn(l *live, port int) bool {
+	if l.prepared == nil || !l.isPrepared() || !m.ownNetwork() {
+		return false
+	}
+	return sail.Listening(m.cfg.DockerPath(), sail.ContainerName(l.id), m.self, port)
+}
+
+// DialContainer connects to port in a running Docker mode session's
+// container, for the app's port forwarding when nothing listens on the
+// machine itself: first in the sessions that shared the port.
+func (m *Manager) DialContainer(port int) (net.Conn, error) {
+	if !m.ownNetwork() {
+		return nil, errors.New("no containers with ports of their own")
+	}
+	var shared, others []string
+	m.mu.Lock()
+	for id, l := range m.lives {
+		if l.prepared == nil || !l.isPrepared() {
+			continue
+		}
+		l.mu.Lock()
+		_, ok := l.ports[port]
+		l.mu.Unlock()
+		if ok {
+			shared = append(shared, id)
+		} else {
+			others = append(others, id)
+		}
+	}
+	m.mu.Unlock()
+	slices.Sort(shared)
+	slices.Sort(others)
+	for _, id := range append(shared, others...) {
+		if conn, err := sail.DialIn(m.cfg.DockerPath(), sail.ContainerName(id), m.self, port); err == nil {
+			return conn, nil
+		}
+	}
+	return nil, fmt.Errorf("nothing is listening on port %d", port)
 }

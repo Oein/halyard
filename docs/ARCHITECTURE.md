@@ -67,6 +67,8 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 - 경로는 모두 서버와 같게 마운트합니다. 그래서 훅 명령(`<sailboat 경로> hook …`), transcript 경로(`~/.claude/projects/<cwd 키>/…`), 첨부 파일 경로, worktree 경로가 일반 모드와 똑같고, 데몬 쪽 코드는 컨테이너를 의식하지 않습니다.
 - 컨테이너에 주는 소켓은 `hook/rcld.sock` 하나입니다. 훅·상태줄·MCP·단계 보고만 받고, 제어 소켓(`rcld.sock`)의 페어링·기기 관리는 받지 않습니다.
 - Codex 세션도 같은 래퍼로 실행합니다(`sailCodex`). npm의 `codex`는 Node 스크립트라서, 그것이 실행하는 네이티브 바이너리(패키지의 `vendor/<triple>/bin/codex`, 정적 링크)를 찾아 그 폴더를 마운트하고 `CODEX_HOME`으로 `~/.codex`를 같은 경로에 둡니다. rollout 파일이 서버의 평소 위치에 쓰이므로 transcript 추적, 훅, `agents.Trust`가 일반 모드와 같습니다. Codex의 bwrap 샌드박스 때문에 컨테이너를 `seccomp=unconfined`로 만듭니다. 화면으로 상태를 읽는 로직은 `run` 단계 전의 출력(빌드)을 무시합니다.
+- Linux가 아닌 호스트(macOS)에서는 컨테이너가 호스트의 소켓도 실행 파일도 쓸 수 없습니다(`Manager.SetForeign`). 그래서 ① 훅 통로가 TCP입니다: 데몬이 `127.0.0.1`의 임의 포트에서 훅 소켓과 같은 핸들러를 열고(`ipc.ServeTCP`), 링크의 소켓 자리에 `tcp:host.docker.internal:<포트>`를 넣습니다(`ipc.Call`이 접두사를 보고 TCP로 접속). ② 컨테이너의 sailboat는 Linux 빌드입니다: 앱에 번들된 `sailboat-linux-<arch>`를 데이터 폴더로 복사해, 호스트의 sailboat 경로에 마운트합니다(훅 명령의 경로가 그대로 맞습니다). ③ Claude Code와 Codex는 호스트와 같은 버전의 Linux 빌드를 래퍼가 내려받습니다(`sail.Fetch`, 단계 `fetch`). ④ 네트워크 기본값이 bridge입니다.
+- 컨테이너가 호스트의 네트워크를 쓰지 않을 때 포트 포워딩은 `docker exec -i <컨테이너> sailboat dial <포트>`의 입출력을 연결로 씁니다(`sail.DialIn`, `Manager.DialContainer`). 호스트의 포트에 아무것도 없을 때만 시도하고, 그 포트를 공유한 세션의 컨테이너부터 봅니다.
 - 세션이 끝나면 래퍼가 `docker stop`을 하고, 래퍼가 강제 종료된 경우를 대비해 데몬도 한 번 더 합니다. 데몬이 시작할 때는 이전 실행이 남긴(`sailboat.data` 라벨이 자기 데이터 폴더인) 컨테이너를 멈춥니다.
 
 ### 입력

@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,11 +25,33 @@ const dockerImage = "debian:stable-slim"
 
 func needDocker(t *testing.T) {
 	t.Helper()
-	if err := sail.Check("docker"); err != nil {
+	arch, err := sail.Check("docker")
+	if err != nil {
 		t.Skip("no docker: ", err)
+	}
+	if runtime.GOOS != "linux" && linuxSelf(arch) == "" {
+		t.Skip("containers are Linux: build this test for linux/" + arch + " as sailboat-linux-" + arch + " beside it")
 	}
 	if exec.Command("docker", "image", "inspect", dockerImage).Run() != nil {
 		t.Skip("docker has no " + dockerImage + " image")
+	}
+}
+
+// settled waits until session id's agent is up in its container and idle.
+// It asks rather than listens: an idle from before a restart may still be
+// on its way.
+func settled(t *testing.T, c *client.Client, id string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		got := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: id})
+		if got.State == proto.StateIdle && got.Preparing == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the session is %q (preparing %q), not idle", got.State, got.Preparing)
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 }
 
@@ -59,7 +84,7 @@ func TestDockerSession(t *testing.T) {
 	needDocker(t)
 	e := start(t)
 	// The fake claude is this test binary, told by its environment.
-	e.cfg.Docker.RunArgs = []string{"-e", "FAKE_CLAUDE=1", "-e", "FAKE_TRUST=1"}
+	e.fakeInDocker()
 	c, _ := e.pair("laptop")
 
 	info := call[proto.ServerInfo](t, c, "server.info", nil)
@@ -115,7 +140,7 @@ func TestDockerSession(t *testing.T) {
 	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
 	awaitContainer(t, s.ID, "exited")
 	call[proto.SessionInfo](t, c, "session.resume", proto.IDParams{ID: s.ID})
-	await(t, c, "idle again", stateIs(s.ID, proto.StateIdle))
+	settled(t, c, s.ID)
 	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "second"})
 	await(t, c, "the second reply", eventKind(s.ID, proto.KindAssistantText, "echo: second"))
 	if out, err := exec.Command("docker", "exec", sail.ContainerName(s.ID), "test", "-f", "/installed-later").CombinedOutput(); err != nil {
@@ -212,6 +237,10 @@ func TestRealDockerSession(t *testing.T) {
 	e.cfg.ClaudePath = real
 	t.Setenv("FAKE_CLAUDE", "")
 	os.Unsetenv("CLAUDE_CONFIG_DIR")
+	if os.Getenv("SAIL_FOREIGN") != "" || runtime.GOOS != "linux" {
+		// As on macOS: the Linux build is fetched (some hundred MB).
+		e.foreign(true)
+	}
 	c, _ := e.pair("desk")
 	call[proto.ServerInfo](t, c, "server.setDockerMode", proto.ServerSetDockerModeParams{Enabled: true})
 	dir := t.TempDir()
@@ -222,7 +251,21 @@ func TestRealDockerSession(t *testing.T) {
 		_ = sail.Remove("docker", sail.ContainerName(s.ID))
 		_ = sail.RemoveImage("docker", "sailboat-env:p-"+p.ID)
 	})
-	awaitFor(t, c, "its statusline", 90*time.Second, func(p client.Push) bool {
+	// Its terminal, to show should it not come up.
+	call[struct{}](t, c, "terminal.attach", proto.TerminalAttachParams{ID: s.ID, Cols: 100, Rows: 30})
+	var screen strings.Builder
+	t.Cleanup(func() {
+		if t.Failed() {
+			out := screen.String()
+			t.Logf("the end of the session's terminal:\n%q", out[max(0, len(out)-3000):])
+		}
+	})
+	awaitFor(t, c, "its statusline", 300*time.Second, func(p client.Push) bool {
+		if p.Event == proto.PushTerminalData {
+			var d proto.TerminalData
+			_ = json.Unmarshal(p.Data, &d)
+			screen.Write(d.Data)
+		}
 		var i proto.SessionInfo
 		_ = json.Unmarshal(p.Data, &i)
 		return p.Event == proto.PushSessionState && i.ID == s.ID && len(i.Status) > 0 && i.State == proto.StateIdle
@@ -241,6 +284,10 @@ func TestRealDockerCodex(t *testing.T) {
 	}
 	needDocker(t)
 	e := start(t)
+	if os.Getenv("SAIL_FOREIGN") != "" || runtime.GOOS != "linux" {
+		// As on macOS: the Linux build is fetched (some hundred MB).
+		e.foreign(true)
+	}
 	c, _ := e.pair("desk")
 	call[proto.ServerInfo](t, c, "server.setDockerMode", proto.ServerSetDockerModeParams{Enabled: true})
 	dir := t.TempDir()
@@ -371,4 +418,168 @@ func TestDefaultAgentWithoutClaude(t *testing.T) {
 		t.Fatalf("the session's agent is %q", s.Agent)
 	}
 	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+}
+
+// foreign has e's sessions reach sailboat as they do on a machine that is
+// not Linux (macOS): hooks over TCP rather than a mounted socket and, with
+// agents, Linux builds of the agents fetched rather than this machine's
+// executables mounted. Here the containers share the machine's network,
+// so the port is the loopback's.
+func (e *env) foreign(agents bool) {
+	if runtime.GOOS == "linux" {
+		e.cfg.Docker.Network, e.cfg.Docker.HookHost = "host", "127.0.0.1"
+	}
+	e.mgr.SetForeign(e.hookPort, agents)
+}
+
+// linuxSelf is this test built for Linux, beside it under the name of the
+// sailboat that runs in containers off Linux (which it stands for there,
+// as this one does here), or "".
+func linuxSelf(arch string) string {
+	self, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	path := filepath.Join(filepath.Dir(self), "sailboat-linux-"+arch)
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	return path
+}
+
+// fakeInDocker has e's Docker mode sessions run the fake claude: this
+// test binary, told by its environment. Off Linux it cannot run in a
+// container: its Linux build is the image's "claude" there.
+func (e *env) fakeInDocker() {
+	e.cfg.Docker.RunArgs = []string{"-e", "FAKE_CLAUDE=1", "-e", "FAKE_TRUST=1"}
+	if runtime.GOOS != "linux" {
+		arch, _ := sail.Check("docker")
+		e.cfg.Docker.RunArgs = append(e.cfg.Docker.RunArgs, "-v", linuxSelf(arch)+":/usr/local/bin/claude:ro")
+	}
+}
+
+// A session in a container that cannot share the machine's sockets (Docker
+// on macOS): its hooks, its status and the port it shares come over TCP.
+func TestDockerOverTCP(t *testing.T) {
+	needDocker(t)
+	e := start(t)
+	e.fakeInDocker()
+	e.foreign(false)
+	c, _ := e.pair("laptop")
+	call[proto.ServerInfo](t, c, "server.setDockerMode", proto.ServerSetDockerModeParams{Enabled: true})
+	dir := filepath.Join(t.TempDir(), "repo")
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir, Create: true})
+	call[proto.Sailfile](t, c, "sailfile.put", proto.SailfilePutParams{ProjectID: p.ID, Content: "FROM " + dockerImage})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Prompt: "first"})
+	t.Cleanup(func() {
+		_ = sail.Remove("docker", sail.ContainerName(s.ID))
+		_ = sail.RemoveImage("docker", "sailboat-env:p-"+p.ID)
+	})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	// The reply is read from the transcript; idle is what its hooks say.
+	awaitFor(t, c, "the first prompt's reply", 90*time.Second, eventKind(s.ID, proto.KindAssistantText, "echo: first"))
+	// Running, then idle again: the Stop hook, which may have come first.
+	settled(t, c, s.ID)
+	// A permission request is a hook that waits for its answer.
+	call[struct{}](t, c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "needs perm"})
+	push := awaitFor(t, c, "the permission request", 30*time.Second, func(p client.Push) bool { return p.Event == proto.PushPermission })
+	var req proto.PermissionRequest
+	_ = json.Unmarshal(push.Data, &req)
+	if req.ToolName != "Bash" {
+		t.Fatalf("request %+v", req)
+	}
+	call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: req.RequestID, Behavior: "deny", Message: "no thanks"})
+	awaitFor(t, c, "the denied result", 30*time.Second, func(p client.Push) bool {
+		var se proto.SessionEvent
+		_ = json.Unmarshal(p.Data, &se)
+		for _, ev := range se.Events {
+			if ev.Kind == proto.KindToolResult && ev.IsError && ev.Text == "no thanks" {
+				return true
+			}
+		}
+		return false
+	})
+	out, err := exec.Command("docker", "container", "inspect", "-f", "{{range .Mounts}}{{.Source}}\n{{end}}", sail.ContainerName(s.ID)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), filepath.Dir(e.cfg.HookSocketPath())) {
+		t.Fatalf("the hook socket's folder is mounted:\n%s", out)
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	awaitContainer(t, s.ID, "exited")
+}
+
+// A container on a network of its own (docker's default; all there is on
+// macOS) keeps its ports to itself: the app's port forwarding reaches a
+// server in it through the container.
+func TestDockerPorts(t *testing.T) {
+	needDocker(t)
+	e := start(t)
+	e.fakeInDocker()
+	e.cfg.Docker.Network = "bridge"
+	c, _ := e.pair("laptop")
+	call[proto.ServerInfo](t, c, "server.setDockerMode", proto.ServerSetDockerModeParams{Enabled: true})
+	dir := filepath.Join(t.TempDir(), "repo")
+	p := call[proto.Project](t, c, "project.add", proto.ProjectAddParams{Path: dir, Create: true})
+	call[proto.Sailfile](t, c, "sailfile.put", proto.SailfilePutParams{ProjectID: p.ID, Content: "FROM " + dockerImage})
+	s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{ProjectID: p.ID, Prompt: "first"})
+	name := sail.ContainerName(s.ID)
+	t.Cleanup(func() {
+		_ = sail.Remove("docker", name)
+		_ = sail.RemoveImage("docker", "sailboat-env:p-"+p.ID)
+	})
+	call[proto.SessionSubscribeResult](t, c, "session.subscribe", proto.SessionSubscribeParams{ID: s.ID})
+	awaitFor(t, c, "the first prompt's reply", 90*time.Second, eventKind(s.ID, proto.KindAssistantText, "echo: first"))
+
+	// A server in the container, on its loopback: it answers one line with
+	// more than one chunk's worth, then hangs up. (The probe below hangs up
+	// on it first.)
+	const port = 18765
+	server := `$SIG{PIPE}="IGNORE"; $s=IO::Socket::INET->new(Listen=>5,LocalAddr=>"127.0.0.1",LocalPort=>` + strconv.Itoa(port) + `,ReuseAddr=>1) or die; while($c=$s->accept){$l=<$c>; print $c "pong:$l", "x" x 200000; close $c}`
+	if out, err := exec.Command("docker", "exec", "-d", name, "perl", "-MIO::Socket::INET", "-e", server).CombinedOutput(); err != nil {
+		t.Skipf("no perl in the image to serve with: %v %s", err, out)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	self, _ := os.Executable()
+	for !sail.Listening("docker", name, self, port) {
+		if time.Now().After(deadline) {
+			t.Fatal("the server in the container never listened")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second); err == nil {
+		conn.Close()
+		t.Fatal("the container's port is the machine's too: nothing to test")
+	}
+
+	open := call[proto.PortOpenResult](t, c, "port.open", proto.PortOpenParams{Port: port})
+	call[struct{}](t, c, "port.write", proto.PortWriteParams{Stream: open.Stream, Data: []byte("ping\n")})
+	var got []byte
+	awaitFor(t, c, "the whole answer, then close", 30*time.Second, func(p client.Push) bool {
+		switch p.Event {
+		case proto.PushPortData:
+			var d proto.PortData
+			_ = json.Unmarshal(p.Data, &d)
+			if d.Stream == open.Stream {
+				got = append(got, d.Data...)
+			}
+		case proto.PushPortClosed:
+			return true
+		}
+		return false
+	})
+	if !strings.HasPrefix(string(got), "pong:ping\n") || len(got) != len("pong:ping\n")+200000 {
+		t.Fatalf("got %d bytes: %.40q", len(got), got)
+	}
+
+	// Nothing listens on the next port, there or here.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var pe *proto.Error
+	if err := c.Call(ctx, "port.open", proto.PortOpenParams{Port: port + 1}, nil); !errors.As(err, &pe) || pe.Code != proto.ErrNotFound {
+		t.Fatalf("opening a port nothing listens on: %v", err)
+	}
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	awaitContainer(t, s.ID, "exited")
 }

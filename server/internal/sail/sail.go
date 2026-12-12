@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -49,6 +50,7 @@ const (
 
 // Phases Run reports to the daemon (ipc.OpSail).
 const (
+	PhaseFetch = "fetch" // fetching the Linux executables (Fetch)
 	PhaseBuild = "build" // building the image
 	PhaseStart = "start" // starting the container
 	PhaseRun   = "run"   // the command is running in it
@@ -73,13 +75,17 @@ type Spec struct {
 	Sailfile string `json:"sailfile,omitempty"`
 	Builtin  string `json:"builtin,omitempty"`
 	// Context is the build's context directory; empty with Builtin.
-	Context string            `json:"context,omitempty"`
-	Mounts  []Mount           `json:"mounts"`
+	Context string  `json:"context,omitempty"`
+	Mounts  []Mount `json:"mounts"`
+	// Fetches are what to download first, where this machine's own
+	// executables cannot run in a container.
+	Fetches []Fetch           `json:"fetches,omitempty"`
 	Network string            `json:"network"`
 	RunArgs []string          `json:"runArgs,omitempty"` // more docker create flags
 	Labels  map[string]string `json:"labels,omitempty"`
-	// Self is the sailboat executable, mounted in the container: its first
-	// process (Idle), which keeps it up between commands.
+	// Self is the sailboat executable as the container sees it (a Linux
+	// one, mounted): its first process (Idle), which keeps it up between
+	// commands.
 	Self string `json:"self"`
 	// Workdir, Env ("KEY=VALUE") and Cmd are the command to run in it.
 	Workdir string   `json:"workdir"`
@@ -213,6 +219,9 @@ type runner struct {
 	s   Spec
 	out io.Writer
 
+	ctx    context.Context // ends when a signal asks for the end
+	cancel context.CancelFunc
+
 	mu      sync.Mutex
 	child   *exec.Cmd
 	stopped bool // a signal asked for the end
@@ -223,10 +232,14 @@ type runner struct {
 // or termination signal ends the command and stops the container.
 func Run(s Spec) int {
 	r := &runner{s: s, out: os.Stdout}
+	r.ctx, r.cancel = context.WithCancel(context.Background())
+	defer r.cancel()
+	withDockerPath(s.Docker)
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		<-sig
+		r.cancel()
 		r.mu.Lock()
 		r.stopped = true
 		if r.child != nil && r.child.Process != nil {
@@ -335,6 +348,20 @@ func (r *runner) run() (code int, started bool) {
 		r.fail("%s을 읽을 수 없습니다: %v", FileName, err)
 		return 1, false
 	}
+	for _, f := range s.Fetches {
+		if f.present() {
+			continue
+		}
+		r.phase(PhaseFetch)
+		r.say("컨테이너에서 쓸 Linux용 %s 실행 파일을 내려받습니다…", f.label())
+		if err := f.fetch(r.ctx, r.out); err != nil {
+			if r.isStopped() {
+				return 130, false
+			}
+			r.fail("내려받지 못했습니다: %v", err)
+			return 1, false
+		}
+	}
 	hash := s.hash(sailfile)
 	have, exists := r.container()
 	if exists && (have != hash || !s.Keep) {
@@ -413,6 +440,24 @@ func run(docker string, timeout time.Duration, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// withDockerPath puts docker's folder on this process's PATH: docker
+// starts the helpers beside it by name (its credential helper, when a
+// build pulls an image), and an app started from the desktop has a bare
+// PATH.
+func withDockerPath(docker string) {
+	path, err := exec.LookPath(docker)
+	if err != nil || !filepath.IsAbs(path) {
+		return
+	}
+	dir := filepath.Dir(path)
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if d == dir {
+			return
+		}
+	}
+	_ = os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+dir)
+}
+
 // Stop stops container name, with what runs in it.
 func Stop(docker, name string) error {
 	_, err := run(docker, 30*time.Second, "stop", "-t", "1", name)
@@ -483,21 +528,30 @@ func StoppedContainers(docker, label, value string) ([]Stopped, error) {
 	return list, nil
 }
 
-// Check reports why Docker mode cannot be used here, or nil.
-func Check(docker string) error {
-	if runtime.GOOS != "linux" {
-		return errors.New("Docker 모드는 Linux 서버에서만 쓸 수 있습니다")
+// Check reports why Docker mode cannot be used here, or the architecture
+// its containers run on, as docker names it ("amd64", "arm64").
+func Check(docker string) (arch string, err error) {
+	// Windows paths cannot be mounted where they are, which the sessions'
+	// settings and transcripts count on.
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return "", errors.New("Docker 모드는 Linux와 macOS 서버에서만 쓸 수 있습니다")
 	}
 	if _, err := exec.LookPath(docker); err != nil {
-		return fmt.Errorf("서버에 %s가 설치되어 있지 않습니다", docker)
+		return "", errors.New("서버에 docker가 설치되어 있지 않습니다")
 	}
-	if out, err := run(docker, 5*time.Second, "version", "--format", "{{.Server.Version}}"); err != nil {
-		if i := strings.LastIndexByte(out, '\n'); i >= 0 {
-			out = out[i+1:]
-		}
-		return fmt.Errorf("Docker 데몬에 연결할 수 없습니다: %s", strings.TrimSpace(out))
+	out, err := run(docker, 10*time.Second, "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}")
+	if i := strings.LastIndexByte(out, '\n'); i >= 0 {
+		out = out[i+1:]
 	}
-	return nil
+	out = strings.TrimSpace(out)
+	if err != nil {
+		return "", fmt.Errorf("Docker 데몬에 연결할 수 없습니다: %s", out)
+	}
+	kind, arch, _ := strings.Cut(out, "/")
+	if kind != "linux" {
+		return "", errors.New("Linux 컨테이너를 실행하는 Docker가 필요합니다")
+	}
+	return arch, nil
 }
 
 // ContainerName is the name of the container of session (or shell) id.

@@ -83,7 +83,7 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 		link := hooks.Link{Socket: m.cfg.SocketPath(), Session: s.ID, Token: l.token}
 		if s.Docker {
 			// The one socket a container gets.
-			link.Socket = m.cfg.HookSocketPath()
+			link.Socket = m.hookSocket()
 		}
 		if agents.CodexHasHooks() {
 			// Note: the flag that runs sailboat's hooks untrusted runs the
@@ -109,7 +109,7 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	m.mu.Unlock()
 	spec := claude.Spec{Path: path, Args: args, Dir: dir}
 	if s.Docker {
-		link := hooks.Link{Socket: m.cfg.HookSocketPath(), Session: s.ID, Token: l.token}
+		link := hooks.Link{Socket: m.hookSocket(), Session: s.ID, Token: l.token}
 		if a.ID == "codex" {
 			spec, err = m.sailCodex(s, dir, link, path, args)
 		} else {

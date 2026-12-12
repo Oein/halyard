@@ -69,6 +69,9 @@ type Manager struct {
 	store *store.Store
 	self  string // sailboat executable, for hook commands
 	n     Notifier
+	// Version is this sailboat's, when it is a release: the Linux build of
+	// itself it fetches for containers off Linux is the same one.
+	Version string
 
 	mu          sync.Mutex
 	lives       map[string]*live
@@ -259,7 +262,7 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	link := hooks.Link{Socket: m.cfg.SocketPath(), Session: s.ID, Token: token}
 	if s.Docker {
 		// The one socket a container gets: hooks, none of the administration.
-		link.Socket = m.cfg.HookSocketPath()
+		link.Socket = m.hookSocket()
 		if s.ProjectID != "" && !hasSailfile(m.sailRoot(s)) {
 			return errSailfileMissing(filepath.Base(m.sailRoot(s)))
 		}

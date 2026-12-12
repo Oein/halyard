@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -126,21 +127,33 @@ func serve(args []string) error {
 	log.Printf("sailboat %s listening on %s (server id %s, tunnel %s)", version, cfg.ListenAddr, hub.ServerID(), cfg.Tunnel.Mode)
 
 	go mgr.RunCleanup(ctx)
+	// What a session in a container may ask: its hooks, no more. Each
+	// request proves itself with its session's token.
+	containerHooks := func(ctx context.Context, req ipc.Request) (any, error) {
+		switch req.Op {
+		case ipc.OpHook, ipc.OpStatus:
+			return mgr.HandleHook(ctx, req)
+		case ipc.OpMCP:
+			return mgr.HandleMCP(req)
+		case ipc.OpSail:
+			return mgr.HandleSail(req)
+		}
+		return nil, fmt.Errorf("unknown op %q", req.Op)
+	}
+	mgr.Version = version
+	if runtime.GOOS != "linux" {
+		// Docker runs a Linux virtual machine here: its containers share
+		// neither this machine's sockets (they reach this port on it
+		// instead) nor its executables.
+		if port, err := ipc.ServeTCP(ctx, "127.0.0.1:0", containerHooks); err != nil {
+			log.Printf("hook port: %v", err)
+		} else {
+			mgr.SetForeign(port, true)
+		}
+	}
 	go mgr.StopContainers()
 	go func() {
-		// What a session in a container may ask: its hooks, no more.
-		err := ipc.Serve(ctx, cfg.HookSocketPath(), func(ctx context.Context, req ipc.Request) (any, error) {
-			switch req.Op {
-			case ipc.OpHook, ipc.OpStatus:
-				return mgr.HandleHook(ctx, req)
-			case ipc.OpMCP:
-				return mgr.HandleMCP(req)
-			case ipc.OpSail:
-				return mgr.HandleSail(req)
-			}
-			return nil, fmt.Errorf("unknown op %q", req.Op)
-		})
-		if err != nil {
+		if err := ipc.Serve(ctx, cfg.HookSocketPath(), containerHooks); err != nil {
 			log.Printf("hook socket: %v", err)
 		}
 	}()

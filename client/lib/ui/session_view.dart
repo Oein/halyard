@@ -1220,9 +1220,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            info.preparing == 'build'
-                                ? 'Sailfile로 개발 환경 이미지를 빌드하는 중입니다 · 처음에는 몇 분 걸릴 수 있습니다'
-                                : '컨테이너를 시작하는 중입니다',
+                            switch (info.preparing) {
+                              'fetch' => '컨테이너에서 쓸 Linux용 실행 파일을 내려받는 중입니다 · 버전마다 한 번만 받습니다',
+                              'build' => 'Sailfile로 개발 환경 이미지를 빌드하는 중입니다 · 처음에는 몇 분 걸릴 수 있습니다',
+                              _ => '컨테이너를 시작하는 중입니다',
+                            },
                             style: TextStyle(fontSize: 12, color: Palette.of(context).muted),
                           ),
                         ),
