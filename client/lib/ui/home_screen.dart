@@ -680,9 +680,14 @@ class _HomeScreenState extends State<HomeScreen> {
       final last = app.lastAgent;
       // Docker mode runs Claude Code and Codex only.
       final docker = conn.info?.dockerMode ?? false;
-      final agent = (!docker || dockerAgents.contains(last)) && conn.installedAgents.any((a) => a.id == last)
+      bool usable(String id) =>
+          (!docker || dockerAgents.contains(id)) && conn.installedAgents.any((a) => a.id == id);
+      // Without Claude Code on the server, the first agent that is there.
+      final agent = usable(last)
           ? last
-          : null;
+          : usable('claude')
+          ? null
+          : conn.installedAgents.where((a) => usable(a.id)).firstOrNull?.id;
       Future<SessionInfo> create() => conn.createSession(
         projectId: project?.id,
         lazy: true,

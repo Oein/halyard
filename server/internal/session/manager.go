@@ -240,6 +240,9 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	}
 	path, err := m.cfg.Claude()
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return errors.New("서버에 Claude Code가 설치되어 있지 않습니다. 설치하거나 다른 에이전트를 골라 주세요")
+		}
 		return err
 	}
 	s = m.repairCwd(s)

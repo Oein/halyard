@@ -55,8 +55,11 @@ func serve(args []string) error {
 			log.SetOutput(f)
 		}
 	}
+	// No agent is needed to start: the app pairs, shows what is installed
+	// (agent.list) and runs the agents that are. A session of one that is
+	// missing says so when it starts.
 	if _, err := cfg.Claude(); err != nil {
-		return fmt.Errorf("claude not found in PATH (install Claude Code, or set claudePath in %s)", cfg.Path())
+		log.Printf("claude not found in PATH: Claude Code sessions will not start until it is installed (or claudePath is set in %s)", cfg.Path())
 	}
 	if err := ipc.Call(cfg.SocketPath(), time.Second, ipc.Request{Op: ipc.OpInfo}, nil); err == nil {
 		return errors.New("another sailboat is already running")
