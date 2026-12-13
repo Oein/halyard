@@ -39,6 +39,8 @@ jobs:
       # The web app guests open from a share link, which sailboat embeds.
       - name: Build the web app
         shell: bash
+        env:
+          MSYS_NO_PATHCONV: 1 # or Git Bash turns --base-href /share/ into a Windows path
         run: make web
       # The app runs this sailboat on the PC itself (lib/state/local_server.dart),
       # beside Halyard.exe, so the zip and the installer carry it.
