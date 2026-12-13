@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Halyard 공유</title>
+<style>
+:root {
+  --bg: #0e1013; --panel: #15181d; --raised: #1c2027; --line: #272c35; --text: #e4e7ec; --dim: #8b93a1;
+  --accent: #6ea8fe; --green: #5fd38d; --amber: #f0b354; --red: #f2777a; --user: #1f2a3d;
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.55 Inter, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; display: flex; }
+button { font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--dim); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #0b1220; font-weight: 600; }
+button.danger { color: var(--red); }
+button.ghost { background: none; border-color: transparent; padding: 4px 8px; }
+#side { width: 270px; flex: none; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+#side header { padding: 14px 14px 10px; }
+#side h1 { font-size: 14px; margin: 0; }
+#side .sub { color: var(--dim); font-size: 12px; }
+#sessions { overflow-y: auto; flex: 1; padding: 0 6px 8px; }
+.proj { color: var(--dim); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 10px 8px 4px; display: flex; align-items: center; justify-content: space-between; }
+.sess { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+.sess:hover { background: var(--raised); }
+.sess.on { background: var(--raised); outline: 1px solid var(--line); }
+.sess .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+.dot.working, .dot.starting { background: var(--accent); animation: pulse 1.2s infinite; }
+.dot.waiting { background: var(--amber); }
+.dot.idle { background: var(--green); }
+@keyframes pulse { 50% { opacity: .35; } }
+#main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#top { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); min-height: 48px; }
+#menu { display: none; }
+#title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+.badge.view { color: var(--amber); }
+#net { font-size: 12px; color: var(--amber); }
+#scroll { flex: 1; overflow-y: auto; min-height: 0; }
+#tl { max-width: 860px; margin: 0 auto; padding: 18px 16px 8px; }
+#empty { color: var(--dim); text-align: center; padding: 20vh 24px; }
+.ev { margin: 10px 0; overflow-wrap: anywhere; }
+.user { background: var(--user); border-radius: 12px; padding: 9px 13px; margin-left: 12%; white-space: pre-wrap; }
+.queued { opacity: .6; border: 1px dashed var(--line); }
+.md p { margin: .5em 0; } .md h1, .md h2, .md h3 { font-size: 1.05em; margin: 1em 0 .4em; }
+.md ul, .md ol { margin: .4em 0; padding-left: 1.5em; }
+.md a { color: var(--accent); }
+.md table { border-collapse: collapse; margin: .6em 0; display: block; overflow-x: auto; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 9px; text-align: left; }
+code { font-family: var(--mono); font-size: 12.5px; background: var(--raised); border-radius: 4px; padding: 1px 4px; }
+pre { font-family: var(--mono); font-size: 12.5px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: .5em 0; white-space: pre; }
+pre code { background: none; padding: 0; }
+details { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+summary { cursor: pointer; padding: 6px 10px; color: var(--dim); display: flex; gap: 8px; align-items: baseline; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary b { color: var(--text); font-weight: 600; font-family: var(--mono); font-size: 12.5px; flex: none; }
+summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+summary .err { color: var(--red); flex: none; }
+details > div { padding: 0 10px 8px; }
+details pre { max-height: 320px; overflow: auto; white-space: pre-wrap; }
+.note { color: var(--dim); font-size: 12px; text-align: center; }
+.cmd { font-family: var(--mono); font-size: 12.5px; color: var(--dim); white-space: pre-wrap; }
+.live { opacity: .85; white-space: pre-wrap; }
+.live::after { content: "▍"; animation: pulse 1s infinite; color: var(--accent); }
+#older { display: block; margin: 0 auto 8px; }
+#pending { max-width: 860px; margin: 0 auto; padding: 0 16px; width: 100%; }
+.req { border: 1px solid var(--amber); border-radius: 10px; background: var(--panel); padding: 10px 12px; margin: 8px 0; }
+.req h4 { margin: 0 0 6px; font-size: 13px; }
+.req pre { max-height: 180px; overflow: auto; white-space: pre-wrap; }
+.req .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.req .opt { text-align: left; }
+.req .opt small { display: block; color: var(--dim); }
+.req .opt.on { border-color: var(--accent); }
+#foot { max-width: 860px; margin: 0 auto; width: 100%; padding: 8px 16px calc(12px + env(safe-area-inset-bottom)); }
+#composer { display: flex; gap: 8px; align-items: flex-end; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+#input { flex: 1; background: none; border: 0; outline: 0; color: var(--text); font: inherit; resize: none; max-height: 200px; min-height: 24px; }
+#viewonly { color: var(--dim); font-size: 12px; text-align: center; padding: 4px; }
+#err { color: var(--red); font-size: 12px; min-height: 0; padding: 0 4px 4px; }
+#gone { margin: auto; text-align: center; padding: 24px; max-width: 420px; }
+#gone h2 { margin: 0 0 8px; }
+[hidden] { display: none !important; }
+@media (max-width: 760px) {
+  #side { position: fixed; inset: 0 auto 0 0; z-index: 5; transform: translateX(-100%); transition: transform .15s; box-shadow: 0 0 40px #000a; }
+  #side.open { transform: none; }
+  body.multi #menu { display: block; }
+  .user { margin-left: 6%; }
+}
+</style>
+</head>
+<body>
+<aside id="side" hidden>
+  <header><h1 id="server">Halyard</h1><div class="sub">공유받은 세션</div></header>
+  <div id="sessions"></div>
+</aside>
+<main id="main" hidden>
+  <div id="top">
+    <button id="menu" class="ghost" title="세션 목록">☰</button>
+    <span class="dot" id="statedot"></span>
+    <div id="title"></div>
+    <span id="net" hidden>다시 연결하는 중…</span>
+    <span class="badge" id="state"></span>
+    <span class="badge" id="role"></span>
+  </div>
+  <div id="scroll">
+    <div id="tl"><div id="empty">세션을 고르세요.</div></div>
+  </div>
+  <div id="pending"></div>
+  <div id="foot" hidden>
+    <div id="err"></div>
+    <div id="composer" hidden>
+      <textarea id="input" rows="1" placeholder="메시지 보내기 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+      <button id="resume" hidden>재개</button>
+      <button id="stop" class="danger" hidden>중단</button>
+      <button id="send" class="primary">보내기</button>
+    </div>
+    <div id="viewonly" hidden>보기 전용으로 공유된 세션입니다.</div>
+  </div>
+</main>
+<div id="gone" hidden><h2>열 수 없는 링크</h2><p id="gonemsg"></p></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const token = new URLSearchParams(location.hash.slice(1)).get("c") || "";
+const stateNames = { new: "시작 전", starting: "시작하는 중", idle: "대기", working: "작업 중", waiting: "답을 기다림", exited: "멈춤" };
+
+let ws = null, nextId = 1, calls = new Map(), tries = 0, ended = false;
+let grants = [], projects = [], sessions = new Map();
+let cur = null; // {id, info, events: Map, first, last, nodes: Map(toolUseId -> details), pending: Map, transcriptId}
+
+function fail(msg) {
+  ended = true;
+  $("side").hidden = $("main").hidden = true;
+  $("gone").hidden = false;
+  $("gonemsg").textContent = msg;
+}
+
+function connect() {
+  if (ended) return;
+  if (!token) return fail("공유 링크에 토큰이 없습니다. 받은 링크를 그대로 여세요.");
+  const s = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/share/ws");
+  let ready = false;
+  s.onopen = () => s.send(JSON.stringify({ token }));
+  s.onmessage = (m) => {
+    const j = JSON.parse(m.data);
+    if (!ready) {
+      if (!j.ok) return fail(j.error || "공유가 끝났습니다.");
+      ready = true; ws = s; tries = 0;
+      $("server").textContent = j.name || "Halyard";
+      $("net").hidden = true;
+      start().catch(showError);
+      return;
+    }
+    if (j.event) return onPush(j.event, j.data);
+    const c = calls.get(j.id);
+    if (!c) return;
+    calls.delete(j.id);
+    j.error ? c.reject(new Error(j.error.message || j.error.code)) : c.resolve(j.result);
+  };
+  s.onclose = () => {
+    if (ws === s) ws = null;
+    for (const c of calls.values()) c.reject(new Error("연결이 끊겼습니다"));
+    calls.clear();
+    if (ended) return;
+    if (!$("main").hidden) $("net").hidden = false;
+    setTimeout(connect, Math.min(15000, 1000 * 2 ** tries++));
+  };
+}
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    if (!ws) return reject(new Error("연결이 끊겼습니다"));
+    const id = nextId++;
+    calls.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+function showError(e) {
+  $("err").textContent = e && e.message ? e.message : String(e);
+  clearTimeout(showError.t);
+  showError.t = setTimeout(() => ($("err").textContent = ""), 6000);
+}
+
+// view reads; chat also sends messages and answers questions; full also approves requests.
+const rank = { view: 1, chat: 2, full: 3 };
+function roleOf(s) {
+  let role = "";
+  for (const g of grants) {
+    if ((g.kind === "session" && g.targetId === s.id) || (g.kind === "project" && s.projectId && g.targetId === s.projectId)) {
+      if ((rank[g.role] || 0) > (rank[role] || 0)) role = g.role;
+    }
+  }
+  return role;
+}
+
+async function start() {
+  const [info, ps, ss] = await Promise.all([call("server.info"), call("project.list"), call("session.list", {})]);
+  grants = (info.guest && info.guest.grants) || [];
+  projects = ps;
+  sessions = new Map(ss.map((s) => [s.id, s]));
+  const multi = grants.some((g) => g.kind === "project") || sessions.size > 1;
+  document.body.classList.toggle("multi", multi);
+  $("side").hidden = !multi;
+  $("main").hidden = false;
+  renderSide();
+  if (cur && sessions.has(cur.id)) await subscribe(cur.id, true);
+  else if (sessions.size) await open([...sessions.values()].sort(byActive)[0].id);
+  else { cur = null; renderHead(); }
+}
+
+const byActive = (a, b) => (b.lastActiveAt || "").localeCompare(a.lastActiveAt || "");
+
+function renderSide() {
+  const box = $("sessions");
+  box.textContent = "";
+  const groups = new Map();
+  for (const s of [...sessions.values()].sort(byActive)) {
+    const k = s.projectId || "";
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  }
+  for (const g of grants) if (g.kind === "project" && !groups.has(g.targetId)) groups.set(g.targetId, []);
+  for (const [pid, list] of groups) {
+    const p = projects.find((x) => x.id === pid);
+    const head = el("div", "proj");
+    head.append(el("span", null, p ? p.name : "세션"));
+    if (grants.some((g) => g.kind === "project" && g.targetId === pid && rank[g.role] >= rank.chat)) {
+      const add = el("button", "ghost", "+ 새 세션");
+      add.onclick = () => call("session.create", { projectId: pid, lazy: true }).then((s) => { sessions.set(s.id, s); renderSide(); return open(s.id); }).catch(showError);
+      head.append(add);
+    }
+    box.append(head);
+    for (const s of list) {
+      const row = el("div", "sess" + (cur && cur.id === s.id ? " on" : ""));
+      row.append(el("span", "dot " + s.state), el("span", "t", s.title || "새 세션"));
+      row.onclick = () => { $("side").classList.remove("open"); open(s.id).catch(showError); };
+      box.append(row);
+    }
+  }
+}
+
+async function open(id) {
+  if (cur && cur.id !== id && ws) call("session.unsubscribe", { id: cur.id }).catch(() => {});
+  cur = { id, info: sessions.get(id), events: new Map(), first: 0, last: 0, nodes: new Map(), pending: new Map(), transcriptId: null };
+  $("tl").textContent = "";
+  $("input").value = "";
+  renderSide();
+  renderHead();
+  await subscribe(id, false);
+}
+
+async function subscribe(id, resume) {
+  const c = cur;
+  const r = await call("session.subscribe", { id, sinceSeq: resume ? c.last : 0 });
+  if (cur !== c) return;
+  if (resume && c.transcriptId !== r.session.transcriptId) return open(id);
+  c.transcriptId = r.session.transcriptId;
+  setInfo(r.session);
+  if (!resume) {
+    const older = el("button", "ghost", "이전 대화 더 보기");
+    older.id = "older";
+    older.onclick = loadOlder;
+    $("tl").append(older);
+  }
+  addEvents(r.events, true);
+  $("older").hidden = c.first <= 1;
+  if (!resume) scrollDown(true);
+}
+
+async function loadOlder() {
+  const c = cur;
+  const evs = await call("session.events", { id: c.id, beforeSeq: c.first, limit: 200 }).catch(showError);
+  if (!evs || cur !== c) return;
+  const sc = $("scroll"), before = sc.scrollHeight;
+  const anchor = $("older").nextSibling;
+  for (const e of evs.sort((a, b) => a.seq - b.seq)) {
+    if (c.events.has(e.seq)) continue;
+    c.events.set(e.seq, e);
+    const n = renderEvent(e);
+    if (n) $("tl").insertBefore(n, anchor);
+    if (!c.first || e.seq < c.first) c.first = e.seq;
+  }
+  $("older").hidden = c.first <= 1 || !evs.length;
+  sc.scrollTop += sc.scrollHeight - before;
+}
+
+function setInfo(info) {
+  sessions.set(info.id, info);
+  if (!cur || cur.id !== info.id) return;
+  if (cur.transcriptId && info.transcriptId && info.transcriptId !== cur.transcriptId) { open(info.id).catch(showError); return; }
+  cur.info = info;
+  cur.pending = new Map((info.pending || []).map((p) => [p.requestId, p]));
+  renderHead();
+  renderLive();
+  renderPending();
+}
+
+function renderHead() {
+  const info = cur && cur.info;
+  $("foot").hidden = !info;
+  if (!info) {
+    $("title").textContent = "";
+    $("state").hidden = $("role").hidden = true;
+    $("statedot").className = "dot";
+    if (!$("tl").childElementCount) { const n = el("div", null, "공유된 세션이 아직 없습니다."); n.id = "empty"; $("tl").append(n); }
+    return;
+  }
+  const role = roleOf(info), chat = rank[role] >= rank.chat;
+  document.title = (info.title || "세션") + " · Halyard";
+  $("title").textContent = info.title || "새 세션";
+  $("statedot").className = "dot " + info.state;
+  $("state").hidden = $("role").hidden = false;
+  $("state").textContent = stateNames[info.state] || info.state;
+  $("role").textContent = role === "full" ? "전체 권한" : chat ? "승인 불가" : "보기 전용";
+  $("role").className = "badge" + (chat ? "" : " view");
+  $("composer").hidden = !chat;
+  $("viewonly").hidden = chat;
+  const busy = info.state === "working" || info.state === "waiting";
+  $("stop").hidden = !busy;
+  $("resume").hidden = info.state !== "exited";
+  $("send").hidden = info.state === "exited";
+  $("input").disabled = info.state === "exited";
+}
+
+function renderLive() {
+  let n = $("live");
+  const text = cur && cur.info && cur.info.streaming;
+  if (!text) { if (n) n.remove(); return; }
+  const stick = nearBottom();
+  if (!n) { n = el("div", "ev live"); n.id = "live"; }
+  n.textContent = (cur.info.streamingCut ? "… " : "") + text;
+  $("tl").append(n);
+  if (stick) scrollDown();
+}
+
+function nearBottom() { const s = $("scroll"); return s.scrollHeight - s.scrollTop - s.clientHeight < 120; }
+function scrollDown(force) { const s = $("scroll"); if (force || nearBottom()) s.scrollTop = s.scrollHeight; }
+
+function addEvents(evs, initial) {
+  const c = cur, stick = nearBottom();
+  for (const e of evs) {
+    if (c.events.has(e.seq)) continue;
+    c.events.set(e.seq, e);
+    if (!c.first || e.seq < c.first) c.first = e.seq;
+    if (e.seq > c.last) c.last = e.seq;
+    const n = renderEvent(e);
+    if (n) $("tl").insertBefore(n, $("live"));
+  }
+  if (stick && !initial) scrollDown(true);
+}
+
+function toolHint(name, input) {
+  if (!input || typeof input !== "object") return "";
+  for (const k of ["command", "file_path", "path", "pattern", "query", "url", "description", "prompt", "skill"]) if (typeof input[k] === "string") return input[k];
+  const v = Object.values(input).find((x) => typeof x === "string");
+  return v || "";
+}
+
+function fold(title, hint, body, open) {
+  const d = el("details", "ev");
+  const s = el("summary");
+  s.append(el("b", null, title), el("span", null, (hint || "").split("\n")[0].slice(0, 200)));
+  const inner = el("div");
+  if (body) inner.append(el("pre", null, body));
+  d.append(s, inner);
+  d.open = !!open;
+  return d;
+}
+
+function renderEvent(e) {
+  if (e.sidechain) return null;
+  const c = cur;
+  switch (e.kind) {
+    case "user": {
+      const n = el("div", "ev user", e.text || "");
+      if (e.images) n.append(el("div", "note", "이미지 " + e.images + "개"));
+      return n;
+    }
+    case "queued": return el("div", "ev user queued", e.text || "");
+    case "assistant_text": { const n = el("div", "ev md"); n.innerHTML = markdown(e.text || ""); return n; }
+    case "thinking": return fold("생각", e.text, e.text);
+    case "summary": return fold("이전 대화 요약", "", e.text);
+    case "tool_use": {
+      if (e.toolName === "ExitPlanMode" && e.input && e.input.plan) {
+        const n = el("div", "ev md"); n.innerHTML = markdown(e.input.plan); const d = fold("계획", "", ""); d.lastChild.append(n); d.open = true; return d;
+      }
+      const d = fold(e.toolName || "tool", toolHint(e.toolName, e.input), JSON.stringify(e.input, null, 2));
+      if (e.toolUseId) c.nodes.set(e.toolUseId, d);
+      return d;
+    }
+    case "tool_result": {
+      const host = c.nodes.get(e.toolUseId);
+      if (!host) return fold(e.isError ? "오류" : "결과", e.text, e.text);
+      if (e.isError) host.firstChild.append(el("span", "err", "오류"));
+      host.lastChild.append(el("pre", null, e.text || "(출력 없음)"));
+      return null;
+    }
+    case "command": return el("div", "ev cmd", e.text || "");
+    case "shell": return el("div", "ev cmd", "! " + (e.text || ""));
+    case "command_output": case "shell_output": return e.text ? fold("출력", e.text, e.text) : null;
+    case "compact": return el("div", "ev note", "— 대화가 요약되었습니다 —");
+    case "interrupted": return el("div", "ev note", "중단됨");
+    case "task": return el("div", "ev note", (e.isError ? "⚠ " : "") + (e.text || "백그라운드 작업 알림"));
+    case "goal": return el("div", "ev note", "목표: " + (e.text || ""));
+    default: return null;
+  }
+}
+
+function esc(s) { return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function inline(s) {
+  const codes = [];
+  s = esc(s).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return "\u0000" + (codes.length - 1) + "\u0000"; });
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[\s(])\*([^*\s][^*\n]*)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[+i] + "</code>");
+}
+
+function markdown(src) {
+  const out = [], lines = src.split("\n");
+  let para = [], list = null;
+  const flushP = () => { if (para.length) out.push("<p>" + para.map(inline).join("<br>") + "</p>"); para = []; };
+  const flushL = () => { if (list) out.push("<" + list.tag + ">" + list.items.map((i) => "<li>" + inline(i) + "</li>").join("") + "</" + list.tag + ">"); list = null; };
+  const flush = () => { flushP(); flushL(); };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    let m;
+    if ((m = l.match(/^\s*```/))) {
+      flush();
+      const code = [];
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
+      out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>");
+    } else if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      flush();
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+      let t = "<table><tr>" + cells(l).map((c) => "<th>" + c + "</th>").join("") + "</tr>";
+      for (i += 2; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i++) t += "<tr>" + cells(lines[i]).map((c) => "<td>" + c + "</td>").join("") + "</tr>";
+      i--;
+      out.push(t + "</table>");
+    } else if ((m = l.match(/^(#{1,6})\s+(.*)$/))) {
+      flush(); out.push("<h3>" + inline(m[2]) + "</h3>");
+    } else if ((m = l.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/))) {
+      flushP();
+      const tag = /\d/.test(m[1]) ? "ol" : "ul";
+      if (!list || list.tag !== tag) { flushL(); list = { tag, items: [] }; }
+      list.items.push(m[2]);
+    } else if (!l.trim()) {
+      flush();
+    } else if (list && /^\s+\S/.test(l)) {
+      list.items[list.items.length - 1] += " " + l.trim();
+    } else {
+      flushL(); para.push(l);
+    }
+  }
+  flush();
+  return out.join("");
+}
+
+function renderPending() {
+  const box = $("pending");
+  box.textContent = "";
+  if (!cur || !cur.info) return;
+  const role = roleOf(cur.info);
+  // Questions take an answer from whoever may talk; the rest is approval.
+  for (const r of cur.pending.values()) box.append(requestCard(r, r.kind === "question" ? rank[role] >= rank.chat : role === "full"));
+}
+
+function respond(r, body) {
+  return call("permission.respond", Object.assign({ sessionId: r.sessionId, requestId: r.requestId }, body)).catch(showError);
+}
+
+function requestCard(r, chat) {
+  const card = el("div", "req");
+  const input = r.input || {};
+  const row = el("div", "row");
+  const btn = (label, cls, fn) => { const b = el("button", cls, label); b.disabled = !chat; b.onclick = fn; row.append(b); return b; };
+  if (r.kind === "question") {
+    card.append(el("h4", null, "질문"));
+    const picked = new Map();
+    for (const q of input.questions || []) {
+      card.append(el("div", null, q.question));
+      const opts = el("div", "row");
+      for (const o of q.options || []) {
+        const b = el("button", "opt");
+        b.append(o.label, el("small", null, o.description || ""));
+        b.disabled = !chat;
+        b.onclick = () => {
+          const set = picked.get(q.question) || new Set();
+          if (!q.multiSelect) { set.clear(); for (const x of opts.children) x.classList.remove("on"); }
+          set.has(o.label) ? set.delete(o.label) : set.add(o.label);
+          b.classList.toggle("on", set.has(o.label));
+          picked.set(q.question, set);
+        };
+        opts.append(b);
+      }
+      card.append(opts);
+    }
+    btn("답하기", "primary", () => {
+      const answers = {};
+      for (const q of input.questions || []) {
+        const set = picked.get(q.question);
+        if (!set || !set.size) return showError(new Error("모든 질문에 답을 고르세요"));
+        answers[q.question] = [...set].join(", ");
+      }
+      respond(r, { behavior: "allow", answers });
+    });
+    btn("건너뛰기", "", () => respond(r, { behavior: "deny", message: "The user declined to answer." }));
+  } else if (r.kind === "menu") {
+    card.append(el("h4", null, input.title || "선택"));
+    if (input.body) card.append(el("pre", null, input.body));
+    for (const o of input.options || []) {
+      const b = btn("", "opt", () => {
+        const body = { behavior: "allow", option: o.number };
+        if (o.input) { const msg = prompt(o.label); if (msg == null) return; body.message = msg; }
+        respond(r, body);
+      });
+      b.append(o.number + ". " + o.label, el("small", null, o.description || ""));
+    }
+    btn("취소", "", () => respond(r, { behavior: "deny" }));
+  } else {
+    card.append(el("h4", null, r.kind === "trust" ? "이 폴더를 신뢰할까요?" : "권한 요청: " + (r.toolName || "")));
+    const hint = r.kind === "trust" ? input.cwd || "" : JSON.stringify(input, null, 2);
+    if (hint) card.append(el("pre", null, hint));
+    btn("허용", "primary", () => respond(r, { behavior: "allow" }));
+    btn("거부", "danger", () => respond(r, { behavior: "deny", message: "A guest denied this." }));
+  }
+  if (!chat) row.append(el("span", "note", r.kind === "question" ? "보기 전용이라 답할 수 없습니다" : "전체 권한이 있는 사람만 승인할 수 있습니다"));
+  card.append(row);
+  return card;
+}
+
+function onPush(event, d) {
+  switch (event) {
+    case "session.state": {
+      const fresh = !sessions.has(d.id), old = sessions.get(d.id);
+      setInfo(d);
+      if (fresh || old.state !== d.state || old.title !== d.title) renderSide();
+      if (fresh && !cur) open(d.id).catch(showError);
+      break;
+    }
+    case "session.removed":
+      if (!sessions.delete(d.id)) break;
+      if (cur && cur.id === d.id) { cur = null; $("tl").textContent = ""; $("pending").textContent = ""; renderHead(); }
+      renderSide();
+      break;
+    case "projects.changed": projects = d; renderSide(); break;
+    case "session.event": if (cur && cur.id === d.sessionId) addEvents(d.events); break;
+    case "permission.request": if (cur && cur.id === d.sessionId) { cur.pending.set(d.requestId, d); renderPending(); } break;
+    case "permission.resolved": if (cur && cur.id === d.sessionId) { cur.pending.delete(d.requestId); renderPending(); } break;
+    case "server.info": grants = (d.guest && d.guest.grants) || grants; renderHead(); break;
+  }
+}
+
+function send() {
+  const box = $("input"), text = box.value.trim();
+  if (!text || !cur) return;
+  box.value = "";
+  grow();
+  call("session.input", { id: cur.id, text }).catch((e) => { if (!box.value) box.value = text; showError(e); });
+}
+function grow() { const b = $("input"); b.style.height = "auto"; b.style.height = Math.min(200, b.scrollHeight) + "px"; }
+
+$("send").onclick = send;
+$("input").addEventListener("input", grow);
+$("input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+});
+$("stop").onclick = () => cur && call("session.interrupt", { id: cur.id }).catch(showError);
+$("resume").onclick = () => cur && call("session.resume", { id: cur.id }).then(setInfo).catch(showError);
+$("menu").onclick = () => $("side").classList.toggle("open");
+$("scroll").onclick = () => $("side").classList.remove("open");
+window.addEventListener("hashchange", () => location.reload());
+connect();
+</script>
+</body>
+</html>

@@ -98,6 +98,97 @@ class ServerConn extends ChangeNotifier {
     }
   }
 
+  /// What the owner shares with other people (empty for a guest).
+  List<ShareInfo> shares = [];
+
+  /// Whether this device is a guest here: it came in through a share and
+  /// reaches only what was shared.
+  bool get isGuest => info?.guest != null;
+
+  /// Whether the server can share, and this device may.
+  bool get canShare => (info?.shares ?? false) && !isGuest;
+
+  /// What a guest was given in [session], the most of its shares; null
+  /// when it has none there (or this device is no guest).
+  ShareRole? guestRole(SessionInfo? session) {
+    final grants = info?.guest;
+    if (grants == null || session == null) return null;
+    ShareRole? best;
+    for (final g in grants) {
+      if ((g.project ? g.targetId == session.projectId : g.targetId == session.id) &&
+          (best == null || g.role.index > best.index)) {
+        best = g.role;
+      }
+    }
+    return best;
+  }
+
+  /// Whether this device may type in [session]: always for the owner's,
+  /// for a guest only where it was given more than reading.
+  bool canChat(SessionInfo? session) => !isGuest || (guestRole(session)?.index ?? -1) >= ShareRole.chat.index;
+
+  /// Whether this device has all [session] offers: approving requests, "!"
+  /// commands, its terminal, its permission mode and model. Always for the
+  /// owner's.
+  bool fullAccess(SessionInfo? session) => !isGuest || guestRole(session) == ShareRole.full;
+
+  /// Whether this device may start sessions in project [id] (null: a
+  /// scratch session): anywhere for the owner's, for a guest only in a
+  /// project it was given to take part in.
+  bool canCreateIn(String? id) {
+    final grants = info?.guest;
+    if (grants == null) return true;
+    return id != null && grants.any((g) => g.project && g.role != ShareRole.view && g.targetId == id);
+  }
+
+  /// Whether this device may start a session anywhere.
+  bool get canCreate => info?.guest?.any((g) => g.project && g.role != ShareRole.view) ?? true;
+
+  /// The shares of a session or a project.
+  List<ShareInfo> sharesOf(String targetId) => [
+    for (final s in shares)
+      if (s.targetId == targetId) s,
+  ];
+
+  /// Shares a session or a project ([project]) for [role]; the share
+  /// there already is, if any.
+  Future<ShareInfo> share(String targetId, {required bool project, required ShareRole role}) async {
+    final s = ShareInfo.fromJson(
+      await call('share.create', {'kind': project ? 'project' : 'session', 'targetId': targetId, 'role': role.name})
+          as Map<String, dynamic>,
+    );
+    shares = [
+      for (final x in shares)
+        if (x.id != s.id) x,
+      s,
+    ];
+    notifyListeners();
+    return s;
+  }
+
+  /// Ends [share]: its links stop working and its guests are disconnected.
+  Future<void> unshare(ShareInfo share) async {
+    await call('share.revoke', {'id': share.id});
+    shares = [
+      for (final x in shares)
+        if (x.id != share.id) x,
+    ];
+    notifyListeners();
+  }
+
+  Future<void> _loadShares() async {
+    if (!canShare) {
+      shares = [];
+      return;
+    }
+    try {
+      shares = [for (final s in await call('share.list') as List) ShareInfo.fromJson(s as Map<String, dynamic>)];
+      notifyListeners();
+    } catch (e) {
+      debugPrint('share.list: $e');
+    }
+  }
+
   /// The coding agents the server knows, Claude Code first.
   List<CodingAgent> agents = [];
 
@@ -360,12 +451,13 @@ class ServerConn extends ChangeNotifier {
     serverKey: profile.serverKey,
     deviceName: deviceName,
     pairCode: profile.paired ? null : pairCode,
-    app: 'remote-cl/${Platform.operatingSystem}',
+    app: 'remote-cl/${kIsWeb ? 'web' : Platform.operatingSystem}',
   );
 
   Future<String?> _lookupMoved() async {
     final base = profile.rendezvous;
-    if (profile.local || base == null || base.isEmpty || profile.serverId.isEmpty) return null;
+    // A browser reaches the server at the address its page came from.
+    if (kIsWeb || profile.local || base == null || base.isEmpty || profile.serverId.isEmpty) return null;
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
       final req = await client.getUrl(
@@ -418,6 +510,7 @@ class ServerConn extends ChangeNotifier {
       }
       await refresh();
       if (_disposed || _conn != c) return;
+      unawaited(_loadShares());
       status = LinkStatus.connected;
       notifyListeners();
       for (final ctl in _controllers.values) {
@@ -628,6 +721,9 @@ class ServerConn extends ChangeNotifier {
       case 'session.btw':
         final m = d as Map<String, dynamic>;
         _controllers[m['sessionId']]?.updateBtw(Btw.fromJson(m['btw'] as Map<String, dynamic>));
+      case 'shares.changed':
+        shares = [for (final s in d as List) ShareInfo.fromJson(s as Map<String, dynamic>)];
+        notifyListeners();
       case 'devices.changed':
         deviceListRevision++;
         notifyListeners();

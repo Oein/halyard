@@ -12,6 +12,7 @@ import '../core/transfer.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import '../platform/os.dart';
 
 enum AttachKind { image, video, audio, other }
 
@@ -333,7 +334,7 @@ class _PreviewState extends State<_Preview> {
     await openExternal(f.path);
   }
 
-  static bool get _canOpenOutside => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+  static bool get _canOpenOutside => !kIsWeb && (Os.isMacOS || Os.isWindows || Os.isLinux);
 
   @override
   Widget build(BuildContext context) {
@@ -400,7 +401,7 @@ class _PreviewState extends State<_Preview> {
     action: _canOpenOutside
         ? FilledButton.icon(
             icon: const Icon(Icons.open_in_new, size: 16),
-            label: Text(Platform.isMacOS ? '미리보기에서 열기' : '열기'),
+            label: Text(Os.isMacOS ? '미리보기에서 열기' : '열기'),
             onPressed: () => guard(context, _openOutside),
           )
         : null,
@@ -450,7 +451,7 @@ class _PlayerState extends State<_Player> {
   VideoPlayerController? _c;
   Object? _error;
 
-  static bool get supported => !kIsWeb && (Platform.isMacOS || Platform.isIOS || Platform.isAndroid);
+  static bool get supported => !kIsWeb && (Os.isMacOS || Os.isIOS || Os.isAndroid);
 
   @override
   void initState() {

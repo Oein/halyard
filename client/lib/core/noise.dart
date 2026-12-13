@@ -115,6 +115,7 @@ class CipherState {
     if (k == null) return plaintexts;
     final start = _n;
     _n += plaintexts.length;
+    if (const bool.fromEnvironment('dart.library.js_interop')) return _encryptFrom(k, start, plaintexts);
     return Isolate.run(() => _encryptFrom(k, start, plaintexts));
   }
 

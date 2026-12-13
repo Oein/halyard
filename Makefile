@@ -2,10 +2,24 @@ GO ?= $(shell command -v go || echo /usr/local/go/bin/go)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: sailboat rcld test test-server test-client release darwin clean
+.PHONY: sailboat rcld web test test-server test-client release darwin clean
 
 sailboat:
 	cd server && CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o sailboat ./cmd/sailboat
+
+# The app built for the web, which the server shows guests at /share (a
+# shared session or project opened in a browser). It goes into the server
+# as files to embed, so build it before sailboat: "make web sailboat". A
+# server built without it serves a small stand-in page instead. Only what a
+# browser loads is kept, compressed.
+WEBAPP := server/internal/api/web/app
+web:
+	cd client && flutter build web --release --base-href /share/ --no-web-resources-cdn --no-wasm-dry-run
+	rm -rf $(WEBAPP)
+	mkdir -p $(WEBAPP)/canvaskit/chromium
+	cd client/build/web && cp -r index.html flutter_bootstrap.js flutter.js main.dart.js manifest.json favicon.png version.json icons assets $(CURDIR)/$(WEBAPP)/
+	cd client/build/web/canvaskit && cp canvaskit.js canvaskit.wasm $(CURDIR)/$(WEBAPP)/canvaskit/ && cp chromium/canvaskit.js chromium/canvaskit.wasm $(CURDIR)/$(WEBAPP)/canvaskit/chromium/
+	find $(WEBAPP) -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.json' -o -name '*.ttf' -o -name '*.otf' -o -name '*.bin' -o -name '*.frag' \) -size +1k -exec gzip -9 {} +
 
 # Compatibility for existing service update scripts.
 rcld: sailboat
@@ -36,4 +50,4 @@ darwin: release
 	done
 
 clean:
-	rm -rf dist server/sailboat server/rcld client/build
+	rm -rf dist server/sailboat server/rcld client/build $(WEBAPP)

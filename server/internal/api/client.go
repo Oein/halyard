@@ -14,7 +14,6 @@ import (
 	"github.com/coder/websocket"
 
 	"remotecl/server/internal/proto"
-	"remotecl/server/internal/secure"
 	"remotecl/server/internal/session"
 	"remotecl/server/internal/store"
 	"remotecl/server/internal/sysstat"
@@ -22,8 +21,13 @@ import (
 
 type client struct {
 	hub    *Hub
-	conn   *secure.Conn
+	conn   link
 	device store.Device
+	// guest: the connection came in through a share and reaches only its
+	// grants (see share.go). web: from a browser, not a paired device.
+	guest  bool
+	web    bool
+	grants grants
 	out    chan []byte
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -204,6 +208,11 @@ type empty struct{}
 
 func (c *client) handle(req proto.Request) (any, error) {
 	h, m := c.hub, c.hub.mgr
+	if c.guest {
+		if res, done, err := c.guestHandle(req); done || err != nil {
+			return res, err
+		}
+	}
 	switch req.Method {
 	case "server.info":
 		return h.info(c), nil
@@ -645,6 +654,24 @@ func (c *client) handle(req proto.Request) (any, error) {
 			time.AfterFunc(500*time.Millisecond, func() { h.DisconnectDevice(p.ID) })
 		}
 		return empty{}, nil
+	case "share.create":
+		p, err := decode[proto.ShareCreateParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return h.CreateShare(p, c.device.Name)
+	case "share.list":
+		return h.shares(), nil
+	case "share.revoke":
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := h.Store.Share(p.ID); !ok {
+			return nil, store.ErrNotFound
+		}
+		log.Printf("api: %s ended share %s", c.device.Name, p.ID)
+		return empty{}, h.RevokeShares(p.ID)
 	case "server.pair":
 		p, err := decode[proto.PairParams](req.Params)
 		if err != nil {

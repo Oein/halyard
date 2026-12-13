@@ -14,9 +14,10 @@ import '../core/transfer.dart';
 import '../platform/ios_drop.dart';
 import '../state/notices.dart';
 import 'theme.dart';
+import '../platform/os.dart';
 
-bool get isMac => !kIsWeb && (Platform.isMacOS || Platform.isIOS);
-bool get isDesktop => debugIsDesktop ?? (!kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux));
+bool get isMac => Os.macKeys || Os.isIOS;
+bool get isDesktop => debugIsDesktop ?? (!kIsWeb && (Os.isMacOS || Os.isWindows || Os.isLinux));
 
 /// Tests set this to try the phone layout on a desktop.
 @visibleForTesting
@@ -24,11 +25,11 @@ bool? debugIsDesktop;
 
 /// Opens a file or URL with the system's default app (desktop only).
 Future<void> openExternal(String target) async {
-  if (Platform.isWindows) {
+  if (Os.isWindows) {
     // explorer mangles some URLs; this hands them to the default browser.
     await Process.run('rundll32', ['url.dll,FileProtocolHandler', target]);
   } else {
-    await Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [target]);
+    await Process.run(Os.isMacOS ? 'open' : 'xdg-open', [target]);
   }
 }
 
@@ -938,7 +939,7 @@ class _FileDropZoneState extends State<FileDropZone> {
   @override
   void initState() {
     super.initState();
-    if (!kIsWeb && Platform.isIOS) {
+    if (!kIsWeb && Os.isIOS) {
       _unregister = IosDrop.register(
         (paths) => widget.onFiles([for (final path in paths) UploadSource.file(path)]),
         _active,
@@ -1010,7 +1011,7 @@ class _FileDropZoneState extends State<FileDropZone> {
 
   @override
   Widget build(BuildContext context) {
-    if (!kIsWeb && Platform.isIOS) {
+    if (!kIsWeb && Os.isIOS) {
       return ValueListenableBuilder<bool>(
         valueListenable: IosDrop.hovering,
         builder: (context, over, child) =>
@@ -1300,9 +1301,9 @@ Future<T?> showAppMenu<T>(BuildContext context, List<PopupMenuEntry<T>> items, {
 /// photo library or files (the document picker shows no photos on iOS, and
 /// on Android opens on recent files rather than the gallery).
 Future<List<UploadSource>> pickUploads(BuildContext context) async {
-  final android = !kIsWeb && Platform.isAndroid;
+  final android = !kIsWeb && Os.isAndroid;
   var type = FileType.any;
-  if (!kIsWeb && (Platform.isIOS || android)) {
+  if (!kIsWeb && (Os.isIOS || android)) {
     final from = await showModalBottomSheet<FileType>(
       context: context,
       showDragHandle: true,

@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +36,9 @@ type Hub struct {
 	// ClaudeVersion is reported in server.info.
 	ClaudeVersion string
 	ProjectsDir   string
+	// WebDir is a folder holding the app built for the web, served to
+	// guests in place of the one built into the server (see share.go).
+	WebDir string
 
 	mgr *session.Manager
 
@@ -131,7 +134,9 @@ func (h *Hub) info(c *client) proto.ServerInfo {
 		info.DockerMode = h.mgr.DockerMode()
 		info.DockerProblem = h.mgr.DockerProblem()
 		info.ContainerRetentionMinutes = h.Store.ContainerRetentionMinutes()
+		info.Shares = true
 	}
+	info.Guest = c.guestInfo()
 	return info
 }
 
@@ -152,6 +157,9 @@ func (h *Hub) Handler() http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "serverId": h.ServerID(), "protocol": proto.ProtocolVersion})
 	})
 	mux.HandleFunc("/ws", h.serveWS)
+	mux.HandleFunc("/share", h.serveShare)
+	mux.HandleFunc("/share/", h.serveShare)
+	mux.HandleFunc("/share/ws", h.serveShareWS)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -195,7 +203,8 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	log.Printf("api: %s connected (%s, app %s)", device.Name, device.ID, hello.App)
 	_ = h.Store.UpdateDevice(device.ID, func(d *store.Device) { d.LastSeen = time.Now() })
 
-	c := &client{hub: h, conn: conn, device: device, out: make(chan []byte, 1024), bulk: make(chan []byte, 8), subs: map[string]bool{}, terms: map[string]func(){}, ports: map[string]net.Conn{}, ctx: ctx, cancel: cancel}
+	c := h.newClient(ctx, cancel, conn, device)
+	c.grants = h.grantsOf(device)
 	h.mu.Lock()
 	// A revoke may have landed while the encrypted handshake was finishing.
 	if _, ok := h.Store.DeviceByKey(device.PublicKey); !ok {
@@ -203,12 +212,13 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close(websocket.StatusPolicyViolation, "device is no longer paired")
 		return
 	}
-	if h.clients == nil {
-		h.clients = map[*client]struct{}{}
-	}
 	h.clients[c] = struct{}{}
 	h.mu.Unlock()
 	h.devicesChanged()
+	if c.guest {
+		h.sharesChanged()
+		defer h.sharesChanged()
+	}
 	defer func() {
 		h.mu.Lock()
 		delete(h.clients, c)
@@ -226,11 +236,41 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) authorize(peer []byte, hello secure.Hello) (store.Device, bool, string) {
+	share, shared := h.Store.ShareByToken(hello.Pair)
 	if d, ok := h.Store.DeviceByKey(peer); ok {
+		switch {
+		case !d.Guest || hello.Pair == "":
+			// An owner's device that opens a share link stays what it is.
+		case shared && !slices.Contains(d.Shares, share.ID):
+			// A guest given one more share.
+			d.Shares = append(d.Shares, share.ID)
+			_ = h.Store.UpdateDevice(d.ID, func(x *store.Device) { x.Shares = d.Shares })
+			log.Printf("api: guest %q (%s) joined share %s", d.Name, d.ID, share.ID)
+		case !shared && h.Pairer.Redeem(hello.Pair):
+			// A guest paired in full is the owner's device from now on.
+			d.Guest, d.Shares = false, nil
+			_ = h.Store.UpdateDevice(d.ID, func(x *store.Device) { x.Guest, x.Shares = false, nil })
+			log.Printf("api: guest %q (%s) paired in full", d.Name, d.ID)
+		}
 		return d, true, ""
 	}
 	if hello.Pair == "" {
 		return store.Device{}, false, "this device is not paired with the server"
+	}
+	if shared {
+		name := hello.Name
+		if name == "" {
+			name = "guest"
+		}
+		d := store.Device{
+			ID: secure.DeviceID(peer), Name: name, PublicKey: peer, CreatedAt: time.Now(), LastSeen: time.Now(),
+			Guest: true, Shares: []string{share.ID},
+		}
+		if err := h.Store.PutDevice(d); err != nil {
+			return store.Device{}, false, "could not save device"
+		}
+		log.Printf("api: guest %q (%s) joined share %s (%s %s)", name, d.ID, share.ID, share.Kind, share.TargetID)
+		return d, true, ""
 	}
 	if !h.Pairer.Redeem(hello.Pair) {
 		return store.Device{}, false, "pairing code is invalid or expired"
@@ -271,14 +311,14 @@ func (h *Hub) devices(current string) []proto.DeviceInfo {
 	for _, d := range devices {
 		out = append(out, proto.DeviceInfo{
 			ID: d.ID, Name: d.Name, CreatedAt: d.CreatedAt, LastSeen: d.LastSeen,
-			Current: d.ID == current, Push: d.APNsToken != "", Connected: online[d.ID],
+			Current: d.ID == current, Push: d.APNsToken != "", Connected: online[d.ID], Guest: d.Guest,
 		})
 	}
 	return out
 }
 
 func (h *Hub) devicesChanged() {
-	h.each(func(c *client) { c.push(proto.PushDevicesChanged, struct{}{}) })
+	h.eachOwner(func(c *client) { c.push(proto.PushDevicesChanged, struct{}{}) })
 }
 
 // DisconnectDevice drops a revoked device's connections.
@@ -298,7 +338,11 @@ func (h *Hub) DisconnectDevice(id string) {
 var _ session.PushWorder = (*Hub)(nil)
 
 func (h *Hub) SessionState(info proto.SessionInfo) {
-	h.each(func(c *client) { c.push(proto.PushSessionState, info) })
+	h.each(func(c *client) {
+		if c.seesInfo(info) {
+			c.push(proto.PushSessionState, info)
+		}
+	})
 }
 
 func (h *Hub) SessionEvents(id string, evs []proto.Event) {
@@ -320,7 +364,17 @@ func (h *Hub) SessionBtw(id string, b proto.Btw) {
 }
 
 func (h *Hub) SessionRemoved(id string) {
-	h.each(func(c *client) { c.push(proto.PushSessionRemoved, map[string]string{"id": id}) })
+	h.each(func(c *client) {
+		// The session is gone, and its project with it: a guest of a
+		// project hears of every removal, which tells it an id and no more.
+		if c.guest && !slices.ContainsFunc(c.grants, func(s store.Share) bool {
+			return s.Kind == store.ShareProject || s.TargetID == id
+		}) {
+			return
+		}
+		c.push(proto.PushSessionRemoved, map[string]string{"id": id})
+	})
+	h.pruneShares()
 }
 
 func (h *Hub) ProjectsChanged() {
@@ -328,28 +382,29 @@ func (h *Hub) ProjectsChanged() {
 		return
 	}
 	ps := h.mgr.Projects()
-	h.each(func(c *client) { c.push(proto.PushProjectsChanged, ps) })
+	h.each(func(c *client) { c.push(proto.PushProjectsChanged, c.visibleProjects(ps)) })
+	h.pruneShares()
 }
 
 func (h *Hub) UsageChanged(usage []proto.AgentUsage) {
-	h.each(func(c *client) { c.push(proto.PushUsageChanged, orEmpty(usage)) })
+	h.eachOwner(func(c *client) { c.push(proto.PushUsageChanged, orEmpty(usage)) })
 }
 
 func (h *Hub) ShellsChanged(shells []proto.ShellInfo) {
-	h.each(func(c *client) { c.push(proto.PushShellsChanged, orEmpty(shells)) })
+	h.eachOwner(func(c *client) { c.push(proto.PushShellsChanged, orEmpty(shells)) })
 }
 
 func (h *Hub) JobsChanged(jobs []proto.BackgroundJob) {
-	h.each(func(c *client) { c.push(proto.PushJobsChanged, orEmpty(jobs)) })
+	h.eachOwner(func(c *client) { c.push(proto.PushJobsChanged, orEmpty(jobs)) })
 }
 
 func (h *Hub) Permission(req proto.PermissionRequest) {
-	h.each(func(c *client) { c.push(proto.PushPermission, req) })
+	h.eachSeeing(req.SessionID, func(c *client) { c.push(proto.PushPermission, req) })
 }
 
 func (h *Hub) PermissionResolved(sessionID, requestID, behavior string) {
 	msg := map[string]string{"sessionId": sessionID, "requestId": requestID, "behavior": behavior}
-	h.each(func(c *client) { c.push(proto.PushPermissionResolved, msg) })
+	h.eachSeeing(sessionID, func(c *client) { c.push(proto.PushPermissionResolved, msg) })
 }
 
 // Alert tells every connected app (each shows a notification or not by
@@ -376,10 +431,12 @@ func (h *Hub) AlertWorded(sessionID, kind, title, detail, pushTitle, body string
 	}
 	a := proto.Alert{SessionID: sessionID, Kind: kind, Title: title, Detail: detail, Time: time.Now()}
 	connected := map[string]bool{}
-	h.each(func(c *client) {
-		connected[c.device.ID] = true
-		c.push(proto.PushAlert, a)
-	})
+	h.each(func(c *client) { connected[c.device.ID] = true })
+	h.eachSeeing(sessionID, func(c *client) { c.push(proto.PushAlert, a) })
+	projectID := ""
+	if s, err := h.Store.Session(sessionID); err == nil {
+		projectID = s.ProjectID
+	}
 	if h.Push == nil || !h.Push.Enabled() {
 		return
 	}
@@ -391,6 +448,9 @@ func (h *Hub) AlertWorded(sessionID, kind, title, detail, pushTitle, body string
 	}
 	for _, d := range h.Store.Devices() {
 		if d.APNsToken == "" || connected[d.ID] || proto.MuteActive(d.MuteUntil, now) {
+			continue
+		}
+		if d.Guest && h.grantsOf(d).session(sessionID, projectID) == "" {
 			continue
 		}
 		go func(d store.Device) {

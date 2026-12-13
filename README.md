@@ -13,6 +13,7 @@ Linux 서버에서 실행 중인 **Claude Code**를 macOS · Windows · iOS 앱 
 - **세션별 worktree를 씁니다.** Claude Code의 `claude -w`로 세션마다 격리된 브랜치에서 작업할 수 있고, 프로젝트별로 기본값을 정할 수 있습니다.
 - **Docker 모드가 있습니다.** 서버 설정에서 켜면 세션마다 컨테이너를 따로 띄워 실행합니다. 서버에는 프로젝트 파일만 두고, 개발 환경은 프로젝트의 `Sailfile`(Dockerfile 문법)로 정합니다. Sailfile이 없으면 앱에서 템플릿을 고르거나 직접 작성합니다.
 - **GitHub에서 바로 clone합니다.** 서버의 `gh` 로그인으로 저장소 목록을 보여주고 clone합니다. 앱은 GitHub 토큰을 받지 않습니다.
+- **세션이나 프로젝트 하나만 공유합니다.** 서버 전체를 넘기지 않고, 고른 세션이나 프로젝트만 다른 사람에게 보여 줍니다. 받는 사람은 링크를 브라우저에서 바로 열거나(같은 앱이 웹으로 뜹니다) Halyard 앱에 추가합니다. 보기 전용 · 승인 불가(메시지만) · 전체 권한(승인·터미널·`!` 명령) 중에서 고르고, 언제든 끝낼 수 있습니다.
 - **PC 우선 화면입니다.** 다크 테마 3단 레이아웃(프로젝트 트리 · 세션 탭 · 정보 패널), ⌘K 명령 팔레트, 단축키를 갖췄고 폰에서도 같은 화면을 씁니다.
 
 ```
@@ -53,7 +54,8 @@ sailboat pair                     # QR 코드와 rcl:// 링크 출력 (5분간 �
 ```sh
 make test          # Go 테스트(가짜 claude로 하는 종단 간 테스트 포함) + Flutter 테스트 + Dart↔Go 상호운용 테스트
 make sailboat          # server/sailboat 빌드
-make release       # linux/amd64, linux/arm64 바이너리를 dist/에 생성
+make web sailboat      # 공유 링크를 브라우저에서 여는 웹 앱(Flutter web)까지 넣어 빌드
+make web release   # linux/amd64, linux/arm64 바이너리를 dist/에 생성 (web을 빼면 웹 앱 없이 빌드)
 ```
 
 테스트는 실제 `claude` 대신 가짜 claude(`server/e2e/fakeclaude_test.go`)를 씁니다. 그래서 테스트를 돌려도 구독 사용량이 들지 않습니다.

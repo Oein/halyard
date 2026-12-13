@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'os.dart';
 
 /// A file downloaded: in [file], which is then the caller's to move or
 /// delete, or in memory as [bytes] where nothing is kept on disk.
@@ -38,8 +39,8 @@ class DownloadPart {
   static Future<Directory?> Function() folder = _folder;
 
   static Future<Directory?> _folder() async {
-    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return null;
-    return Directory('${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}downloads');
+    if (kIsWeb || Os.environment.containsKey('FLUTTER_TEST')) return null;
+    return Directory('${(await getApplicationCacheDirectory()).path}${Os.pathSeparator}downloads');
   }
 
   /// How long a part waits for its download to be asked for again.
@@ -118,7 +119,7 @@ class DownloadPart {
     await drop();
     this.size = size;
     this.modTime = modTime;
-    _file = File('${_dir.path}${Platform.pathSeparator}$_key.$size.${modTime ?? 0}.part');
+    _file = File('${_dir.path}${Os.pathSeparator}$_key.$size.${modTime ?? 0}.part');
     _out = await _file!.open(mode: FileMode.write);
   }
 

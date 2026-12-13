@@ -2,6 +2,7 @@
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import '../platform/os.dart';
 
 /// A file to send: read as a stream, so a large one never sits whole in
 /// memory.
@@ -11,7 +12,7 @@ class UploadSource {
   UploadSource.bytes(this.name, Uint8List data) : length = (() async => data.length), open = (() => Stream.value(data));
 
   UploadSource.file(String path, {String? name})
-    : name = name ?? path.split(Platform.pathSeparator).last,
+    : name = name ?? path.split(Os.pathSeparator).last,
       length = File(path).length,
       open = (() => File(path).openRead());
 

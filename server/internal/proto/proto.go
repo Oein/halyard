@@ -36,6 +36,9 @@ const (
 	ErrNotFound   = "not_found"
 	ErrConflict   = "conflict"
 	ErrInternal   = "internal"
+	// ErrForbidden: a guest (someone a session or project was shared with)
+	// asked for something its share does not cover.
+	ErrForbidden = "forbidden"
 	// ErrSailfileMissing: session.create in Docker mode, for a project
 	// without a Sailfile. The app offers one (sailfile.templates,
 	// sailfile.put) and asks again.
@@ -66,6 +69,7 @@ const (
 	PushSessionBtw         = "session.btw"         // SessionBtw, subscribers only
 	PushPortData           = "port.data"           // PortData, the stream's opener only
 	PushPortClosed         = "port.closed"         // PortClosed: the server side closed the stream
+	PushSharesChanged      = "shares.changed"      // []ShareInfo, owners only
 	PushAlert              = "alert"               // Alert, everyone
 )
 
@@ -490,6 +494,51 @@ type ServerInfo struct {
 	ContainerRetentionMinutes int `json:"containerRetentionMinutes"`
 	// Sailfiles: the server knows Docker mode at all.
 	Sailfiles bool `json:"sailfiles,omitempty"`
+	// Shares: the server can share a session or a project (share.*).
+	Shares bool `json:"shares,omitempty"`
+	// Guest is set for a connection that came in through a share: what it
+	// reaches. Everything else on the server is hidden from it.
+	Guest *GuestInfo `json:"guest,omitempty"`
+}
+
+// GuestInfo is what a guest connection was given.
+type GuestInfo struct {
+	Grants []GuestGrant `json:"grants"`
+}
+
+// GuestGrant is one shared session or project and what the guest may do
+// there: "view" reads; "chat" also sends messages and answers questions,
+// but approves nothing; "full" also approves requests, runs "!" commands
+// and uses the session's terminal.
+type GuestGrant struct {
+	Kind     string `json:"kind"` // session, project
+	TargetID string `json:"targetId"`
+	Role     string `json:"role"`
+}
+
+// ShareCreateParams shares a session or a project (share.create).
+type ShareCreateParams struct {
+	Kind     string `json:"kind"`
+	TargetID string `json:"targetId"`
+	Role     string `json:"role"` // view (default), chat, full
+}
+
+// ShareInfo is a share as its owner sees it. WebURL opens it in a
+// browser and AppURI in the Halyard app; both are empty while the server
+// has no public address.
+type ShareInfo struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	TargetID  string    `json:"targetId"`
+	Title     string    `json:"title"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"createdAt"`
+	WebURL    string    `json:"webUrl,omitempty"`
+	AppURI    string    `json:"appUri,omitempty"`
+	// Devices is how many apps joined through it, Online how many guests
+	// (apps and browsers) are connected now.
+	Devices int `json:"devices"`
+	Online  int `json:"online"`
 }
 
 // ServerSetDockerModeParams sets ServerInfo.DockerMode.
@@ -1082,6 +1131,8 @@ type DeviceInfo struct {
 	Current   bool      `json:"current"`
 	Push      bool      `json:"push"`
 	Connected bool      `json:"connected"`
+	// Guest: joined through a share, and reaches only what was shared.
+	Guest bool `json:"guest,omitempty"`
 }
 
 type PushRegisterParams struct {

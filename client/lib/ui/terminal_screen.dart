@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -16,6 +15,7 @@ import '../state/session_controller.dart';
 import 'theme.dart';
 import 'themes.dart';
 import 'widgets.dart';
+import '../platform/os.dart';
 
 /// The raw Claude Code TUI: a panel under the conversation on desktop.
 class TerminalPanel extends StatefulWidget {
@@ -49,7 +49,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
   String? _error;
 
   void _openLinkAt(CellOffset cell) {
-    final mod = Platform.isMacOS ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
+    final mod = Os.macKeys ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
     if (!mod && !_touch) return;
     final url = urlAt(widget.ctl.terminal, cell);
     final uri = url == null ? null : Uri.tryParse(url);
@@ -63,7 +63,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
     }
   }
 
-  static bool get _mac => !kIsWeb && Platform.isMacOS;
+  static bool get _mac => !kIsWeb && Os.isMacOS;
 
   final _viewKey = GlobalKey<TerminalViewState>();
   MouseCursor _cursor = SystemMouseCursors.text;
@@ -162,7 +162,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
     }
   }
 
-  static bool get _touch => !kIsWeb && (Platform.isIOS || Platform.isAndroid);
+  static bool get _touch => !kIsWeb && (Os.isIOS || Os.isAndroid);
 
   @override
   void initState() {
@@ -281,7 +281,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                     // iOS's e-mail keyboard (xterm's default, to keep autocorrect
                     // off) may not offer other languages: a plain one, with
                     // autocorrect, suggestions and smart punctuation off.
-                    keyboardType: !kIsWeb && Platform.isIOS ? TextInputType.text : TextInputType.emailAddress,
+                    keyboardType: !kIsWeb && Os.isIOS ? TextInputType.text : TextInputType.emailAddress,
                     // ⌘/Ctrl-click on a link opens it, as in other terminals.
                     onTapUp: (_, cell) => _openLinkAt(cell),
                     // A right click the program does not take: copy, paste, clear.

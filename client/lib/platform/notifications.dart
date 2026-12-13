@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:window_manager/window_manager.dart';
+import 'os.dart';
 
 /// Shows notifications. [instance] is the one the app uses; tests put a
 /// fake there, since the plugin has no platform side under `flutter test`.
@@ -61,7 +62,7 @@ class PluginNotifications extends Notifications {
   Future<bool>? _ready;
 
   @override
-  bool get supported => !kIsWeb && (Platform.isMacOS || Platform.isAndroid || Platform.isWindows);
+  bool get supported => !kIsWeb && (Os.isMacOS || Os.isAndroid || Os.isWindows);
 
   @override
   Future<void> init({void Function(String payload)? onTap}) async {
@@ -116,7 +117,7 @@ class PluginNotifications extends Notifications {
 
   /// The app's icon in the Windows build's assets, for the toasts.
   static String? _windowsIcon() {
-    if (kIsWeb || !Platform.isWindows) return null;
+    if (kIsWeb || !Os.isWindows) return null;
     final dir = File(Platform.resolvedExecutable).parent.path;
     final f = File('$dir\\data\\flutter_assets\\assets\\icon.png');
     return f.existsSync() ? f.path : null;
@@ -124,11 +125,11 @@ class PluginNotifications extends Notifications {
 
   /// Desktop: the window comes forward for the session clicked.
   static Future<void> _toFront() async {
-    if (kIsWeb || !(Platform.isMacOS || Platform.isWindows)) return;
+    if (kIsWeb || !(Os.isMacOS || Os.isWindows)) return;
     try {
       // As the menu bar item opens it: back in the Dock too, when it was
       // hidden there (tray.dart).
-      if (Platform.isMacOS) await windowManager.setSkipTaskbar(false);
+      if (Os.isMacOS) await windowManager.setSkipTaskbar(false);
       await windowManager.show();
       await windowManager.focus();
     } catch (_) {
@@ -140,12 +141,12 @@ class PluginNotifications extends Notifications {
   Future<bool> requestPermission() async {
     if (!supported) return false;
     try {
-      if (Platform.isAndroid) {
+      if (Os.isAndroid) {
         final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
         // Android 13 and later ask; older ones answer from the settings.
         return await android?.requestNotificationsPermission() ?? await android?.areNotificationsEnabled() ?? false;
       }
-      if (Platform.isMacOS) {
+      if (Os.isMacOS) {
         final mac = _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
         return await mac?.requestPermissions(alert: true, sound: true) ?? false;
       }
@@ -159,7 +160,7 @@ class PluginNotifications extends Notifications {
   }
 
   @override
-  bool get keepsTransfers => !kIsWeb && Platform.isAndroid;
+  bool get keepsTransfers => !kIsWeb && Os.isAndroid;
 
   static const _transferId = 2;
 

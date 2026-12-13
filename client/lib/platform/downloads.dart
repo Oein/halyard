@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'reveal.dart';
+import 'os.dart';
 
 /// A file saved to the Downloads folder.
 class SavedDownload {
@@ -29,14 +30,14 @@ class Downloads {
   static Future<SavedDownload?> Function(String name, Uint8List bytes) save = _save;
 
   /// What the folder downloads go to is called, for "saved to …".
-  static String get folderName => !kIsWeb && Platform.isIOS ? '파일 앱의 Halyard 폴더' : '다운로드 폴더';
+  static String get folderName => !kIsWeb && Os.isIOS ? '파일 앱의 Halyard 폴더' : '다운로드 폴더';
 
   /// The folder downloads go to, where it is one the app writes files to
   /// itself: Downloads on a computer, and on iOS the app's Documents, which
   /// the Files app shows under "On My iPhone" (see Info.plist).
   static Future<Directory?> _folder() async {
-    if (Platform.isIOS) return getApplicationDocumentsDirectory();
-    if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) return getDownloadsDirectory();
+    if (Os.isIOS) return getApplicationDocumentsDirectory();
+    if (Os.isMacOS || Os.isWindows || Os.isLinux) return getDownloadsDirectory();
     return null;
   }
 
@@ -45,7 +46,7 @@ class Downloads {
   /// older): the caller asks where to save instead.
   static Future<SavedDownload?> _save(String name, Uint8List bytes) async {
     if (kIsWeb) return null;
-    if (Platform.isAndroid) {
+    if (Os.isAndroid) {
       // The public Downloads collection, through MediaStore: no permission
       // to ask for from Android 10 on.
       final saved = await _channel.invokeMethod<String>('save', {'name': safeName(name), 'bytes': bytes});
@@ -65,7 +66,7 @@ class Downloads {
   /// such folder to write to without asking.
   static Future<SavedDownload?> _saveFile(String name, File file) async {
     if (kIsWeb) return null;
-    if (Platform.isAndroid) {
+    if (Os.isAndroid) {
       // Copied there by the system's side, stream to stream.
       final saved = await _channel.invokeMethod<String>('saveFile', {'name': safeName(name), 'path': file.path});
       if (saved == null) return null;
@@ -84,7 +85,7 @@ class Downloads {
   /// had again, and would take the room of what is not. The folder is
   /// marked for what is put in it later, and the file for itself.
   static Future<SavedDownload> _saved(Directory dir, File file) async {
-    if (Platform.isIOS) {
+    if (Os.isIOS) {
       try {
         await _channel.invokeMethod<void>('keepFromBackup', {
           'paths': [dir.path, file.path],
@@ -101,14 +102,14 @@ class Downloads {
   static Future<bool> reveal(SavedDownload saved) async {
     final path = saved.path;
     if (path == null) return false;
-    if (Platform.isIOS) {
+    if (Os.isIOS) {
       try {
         return await launchUrl(filesAppUri(File(path).parent.path), mode: LaunchMode.externalApplication);
       } catch (_) {
         return false;
       }
     }
-    return revealFolder(Platform.isMacOS ? path : File(path).parent.path);
+    return revealFolder(Os.isMacOS ? path : File(path).parent.path);
   }
 
   /// What opens the iOS Files app at [dir], a folder it shows.
@@ -138,7 +139,7 @@ class Downloads {
     final stem = dot > 0 ? safe.substring(0, dot) : safe;
     final ext = dot > 0 ? safe.substring(dot) : '';
     for (var n = 0; ; n++) {
-      final file = File('${dir.path}${Platform.pathSeparator}${n == 0 ? safe : '$stem ($n)$ext'}');
+      final file = File('${dir.path}${Os.pathSeparator}${n == 0 ? safe : '$stem ($n)$ext'}');
       try {
         // Fails when it is there already, whoever made it in the meantime.
         await file.create(exclusive: true);
@@ -162,7 +163,7 @@ class Downloads {
   /// may be named what this one does not allow.
   static String safeName(String name) {
     var safe = name.replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_');
-    if (!kIsWeb && Platform.isWindows) {
+    if (!kIsWeb && Os.isWindows) {
       safe = safe.replaceAll(RegExp(r'[<>:"|?*]'), '_').replaceAll(RegExp(r'[. ]+$'), '');
     }
     return safe.isEmpty || safe == '.' || safe == '..' ? 'download' : safe;

@@ -3,7 +3,6 @@
 // behind it. iOS gives the app about half a minute more to run; a transfer
 // that takes longer stands still until the app is back, and goes on then.
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +10,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/transfer.dart';
 import 'notifications.dart';
+import 'os.dart';
 
 class BackgroundTransfer {
   BackgroundTransfer._(this._label, this._shown);
@@ -24,7 +24,7 @@ class BackgroundTransfer {
   static BackgroundTransfer? start(String label, {int? size}) {
     final n = Notifications.instance;
     final shown = n.keepsTransfers;
-    if (!shown && (kIsWeb || !Platform.isIOS)) return null;
+    if (!shown && (kIsWeb || !Os.isIOS)) return null;
     if (_running++ == 0 && !shown) unawaited(_ios.invokeMethod<void>('begin').catchError(_ignore));
     if (shown) unawaited(n.showTransfer(title: label, body: size == null ? '' : formatSize(size)));
     return BackgroundTransfer._(label, shown);

@@ -1,7 +1,6 @@
 // Ports listening on the server, forwarded here to preview in the app or
 // open in a browser.
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,9 +13,10 @@ import '../state/server_conn.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import '../platform/os.dart';
 
 /// Whether this platform can show a page inside the app.
-bool get canPreviewInApp => Platform.isMacOS || Platform.isIOS || Platform.isAndroid;
+bool get canPreviewInApp => Os.isMacOS || Os.isIOS || Os.isAndroid;
 
 void showPorts(BuildContext context, ServerConn conn, {String? cwd}) =>
     showPanel<void>(context, PortsScreen(conn: conn, cwd: cwd), width: 640, height: 600);

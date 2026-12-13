@@ -2,7 +2,6 @@
 // as compact log rows that expand to their input and output.
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -21,6 +20,7 @@ import 'stream_text.dart';
 import 'theme.dart';
 import 'widgets.dart';
 import 'workflows.dart';
+import '../platform/os.dart';
 
 sealed class TimelineItem {
   int get seq;
@@ -906,7 +906,7 @@ class MarkdownText extends StatelessWidget {
           if (href == null) return;
           final uri = Uri.tryParse(href);
           final web = uri != null && const {'http', 'https', 'mailto'}.contains(uri.scheme);
-          final mod = Platform.isMacOS
+          final mod = Os.macKeys
               ? HardwareKeyboard.instance.isMetaPressed
               : HardwareKeyboard.instance.isControlPressed;
           // localhost is the server's own: open it through the connection,

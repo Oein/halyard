@@ -1,4 +1,3 @@
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +18,7 @@ import 'share_server.dart';
 import 'theme_editor.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import '../platform/os.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.conn, this.commands = const []});
@@ -125,12 +125,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               if (AppTray.supported)
                 SwitchListTile(
-                  title: Text(Platform.isMacOS ? '창을 닫아도 메뉴 막대에 남기' : '창을 닫아도 알림 영역에 남기'),
+                  title: Text(Os.isMacOS ? '창을 닫아도 메뉴 막대에 남기' : '창을 닫아도 알림 영역에 남기'),
                   subtitle: const Text('창을 닫으면 앱이 아이콘으로 남아 계속 돌고, 알림도 계속 옵니다. 아이콘 메뉴에서 다시 열거나 종료합니다.'),
                   value: app.keepInTray,
                   onChanged: app.setKeepInTray,
                 ),
-              if (!kIsWeb && Platform.isMacOS)
+              if (!kIsWeb && Os.isMacOS)
                 SwitchListTile(
                   title: const Text('macOS 기본 전체 화면 사용'),
                   subtitle: const Text(
@@ -612,6 +612,7 @@ class _ServerDevicesState extends State<_ServerDevices> {
                   leading: Icon(d.current ? Icons.laptop_mac : Icons.devices_other, size: 18),
                   title: Text(d.current ? '${d.name} (이 기기)' : d.name),
                   subtitle: Text([
+                    if (d.guest) '손님 (공유받은 것만)',
                     switch (d.connected) {true => '접속 중', false => '오프라인', null => '접속 상태 확인 불가'},
                     if (d.lastSeen != null) '마지막 접속 ${ago(d.lastSeen)}',
                     if (d.push) '푸시',

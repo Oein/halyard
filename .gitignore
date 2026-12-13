@@ -2,6 +2,8 @@
 # Go
 /server/sailboat
 /dist/
+# The app built for the web, embedded by "make web"
+/server/internal/api/web/app/
 
 # Flutter
 client/.dart_tool/

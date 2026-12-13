@@ -23,6 +23,7 @@ import 'local_server.dart';
 import 'notices.dart';
 import '../platform/download_parts.dart';
 import 'server_conn.dart';
+import '../platform/os.dart';
 
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
   AppState._(this._storage, this.identity, this.servers, this.deviceName, this.themeMode);
@@ -514,7 +515,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _tellNativeFullScreen() async {
-    if (kIsWeb || !Platform.isMacOS) return;
+    if (kIsWeb || !Os.isMacOS) return;
     try {
       await const MethodChannel('remote_cl/window').invokeMethod('setNativeFullScreen', nativeFullScreen);
     } catch (_) {

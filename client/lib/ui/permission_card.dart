@@ -32,11 +32,41 @@ class PermissionCard extends StatelessWidget {
       ),
       child: switch (req.kind) {
         'question' => _QuestionForm(ctl: ctl, req: req),
+        // A guest without full access answers questions and approves nothing.
+        _ when !ctl.server.fullAccess(ctl.info) => _OwnersToAnswer(req: req),
         'trust' => _Trust(ctl: ctl, req: req),
         'menu' when req.input?['kind'] == 'plan' => _PlanMenu(ctl: ctl, req: req),
         'menu' => _Menu(ctl: ctl, req: req),
         _ => _ToolPermission(ctl: ctl, req: req, compact: compact),
       },
+    );
+  }
+}
+
+/// A request this device may not answer: what is asked, and who can.
+class _OwnersToAnswer extends StatelessWidget {
+  const _OwnersToAnswer({required this.req});
+  final PermissionRequest req;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final what = switch (req.kind) {
+      'trust' => '폴더 신뢰 요청',
+      'menu' => (req.input?['title'] as String?) ?? '선택 요청',
+      _ => '${req.toolName ?? '도구'} 실행 승인 요청',
+    };
+    return Row(
+      children: [
+        Icon(Icons.lock_outline, size: 16, color: p.amber),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            '$what · 전체 권한이 있는 사람의 승인을 기다리는 중입니다.',
+            style: TextStyle(fontSize: 12.5, color: p.text),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -1,4 +1,3 @@
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +10,7 @@ import '../state/local_server.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import '../platform/os.dart';
 
 /// Adds a server by scanning the QR code from `sailboat pair`, or pasting its
 /// rcl:// link.
@@ -34,7 +34,7 @@ class _PairScreenState extends State<PairScreen> {
   bool _scanning = false;
   bool _busy = false;
 
-  static bool get _canScan => !kIsWeb && (Platform.isIOS || Platform.isMacOS || Platform.isAndroid);
+  static bool get _canScan => !kIsWeb && (Os.isIOS || Os.isMacOS || Os.isAndroid);
 
   @override
   void initState() {

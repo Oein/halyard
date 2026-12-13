@@ -4,19 +4,19 @@
 // page, a sheet or a dialog clear of the navigation bar, nor a page without
 // an app bar clear of the status bar. The app keeps out of the system bars
 // at its root instead, and paints what is under them.
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'theme.dart';
+import '../platform/os.dart';
 
 /// Overrides whether the app keeps out of the system bars (tests).
 @visibleForTesting
 bool? debugKeepsOutOfSystemBars;
 
-bool get keepsOutOfSystemBars => debugKeepsOutOfSystemBars ?? (!kIsWeb && Platform.isAndroid);
+bool get keepsOutOfSystemBars => debugKeepsOutOfSystemBars ?? (!kIsWeb && Os.isAndroid);
 
 /// Lays [child] out clear of the status bar, the navigation bar and the
 /// display cutouts. What is under the status bar takes the app bars' color,

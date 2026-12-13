@@ -603,7 +603,16 @@ class ServerInfo {
     this.dockerMode = false,
     this.dockerProblem,
     this.containerRetentionMinutes = 0,
+    this.shares = false,
+    this.guest,
   });
+
+  /// The server can share a session or a project with other people.
+  final bool shares;
+
+  /// What this connection was given, when it came in through a share;
+  /// null for the owner's devices.
+  final List<GuestGrant>? guest;
 
   /// A stopped Docker session's container is removed after this long; 0:
   /// kept with the session.
@@ -635,6 +644,10 @@ class ServerInfo {
   final bool checkedFileWrites;
 
   factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
+    shares: j['shares'] as bool? ?? false,
+    guest: j['guest'] is Map
+        ? [for (final g in (j['guest'] as Map)['grants'] as List? ?? const []) GuestGrant.fromJson(g as Map<String, dynamic>)]
+        : null,
     muteUntil: (j['muteUntil'] as num?)?.toInt() ?? 0,
     idleStopMinutes: (j['idleStopMinutes'] as num?)?.toInt() ?? 0,
     sailfiles: j['sailfiles'] as bool? ?? false,
@@ -733,6 +746,7 @@ class DeviceInfo {
     required this.current,
     required this.push,
     this.connected,
+    this.guest = false,
   });
   final String id;
   final String name;
@@ -742,6 +756,9 @@ class DeviceInfo {
   final bool push;
   final bool? connected;
 
+  /// Joined through a share: reaches only what was shared.
+  final bool guest;
+
   factory DeviceInfo.fromJson(Map<String, dynamic> j) => DeviceInfo(
     id: j['id'] as String,
     name: j['name'] as String? ?? '',
@@ -750,6 +767,80 @@ class DeviceInfo {
     current: j['current'] as bool? ?? false,
     push: j['push'] as bool? ?? false,
     connected: j['connected'] as bool?,
+    guest: j['guest'] as bool? ?? false,
+  );
+}
+
+/// What a guest may do in a shared session or project.
+enum ShareRole {
+  /// Read the conversation.
+  view,
+
+  /// Also send messages and answer the agent's questions; approves nothing.
+  chat,
+
+  /// Also approve requests, run "!" commands and use the session's
+  /// terminal: all the session offers.
+  full;
+
+  /// What an unknown role (a newer server's) falls back to: the least.
+  static ShareRole parse(Object? s) => values.where((r) => r.name == s).firstOrNull ?? view;
+}
+
+/// One session or project shared with this (guest) connection.
+class GuestGrant {
+  GuestGrant({required this.project, required this.targetId, required this.role});
+
+  /// A whole project; otherwise one session.
+  final bool project;
+  final String targetId;
+  final ShareRole role;
+
+  factory GuestGrant.fromJson(Map<String, dynamic> j) => GuestGrant(
+    project: j['kind'] == 'project',
+    targetId: j['targetId'] as String? ?? '',
+    role: ShareRole.parse(j['role']),
+  );
+}
+
+/// A session or project the owner shares: whoever has [webUrl] opens it in
+/// a browser, and [appUri] in the app.
+class ShareInfo {
+  ShareInfo({
+    required this.id,
+    required this.project,
+    required this.targetId,
+    required this.title,
+    required this.role,
+    this.webUrl,
+    this.appUri,
+    this.devices = 0,
+    this.online = 0,
+  });
+  final String id;
+  final bool project;
+  final String targetId;
+  final String title;
+  final ShareRole role;
+
+  /// Null while the server has no public address.
+  final String? webUrl, appUri;
+
+  /// Apps that joined through it, and guests connected now.
+  final int devices, online;
+
+  static String? _link(Object? s) => s is String && s.isNotEmpty ? s : null;
+
+  factory ShareInfo.fromJson(Map<String, dynamic> j) => ShareInfo(
+    id: j['id'] as String,
+    project: j['kind'] == 'project',
+    targetId: j['targetId'] as String? ?? '',
+    title: j['title'] as String? ?? '',
+    role: ShareRole.parse(j['role']),
+    webUrl: _link(j['webUrl']),
+    appUri: _link(j['appUri']),
+    devices: (j['devices'] as num?)?.toInt() ?? 0,
+    online: (j['online'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -937,6 +1028,18 @@ class PairLink {
   final String? name;
   final String serverId;
   final String? rendezvous;
+
+  /// The link in the address of a shared page, `<server>/share#k=…&c=…`:
+  /// the server is the one the page came from. Null when [page] has none.
+  static PairLink? fromSharePage(Uri page) {
+    final q = Uri.splitQueryString(page.fragment);
+    if (!q.containsKey('k') || !q.containsKey('c')) return null;
+    try {
+      return parse(Uri(scheme: 'rcl', host: 'pair', queryParameters: {...q, 'u': page.origin}).toString());
+    } on FormatException {
+      return null;
+    }
+  }
 
   static PairLink parse(String s) {
     final uri = Uri.tryParse(s.trim());

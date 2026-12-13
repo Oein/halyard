@@ -5,8 +5,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/noise.dart';
+import '../platform/os.dart';
 
 class ServerProfile {
   ServerProfile({
@@ -44,7 +46,7 @@ class ServerProfile {
   /// "이 Mac" ("이 PC" on Windows) until its owner names it.
   String get label {
     if (alias?.trim().isNotEmpty ?? false) return alias!.trim();
-    return local && (name.isEmpty || name == Platform.localHostname) ? (Platform.isWindows ? '이 PC' : '이 Mac') : name;
+    return local && (name.isEmpty || name == Platform.localHostname) ? (Os.isWindows ? '이 PC' : '이 Mac') : name;
   }
 
   /// The server's own name when an alias stands in for it.
@@ -83,10 +85,24 @@ abstract class KeyValueStore {
   Future<void> delete(String key);
 
   static Future<KeyValueStore> open() async {
+    if (kIsWeb) return _BrowserStore(await SharedPreferences.getInstance());
     final file = await _FileStore.open();
-    if (kIsWeb || Platform.isLinux) return file;
+    if (Os.isLinux) return file;
     return _SecureStore(file);
   }
+}
+
+/// The browser's storage for this site (localStorage).
+class _BrowserStore implements KeyValueStore {
+  _BrowserStore(this._prefs);
+  final SharedPreferences _prefs;
+
+  @override
+  Future<String?> read(String key) async => _prefs.getString(key);
+  @override
+  Future<void> write(String key, String value) => _prefs.setString(key, value);
+  @override
+  Future<void> delete(String key) => _prefs.remove(key);
 }
 
 class _SecureStore implements KeyValueStore {
@@ -136,7 +152,7 @@ class _FileStore implements KeyValueStore {
     final dir = await getApplicationSupportDirectory();
     await dir.create(recursive: true);
     final f = File('${dir.path}/remote-cl.json');
-    if (Platform.isMacOS && !await f.exists()) await _fromSandbox(dir, f);
+    if (Os.isMacOS && !await f.exists()) await _fromSandbox(dir, f);
     var data = <String, String>{};
     if (await f.exists()) {
       try {
@@ -149,7 +165,7 @@ class _FileStore implements KeyValueStore {
   /// Earlier macOS builds were sandboxed and kept this file in the app's
   /// container; bring it over so paired servers survive the move.
   static Future<void> _fromSandbox(Directory dir, File f) async {
-    final home = Platform.environment['HOME'] ?? '';
+    final home = Os.environment['HOME'] ?? '';
     if (home.isEmpty || !dir.path.startsWith(home) || dir.path.contains('/Library/Containers/')) return;
     final bundle = dir.path.split('/').last;
     final old = File('$home/Library/Containers/$bundle/Data${dir.path.substring(home.length)}/remote-cl.json');
@@ -167,7 +183,7 @@ class _FileStore implements KeyValueStore {
     final next = _saving.then((_) async {
       final tmp = File('${_file.path}.tmp');
       await tmp.writeAsString(jsonEncode(_data), flush: true);
-      if (!Platform.isWindows) {
+      if (!Os.isWindows) {
         await Process.run('chmod', ['600', tmp.path]);
       }
       await tmp.rename(_file.path);

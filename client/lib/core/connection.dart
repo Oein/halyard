@@ -8,6 +8,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:web_socket_channel/io.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'models.dart';
 import 'noise.dart';
@@ -50,7 +51,12 @@ Map<String, dynamic>? _inflateAndDecode(List<int> msg) => _decodeMessage(_thorou
 /// [work] on [data] off the UI isolate, for a message large enough to
 /// stall the app. Out here, where the closure takes nothing of a
 /// connection along to the other isolate.
-Future<T> _apart<T>(T Function(List<int>) work, List<int> data) => Isolate.run(() => work(data));
+Future<T> _apart<T>(T Function(List<int>) work, List<int> data) =>
+    onWeb ? Future.sync(() => work(data)) : Isolate.run(() => work(data));
+
+/// In a browser: no isolates to move work to, and no zlib to compress
+/// messages with, so none is asked for there.
+const onWeb = bool.fromEnvironment('dart.library.js_interop');
 
 class Push {
   Push(this.event, this.data);
@@ -86,7 +92,7 @@ class RclConnection {
   /// Whether the two sides agreed to compress messages.
   final bool compressed;
 
-  final IOWebSocketChannel _ws;
+  final WebSocketChannel _ws;
   final CipherState _send;
   final CipherState _recv;
   final Map<String, dynamic> welcome;
@@ -114,11 +120,13 @@ class RclConnection {
     String app = 'remote-cl',
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    final ws = IOWebSocketChannel.connect(
-      Uri.parse(wsUrl(baseUrl)),
-      pingInterval: const Duration(seconds: 20),
-      connectTimeout: timeout,
-    );
+    final ws = onWeb
+        ? WebSocketChannel.connect(Uri.parse(wsUrl(baseUrl)))
+        : IOWebSocketChannel.connect(
+            Uri.parse(wsUrl(baseUrl)),
+            pingInterval: const Duration(seconds: 20),
+            connectTimeout: timeout,
+          );
     try {
       await ws.ready.timeout(timeout);
     } catch (e) {
@@ -134,7 +142,7 @@ class RclConnection {
           if (pairCode != null && pairCode.isNotEmpty) 'pair': pairCode,
           'protocol': protocolVersion,
           'app': app,
-          'deflate': true,
+          'deflate': !onWeb,
         }),
       );
       ws.sink.add(await hs.writeMessage1(hello));

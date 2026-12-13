@@ -1,9 +1,9 @@
 // APNs registration on iOS through a small platform channel implemented in
 // ios/Runner/AppDelegate.swift. Other platforms have no push support.
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'os.dart';
 
 class PushToken {
   PushToken(this.token, this.sandbox);
@@ -17,7 +17,7 @@ abstract final class PushRegistration {
   /// Asks for permission and returns the device token, or null when push
   /// is unavailable or declined.
   static Future<PushToken?> token() async {
-    if (kIsWeb || !Platform.isIOS) return null;
+    if (kIsWeb || !Os.isIOS) return null;
     try {
       final t = await _channel.invokeMethod<String>('register');
       if (t == null || t.isEmpty) return null;

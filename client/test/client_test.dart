@@ -85,6 +85,73 @@ class _UploadServer implements ServerConn {
 }
 
 void main() {
+  test('a shared page\'s address is a pairing link to the server it came from', () {
+    final key = base64Url.encode(Uint8List(32)).replaceAll('=', '');
+    final link = PairLink.fromSharePage(Uri.parse('https://rcl.example.com/share#c=tok_en-1&id=abc&k=$key&n=my+server'))!;
+    expect(link.url, 'https://rcl.example.com');
+    expect(link.code, 'tok_en-1');
+    expect(link.serverId, 'abc');
+    expect(link.name, 'my server');
+    expect(link.serverKey, Uint8List(32));
+    expect(PairLink.fromSharePage(Uri.parse('https://rcl.example.com/share')), isNull);
+    expect(PairLink.fromSharePage(Uri.parse('https://rcl.example.com/share#c=tok&k=short')), isNull);
+  });
+
+  test('a guest types only where a share lets it', () {
+    ServerConn conn(Map<String, dynamic> info) => ServerConn(
+      profile: ServerProfile(serverId: 's', name: 's', url: 'http://x', serverKey: Uint8List(32)),
+      identity: DhKeyPair(Uint8List(32), Uint8List(32)),
+      deviceName: 'test',
+      onProfileChanged: () async {},
+    )..info = ServerInfo.fromJson(info);
+    SessionInfo session(String id, String? project) =>
+        SessionInfo.fromJson({'id': id, 'projectId': ?project, 'scratch': project == null, 'state': 'idle'});
+
+    final owner = conn({'shares': true});
+    expect(owner.isGuest, isFalse);
+    expect(owner.canShare, isTrue);
+    expect(owner.canChat(session('a', null)), isTrue);
+
+    final guest = conn({
+      'shares': true,
+      'guest': {
+        'grants': [
+          {'kind': 'session', 'targetId': 'a', 'role': 'view'},
+          {'kind': 'project', 'targetId': 'p', 'role': 'chat'},
+        ],
+      },
+    });
+    expect(guest.isGuest, isTrue);
+    expect(guest.canShare, isFalse);
+    expect(guest.canChat(session('a', null)), isFalse);
+    expect(guest.canChat(session('b', 'p')), isTrue);
+    expect(guest.canChat(session('c', 'q')), isFalse);
+    expect(guest.canChat(null), isFalse);
+    // Typing is not approving: only a full share has the session's all.
+    expect(guest.fullAccess(session('b', 'p')), isFalse);
+    expect(owner.fullAccess(session('a', null)), isTrue);
+    final full = conn({
+      'guest': {
+        'grants': [
+          {'kind': 'session', 'targetId': 'a', 'role': 'view'},
+          {'kind': 'session', 'targetId': 'a', 'role': 'full'},
+          {'kind': 'project', 'targetId': 'p', 'role': 'someday'},
+        ],
+      },
+    });
+    expect(full.fullAccess(session('a', null)), isTrue);
+    expect(full.canChat(session('a', null)), isTrue);
+    expect(full.canChat(session('b', 'p')), isFalse, reason: 'an unknown role reads only');
+    expect(full.canCreateIn('p'), isFalse);
+    expect(guest.canCreateIn('p'), isTrue);
+
+    final share = ShareInfo.fromJson({'id': '1', 'kind': 'project', 'targetId': 'p', 'title': 'P', 'role': 'chat', 'webUrl': '', 'online': 2});
+    expect(share.project, isTrue);
+    expect(share.role, ShareRole.chat);
+    expect(share.webUrl, isNull);
+    expect(share.online, 2);
+  });
+
   test('stream chunks leave server-wide state alone unless metadata changes', () {
     final first = <String, dynamic>{
       'id': 'long',

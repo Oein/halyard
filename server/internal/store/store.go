@@ -5,6 +5,7 @@
 package store
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"os"
@@ -99,12 +100,38 @@ type Device struct {
 	APNsToken   string `json:"apnsToken,omitempty"`
 	APNsSandbox bool   `json:"apnsSandbox,omitempty"`
 	MuteUntil   int64  `json:"muteUntil,omitempty"`
+	// Guest: the device joined through a share link and reaches only what
+	// its Shares cover. A guest whose shares are all gone reaches nothing.
+	Guest  bool     `json:"guest,omitempty"`
+	Shares []string `json:"shares,omitempty"`
+}
+
+// Share kinds and roles.
+const (
+	ShareSession = "session"
+	ShareProject = "project"
+	RoleView     = "view" // read the conversation
+	RoleChat     = "chat" // also send messages and answer questions; approves nothing
+	RoleFull     = "full" // also approve requests, run "!" commands, use the session's terminal
+)
+
+// Share lets other people into one session or one project: in a browser
+// with the token, or in the app, which pairs with the token as a guest.
+type Share struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	TargetID  string    `json:"targetId"`
+	Role      string    `json:"role"`
+	Token     string    `json:"token"`
+	CreatedAt time.Time `json:"createdAt"`
+	CreatedBy string    `json:"createdBy,omitempty"` // device name
 }
 
 type state struct {
 	Projects map[string]*Project `json:"projects"`
 	Sessions map[string]*Session `json:"sessions"`
 	Devices  map[string]*Device  `json:"devices"`
+	Shares   map[string]*Share   `json:"shares,omitempty"`
 	// Name is what the owner calls this server; empty means its hostname.
 	Name string `json:"name,omitempty"`
 	// IdleStopMinutes stops a session's Claude once it has been idle this
@@ -149,6 +176,9 @@ func Open(path string) (*Store, error) {
 	}
 	if s.st.Devices == nil {
 		s.st.Devices = map[string]*Device{}
+	}
+	if s.st.Shares == nil {
+		s.st.Shares = map[string]*Share{}
 	}
 	return s, nil
 }
@@ -390,6 +420,92 @@ func (s *Store) DeleteDevice(id string) error {
 	}
 	delete(s.st.Devices, id)
 	return s.saveLocked()
+}
+
+// Shares
+
+func (s *Store) Shares() []Share {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Share, 0, len(s.st.Shares))
+	for _, x := range s.st.Shares {
+		out = append(out, *x)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
+}
+
+func (s *Store) Share(id string) (Share, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if x, ok := s.st.Shares[id]; ok {
+		return *x, true
+	}
+	return Share{}, false
+}
+
+// ShareByToken finds the share a link's token opens.
+func (s *Store) ShareByToken(token string) (Share, bool) {
+	if token == "" {
+		return Share{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var found *Share
+	for _, x := range s.st.Shares {
+		if subtle.ConstantTimeCompare([]byte(x.Token), []byte(token)) == 1 {
+			found = x
+		}
+	}
+	if found == nil {
+		return Share{}, false
+	}
+	return *found, true
+}
+
+func (s *Store) PutShare(x Share) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.Shares[x.ID] = &x
+	return s.saveLocked()
+}
+
+// DeleteShares removes shares and takes them from the guest devices that
+// joined through them; a guest left with none is removed too. It returns
+// the ids of the devices it changed or removed.
+func (s *Store) DeleteShares(ids ...string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	gone := map[string]bool{}
+	for _, id := range ids {
+		if _, ok := s.st.Shares[id]; ok {
+			gone[id] = true
+			delete(s.st.Shares, id)
+		}
+	}
+	if len(gone) == 0 {
+		return nil, nil
+	}
+	var touched []string
+	for id, d := range s.st.Devices {
+		if !d.Guest {
+			continue
+		}
+		kept := d.Shares[:0:0]
+		for _, sh := range d.Shares {
+			if !gone[sh] {
+				kept = append(kept, sh)
+			}
+		}
+		if len(kept) == len(d.Shares) {
+			continue
+		}
+		touched = append(touched, id)
+		if d.Shares = kept; len(kept) == 0 {
+			delete(s.st.Devices, id)
+		}
+	}
+	return touched, s.saveLocked()
 }
 
 // DockerMode reports whether new sessions run in containers.

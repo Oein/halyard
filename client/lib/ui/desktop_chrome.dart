@@ -3,7 +3,6 @@
 // come from one list of commands — the macOS menu bar on a Mac, a menu
 // inside the title bar on Windows and Linux, and keyboard shortcuts on all.
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -13,6 +12,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'theme.dart';
 import 'widgets.dart';
+import '../platform/os.dart';
 
 const titleBarHeight = 40.0;
 
@@ -37,7 +37,7 @@ Future<void> initDesktopWindow() async {
 /// Linux has no native frame once the title bar is hidden: draw edges to
 /// resize by.
 Widget desktopFrame(Widget child) {
-  if (!kIsWeb && Platform.isLinux) return VirtualWindowFrame(child: child);
+  if (!kIsWeb && Os.isLinux) return VirtualWindowFrame(child: child);
   return child;
 }
 
@@ -278,7 +278,7 @@ class MacMenuBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (kIsWeb || !Platform.isMacOS) return child;
+    if (kIsWeb || !Os.isMacOS) return child;
     return PlatformMenuBar(
       menus: [
         PlatformMenu(
@@ -389,7 +389,7 @@ class InBarMenu extends StatelessWidget {
 Future<void> Function() titleBarDoubleClick = _titleBarDoubleClick;
 
 Future<void> _titleBarDoubleClick() async {
-  if (!kIsWeb && Platform.isMacOS) {
+  if (!kIsWeb && Os.isMacOS) {
     try {
       await const MethodChannel('remote_cl/window').invokeMethod('titleBarDoubleClick');
       return;
@@ -467,7 +467,7 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final mac = !kIsWeb && Platform.isMacOS;
+    final mac = !kIsWeb && Os.isMacOS;
     final desktop = isDesktop;
     final brightness = Theme.of(context).brightness;
     final row = Row(

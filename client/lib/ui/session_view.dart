@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pasteboard/pasteboard.dart';
@@ -24,6 +25,7 @@ import 'agent_icon.dart';
 import 'ports_screen.dart';
 import 'notification_center.dart';
 import '../state/notices.dart';
+import 'share_dialog.dart';
 import 'shells.dart';
 import 'terminal_screen.dart';
 import 'sticky_fold.dart';
@@ -32,6 +34,7 @@ import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
 import 'workflows.dart';
+import '../platform/os.dart';
 
 /// Full-screen session, for phones.
 class SessionScreen extends StatelessWidget {
@@ -261,7 +264,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         _sendWhenSettled();
         return KeyEventResult.handled;
       }
-      final paste = Platform.isMacOS
+      final paste = Os.macKeys
           ? HardwareKeyboard.instance.isMetaPressed
           : HardwareKeyboard.instance.isControlPressed;
       if (paste && event.logicalKey == LogicalKeyboardKey.keyV && !HardwareKeyboard.instance.isShiftPressed) {
@@ -891,6 +894,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         await guard(context, ctl.kill);
       case 'resume':
         await guard(context, ctl.resume);
+      case 'share':
+        if (info == null) return;
+        await showShareDialog(context, widget.conn, targetId: info.id, project: false, title: info.title);
       case 'promote':
         final name = await promptText(
           context,
@@ -933,6 +939,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   }
 
   void _allowFirst() {
+    if (!widget.conn.fullAccess(ctl.info)) return;
     final r = ctl.pending.where((r) => r.kind == 'tool').firstOrNull;
     if (r != null) guard(context, () => ctl.respond(r, behavior: 'allow'));
   }
@@ -1273,7 +1280,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               child: SingleChildScrollView(
                 primary: false,
                 reverse: true,
-                child: _composer(context, info, compact, room: room, most: inputMax),
+                child: widget.conn.canChat(info)
+                    ? _composer(context, info, compact, room: room, most: inputMax)
+                    : const _ViewOnlyBar(),
               ),
             ),
           ),
@@ -1315,11 +1324,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         ],
       ),
       actions: [
-        IconBtn(
-          icon: _termView ? Icons.chat_bubble_outline : Icons.terminal,
-          tooltip: _termView ? '채팅으로 보기' : '터미널로 보기',
-          onPressed: () => _setTermView(!_termView),
-        ),
+        if (widget.conn.fullAccess(info))
+          IconBtn(
+            icon: _termView ? Icons.chat_bubble_outline : Icons.terminal,
+            tooltip: _termView ? '채팅으로 보기' : '터미널로 보기',
+            onPressed: () => _setTermView(!_termView),
+          ),
         IconBtn(icon: Icons.info_outline, tooltip: '세션 정보', onPressed: () => _showInspectorSheet(context)),
         if (NoticeScope.maybeOf(context) case final notices?) NotificationCenterButton(notices: notices),
         _moreMenu(info),
@@ -1349,7 +1359,21 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         onPressed: () async {
           final app = AppScope.maybeOf(context);
           final compactHeader = app?.compactHeader ?? false;
+          final guest = widget.conn.isGuest;
           final picked = await showAppMenu<String>(bc, [
+            // A guest has the conversation, and nothing else of the server.
+            if (guest) ...[
+              if (folded && app != null) menuItem('header', compactHeader ? '헤더 자세히' : '헤더 간단히'),
+              if (_latestGoal != null) menuItem('goal', '목표'),
+              if (info?.agents.isNotEmpty ?? false) menuItem('agents', '에이전트'),
+              if (info?.workflows.isNotEmpty ?? false) menuItem('workflows', '워크플로'),
+              if (!ctl.running && !ctl.fresh && widget.conn.canChat(info)) menuItem('resume', '재개'),
+              if (widget.conn.fullAccess(info)) ...[
+                if (folded && info != null && widget.conn.connected) menuItem('terminal', '터미널'),
+                menuItem('rename', '이름 바꾸기'),
+                if (ctl.running) menuItem('stop', '$_agentShort 멈추기'),
+              ],
+            ] else ...[
             if (folded && info != null && widget.conn.connected) menuItem('terminal', '터미널'),
             if (folded && app != null) menuItem('header', compactHeader ? '헤더 자세히' : '헤더 간단히'),
             menuItem('files', '파일 보기'),
@@ -1358,6 +1382,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             if (info?.agents.isNotEmpty ?? false) menuItem('agents', '에이전트'),
             if (info?.workflows.isNotEmpty ?? false) menuItem('workflows', '워크플로'),
             if (info?.tasks.isNotEmpty ?? false) menuItem('tasks', '백그라운드 작업'),
+            if (info != null && widget.conn.canShare)
+              menuItem('share', '공유…', checked: widget.conn.sharesOf(info.id).isNotEmpty),
             menuItem('rename', '이름 바꾸기'),
             if (ctl.running) menuItem('stop', '$_agentShort 멈추기') else if (!ctl.fresh) menuItem('resume', '재개'),
             if (info?.scratch ?? false) menuItem('promote', '프로젝트로 남기기…'),
@@ -1366,6 +1392,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             menuItem('archive', info?.archived ?? false ? '보관 해제' : '보관'),
             const PopupMenuDivider(),
             menuItem('delete', '삭제'),
+            ],
           ]);
           if (picked != null) await _menu(picked);
         },
@@ -1505,7 +1532,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 ),
                 const SizedBox(width: 6),
               ],
-              if (info == null || info.chat)
+              if (!widget.conn.fullAccess(info))
+                const SizedBox.shrink()
+              else if (info == null || info.chat)
                 _ViewSwitch(terminal: _termView, onChanged: _setTermView)
               else
                 Tooltip(
@@ -1517,7 +1546,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                   ),
                 ),
               const SizedBox(width: 4),
-              if (tight)
+              if (tight || widget.conn.isGuest)
                 const SizedBox.shrink()
               else if (w >= 680)
                 Tooltip(
@@ -1750,7 +1779,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     final label = effortLabels[current]?.$1 ?? current;
     final claude = info?.claude ?? true;
     final models = info?.models ?? const <ModelChoice>[];
-    final enabled = info != null && (ctl.running || ctl.fresh);
+    final enabled = info != null && (ctl.running || ctl.fresh) && widget.conn.fullAccess(info);
     final fast = info?.fastMode == true;
     final iconColor = enabled ? p.muted : p.idle;
     return _menuInk(
@@ -1927,7 +1956,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     final p = Palette.of(context);
     final mode = info?.permissionMode;
     final bypass = mode == PermissionMode.bypass;
-    final enabled = (ctl.running || ctl.fresh) && !_switchingMode;
+    final enabled = (ctl.running || ctl.fresh) && !_switchingMode && widget.conn.fullAccess(ctl.info);
     final outline = bypass
         ? p.red
         : enabled
@@ -2216,8 +2245,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               final w = box.maxWidth;
                               return Row(
                                 children: [
-                                  _composerIcon(Icons.attach_file, '파일 첨부', _attach),
-                                  const SizedBox(width: 2),
+                                  // A browser hands over no file paths to upload from.
+                                  if (!kIsWeb) ...[
+                                    _composerIcon(Icons.attach_file, '파일 첨부', _attach),
+                                    const SizedBox(width: 2),
+                                  ],
                                   if (w >= 460)
                                     OutlinedButton(
                                       style: _rowButton(OutlinedButton.styleFrom()),
@@ -3214,6 +3246,35 @@ class _PendingCardsState extends State<_PendingCards> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// In place of the input, for a guest who may only read the session.
+class _ViewOnlyBar extends StatelessWidget {
+  const _ViewOnlyBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.visibility_outlined, size: 16, color: p.muted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('보기 전용으로 공유받은 세션입니다. 메시지를 보낼 수 없습니다.', style: TextStyle(fontSize: 12, color: p.muted)),
+          ),
+        ],
       ),
     );
   }

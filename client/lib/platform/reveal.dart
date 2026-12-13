@@ -3,14 +3,15 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'os.dart';
 
 /// The file manager's name, for "Open in …"; null where there is none to
 /// open (a phone, the web).
 String? get fileManagerName {
   if (kIsWeb) return null;
-  if (Platform.isMacOS) return 'Finder';
-  if (Platform.isWindows) return '탐색기';
-  if (Platform.isLinux) return '파일 관리자';
+  if (Os.isMacOS) return 'Finder';
+  if (Os.isWindows) return '탐색기';
+  if (Os.isLinux) return '파일 관리자';
   return null;
 }
 
@@ -18,12 +19,12 @@ String? get fileManagerName {
 Future<bool> revealFolder(String path) async {
   if (fileManagerName == null) return false;
   if (!Directory(path).existsSync() && !File(path).existsSync()) return false;
-  if (Platform.isMacOS) {
+  if (Os.isMacOS) {
     // A file is shown selected in its folder; a folder opens.
     final r = await Process.run('open', [if (File(path).existsSync()) '-R', path]);
     return r.exitCode == 0;
   }
-  if (Platform.isWindows) {
+  if (Os.isWindows) {
     // explorer exits 1 even when it opened the window.
     await Process.run('explorer', [path]);
     return true;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -162,7 +163,8 @@ class _HomeScreenState extends State<HomeScreen> {
       _cycleTab(kb.isShiftPressed ? -1 : 1);
       return true;
     }
-    if (isMac) return false;
+    // The Mac's menu bar runs them; a browser has no such menu, on a Mac or not.
+    if (isMac && !kIsWeb) return false;
     return dispatchShortcut(_menus(), e);
   }
 
@@ -203,7 +205,7 @@ class _HomeScreenState extends State<HomeScreen> {
           shortcut: mod(LogicalKeyboardKey.keyW),
           onSelected: _selected == null ? null : _cmd(() => _close(_selected!)),
         ),
-        if (!isMac) ...[
+        if (!isMac || kIsWeb) ...[
           null,
           Command('설정…', id: 'app.settings', shortcut: mod(LogicalKeyboardKey.comma), onSelected: _cmd(_settings)),
           null,
@@ -395,6 +397,8 @@ class _HomeScreenState extends State<HomeScreen> {
         conn.restored = true;
       } else if (conn.connected) {
         // The sessions are in by then; it was deleted, or there is none.
+        // A guest given one session came for that one.
+        if (conn.isGuest && conn.sessions.length == 1) _layout.open(conn.sessions.keys.first);
         conn.restored = true;
       }
       return;
@@ -1223,16 +1227,18 @@ class _HomeScreenState extends State<HomeScreen> {
         action: Wrap(
           spacing: 8,
           children: [
-            FilledButton.icon(
-              onPressed: () => _newSession(null),
-              icon: const Icon(Icons.add, size: 16),
-              label: const Text('새 세션'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _addProject,
-              icon: const Icon(Icons.create_new_folder_outlined, size: 16),
-              label: const Text('프로젝트 추가'),
-            ),
+            if (conn.canCreate)
+              FilledButton.icon(
+                onPressed: () => _newSession(null),
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('새 세션'),
+              ),
+            if (!conn.isGuest)
+              OutlinedButton.icon(
+                onPressed: _addProject,
+                icon: const Icon(Icons.create_new_folder_outlined, size: 16),
+                label: const Text('프로젝트 추가'),
+              ),
           ],
         ),
       );
@@ -1274,7 +1280,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 key: ValueKey('inspector-$sel'),
                 ctl: conn.controller(sel!),
                 projectPath: conn.projectById(conn.sessions[sel]?.projectId)?.path,
-                onTerminal: running ? () => app.setTerminalView(sel, true) : null,
+                onTerminal: running && conn.fullAccess(conn.sessions[sel]) ? () => app.setTerminalView(sel, true) : null,
               ),
             ),
           ),

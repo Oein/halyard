@@ -1,6 +1,5 @@
 // The left column: new session, sessions waiting for an answer, the
 // project tree and scratch sessions — each with its state at a glance.
-import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 
@@ -20,10 +19,12 @@ import 'jobs.dart';
 import 'shells.dart';
 import 'files_screen.dart';
 import 'history_screen.dart';
+import 'share_dialog.dart';
 import 'theme.dart';
 import 'server_stats.dart';
 import 'usage.dart';
 import 'widgets.dart';
+import '../platform/os.dart';
 
 class Sidebar extends StatefulWidget {
   const Sidebar({
@@ -279,7 +280,7 @@ class _SidebarState extends State<Sidebar> {
   List<String> _order = [];
 
   static bool get _toggleKey =>
-      Platform.isMacOS ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
+      Os.macKeys ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
 
   void _pickRange(String from, String to) {
     final a = _order.indexOf(from), b = _order.indexOf(to);
@@ -378,8 +379,13 @@ class _SidebarState extends State<Sidebar> {
 
   Future<void> _sessionMenu(SessionInfo s, Offset at) async {
     final ctl = widget.conn.controller(s.id);
+    if (widget.conn.isGuest) {
+      widget.onOpen(s.id);
+      return;
+    }
     final v = await showAppMenu<String>(context, at: at, [
       menuItem('open', '열기'),
+      if (widget.conn.canShare) menuItem('share', '공유…', checked: widget.conn.sharesOf(s.id).isNotEmpty),
       menuItem('rename', '이름 바꾸기…'),
       if (s.running)
         menuItem('stop', '${agentName(widget.conn, s.agent, short: true)} 멈추기')
@@ -402,6 +408,8 @@ class _SidebarState extends State<Sidebar> {
         await copyPath(context, s.cwd);
       case 'open':
         widget.onOpen(s.id);
+      case 'share':
+        await showShareDialog(context, widget.conn, targetId: s.id, project: false, title: s.title);
       case 'rename':
         final t = await promptText(context, title: '세션 이름 바꾸기', initial: s.title);
         if (t != null && t.isNotEmpty && mounted) await guard(context, () => ctl.rename(t));
@@ -598,7 +606,7 @@ class _SidebarState extends State<Sidebar> {
           Padding(
             padding: compact ? const EdgeInsets.fromLTRB(6, 6, 6, 4) : const EdgeInsets.fromLTRB(8, 10, 8, 6),
             child: FilledButton(
-              onPressed: conn.connected ? () => widget.onNewSession(null) : null,
+              onPressed: conn.connected && conn.canCreate ? () => widget.onNewSession(null) : null,
               child: LayoutBuilder(
                 builder: (context, box) {
                   // The shortcut only where it fits beside the label.
@@ -638,6 +646,20 @@ class _SidebarState extends State<Sidebar> {
                               padding: EdgeInsets.fromLTRB(gutter, compact ? 2 : 4, gutter, 0),
                               sliver: SliverList.list(
                                 children: [
+                                  if (conn.isGuest)
+                                    Container(
+                                      margin: const EdgeInsets.fromLTRB(4, 2, 4, 10),
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: p.amberSoft,
+                                        border: Border.all(color: p.amberLine),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        '손님으로 접속 중입니다. 공유받은 세션만 보이고, 서버의 다른 것은 쓸 수 없습니다.',
+                                        style: TextStyle(fontSize: 12, color: p.amber),
+                                      ),
+                                    ),
                                   if (waiting.isNotEmpty) ...[
                                     Padding(
                                       padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
@@ -704,7 +726,7 @@ class _SidebarState extends State<Sidebar> {
                                             icon: Icons.add,
                                             tooltip: '프로젝트 추가',
                                             size: 14,
-                                            onPressed: conn.connected ? widget.onAddProject : null,
+                                            onPressed: conn.connected && !conn.isGuest ? widget.onAddProject : null,
                                           ),
                                         ],
                                       ),
@@ -722,6 +744,8 @@ class _SidebarState extends State<Sidebar> {
                               ),
                             ),
                             _projects(groups, gutter, compact ? 14 : 20),
+                            // A guest has scratch sessions only if one was shared.
+                            if (!conn.isGuest || scratch.isNotEmpty)
                             SliverPadding(
                               padding: EdgeInsets.fromLTRB(gutter, compact ? 6 : 10, gutter, 0),
                               sliver: SliverList.list(
@@ -734,7 +758,7 @@ class _SidebarState extends State<Sidebar> {
                                       icon: Icons.add,
                                       tooltip: '새 임시 세션',
                                       size: 14,
-                                      onPressed: conn.connected ? widget.onNewScratch : null,
+                                      onPressed: conn.connected && !conn.isGuest ? widget.onNewScratch : null,
                                     ),
                                   ),
                                   if (_showScratch && scratch.isEmpty)
@@ -1118,6 +1142,8 @@ class _ProjectRow extends StatelessWidget {
           until: project.muteUntil,
           set: (minutes) => conn.setMute('project', minutes, id: project.id),
         );
+      case 'share':
+        await showShareDialog(context, conn, targetId: project.id, project: true, title: project.name);
       case 'worktree':
         await guard(context, () => conn.updateProject(project.id, alwaysWorktree: !project.alwaysWorktree));
       case 'rename':
@@ -1142,6 +1168,13 @@ class _ProjectRow extends StatelessWidget {
   /// The project's menu, the same from a right-click (at [at]) and from
   /// its "⋯" button (below it).
   Future<void> _showMenu(BuildContext context, Offset? at) async {
+    // A guest has the project's sessions and nothing else of it.
+    if (conn.isGuest) {
+      if (!conn.canCreateIn(project.id)) return;
+      final v = await showAppMenu<String>(context, at: at, [menuItem('new', '새 세션…', checked: false)]);
+      if (v == 'new') onNew();
+      return;
+    }
     final v = await showAppMenu<String>(context, at: at, [
       menuItem('new', '새 세션…', checked: false),
       menuItem('files', '파일 보기…', checked: false),
@@ -1149,6 +1182,7 @@ class _ProjectRow extends StatelessWidget {
       if (conn.profile.local && fileManagerName != null) menuItem('reveal', '$fileManagerName에서 열기', checked: false),
       menuItem('copyPath', '경로 복사', checked: false),
       menuItem('history', '지난 세션…', checked: false),
+      if (conn.canShare) menuItem('share', '공유…', checked: conn.sharesOf(project.id).isNotEmpty),
       menuItem('doNotDisturb', '방해 금지…', checked: project.doNotDisturb, enabled: conn.connected),
       if (project.git) menuItem('worktree', '새 세션은 항상 workspace로', checked: project.alwaysWorktree),
       menuItem('rename', '이름 바꾸기…', checked: false),
@@ -1217,7 +1251,7 @@ class _ProjectRow extends StatelessWidget {
                 icon: Icons.add_comment_outlined,
                 tooltip: '이 프로젝트에 새 세션',
                 size: 14,
-                onPressed: conn.connected ? onNew : null,
+                onPressed: conn.connected && conn.canCreateIn(project.id) ? onNew : null,
               ),
               Builder(
                 builder: (bc) =>

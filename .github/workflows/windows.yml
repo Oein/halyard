@@ -36,6 +36,10 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      # The web app guests open from a share link, which sailboat embeds.
+      - name: Build the web app
+        shell: bash
+        run: make web
       # The app runs this sailboat on the PC itself (lib/state/local_server.dart),
       # beside Halyard.exe, so the zip and the installer carry it.
       - name: Bundle sailboat

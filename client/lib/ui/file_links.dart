@@ -10,6 +10,7 @@ import '../state/notices.dart';
 import '../state/remote_file_copy.dart';
 import 'attachments.dart';
 import 'widgets.dart';
+import '../platform/os.dart';
 
 /// The path and optional source location carried by an agent's Markdown link.
 class FileLink {
@@ -163,7 +164,7 @@ Future<File> _downloadCopy(String name, List<int> data) async {
         .replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), '_')
         .replaceFirst(RegExp(r'[ .]+$'), '');
     final reserved =
-        Platform.isWindows &&
+        Os.isWindows &&
         RegExp(
           r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',
           caseSensitive: false,
@@ -173,7 +174,7 @@ Future<File> _downloadCopy(String name, List<int> data) async {
         : reserved
         ? '_$safe'
         : safe;
-    final file = File('${dir.path}${Platform.pathSeparator}$basename');
+    final file = File('${dir.path}${Os.pathSeparator}$basename');
     await file.writeAsBytes(data);
     return file;
   } catch (_) {
@@ -192,21 +193,21 @@ Future<void> _openEditor(
   final name = code ? 'code' : 'cursor';
   final app = code ? 'Visual Studio Code' : 'Cursor';
   final candidates = [
-    if (Platform.isMacOS) ...[
+    if (Os.isMacOS) ...[
       '/Applications/$app.app/Contents/Resources/app/bin/$name',
-      if (Platform.environment['HOME'] case final home?)
+      if (Os.environment['HOME'] case final home?)
         '$home/Applications/$app.app/Contents/Resources/app/bin/$name',
     ],
-    if (Platform.isWindows)
+    if (Os.isWindows)
       for (final key in ['LOCALAPPDATA', 'ProgramFiles'])
-        if (Platform.environment[key] case final base?)
+        if (Os.environment[key] case final base?)
           '$base${key == 'LOCALAPPDATA' ? r'\Programs' : ''}\\$app\\${code ? 'Code' : 'Cursor'}.exe',
   ];
   final executable =
       candidates
           .where((candidate) => File(candidate).existsSync())
           .firstOrNull ??
-      (Platform.isWindows ? '${code ? 'Code' : 'Cursor'}.exe' : name);
+      (Os.isWindows ? '${code ? 'Code' : 'Cursor'}.exe' : name);
   final location = line == null
       ? path
       : '$path:$line${column == null ? '' : ':$column'}';

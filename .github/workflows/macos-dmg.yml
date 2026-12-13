@@ -21,6 +21,9 @@ jobs:
         with:
           channel: stable
           cache: true
+      # The web app guests open from a share link, which sailboat embeds.
+      - name: Build the web app
+        run: make web
       - name: Build
         working-directory: client
         run: flutter build macos --release

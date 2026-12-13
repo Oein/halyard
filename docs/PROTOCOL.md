@@ -38,7 +38,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 {"event": "session.state", "data": {…}}
 ```
 
-오류 코드는 `bad_request`, `not_found`, `conflict`(이미 실행 중이거나 멈춘 상태), `internal` 중 하나입니다.
+오류 코드는 `bad_request`, `not_found`, `conflict`(이미 실행 중이거나 멈춘 상태), `internal`, `forbidden`(손님이 공유받은 범위 밖의 것을 요청함. 아래 7) 중 하나입니다.
 
 요청은 서버에서 동시에 처리됩니다. 예외로 `terminal.input`, `terminal.resize`, `session.key`, `session.interrupt`는 보낸 순서대로 처리됩니다.
 
@@ -105,7 +105,10 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `port.open` | `{port}` | `{stream}`. 서버의 `127.0.0.1:port`(없으면 `[::1]`)에 TCP로 연결. 서버가 보내는 바이트는 `port.data` 푸시로 온다 |
 | `port.write` | `{stream, data(base64)}` | `{}`. 순서대로 처리된다 |
 | `port.close` | `{stream}` | `{}` |
-| `device.list` / `device.revoke {id}` / `device.rename {name}` | | |
+| `share.create` | `{kind, targetId, role?}` | `ShareInfo`. 세션(`kind: "session"`)이나 프로젝트(`"project"`) 하나를 공유. `role`은 `view`(기본, 읽기만), `chat`(메시지와 질문 답변, 승인 불가), `full`(승인·`!` 명령·터미널까지). 같은 대상·역할의 공유가 이미 있으면 그것을 돌려줌. 손님은 호출할 수 없음 |
+| `share.list` | — | `ShareInfo[]`: `{id, kind, targetId, title, role, createdAt, webUrl?, appUri?, devices, online}`. `webUrl`은 브라우저용, `appUri`는 앱용(`rcl://pair?…`) 링크이고 공개 주소가 없으면 빠짐. `devices`는 그 공유로 들어온 앱 수, `online`은 지금 접속한 손님 수 |
+| `share.revoke` | `{id}` | `{}`. 링크가 무효가 되고 그 공유로 들어온 연결이 끊김. 다른 공유가 없는 손님 기기는 삭제됨 |
+| `device.list` / `device.revoke {id}` / `device.rename {name}` | | `DeviceInfo.guest`는 공유로 들어온 기기 |
 | `push.register` | `{token, sandbox}` | `{}` |
 
 ### permission.respond
@@ -141,6 +144,7 @@ ExitPlanMode는 훅의 allow를 Claude Code가 따르지 않고 늘 터미널에
 | `server.info` | `ServerInfo` | 모든 클라이언트 (public URL이 바뀔 때) |
 | `port.data` | `{stream, data(base64)}` | 스트림을 연 클라이언트. 다른 푸시와 응답이 모두 나간 뒤에 보내므로 큰 응답이 세션 갱신을 막지 않는다 |
 | `port.closed` | `{stream, error?}` | 스트림을 연 클라이언트. 서버 쪽에서 연결이 끝났을 때 |
+| `shares.changed` | `ShareInfo[]` | 손님이 아닌 클라이언트. 공유가 생기거나 끝날 때, 손님이 들어오거나 나갈 때 |
 | `session.btw` | `{sessionId, btw:{id, question, answer, state, time}}` | 구독자. `state`는 `asking`·`done`·`failed`. Claude Code는 `/btw`를 transcript에 쓰지 않으므로 Sailboat가 오버레이의 "c to copy"(OSC 52)로 답을 받아 기록한다 |
 
 ## 5. 타임라인 이벤트
@@ -176,3 +180,26 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 - 세션 상태는 훅으로 정합니다. `SessionStart`가 오면 `idle`, `UserPromptSubmit`이 오면 `working`, `PermissionRequest`가 오면 `waiting`, `Stop`이 오면 `idle`이 됩니다.
 - transcript에 interrupted 항목이 기록되면 `idle`이 됩니다.
 - 대기 중인 요청이 하나라도 남아 있으면 상태는 계속 `waiting`입니다.
+
+## 7. 공유와 손님
+
+세션 하나나 프로젝트 하나를 다른 사람에게 공유합니다(`share.create`). 공유에는 토큰이 있고, 토큰을 가진 연결이 **손님**입니다.
+
+- **앱**: `appUri`는 페어링 링크와 같은 형식이고 `c=`에 토큰이 들어 있습니다. 앱은 평소처럼 `Hello.pair`에 넣어 보내고, 서버는 그 기기를 손님 기기로 등록합니다. 이후 연결은 일반 기기와 같습니다(Noise). 손님 기기가 다른 공유 링크를 열면 그 공유가 더해지고, 일반 페어링 코드로 페어링하면 손님이 아닌 기기가 됩니다. 이미 페어링된 기기가 공유 링크를 열어도 권한은 줄지 않습니다.
+- **웹**: `webUrl`은 `<공개 주소>/share#c=<토큰>&k=<서버 키>&id=<서버 ID>&n=<이름>[&r=<rendezvous>]`입니다. `appUri`의 파라미터에서 `u`만 뺀 것으로, 서버 주소는 페이지의 주소입니다. `#` 뒤는 HTTP 요청에 실리지 않습니다. `/share`가 내려 주는 페이지는 둘 중 하나입니다.
+  - **웹 앱**(서버를 `make web`과 함께 빌드했을 때): Flutter 앱을 웹으로 빌드한 것입니다. 브라우저에서 기기 키를 만들어(localStorage) 앱 손님과 똑같이 `/ws`에 Noise로 접속하므로, 서버에는 손님 기기로 등록됩니다. 브라우저에는 zlib이 없어 `Hello.deflate`를 보내지 않습니다.
+  - **대체 페이지**(웹 앱 없이 빌드한 서버): HTML 한 장입니다. `/share/ws`에 WebSocket을 열고 첫 메시지로 `{"token": "…"}`을 보냅니다. 서버가 `{"ok": true, "name": "<서버 이름>"}`(실패하면 `{"ok": false, "error": "…"}` 후 종료)으로 답한 뒤에는 2~6절과 같은 프로토콜을 텍스트 프레임 하나에 JSON 메시지 하나씩 주고받습니다(Noise·청크·압축 없음). 이 연결은 HTTPS로만 보호되고, 서버에는 기기로 남지 않습니다.
+
+  어느 쪽이든 페이지 자체를 서버 주소에서 받으므로, 터널을 거치는 웹 손님은 터널 사업자를 믿어야 합니다.
+
+손님의 `server.info`에는 `guest: {grants: [{kind, targetId, role}]}`가 있습니다. 손님에게는 다음만 허용되고, 나머지는 `forbidden`입니다.
+
+| 역할 | 더해지는 메서드 |
+|---|---|
+| `view` (보기 전용) | `server.info`, `agent.list`, `project.list`·`session.list`(공유받은 것만), `session.get`·`subscribe`·`unsubscribe`·`events`·`agent`·`commands`·`skills`, `upload.get`, `task.output`. `job.list`·`shell.list`·`usage.get`·`device.list`는 빈 목록 |
+| `chat` (승인 불가) | `session.input`(`!`로 시작하는 셸 명령은 거부), `session.interrupt`·`sendNow`·`dropQueued`·`resume`, `upload.put`, `fs.complete`. `permission.respond`는 `kind: "question"` 요청에 `answers`로 답하는 것만(도구·trust·메뉴 요청, `terminal`·`applySuggestion`·`updatedInput`·`option`은 거부). 프로젝트를 공유받았으면 그 프로젝트에 `session.create`(권한 모드는 `default`·`plan`만, `prompt`가 `!`로 시작하면 거부) |
+| `full` (전체 권한) | 위의 제한 없음(`!` 명령, 모든 `permission.respond`, 어떤 권한 모드로든 `session.create`). 그 세션의 `terminal.attach`·`detach`·`resize`·`input`(`job:`·`shell:` 터미널은 제외), `session.key`, `session.setMode`·`setModel`·`setEffort`·`setFast`·`setAgent`·`setWorktree`, `session.rewind`·`kill`·`rename` |
+
+역할과 무관하게 손님 기기(앱·웹 앱)는 `device.rename`, `push.register`를 쓸 수 있습니다(대체 페이지의 연결에는 없음). 어떤 손님에게도 `fs.list`·`fs.read`·`fs.write`, `shell.*`, `port.*`, `session.delete`·`archive`·`promote`, `project.*`(목록 제외), `server.*`(info 제외), `share.*`, `device.revoke`는 없습니다.
+
+공유받지 않은 세션은 없는 세션과 똑같이 `not_found`입니다. 세션 공유의 `project.list`에는 그 세션의 프로젝트가 나오지만 보이는 세션은 공유받은 것뿐입니다. 푸시도 공유받은 세션의 것만 갑니다(`session.state`, `session.event`, `permission.*`, `alert`, APNs). `usage.changed`, `shells.changed`, `jobs.changed`, `devices.changed`, `shares.changed`는 손님에게 가지 않습니다.
