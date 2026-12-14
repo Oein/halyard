@@ -55,6 +55,11 @@ func ParseStreaming(screen string, cols int) (s Streaming, ok bool) {
 		}
 		break
 	}
+	// Older sessions can still draw the optional survey above the prompt.
+	if end >= 2 && strings.HasSuffix(lines[end-2], "How is Claude doing this session? (optional)") &&
+		strings.Join(strings.Fields(lines[end-1]), " ") == "1: Bad 2: Fine 3: Good 0: Dismiss" {
+		return s, false
+	}
 	// The block runs up to its "● " line, or off the top of the screen.
 	start := -1
 	for i := end - 1; i >= 0; i-- {

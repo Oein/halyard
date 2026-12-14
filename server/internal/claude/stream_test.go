@@ -129,3 +129,12 @@ func TestParseStreamingTable(t *testing.T) {
 		t.Fatalf("table:\n%s", s.Text)
 	}
 }
+
+func TestStreamingFeedbackSurvey(t *testing.T) {
+	const screen = "  How is Claude doing this session? (optional)\n  1: Bad   2: Fine   3: Good   0: Dismiss\n\n────────────\n❯ "
+	for _, prefix := range []string{"", "● "} {
+		if s, ok := ParseStreaming(prefix+screen, 80); ok {
+			t.Fatalf("survey parsed as reply: %+v", s)
+		}
+	}
+}

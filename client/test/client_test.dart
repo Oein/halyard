@@ -1794,6 +1794,48 @@ void main() {
     });
   }
 
+  testWidgets('switch Claude and Codex models from the header and more menu', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final changes = <Object?>[];
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'session.setModel') changes.add(params);
+      return method.endsWith('.list') ? const [] : {};
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: SessionView(conn: conn, sessionId: 'pick', embedded: true)),
+      ),
+    );
+    final ctl = conn.controller('pick');
+    ctl.updateInfo(SessionInfo.fromJson({'id': 'pick', 'state': 'idle'}));
+    await tester.pump();
+    await tester.tap(find.byTooltip('모델 변경'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sonnet'));
+    await tester.pumpAndSettle();
+    expect(changes.single, {'id': 'pick', 'model': 'sonnet'});
+
+    ctl.updateInfo(SessionInfo.fromJson({
+      'id': 'pick',
+      'state': 'idle',
+      'agent': 'codex',
+      'models': [
+        {'id': 'test-model', 'name': 'Test Model'},
+      ],
+    }));
+    await tester.pump();
+    await tester.tap(find.byTooltip('더보기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('모델 변경'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Test Model'));
+    await tester.pumpAndSettle();
+    expect(changes.last, {'id': 'pick', 'model': 'test-model'});
+  });
+
   testWidgets('ultracode shows in the effort button, and turns in its menu', (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final calls = <(String, Object?)>[];

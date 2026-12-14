@@ -329,6 +329,7 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	}
 
 	env = append(env,
+		"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
 		hooks.EnvSocket+"="+link.Socket,
 		hooks.EnvSession+"="+s.ID,
 		hooks.EnvToken+"="+token,

@@ -859,6 +859,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   Future<void> _menu(String v) async {
     final info = ctl.info;
     switch (v) {
+      case 'model':
+        if (info != null) await _pickModel(info);
       case 'files':
         final info = ctl.info;
         if (info == null) return;
@@ -1351,6 +1353,46 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   /// The session's menu. [folded]: also what a narrow header has no room
   /// for (the terminal, the header toggle).
+  bool _canPickModel(SessionInfo? info) =>
+      info != null && (info.claude || info.agent == 'codex') && widget.conn.fullAccess(info);
+
+  Future<void> _pickModel(SessionInfo info) async {
+    final choices = info.claude && info.models.isEmpty
+        ? const [
+            ModelChoice(id: 'opus', name: 'Opus'),
+            ModelChoice(id: 'sonnet', name: 'Sonnet'),
+            ModelChoice(id: 'haiku', name: 'Haiku'),
+          ]
+        : info.models;
+    final selected = await showAppDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('모델 변경'),
+        children: [
+          for (final choice in choices)
+            ListTile(
+              title: Text(choice.name),
+              subtitle: choice.description.isEmpty ? null : Text(choice.description),
+              trailing: choice.id == info.model ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, choice.id),
+            ),
+          if (info.claude || choices.isEmpty && !ctl.running)
+            ListTile(title: const Text('모델 ID 직접 입력'), onTap: () => Navigator.pop(context, ''))
+          else if (choices.isEmpty)
+            const ListTile(title: Text('Codex 모델 목록이 없습니다. 터미널에서 /model을 실행하세요.')),
+        ],
+      ),
+    );
+    if (!mounted || selected == null) return;
+    final model = selected.isEmpty ? await promptText(context, title: '모델 ID 직접 입력', initial: info.model) : selected;
+    if (!mounted || model == null || model.trim().isEmpty) return;
+    await _setModel(model.trim());
+  }
+
+  Future<void> _setModel(String model) async {
+    await guard(context, () => widget.conn.call('session.setModel', {'id': widget.sessionId, 'model': model}));
+  }
+
   Widget _moreMenu(SessionInfo? info, {bool folded = false}) {
     return Builder(
       builder: (bc) => IconBtn(
@@ -1361,6 +1403,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           final compactHeader = app?.compactHeader ?? false;
           final guest = widget.conn.isGuest;
           final picked = await showAppMenu<String>(bc, [
+            if (_canPickModel(info)) menuItem('model', '모델 변경'),
             // A guest has the conversation, and nothing else of the server.
             if (guest) ...[
               if (folded && app != null) menuItem('header', compactHeader ? '헤더 자세히' : '헤더 간단히'),
@@ -1426,6 +1469,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           final tight = w < 300;
           final hidden = !widget.inspectorShown;
           final model = info?.modelName ?? info?.model;
+          final selectable = _canPickModel(info);
           final pills = <Widget>[
             Tooltip(
               message: w < 360 ? StatusIcon.label(state, agents: info?.agentsOnly ?? false) : '',
@@ -1491,10 +1535,24 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 tooltip: '실행 중인 백그라운드 작업 보기',
                 onTap: () => showTasks(context, ctl),
               ),
-            if (model != null) Pill(model, color: p.muted, background: p.panel2, bold: false),
+            if (model != null || (selectable && w >= 760))
+              Pill(
+                model ?? '모델 선택',
+                color: p.muted,
+                background: p.panel2,
+                bold: false,
+                icon: selectable ? const Icon(Icons.expand_more, size: 13) : null,
+                tooltip: selectable ? '모델 변경' : null,
+                onTap: selectable ? () => _pickModel(info!) : null,
+              ),
           ];
           final badgesBelow = tight || (pills.length > 1 && (w < 760 || pills.length > 2));
-          final badges = Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: pills);
+          final badges = Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: pills,
+          );
           final title = Tooltip(
             message: compact ? '${info?.title ?? ''}\n$crumb' : info?.title ?? '',
             waitDuration: rowTooltipWait,
@@ -1790,6 +1848,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         onSelected: (e) {
           if (e == 'fast') {
             guard(context, () => ctl.setFast(!fast));
+          } else if (e.startsWith('model:')) {
+            _setModel(e.substring(6));
           } else {
             _setEffort(e, info);
           }
@@ -1926,20 +1986,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     );
   }
 
-  /// An effort level, the ultracode row, or a model (`model:<id>`) picked
-  /// in the effort popup.
   Future<void> _setEffort(String e, SessionInfo? info) async {
-    final model = e.startsWith('model:') ? e.substring(6) : null;
     final ok = await guard(context, () async {
-      if (model != null) {
-        await widget.conn.call('session.setModel', {'id': widget.sessionId, 'model': model});
-      } else {
-        await widget.conn.call('session.setEffort', {
-          'id': widget.sessionId,
-          // The ultracode row turns it the other way.
-          'effort': e == 'ultracode' ? ((info?.ultracode ?? false) ? 'ultracode off' : 'ultracode on') : e,
-        });
-      }
+      await widget.conn.call('session.setEffort', {
+        'id': widget.sessionId,
+        // The ultracode row turns it the other way.
+        'effort': e == 'ultracode' ? ((info?.ultracode ?? false) ? 'ultracode off' : 'ultracode on') : e,
+      });
       return true;
     });
     // Claude Code and Codex switch at once; the others take it at their
