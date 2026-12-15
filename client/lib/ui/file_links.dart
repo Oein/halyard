@@ -1,10 +1,10 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../core/models.dart';
+import '../platform/download_parts.dart';
 import '../state/server_conn.dart';
 import '../state/notices.dart';
 import '../state/remote_file_copy.dart';
@@ -95,45 +95,32 @@ Future<void> openFileLink(
   final notices = NoticeScope.maybeOf(context);
   final editor = AppScope.maybeOf(context)?.fileEditor ?? FileEditor.preview;
   final path = link.path;
-  final load = () => conn.readFile(path, maxBytes: remoteFileLimit);
   if (!isDesktop || editor == FileEditor.preview) {
-    await showAttachment(context, link.name, load);
+    await showServerFilePreview(context, conn, path, link.name);
     return;
   }
 
-  final local = conn.profile.local;
   File? copy;
-  Uint8List? original;
   RemoteFileCopy? watched;
   try {
-    if (!local) {
-      final data = await withProgressToast<Uint8List>(
-        context,
-        '${link.name} 내려받는 중',
-        (progress) =>
-            conn.readFile(path, maxBytes: remoteFileLimit, progress: progress),
-      );
-      if (!context.mounted) return;
-      original = data;
-      copy = await _downloadCopy(link.name, data);
+    if (!conn.profile.local) {
+      copy = await _downloadCopy(context, conn, path, link.name);
+      if (!context.mounted) {
+        await copy.parent.delete(recursive: true);
+        return;
+      }
     }
-    final home = conn.info?.home;
-    final localPath =
-        copy?.path ??
-        (path.startsWith('~/') && home != null && home.isNotEmpty
-            ? '$home${path.substring(1)}'
-            : path);
-    if (await FileSystemEntity.type(localPath) != FileSystemEntityType.file) {
-      throw StateError('파일을 찾을 수 없습니다');
-    }
-    if (copy != null && original != null && notices != null) {
+    final localPath = copy?.path ?? _localPath(conn, path);
+    await _requireFile(localPath);
+    final canWatch = copy != null && await copy.length() <= remoteFileLimit;
+    if (copy != null && notices != null && canWatch) {
       try {
         watched = await RemoteFileCopy.watch(
           conn,
           path,
           copy,
           notices,
-          original,
+          await copy.readAsBytes(),
         );
       } catch (error) {
         notices.add(AppNotice('사본의 변경 감지를 시작할 수 없습니다.\n${copy.path}\n$error'));
@@ -142,44 +129,95 @@ Future<void> openFileLink(
     await _openEditor(editor, localPath, link.line, link.column);
     if (watched != null) {
       notices?.add(AppNotice('원격 파일을 사본으로 열었습니다. 수정 사항은 알림 센터에서 업로드할 수 있습니다.'));
+    } else if (copy != null && !canWatch) {
+      notices?.add(AppNotice('대용량 원격 파일을 로컬 사본으로 열었습니다.\n${copy.path}'));
     }
   } on ProcessException {
     await watched?.stop();
-    final downloaded = original;
     if (copy != null) await copy.parent.delete(recursive: true);
     if (!context.mounted) return;
     showToast(context, '선택한 편집기를 실행할 수 없어 앱에서 엽니다.');
-    await showAttachment(
-      context,
-      link.name,
-      downloaded == null ? load : () async => downloaded,
-    );
+    await showServerFilePreview(context, conn, path, link.name);
   }
 }
 
-Future<File> _downloadCopy(String name, List<int> data) async {
-  final dir = await Directory.systemTemp.createTemp('halyard-file-');
+Future<void> showServerFilePreview(
+  BuildContext context,
+  ServerConn conn,
+  String path,
+  String name,
+) => showAttachment(
+  context,
+  name,
+  () => conn.readFile(path, maxBytes: remoteFileLimit),
+  openOutside: (context) => openServerFileOutside(context, conn, path, name),
+);
+
+Future<void> openServerFileOutside(
+  BuildContext context,
+  ServerConn conn,
+  String path,
+  String name,
+) async {
+  final localPath = conn.profile.local
+      ? _localPath(conn, path)
+      : (await _downloadCopy(context, conn, path, name)).path;
+  await _requireFile(localPath);
+  await openExternal(localPath);
+}
+
+String _localPath(ServerConn conn, String path) {
+  final home = conn.info?.home;
+  return path.startsWith('~/') && home != null && home.isNotEmpty
+      ? '$home${path.substring(1)}'
+      : path;
+}
+
+Future<void> _requireFile(String path) async {
+  if (await FileSystemEntity.type(path) != FileSystemEntityType.file) {
+    throw StateError('파일을 찾을 수 없습니다');
+  }
+}
+
+Future<File> _downloadCopy(
+  BuildContext context,
+  ServerConn conn,
+  String path,
+  String name,
+) async {
+  final downloaded = await withProgressToast<Downloaded>(
+    context,
+    '$name 내려받는 중',
+    (progress) => conn.download(path, progress: progress),
+  );
   try {
-    final safe = name
-        .replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), '_')
-        .replaceFirst(RegExp(r'[ .]+$'), '');
-    final reserved =
-        Os.isWindows &&
-        RegExp(
-          r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',
-          caseSensitive: false,
-        ).hasMatch(safe);
-    final basename = safe.isEmpty
-        ? 'file'
-        : reserved
-        ? '_$safe'
-        : safe;
-    final file = File('${dir.path}${Os.pathSeparator}$basename');
-    await file.writeAsBytes(data);
-    return file;
-  } catch (_) {
-    await dir.delete(recursive: true);
-    rethrow;
+    final dir = await Directory.systemTemp.createTemp('halyard-file-');
+    try {
+      final safe = name
+          .replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), '_')
+          .replaceFirst(RegExp(r'[ .]+$'), '');
+      final reserved =
+          Os.isWindows &&
+          RegExp(
+            r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',
+            caseSensitive: false,
+          ).hasMatch(safe);
+      final basename = safe.isEmpty
+          ? 'file'
+          : reserved
+          ? '_$safe'
+          : safe;
+      final file = File('${dir.path}${Os.pathSeparator}$basename');
+      final source = downloaded.file;
+      return source != null
+          ? await source.copy(file.path)
+          : await file.writeAsBytes(downloaded.bytes!);
+    } catch (_) {
+      await dir.delete(recursive: true);
+      rethrow;
+    }
+  } finally {
+    await downloaded.discard();
   }
 }
 
@@ -215,11 +253,12 @@ Future<void> _openEditor(
     if (line != null) '--goto',
     location,
   ]);
-  if (result.exitCode != 0)
+  if (result.exitCode != 0) {
     throw ProcessException(
       executable,
       const [],
       '${result.stderr}',
       result.exitCode,
     );
+  }
 }

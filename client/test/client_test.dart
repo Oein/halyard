@@ -2943,7 +2943,7 @@ void main() {
     await show();
     await tester.pumpAndSettle();
     expect(find.text('seq 5'), findsNothing);
-    await tester.dragUntilVisible(find.text('seq 5'), find.byType(ListView), const Offset(0, 300));
+    await tester.dragUntilVisible(find.text('seq 5'), find.bySubtype<ListView>(), const Offset(0, 300));
     await tester.pumpAndSettle();
     expect(find.textContaining('line 4'), findsOneWidget);
   });
@@ -2995,7 +2995,7 @@ void main() {
       await show(50);
       await tester.pumpAndSettle();
       expect(header, findsNothing);
-      await tester.dragUntilVisible(header, find.byType(ListView), const Offset(0, 300));
+      await tester.dragUntilVisible(header, find.bySubtype<ListView>(), const Offset(0, 300));
       await tester.pumpAndSettle();
       expect(header, findsOneWidget);
       expect(code, findsNothing);

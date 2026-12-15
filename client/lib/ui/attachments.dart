@@ -305,13 +305,19 @@ class FileChip extends StatelessWidget {
   );
 }
 
-Future<void> showAttachment(BuildContext context, String name, Future<Uint8List> Function() load) =>
-    showPanel(context, _Preview(name: name, load: load), width: 900, height: 700);
+Future<void> showAttachment(
+  BuildContext context,
+  String name,
+  Future<Uint8List> Function() load, {
+  Future<void> Function(BuildContext context)? openOutside,
+}) => showPanel(context, _Preview(name: name, load: load, openOutside: openOutside), width: 900, height: 700);
 
 class _Preview extends StatefulWidget {
-  const _Preview({required this.name, required this.load});
+  const _Preview({required this.name, required this.load, this.openOutside});
   final String name;
   final Future<Uint8List> Function() load;
+
+  final Future<void> Function(BuildContext context)? openOutside;
 
   @override
   State<_Preview> createState() => _PreviewState();
@@ -330,6 +336,8 @@ class _PreviewState extends State<_Preview> {
   }
 
   Future<void> _openOutside() async {
+    final open = widget.openOutside;
+    if (open != null) return open(context);
     final f = await _temp(await _data);
     await openExternal(f.path);
   }

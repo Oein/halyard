@@ -1004,7 +1004,7 @@ class ServerConn extends ChangeNotifier {
         check = false;
         final data = base64Decode(r['data'] as String? ?? '');
         if (maxBytes != null && (total > maxBytes || have() + data.length > maxBytes)) {
-          throw StateError('파일이 너무 커서 열 수 없습니다');
+          throw StateError('파일이 너무 커서 미리 볼 수 없습니다');
         }
         if (have() == 0) {
           size = total;

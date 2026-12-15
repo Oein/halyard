@@ -6,7 +6,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent, ViewportOffset;
+import 'package:flutter/rendering.dart'
+    show RenderBox, RenderSliverList, ScrollCacheExtent, SliverGeometry, SliverMultiBoxAdaptorParentData, ViewportOffset;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -2641,10 +2642,9 @@ class _TimelineListState extends State<TimelineList> {
     final positions = _positions;
     final count = items.length;
     final zoomed = (context.findAncestorWidgetOfExactType<Zoom>()?.zoom ?? 1) != 1;
-    final buildList = zoomed ? _SelectableViewportList.new : ListView.builder;
-    final list = buildList(
+    final list = _TimelineScrollView(
       controller: widget.controller,
-      reverse: true,
+      selectInsideViewport: zoomed,
       // On a phone, dragging the conversation puts the keyboard away.
       keyboardDismissBehavior: isDesktop
           ? ScrollViewKeyboardDismissBehavior.manual
@@ -2667,17 +2667,22 @@ class _TimelineListState extends State<TimelineList> {
   }
 }
 
-class _SelectableViewportList extends ListView {
-  _SelectableViewportList({
+class _TimelineScrollView extends ListView {
+  _TimelineScrollView({
+    required this.selectInsideViewport,
     super.controller,
-    required super.reverse,
     required super.keyboardDismissBehavior,
     super.scrollCacheExtent,
     super.findChildIndexCallback,
     super.padding,
     required super.itemCount,
     required super.itemBuilder,
-  }) : super.builder();
+  }) : super.builder(reverse: true);
+
+  final bool selectInsideViewport;
+
+  @override
+  Widget buildChildLayout(BuildContext context) => _TimelineSliver(delegate: childrenDelegate);
 
   @override
   Widget buildViewport(
@@ -2689,9 +2694,111 @@ class _SelectableViewportList extends ListView {
     // The scrollable selection delegate subtracts unscaled scroll pixels
     // from global drag coordinates. Inside the viewport, the paragraphs
     // resolve the pointer against their own scaled and scrolled transforms.
-    return SelectionArea(
-      child: super.buildViewport(context, offset, axisDirection, slivers),
-    );
+    final viewport = super.buildViewport(context, offset, axisDirection, slivers);
+    return selectInsideViewport ? SelectionArea(child: viewport) : viewport;
+  }
+}
+
+class _TimelineSliver extends SliverList {
+  const _TimelineSliver({required super.delegate});
+
+  @override
+  SliverMultiBoxAdaptorElement createElement() => _TimelineSliverElement(this);
+
+  @override
+  _RenderTimelineSliver createRenderObject(BuildContext context) =>
+      _RenderTimelineSliver(childManager: context as SliverMultiBoxAdaptorElement);
+}
+
+class _TimelineSliverElement extends SliverMultiBoxAdaptorElement {
+  _TimelineSliverElement(super.widget) : super(replaceMovedChildren: true);
+
+  @override
+  _RenderTimelineSliver get renderObject => super.renderObject as _RenderTimelineSliver;
+
+  @override
+  void performRebuild() {
+    final sliver = renderObject;
+    final first = sliver.firstChild;
+    if (first == null || sliver.constraints.scrollOffset <= 0) {
+      super.performRebuild();
+      return;
+    }
+
+    final offsets = <RenderBox, (double, double)>{};
+    for (RenderBox? child = first; child != null; child = sliver.childAfter(child)) {
+      final offset = sliver.childScrollOffset(child);
+      if (offset != null && child.hasSize) {
+        offsets[child] = (offset, offset + child.size.height);
+      }
+    }
+
+    sliver.anchor = null;
+    final startsAtLatest = sliver.indexOf(first) == 0;
+    super.performRebuild();
+
+    // Preserve the coordinates of cached history when its indices shift.
+    // When the latest rows are cached, we can measure their change exactly.
+    for (var child = sliver.firstChild; child != null; child = sliver.childAfter(child)) {
+      final old = offsets[child];
+      if (!startsAtLatest && sliver.indexOf(child) != 0) {
+        (child.parentData! as SliverMultiBoxAdaptorParentData).layoutOffset = old?.$1;
+      }
+      if (startsAtLatest && sliver.anchor == null && old != null && old.$2 > sliver.constraints.scrollOffset) {
+        sliver.anchor = child;
+        sliver.anchorEnd = old.$2;
+      }
+    }
+  }
+}
+
+class _RenderTimelineSliver extends RenderSliverList {
+  _RenderTimelineSliver({required super.childManager});
+
+  RenderBox? anchor;
+  double anchorEnd = 0;
+
+  @override
+  void performLayout() {
+    final row = anchor;
+    anchor = null;
+    final first = firstChild;
+    if (first != null && indexOf(first) > 0 && constraints.scrollOffset == 0) {
+      // A jump to the latest must start at index zero even if the cached
+      // history still uses its old coordinates.
+      collectGarbage(childCount, 0);
+    } else if (row != null && row.parent == this && first != null && indexOf(first) == 0 && constraints.scrollOffset > 0) {
+      // Measure through the anchor before the normal layout can discard it
+      // when a large reply moves it out of the old viewport.
+      final boxConstraints = constraints.asBoxConstraints();
+      var child = first;
+      var offset = 0.0;
+      childManager.didStartLayout();
+      while (true) {
+        child.layout(boxConstraints, parentUsesSize: true);
+        (child.parentData! as SliverMultiBoxAdaptorParentData).layoutOffset = offset;
+        offset += paintExtentOf(child);
+        if (child == row) {
+          final correction = offset - anchorEnd;
+          if (correction.abs() > 0.001) {
+            childManager.didFinishLayout();
+            geometry = SliverGeometry(scrollOffsetCorrection: correction);
+            return;
+          }
+          break;
+        }
+        final next = childAfter(child);
+        if (next != null && indexOf(next) == indexOf(child) + 1) {
+          child = next;
+        } else {
+          final inserted = insertAndLayoutChild(boxConstraints, after: child, parentUsesSize: true);
+          if (inserted == null) break;
+          child = inserted;
+        }
+      }
+      childManager.didFinishLayout();
+    }
+    super.performLayout();
   }
 }
 

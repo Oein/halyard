@@ -11,9 +11,11 @@ import '../platform/background_transfer.dart';
 import '../platform/download_parts.dart';
 import '../platform/downloads.dart';
 import '../state/notices.dart';
+import '../state/remote_file_copy.dart';
 import '../state/server_conn.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
+import 'file_links.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -38,9 +40,6 @@ class _FilesScreenState extends State<FilesScreen> {
   /// What is being transferred, and how far along it is.
   String? _busy;
   TransferProgress? _progress;
-
-  /// Larger files download before they open; past this, only download.
-  static const _previewLimit = 32 << 20;
 
   @override
   void initState() {
@@ -113,11 +112,16 @@ class _FilesScreenState extends State<FilesScreen> {
       _load(_join(e.name));
       return;
     }
-    if (e.size > _previewLimit) {
-      showToast(context, '${formatSize(e.size)}라 미리 볼 수 없습니다. 내려받아 여세요.');
+    final path = _join(e.name);
+    if (e.size > remoteFileLimit) {
+      if (isDesktop) {
+        guard(context, () => openServerFileOutside(context, widget.conn, path, e.name));
+      } else {
+        showToast(context, '${formatSize(e.size)}라 미리 볼 수 없습니다. 내려받아 여세요.');
+      }
       return;
     }
-    showAttachment(context, e.name, () => widget.conn.readFile(_join(e.name)));
+    showServerFilePreview(context, widget.conn, path, e.name);
   }
 
   /// Downloads [e]. The download is the server connection's, not this

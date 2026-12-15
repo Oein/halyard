@@ -34,6 +34,38 @@ class _HoverRowState extends State<_HoverRow> {
 }
 
 void main() {
+  testWidgets('external opening still works when the preview is too large', (
+    tester,
+  ) async {
+    var opened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showAttachment(
+                context,
+                'large.pdf',
+                () async => throw StateError('파일이 너무 커서 미리 볼 수 없습니다'),
+                openOutside: (_) async {
+                  opened++;
+                },
+              ),
+              child: const Text('Preview'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('불러오지 못했습니다'), findsOneWidget);
+    await tester.tap(find.byTooltip('다른 앱으로 열기'));
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+  });
+
   testWidgets('a thumbnail fetches once, through hover rebuilds and being built again', (tester) async {
     var loads = 0;
     Future<Uint8List> load() async {
