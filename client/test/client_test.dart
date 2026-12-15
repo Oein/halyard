@@ -1799,7 +1799,9 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final changes = <Object?>[];
+    final claudeModels = Completer<List<Map<String, String>>>();
     final conn = _FnConn(key, (method, params) {
+      if (method == 'session.claudeModels') return claudeModels.future;
       if (method == 'session.setModel') changes.add(params);
       return method.endsWith('.list') ? const [] : {};
     });
@@ -1813,10 +1815,13 @@ void main() {
     ctl.updateInfo(SessionInfo.fromJson({'id': 'pick', 'state': 'idle'}));
     await tester.pump();
     await tester.tap(find.byTooltip('모델 변경'));
+    await tester.pump();
+    expect(find.text('모델 목록 불러오는 중…'), findsOneWidget);
+    claudeModels.complete([{'id': 'fable', 'name': 'Fable 5.2'}]);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sonnet'));
+    await tester.tap(find.text('Fable 5.2'));
     await tester.pumpAndSettle();
-    expect(changes.single, {'id': 'pick', 'model': 'sonnet'});
+    expect(changes.single, {'id': 'pick', 'model': 'fable'});
 
     ctl.updateInfo(SessionInfo.fromJson({
       'id': 'pick',

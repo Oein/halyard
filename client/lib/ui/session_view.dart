@@ -1357,30 +1357,48 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       info != null && (info.claude || info.agent == 'codex') && widget.conn.fullAccess(info);
 
   Future<void> _pickModel(SessionInfo info) async {
-    final choices = info.claude && info.models.isEmpty
+    final fallback = info.claude && info.models.isEmpty
         ? const [
             ModelChoice(id: 'opus', name: 'Opus'),
             ModelChoice(id: 'sonnet', name: 'Sonnet'),
             ModelChoice(id: 'haiku', name: 'Haiku'),
           ]
         : info.models;
+    late final request = info.claude
+        ? widget.conn.call('session.claudeModels', {'id': widget.sessionId}).then(
+            (result) => [for (final model in result as List) ModelChoice.fromJson(model as Map<String, dynamic>)],
+          )
+        : Future.value(info.models);
     final selected = await showAppDialog<String>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('모델 변경'),
-        children: [
-          for (final choice in choices)
-            ListTile(
-              title: Text(choice.name),
-              subtitle: choice.description.isEmpty ? null : Text(choice.description),
-              trailing: choice.id == info.model ? const Icon(Icons.check) : null,
-              onTap: () => Navigator.pop(context, choice.id),
-            ),
-          if (info.claude || choices.isEmpty && !ctl.running)
-            ListTile(title: const Text('모델 ID 직접 입력'), onTap: () => Navigator.pop(context, ''))
-          else if (choices.isEmpty)
-            const ListTile(title: Text('Codex 모델 목록이 없습니다. 터미널에서 /model을 실행하세요.')),
-        ],
+      builder: (context) => FutureBuilder<List<ModelChoice>>(
+        future: request,
+        initialData: info.claude ? null : info.models,
+        builder: (context, snapshot) {
+          final loading = info.claude && snapshot.connectionState != ConnectionState.done;
+          final models = snapshot.data;
+          final choices = loading ? const <ModelChoice>[] : (models?.isNotEmpty == true ? models! : fallback);
+          return SimpleDialog(
+            title: const Text('모델 변경'),
+            children: [
+              if (loading)
+                const ListTile(leading: CircularProgressIndicator(), title: Text('모델 목록 불러오는 중…')),
+              if (snapshot.hasError)
+                const ListTile(title: Text('모델 목록을 불러오지 못했습니다.')),
+              for (final choice in choices)
+                ListTile(
+                  title: Text(choice.name),
+                  subtitle: choice.description.isEmpty ? null : Text(choice.description),
+                  trailing: choice.id == info.model ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.pop(context, choice.id),
+                ),
+              if (info.claude || choices.isEmpty && !ctl.running)
+                ListTile(title: const Text('모델 ID 직접 입력'), onTap: () => Navigator.pop(context, ''))
+              else if (choices.isEmpty)
+                const ListTile(title: Text('Codex 모델 목록이 없습니다. 터미널에서 /model을 실행하세요.')),
+            ],
+          );
+        },
       ),
     );
     if (!mounted || selected == null) return;
