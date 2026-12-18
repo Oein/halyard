@@ -38,7 +38,7 @@ class RemoteFileCopy {
     copy._watcher = file.parent.watch().listen(
       (_) => copy._schedule(),
       onError: (Object error) => notices.add(
-        AppNotice('파일 사본의 변경을 감지할 수 없습니다.\n${file.path}\n$error'),
+        AppNotice('파일 사본의 변경을 감지할 수 없습니다.\n${file.path}\n$error', kind: NoticeKind.error),
       ),
     );
     notices.keep(copy.stop);
@@ -119,7 +119,7 @@ class RemoteFileCopy {
     } on FileSystemException {
       // An atomic editor save can temporarily remove the old file.
     } on StateError catch (e) {
-      if (!_stopped) notices.add(AppNotice('$e\n$path'), key: this);
+      if (!_stopped) notices.add(AppNotice('$e\n$path', kind: NoticeKind.error), key: this);
     } finally {
       _checking = false;
       if (_pending && !_uploading) {

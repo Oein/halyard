@@ -323,7 +323,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final title = a.title.isNotEmpty ? a.title : s?.title ?? '';
     final body = alertBody(a.kind, a.detail, agents: s?.runningAgents ?? 0, workflows: s?.runningWorkflows ?? 0);
     if (notifyOn(a.kind)) {
-      notices.add(AppNotice('${alertTitle(title)}\n$body', actionLabel: '세션 열기', onAction: () => openFromNotification(key)));
+      final running = (agents: s?.runningAgents ?? 0, workflows: s?.runningWorkflows ?? 0);
+      notices.add(
+        AppNotice(
+          '${alertTitle(title)}\n$body',
+          title: alertTitle(title),
+          status: alertBody(a.kind, '', agents: running.agents, workflows: running.workflows),
+          body: a.detail.trim().isEmpty ? null : a.detail.trim(),
+          kind: noticeKind(a.kind),
+          group: key,
+          actionLabel: '세션 열기',
+          onAction: () => openFromNotification(key),
+        ),
+      );
     }
     if (show) unawaited(n.show(id: alertId(key), title: alertTitle(title), body: body, payload: key));
   }
