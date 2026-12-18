@@ -21,7 +21,8 @@ class ServerProfile {
     this.local = false,
     this.lastSession,
     this.alias,
-  });
+    Set<String>? hiddenUsage,
+  }) : hiddenUsage = hiddenUsage ?? {};
 
   /// Stable id derived from the server key; also the rendezvous key.
   final String serverId;
@@ -41,6 +42,9 @@ class ServerProfile {
 
   /// What this device calls the server, whatever the server calls itself.
   String? alias;
+
+  /// Usage rows left out of the usage view on this device (see usageId).
+  final Set<String> hiddenUsage;
 
   /// The name shown: the alias if there is one; the local server is
   /// "이 Mac" ("이 PC" on Windows) until its owner names it.
@@ -62,6 +66,7 @@ class ServerProfile {
     if (local) 'local': true,
     'lastSession': ?lastSession,
     if (alias?.trim().isNotEmpty ?? false) 'alias': alias!.trim(),
+    if (hiddenUsage.isNotEmpty) 'hiddenUsage': hiddenUsage.toList()..sort(),
   };
 
   factory ServerProfile.fromJson(Map<String, dynamic> j) => ServerProfile(
@@ -74,6 +79,7 @@ class ServerProfile {
     local: j['local'] as bool? ?? false,
     lastSession: j['lastSession'] as String?,
     alias: j['alias'] as String?,
+    hiddenUsage: {for (final id in j['hiddenUsage'] as List? ?? const []) id as String},
   );
 }
 

@@ -79,14 +79,48 @@ class Accounts {
     return r is Map && r['revoked'] == true;
   }
 
+  /// Why [a] has no figures, in a few words; null when it has some.
+  static String? noteOf(ClaudeAccount a) => a.usage.isNotEmpty
+      ? null
+      : a.state == AccountState.signedOut
+      ? '로그인 필요'
+      : a.authMethod.isNotEmpty
+      ? 'API 키 사용 중'
+      : a.usageError.isNotEmpty
+      ? '가져오지 못함'
+      : '불러오는 중';
+
   /// [usage] with Claude Code's split by account, once there are several:
-  /// the server's own list has only the default account's.
+  /// the server's own list has only the default account's. Each account has
+  /// its row, with a note instead of figures when it has none yet. With one
+  /// account its row stays where Claude's was.
   List<AgentUsage> split(List<AgentUsage> usage) {
-    if (!several) return usage;
+    if (list.isEmpty) return usage;
+    if (!several) {
+      final a = list.first;
+      final own = usage.where((u) => u.agent == 'claude').firstOrNull;
+      final windows = own != null && own.windows.isNotEmpty ? own.windows : a.usage;
+      final row = AgentUsage(
+        agent: 'claude',
+        plan: own?.plan ?? (a.plan.isEmpty ? null : a.plan),
+        windows: windows,
+        updatedAt: own?.updatedAt ?? a.usageAt,
+        error: own?.error ?? (a.usageError.isEmpty ? null : a.usageError),
+        note: windows.isEmpty ? noteOf(a) : null,
+      );
+      return [if (own == null) row, for (final u in usage) u.agent == 'claude' ? row : u];
+    }
     return [
       for (final a in list)
-        if (a.usage.isNotEmpty)
-          AgentUsage(agent: 'claude', plan: a.plan, windows: a.usage, updatedAt: a.usageAt, account: a),
+        AgentUsage(
+          agent: 'claude',
+          plan: a.plan,
+          windows: a.usage,
+          updatedAt: a.usageAt,
+          error: a.usageError.isEmpty ? null : a.usageError,
+          note: noteOf(a),
+          account: a,
+        ),
       for (final u in usage)
         if (u.agent != 'claude') u,
     ];

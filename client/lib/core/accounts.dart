@@ -18,6 +18,7 @@ class ClaudeAccount {
     this.expiresAt,
     this.usage = const [],
     this.usageAt,
+    this.usageError = '',
   });
 
   /// The server's own login, the one a claude in its terminal uses too.
@@ -39,6 +40,9 @@ class ClaudeAccount {
   /// Its limits, as its sessions last reported them.
   final List<UsageWindow> usage;
   final DateTime? usageAt;
+
+  /// Why the last try to fetch its limits failed; older figures may remain.
+  final String usageError;
 
   bool get isMain => id == main;
 
@@ -65,6 +69,7 @@ class ClaudeAccount {
     expiresAt: DateTime.tryParse(j['expiresAt'] as String? ?? '')?.toLocal(),
     usage: [for (final w in j['usage'] as List? ?? const []) UsageWindow.fromJson(w as Map<String, dynamic>)],
     usageAt: DateTime.tryParse(j['usageAt'] as String? ?? '')?.toLocal(),
+    usageError: j['usageError'] as String? ?? '',
   );
 }
 

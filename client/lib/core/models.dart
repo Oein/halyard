@@ -1309,7 +1309,7 @@ class CodingAgent {
 
 /// How much of an agent's subscription limits the server's account used.
 class AgentUsage {
-  AgentUsage({required this.agent, this.plan, this.windows = const [], this.updatedAt, this.error, this.account});
+  AgentUsage({required this.agent, this.plan, this.windows = const [], this.updatedAt, this.error, this.account, this.note});
   final String agent;
 
   /// Whose it is, where Claude Code has several accounts.
@@ -1321,6 +1321,9 @@ class AgentUsage {
   final List<UsageWindow> windows;
   final DateTime? updatedAt;
   final String? error;
+
+  /// In short why there are no figures (a row kept for its account).
+  final String? note;
 
   factory AgentUsage.fromJson(Map<String, dynamic> j) => AgentUsage(
     agent: j['agent'] as String,

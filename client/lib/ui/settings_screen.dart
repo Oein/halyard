@@ -10,6 +10,7 @@ import '../state/app_state.dart';
 import '../platform/tray.dart';
 import '../state/local_server.dart';
 import '../state/server_conn.dart';
+import '../state/usage_rows.dart';
 import 'accounts.dart';
 import 'desktop_chrome.dart';
 import 'do_not_disturb.dart';
@@ -18,6 +19,7 @@ import 'pair_screen.dart';
 import 'share_server.dart';
 import 'theme_editor.dart';
 import 'theme.dart';
+import 'usage.dart';
 import 'widgets.dart';
 import '../platform/os.dart';
 
@@ -309,6 +311,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
       if (conn.hasAccounts) (Icons.person_outline, 'Claude 계정', () => [AccountsSettings(conn: conn)]),
+      if (conn.usageCandidates().isNotEmpty || conn.profile.hiddenUsage.isNotEmpty)
+        (Icons.data_usage, '사용량', () => [UsageSettings(conn: conn)]),
       (
         Icons.devices_outlined,
         '이 기기',
@@ -706,6 +710,7 @@ String? _summary(String category, AppState app, ServerConn conn) => switch (cate
   '터미널' => '${app.terminalPrefs.fontFamily} · ${app.terminalPrefs.fontSize.round()}pt',
   '이 서버' => conn.profile.label,
   'Claude 계정' => conn.accounts.byId(conn.accounts.defaultId)?.name,
+  '사용량' => conn.profile.hiddenUsage.isEmpty ? null : '${conn.profile.hiddenUsage.length}개 숨김',
   '이 기기' => app.deviceName,
   '알림' =>
     !Notifications.instance.supported
