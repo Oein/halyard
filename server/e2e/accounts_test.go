@@ -466,3 +466,47 @@ func TestAccountWorktree(t *testing.T) {
 	s := idleSession(t, c, proto.SessionCreateParams{ProjectID: proj.ID, Worktree: &on, WorktreeName: "wt", Account: kim.ID})
 	whoami(t, c, s.ID, "kim")
 }
+
+// Usage is fetched for every account with no session open, and a failure
+// is told without erasing what is known.
+func TestClaudeUsageFetched(t *testing.T) {
+	t.Setenv("FAKE_USAGE", "1")
+	e := startAccounts(t)
+	c, _ := e.pair("desk")
+	kim := addAccount(t, c, "kim", "")
+	call[[]proto.AgentUsage](t, c, "usage.get", nil)
+	var l proto.AccountList
+	await(t, c, "both accounts' usage", func(p client.Push) bool {
+		if p.Event != proto.PushAccountsChanged {
+			return false
+		}
+		_ = json.Unmarshal(p.Data, &l)
+		return len(accountIn(l, proto.MainAccount).Usage) == 2 && len(accountIn(l, kim.ID).Usage) == 3
+	})
+	main, k := accountIn(l, proto.MainAccount), accountIn(l, kim.ID)
+	if main.Usage[0].Minutes != 300 || main.Usage[0].UsedPercent != 11 || main.UsageError != "" ||
+		k.Usage[0].UsedPercent != 22 || k.Usage[2].Label != "Fable" || k.Usage[2].Minutes != 10080 || k.UsageAt == nil {
+		t.Fatalf("usage %+v, %+v", main, k)
+	}
+	got := call[[]proto.AgentUsage](t, c, "usage.get", nil)
+	if len(got) == 0 || got[0].Agent != "claude" || len(got[0].Windows) != 2 || got[0].Windows[0].UsedPercent != 11 {
+		t.Fatalf("usage.get %+v", got)
+	}
+
+	// Asked again and failing: the figures stay, with the reason.
+	t.Setenv("FAKE_USAGE", "")
+	call[[]proto.AgentUsage](t, c, "usage.get", map[string]bool{"refresh": true})
+	await(t, c, "the failure", func(p client.Push) bool {
+		if p.Event != proto.PushAccountsChanged {
+			return false
+		}
+		l = proto.AccountList{}
+		_ = json.Unmarshal(p.Data, &l)
+		a := accountIn(l, kim.ID)
+		return a.UsageError != "" && len(a.Usage) == 3 && accountIn(l, proto.MainAccount).UsageError != ""
+	})
+	got = call[[]proto.AgentUsage](t, c, "usage.get", nil)
+	if len(got) == 0 || got[0].Error == "" || len(got[0].Windows) != 2 {
+		t.Fatalf("usage.get after a failure %+v", got)
+	}
+}

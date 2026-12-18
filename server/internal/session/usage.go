@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,21 +16,29 @@ import (
 	"time"
 
 	"remotecl/server/internal/agents"
+	"remotecl/server/internal/claude"
 	"remotecl/server/internal/proto"
 )
 
-// Subscription usage, as Orca reads it: Claude Code reports its limits in
-// the statusline payload (rate_limits, since 2.1.80), Codex answers
-// account/rateLimits/read on its app-server, and Antigravity prints its
-// quota for "agy -p /usage --output-format json" (no model turn).
+// Subscription usage: Claude Code reports its limits in the statusline
+// payload of a running session (rate_limits, since 2.1.80) and, for each
+// of its accounts, answers "claude -p /usage" (no model turn) when no
+// session is open; Codex answers account/rateLimits/read on its
+// app-server, and Antigravity prints its quota for "agy -p /usage
+// --output-format json" (no model turn either).
 
 type usage struct {
 	mu      sync.Mutex
 	byAgent map[string]proto.AgentUsage
-	busy    map[string]bool // an agent being asked
+	busy    map[string]bool // an agent (or Claude account) being asked
+	// Of Claude accounts, by claudeUsageKey: when each was last asked, and
+	// why the last answer failed (nothing after a good one).
+	tried map[string]time.Time
+	errs  map[string]string
 }
 
-// usageEvery is how often Codex and Antigravity are asked, at most.
+// usageEvery is how often an agent (a Claude account, each) is asked
+// again, at most; after a failure too.
 const usageEvery = 10 * time.Minute
 
 // polled are the agents asked for their usage, and how.
@@ -38,9 +47,37 @@ var polled = map[string]func(*Manager){
 	"antigravity": (*Manager).refreshAgyUsage,
 }
 
+// claudeUsageAccounts are the Claude accounts (as the store has them, ""
+// for the machine's own) whose usage is asked for.
+func (m *Manager) claudeUsageAccounts() []string {
+	var out []string
+	for _, id := range m.accountIDs() {
+		out = append(out, storeAccount(id))
+	}
+	return out
+}
+
+// claudeUsageOld reports whether the usage of a Claude account is missing
+// or has not been asked for or heard from a session lately.
+func (m *Manager) claudeUsageOld(account string) bool {
+	key := claudeUsageKey(account)
+	m.usage.mu.Lock()
+	defer m.usage.mu.Unlock()
+	at := m.usage.tried[key]
+	if u := m.usage.byAgent[key]; u.UpdatedAt.After(at) {
+		at = u.UpdatedAt
+	}
+	return time.Since(at) > usageEvery
+}
+
 // Usage is the agents' usage known, Claude Code first. It asks the
-// polled agents again when their answers are old.
+// polled agents, and each Claude account, again when their answers are old.
 func (m *Manager) Usage() []proto.AgentUsage {
+	for _, account := range m.claudeUsageAccounts() {
+		if m.claudeUsageOld(account) {
+			go m.refreshClaudeUsage(account)
+		}
+	}
 	for id, refresh := range polled {
 		m.usage.mu.Lock()
 		u, ok := m.usage.byAgent[id]
@@ -82,7 +119,16 @@ func (m *Manager) usageList() []proto.AgentUsage {
 			// Of its accounts, the one new sessions run on.
 			id = claudeUsageKey(m.store.DefaultAccount())
 		}
-		if u, ok := m.usage.byAgent[id]; ok {
+		u, ok := m.usage.byAgent[id]
+		if e := m.usage.errs[id]; e != "" {
+			// The figures known stay, with why they are not newer.
+			u.Agent, u.Error = agents.Claude, e
+			if !ok {
+				u.UpdatedAt = m.usage.tried[id]
+			}
+			ok = true
+		}
+		if ok {
 			out = append(out, u)
 		}
 	}
@@ -140,12 +186,216 @@ func (m *Manager) claudeStatusUsage(account string, raw json.RawMessage) {
 		}
 		u.Windows = append(u.Windows, proto.UsageWindow{Minutes: w.minutes, UsedPercent: clampPercent(*r.UsedPercentage), ResetsAt: epoch(r.ResetsAt)})
 	}
-	if len(u.Windows) > 0 && m.putUsage(claudeUsageKey(account), u) {
-		if account == m.store.DefaultAccount() {
-			m.n.UsageChanged(m.usageList())
+	if len(u.Windows) == 0 {
+		return
+	}
+	// It has no limit per model: those from the last fetch stay.
+	key := claudeUsageKey(account)
+	m.usage.mu.Lock()
+	u.Windows = keepLabelled(m.usage.byAgent[key].Windows, u.Windows, time.Now())
+	m.usage.mu.Unlock()
+	if m.putUsage(key, u) {
+		m.claudeUsageChanged(account)
+	}
+}
+
+// keepLabelled adds to the windows now the limits per model that old has,
+// unless their reset is past.
+func keepLabelled(old, now []proto.UsageWindow, at time.Time) []proto.UsageWindow {
+	out := append([]proto.UsageWindow(nil), now...)
+	for _, w := range old {
+		if w.Label != "" && (w.ResetsAt.IsZero() || w.ResetsAt.After(at)) {
+			out = append(out, w)
 		}
+	}
+	return out
+}
+
+// claudeUsageChanged tells the apps that the usage of a Claude account
+// changed.
+func (m *Manager) claudeUsageChanged(account string) {
+	if account == m.store.DefaultAccount() {
+		m.n.UsageChanged(m.usageList())
+	}
+	m.accountsChanged()
+}
+
+// forgetClaudeUsage drops what is known of a Claude account's usage.
+func (m *Manager) forgetClaudeUsage(account string) {
+	key := claudeUsageKey(account)
+	m.usage.mu.Lock()
+	delete(m.usage.byAgent, key)
+	delete(m.usage.tried, key)
+	delete(m.usage.errs, key)
+	m.usage.mu.Unlock()
+}
+
+// claudeUsageError is why the last fetch of a Claude account's usage
+// failed; empty when it did not.
+func (m *Manager) claudeUsageError(account string) string {
+	m.usage.mu.Lock()
+	defer m.usage.mu.Unlock()
+	return m.usage.errs[claudeUsageKey(account)]
+}
+
+// refreshClaudeUsage asks claude for the usage of an account, with no
+// session open.
+func (m *Manager) refreshClaudeUsage(account string) {
+	key := claudeUsageKey(account)
+	if !m.asking(key) {
+		return
+	}
+	defer m.asked(key)
+	path, err := m.cfg.Claude()
+	if err != nil {
+		return // not installed: nothing to show
+	}
+	id := protoAccount(account)
+	m.accounts.mu.Lock()
+	old := time.Since(m.accounts.status[id].at) > statusEvery
+	m.accounts.mu.Unlock()
+	if old && m.checkAccount(context.Background(), id) {
 		m.accountsChanged()
 	}
+	var windows []proto.UsageWindow
+	switch info := m.accountInfo(id); {
+	case info.State == proto.AccountSignedOut:
+		err = errors.New("not signed in")
+	case info.State != proto.AccountOK:
+		err = errors.New("the login could not be checked")
+	case info.AuthMethod != "":
+		err = errors.New("not a claude.ai login")
+	default:
+		windows, err = m.fetchClaudeUsage(path, account)
+	}
+	m.accounts.files.RLock()
+	defer m.accounts.files.RUnlock()
+	m.mu.Lock()
+	gone := m.accounts.removing[id]
+	m.mu.Unlock()
+	if _, ok := m.store.Account(id); (!ok && id != proto.MainAccount) || gone {
+		return // removed meanwhile: its usage stays gone
+	}
+	changed := false
+	m.usage.mu.Lock()
+	if m.usage.tried == nil {
+		m.usage.tried, m.usage.errs = map[string]time.Time{}, map[string]string{}
+	}
+	m.usage.tried[key] = time.Now()
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	changed = m.usage.errs[key] != msg
+	m.usage.errs[key] = msg
+	m.usage.mu.Unlock()
+	if err == nil {
+		if m.putUsage(key, proto.AgentUsage{Agent: agents.Claude, Windows: windows, UpdatedAt: time.Now()}) {
+			changed = true
+		}
+	}
+	if changed {
+		m.claudeUsageChanged(account)
+	}
+}
+
+// fetchClaudeUsage runs "claude -p /usage" on an account. That is a local
+// command: no model turn, and so no cost, which is why this is not the
+// "claude -p" that sailboat otherwise avoids. The flags keep the user's
+// hooks, MCP servers, settings and statusline out of it, leave no session
+// behind, and name a model that does not exist, so that a Claude Code
+// which did not know /usage here would fail instead of sending a prompt.
+func (m *Manager) fetchClaudeUsage(path, account string) ([]proto.UsageWindow, error) {
+	m.accounts.files.RLock()
+	defer m.accounts.files.RUnlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-p", "/usage", "--output-format", "stream-json", "--verbose",
+		"--no-session-persistence", "--safe-mode", "--setting-sources", "", "--strict-mcp-config",
+		"--max-turns", "1", "--model", "sailboat-usage-only")
+	cmd.Dir = os.TempDir()
+	cmd.Env = claude.Environ(m.accountDir(account))
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	windows, perr := parseClaudeUsage(out)
+	switch {
+	case perr == nil:
+		return windows, nil
+	case ctx.Err() != nil:
+		return nil, errors.New("claude did not answer")
+	case err != nil:
+		return nil, errors.New("claude -p /usage: " + err.Error() + " (is Claude Code up to date?)")
+	}
+	return nil, perr
+}
+
+// parseClaudeUsage reads the stream of "claude -p /usage --output-format
+// stream-json --verbose": the usage_report in it has the limits, and the
+// result says that no turn was taken.
+func parseClaudeUsage(raw []byte) ([]proto.UsageWindow, error) {
+	var report *struct {
+		RateLimits struct {
+			Limits []struct {
+				Kind     string   `json:"kind"`
+				Percent  *float64 `json:"percent"`
+				ResetsAt string   `json:"resets_at"`
+				Scope    *struct {
+					Model struct {
+						DisplayName string `json:"display_name"`
+					} `json:"model"`
+				} `json:"scope"`
+			} `json:"limits"`
+		} `json:"rate_limits"`
+	}
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		var l struct {
+			Type         string          `json:"type"`
+			NumTurns     *int            `json:"num_turns"`
+			LocalCommand string          `json:"local_command"`
+			UsageReport  json.RawMessage `json:"usage_report"`
+		}
+		if len(line) == 0 || json.Unmarshal(line, &l) != nil {
+			continue
+		}
+		if l.Type == "result" && (l.NumTurns == nil || *l.NumTurns != 0 || l.LocalCommand != "usage") {
+			return nil, errors.New("claude answered with a turn, not its usage")
+		}
+		if len(l.UsageReport) > 0 {
+			report = nil
+			if json.Unmarshal(l.UsageReport, &report) != nil {
+				return nil, errors.New("claude: unreadable usage report")
+			}
+		}
+	}
+	if report == nil {
+		return nil, errors.New("claude: no usage report in its answer (is Claude Code up to date?)")
+	}
+	var windows, scoped []proto.UsageWindow
+	for _, l := range report.RateLimits.Limits {
+		if l.Percent == nil {
+			continue
+		}
+		w := proto.UsageWindow{UsedPercent: clampPercent(*l.Percent)}
+		if t, err := time.Parse(time.RFC3339, l.ResetsAt); err == nil {
+			w.ResetsAt = t
+		}
+		switch {
+		case l.Kind == "session":
+			w.Minutes = 300
+			windows = append(windows, w)
+		case l.Kind == "weekly_all":
+			w.Minutes = 10080
+			windows = append(windows, w)
+		case l.Kind == "weekly_scoped" && l.Scope != nil && l.Scope.Model.DisplayName != "":
+			w.Minutes, w.Label = 10080, l.Scope.Model.DisplayName
+			scoped = append(scoped, w)
+		}
+	}
+	windows = append(windows, scoped...)
+	if len(windows) == 0 {
+		return nil, errors.New("claude: no limits in its usage report")
+	}
+	return windows, nil
 }
 
 // refreshCodexUsage asks Codex's app-server for the account's limits.
@@ -236,6 +486,9 @@ func epoch(v float64) time.Time {
 // RefreshUsage asks again now, however recent the last answers (the
 // app's refresh button); the answers come as usage.changed.
 func (m *Manager) RefreshUsage() {
+	for _, account := range m.claudeUsageAccounts() {
+		go m.refreshClaudeUsage(account)
+	}
 	for _, refresh := range polled {
 		go refresh(m)
 	}

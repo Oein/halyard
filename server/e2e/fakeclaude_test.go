@@ -27,6 +27,10 @@ func fakeClaude(args []string) {
 		fakeAuth(args[1:])
 		return
 	}
+	if len(args) >= 2 && args[0] == "-p" && args[1] == "/usage" {
+		fakeUsage(args[2:])
+		return
+	}
 	if len(args) >= 2 && args[0] == "daemon" {
 		_ = os.WriteFile(claude.ConfigDir()+".daemon", []byte(strings.Join(args, " ")), 0o600)
 		return
@@ -762,4 +766,40 @@ func callMCP(path, tool, args string) string {
 		return "error: " + res.Result.Content[0].Text
 	}
 	return res.Result.Content[0].Text
+}
+
+// fakeUsage imitates "claude -p /usage --output-format stream-json
+// --verbose" (2.1.352): a local command with no model turn. The limits
+// depend on whose login it is; without FAKE_USAGE it fails, as an older
+// Claude Code would.
+func fakeUsage(args []string) {
+	flags := strings.Join(args, " ")
+	for _, want := range []string{"--safe-mode", "--setting-sources  ", "--strict-mcp-config", "--no-session-persistence", "--model sailboat-usage-only"} {
+		if !strings.Contains(flags+" ", want) {
+			fmt.Fprintln(os.Stderr, "missing "+want)
+			os.Exit(1)
+		}
+	}
+	name := fakeAccount(filepath.Join(claude.ConfigDir(), ".credentials.json"))
+	if os.Getenv("FAKE_USAGE") == "" || name == "" {
+		fmt.Fprintln(os.Stderr, "error: unknown option '/usage'")
+		os.Exit(1)
+	}
+	used := map[string]int{"main": 11, "kim": 22}[name]
+	emit := func(v any) {
+		b, _ := json.Marshal(v)
+		fmt.Println(string(b))
+	}
+	reset := time.Now().Add(3 * time.Hour).UTC().Format(time.RFC3339)
+	limits := []map[string]any{
+		{"kind": "session", "group": "session", "percent": used, "resets_at": reset, "scope": nil},
+		{"kind": "weekly_all", "group": "weekly", "percent": used + 1, "resets_at": reset, "scope": nil},
+	}
+	if name == "kim" {
+		limits = append(limits, map[string]any{"kind": "weekly_scoped", "group": "weekly", "percent": 5, "resets_at": reset,
+			"scope": map[string]any{"model": map[string]any{"display_name": "Fable"}, "surface": nil}})
+	}
+	emit(map[string]any{"type": "system", "subtype": "init"})
+	emit(map[string]any{"type": "assistant", "usage_report": map[string]any{"rate_limits": map[string]any{"limits": limits}}})
+	emit(map[string]any{"type": "result", "subtype": "success", "num_turns": 0, "local_command": "usage"})
 }

@@ -34,9 +34,13 @@ type AccountInfo struct {
 	AuthMethod string `json:"authMethod,omitempty"`
 	// ExpiresAt is when the login has to be renewed, when known.
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
-	// Usage is the account's limits as its sessions last reported them.
+	// Usage is the account's limits as Claude Code last said them, to the
+	// server itself or in a session's statusline.
 	Usage   []UsageWindow `json:"usage,omitempty"`
 	UsageAt *time.Time    `json:"usageAt,omitempty"`
+	// UsageError is why the last time the server asked for them failed;
+	// empty after one that did not.
+	UsageError string `json:"usageError,omitempty"`
 }
 
 // AccountList answers account.list.

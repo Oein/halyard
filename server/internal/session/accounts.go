@@ -275,6 +275,7 @@ func (m *Manager) accountInfo(id string) proto.AccountInfo {
 	if ok {
 		info.Usage, info.UsageAt = u.Windows, &u.UpdatedAt
 	}
+	info.UsageError = m.claudeUsageError(storeAccount(id))
 	return info
 }
 
@@ -689,9 +690,7 @@ func (m *Manager) RemoveAccount(ctx context.Context, id string) (proto.AccountRe
 	m.accounts.mu.Lock()
 	delete(m.accounts.status, id)
 	m.accounts.mu.Unlock()
-	m.usage.mu.Lock()
-	delete(m.usage.byAgent, claudeUsageKey(id))
-	m.usage.mu.Unlock()
+	m.forgetClaudeUsage(id)
 	log.Printf("claude account %s: removed (login revoked: %t)", id, res.Revoked)
 	for _, s := range moved {
 		_, _ = m.notifyState(s)
