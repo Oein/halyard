@@ -426,6 +426,9 @@ void main() {
       addTearDown(notices.dispose);
       notices.add(AppNotice('하나'));
       notices.add(AppNotice('둘'));
+      // Swiping is for touch.
+      debugIsDesktop = false;
+      addTearDown(() => debugIsDesktop = null);
       await open(tester, notices);
       await tester.tap(find.byTooltip('알림 지우기').first);
       await tester.pumpAndSettle();
