@@ -98,7 +98,8 @@ func Suggestion(term interface {
 	Size() (int, int)
 }) string {
 	lines := strings.Split(term.String(), "\n")
-	cols, _ := term.Size()
+	cols, rows := term.Size()
+	lines = lines[:min(len(lines), rows)] // not the end of the last line
 	box := -1
 	for y := len(lines) - 1; y > 0; y-- {
 		if strings.HasPrefix(lines[y], "❯") && boxRule(lines[y-1]) {

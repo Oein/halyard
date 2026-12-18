@@ -49,8 +49,9 @@ class _Conn extends ServerConn {
   @override
   Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async {
     final p = (params ?? const <String, dynamic>{}) as Map<String, dynamic>;
-    if (method.startsWith('account.') && method != 'account.list' || method == 'session.setAccount')
+    if (method.startsWith('account.') && method != 'account.list' || method == 'session.setAccount') {
       calls.add('$method ${p.values.join(' ')}'.trim());
+    }
     switch (method) {
       case 'account.login':
         return pending = {

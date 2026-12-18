@@ -243,6 +243,23 @@ func (p *Process) Subscribe(fn func([]byte)) (snapshot []byte, cancel func()) {
 	}
 }
 
+// Watch calls fn with all of the output, in order: what there is already,
+// before Watch returns, and then every chunk as it comes. A dialog drawn
+// before anyone watched would otherwise never be seen.
+func (p *Process) Watch(fn func([]byte)) {
+	var first sync.Mutex // held until fn has had what there was
+	first.Lock()
+	defer first.Unlock()
+	snap, _ := p.Subscribe(func(b []byte) {
+		first.Lock()
+		first.Unlock()
+		fn(b)
+	})
+	if len(snap) > 0 {
+		fn(snap)
+	}
+}
+
 // Follower reads a process's output at its own pace, from what is kept of it:
 // however far behind it is, it holds up neither the process nor anyone
 // else, and nothing piles up for it.

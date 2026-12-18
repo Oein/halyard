@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"strings"
 	"testing"
 
 	"remotecl/server/internal/vt10x"
@@ -58,5 +59,15 @@ func TestRewriteSGR(t *testing.T) {
 		if got := rewriteSGR(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The screen may be read while the box is being drawn, its lower rule not
+// there yet and the prompt on the last line.
+func TestSuggestionUnfinishedBox(t *testing.T) {
+	term := vt10x.New(vt10x.WithSize(40, 10))
+	_, _ = term.Write([]byte(strings.Repeat("\r\n", 8) + strings.Repeat("─", 40) + "\r\n❯ "))
+	if got := Suggestion(term); got != "" {
+		t.Fatalf("got %q", got)
 	}
 }

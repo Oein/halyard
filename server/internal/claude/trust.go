@@ -78,7 +78,7 @@ func EnsureTrusted(claudePath, dir string, env []string) error {
 	var mu sync.Mutex
 	var scr Screen
 	dialog := make(chan struct{}, 1)
-	proc.Subscribe(func(b []byte) {
+	proc.Watch(func(b []byte) {
 		mu.Lock()
 		hit := scr.Feed(b)
 		mu.Unlock()

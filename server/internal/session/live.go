@@ -176,7 +176,7 @@ func (l *live) start(proc *claude.Process, firstPrompt string) {
 	l.proc = proc
 	cols, rows := proc.Size()
 	l.term = vt10x.New(vt10x.WithSize(cols, rows))
-	proc.Subscribe(l.watchScreen)
+	proc.Watch(l.watchScreen)
 	l.mu.Lock()
 	l.startTailLocked()
 	l.mu.Unlock()
