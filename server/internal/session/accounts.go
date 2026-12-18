@@ -692,6 +692,7 @@ func (m *Manager) RemoveAccount(ctx context.Context, id string) (proto.AccountRe
 	m.usage.mu.Lock()
 	delete(m.usage.byAgent, claudeUsageKey(id))
 	m.usage.mu.Unlock()
+	m.forgetUsageHistory(id)
 	log.Printf("claude account %s: removed (login revoked: %t)", id, res.Revoked)
 	for _, s := range moved {
 		_, _ = m.notifyState(s)

@@ -99,6 +99,13 @@ class ServerConn extends ChangeNotifier {
     }
   }
 
+  /// Whether the server can tell the usage over time.
+  bool get hasUsageHistory => (info?.usageHistory ?? false) && !isGuest;
+
+  /// The usage of [agent] over time (of Claude [account]; null: the server's own).
+  Future<List<UsageSeries>> usageHistory(String agent, String? account) async =>
+      parseUsageHistory(await call('usage.history', {'agent': agent, 'account': ?account}));
+
   /// What the owner shares with other people (empty for a guest).
   List<ShareInfo> shares = [];
 

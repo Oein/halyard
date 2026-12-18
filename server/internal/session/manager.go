@@ -81,6 +81,9 @@ type Manager struct {
 	jobs   jobs
 	shells shells
 	usage  usage
+	hist   usageHistory
+	stop   chan struct{} // closed by Shutdown
+	once   sync.Once
 	docker dockerCheck
 
 	accounts accounts
@@ -94,7 +97,8 @@ type seqCache struct {
 }
 
 func New(cfg *config.Config, st *store.Store, self string, n Notifier) *Manager {
-	m := &Manager{cfg: cfg, store: st, self: self, n: n, lives: map[string]*live{}, seqs: map[string]seqCache{}}
+	m := &Manager{cfg: cfg, store: st, self: self, n: n, lives: map[string]*live{}, seqs: map[string]seqCache{}, stop: make(chan struct{})}
+	go m.watchUsage()
 	go m.watchIdle()
 	go m.watchContainers()
 	return m
@@ -1529,6 +1533,10 @@ func (m *Manager) RunCleanup(ctx context.Context) {
 
 // Shutdown stops every running claude. Sessions resume on next start.
 func (m *Manager) Shutdown() {
+	if m.stop != nil {
+		m.once.Do(func() { close(m.stop) })
+	}
+	m.histWrite()
 	m.stopJobProcesses()
 	m.cancelLogin("")
 	m.CloseShells()

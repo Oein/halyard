@@ -18,6 +18,7 @@ import 'pair_screen.dart';
 import 'share_server.dart';
 import 'theme_editor.dart';
 import 'theme.dart';
+import 'usage_chart.dart';
 import 'widgets.dart';
 import '../platform/os.dart';
 
@@ -140,6 +141,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: app.nativeFullScreen,
                   onChanged: app.setNativeFullScreen,
                 ),
+              const UsageGraphSwitch(),
               SwitchListTile(
                 title: const Text('세션을 터미널로 열기'),
                 subtitle: const Text('채팅 대신 에이전트의 터미널 화면을 그대로 보여 줍니다. 세션마다 위쪽 버튼으로 바꿀 수 있습니다.'),

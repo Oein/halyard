@@ -503,6 +503,8 @@ type ServerInfo struct {
 	// session.setAccount); AccountsProblem is why it cannot add any here.
 	Accounts        bool   `json:"accounts,omitempty"`
 	AccountsProblem string `json:"accountsProblem,omitempty"`
+	// UsageHistory: usage.history answers (owners only).
+	UsageHistory bool `json:"usageHistory,omitempty"`
 	// Guest is set for a connection that came in through a share: what it
 	// reaches. Everything else on the server is hidden from it.
 	Guest *GuestInfo `json:"guest,omitempty"`
@@ -745,6 +747,35 @@ type UsageWindow struct {
 	UsedPercent float64   `json:"usedPercent"`
 	ResetsAt    time.Time `json:"resetsAt,omitempty"`
 	Label       string    `json:"label,omitempty"`
+}
+
+// UsageHistoryParams asks for the usage of an agent over time
+// (usage.history, owners only). Account is a Claude account's id (as in
+// AccountInfo); "main" or empty is the server's own.
+type UsageHistoryParams struct {
+	Agent   string `json:"agent"`
+	Account string `json:"account,omitempty"`
+}
+
+// UsageHistory is the answer: a series per window, oldest point first.
+type UsageHistory struct {
+	Windows []UsageSeries `json:"windows"`
+}
+
+// UsageSeries is the history of one window (like UsageWindow's Minutes and
+// Label).
+type UsageSeries struct {
+	Minutes int          `json:"minutes"`
+	Label   string       `json:"label,omitempty"`
+	Points  []UsagePoint `json:"points"`
+}
+
+// UsagePoint is the percent used at a time, with the window's reset time
+// then (all in unix seconds; R is left out when unknown).
+type UsagePoint struct {
+	T int64   `json:"t"`
+	P float64 `json:"p"`
+	R int64   `json:"r,omitempty"`
 }
 
 // CodingAgent is a coding agent sailboat can run (agent.list).

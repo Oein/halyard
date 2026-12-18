@@ -97,6 +97,7 @@ func (m *Manager) setUsage(u proto.AgentUsage) {
 
 // putUsage keeps u under key, and reports whether it says anything new.
 func (m *Manager) putUsage(key string, u proto.AgentUsage) bool {
+	m.recordUsage(key, u)
 	m.usage.mu.Lock()
 	if m.usage.byAgent == nil {
 		m.usage.byAgent = map[string]proto.AgentUsage{}

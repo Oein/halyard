@@ -615,11 +615,15 @@ class ServerInfo {
     this.guest,
     this.accounts = false,
     this.accountsProblem,
+    this.usageHistory = false,
   });
 
   /// The server keeps several Claude accounts (an older one, and a guest's
   /// connection, do not say so).
   final bool accounts;
+
+  /// usage.history is there (the owner's connection to a newer server).
+  final bool usageHistory;
 
   /// Why no account can be added there; null when one can.
   final String? accountsProblem;
@@ -663,6 +667,7 @@ class ServerInfo {
   factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
     shares: j['shares'] as bool? ?? false,
     accounts: j['accounts'] as bool? ?? false,
+    usageHistory: j['usageHistory'] as bool? ?? false,
     accountsProblem: (j['accountsProblem'] as String?)?.isEmpty ?? true ? null : j['accountsProblem'] as String,
     guest: j['guest'] is Map
         ? [for (final g in (j['guest'] as Map)['grants'] as List? ?? const []) GuestGrant.fromJson(g as Map<String, dynamic>)]
@@ -1351,6 +1356,43 @@ class UsageWindow {
     label: j['label'] as String? ?? '',
   );
 }
+
+/// The percent used at a time (usage.history).
+class UsagePoint {
+  const UsagePoint(this.t, this.p, [this.resetsAt]);
+  final DateTime t;
+  final double p;
+  final DateTime? resetsAt;
+
+  factory UsagePoint.fromJson(Map<String, dynamic> j) => UsagePoint(
+    DateTime.fromMillisecondsSinceEpoch(((j['t'] as num?)?.toInt() ?? 0) * 1000),
+    (j['p'] as num?)?.toDouble() ?? 0,
+    switch ((j['r'] as num?)?.toInt() ?? 0) {
+      final r when r > 0 => DateTime.fromMillisecondsSinceEpoch(r * 1000),
+      _ => null,
+    },
+  );
+}
+
+/// One window's history, oldest point first.
+class UsageSeries {
+  const UsageSeries({required this.minutes, this.label = '', this.points = const []});
+  final int minutes;
+  final String label;
+  final List<UsagePoint> points;
+
+  factory UsageSeries.fromJson(Map<String, dynamic> j) => UsageSeries(
+    minutes: (j['minutes'] as num?)?.toInt() ?? 0,
+    label: j['label'] as String? ?? '',
+    points: [for (final p in (j['points'] as List? ?? const [])) UsagePoint.fromJson(p as Map<String, dynamic>)],
+  );
+}
+
+/// An agent's usage over time: a series per window.
+List<UsageSeries> parseUsageHistory(Object? j) => [
+  if (j is Map)
+    for (final w in (j['windows'] as List? ?? const [])) UsageSeries.fromJson(w as Map<String, dynamic>),
+];
 
 /// A page Claude published on claude.ai (its Artifact tool).
 class ArtifactInfo {

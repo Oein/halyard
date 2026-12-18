@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'agent_icon.dart';
 import 'theme.dart';
+import 'usage_chart.dart';
 import 'widgets.dart';
 
 /// "5h", "wk", or the window's length.
@@ -347,7 +348,20 @@ class _UsagePanelState extends State<UsagePanel> {
         );
         final full = detail == null
             ? null
-            : card(_Detail(detail, name: name(detail)), width: 300);
+            : card(
+                _Detail(
+                  detail,
+                  name: name(detail),
+                  chart: widget.conn.hasUsageHistory
+                      ? UsageChart(
+                          key: ValueKey(detail.key),
+                          usage: detail,
+                          fetch: () => widget.conn.usageHistory(detail.agent, detail.account?.id),
+                        )
+                      : null,
+                ),
+                width: 300,
+              );
         if (narrow) {
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -463,9 +477,12 @@ class _AgentRow extends StatelessWidget {
 
 /// One agent's limits in full: each with its bar, percent and reset.
 class _Detail extends StatelessWidget {
-  const _Detail(this.u, {required this.name});
+  const _Detail(this.u, {required this.name, this.chart});
   final AgentUsage u;
   final String name;
+
+  /// The usage over time, under the last bar.
+  final Widget? chart;
 
   @override
   Widget build(BuildContext context) {
@@ -528,6 +545,7 @@ class _Detail extends StatelessWidget {
             _Bar(w.usedPercent, height: 6),
             const SizedBox(height: 12),
           ],
+          ?chart,
         ],
       ),
     );
