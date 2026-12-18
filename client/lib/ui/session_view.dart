@@ -1539,7 +1539,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               Pill(
                 widget.conn.accounts.nameOf(info.account)!,
                 color: p.muted,
-                icon: Icon(Icons.person_outline, size: 11, color: p.muted),
+                icon: widget.conn.badgeOf(info) == null
+                    ? Icon(Icons.person_outline, size: 11, color: p.muted)
+                    : AgentIcon('claude', size: 11, badge: widget.conn.badgeOf(info)),
                 tooltip: '이 세션의 Claude 계정',
                 onTap: () => pickSessionAccount(context, widget.conn, info),
               ),

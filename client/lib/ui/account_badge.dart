@@ -1,0 +1,218 @@
+// The badge that tells Claude accounts apart on their icon: a number, a
+// couple of letters or an emoji, or one of a fixed set of icons.
+import 'package:flutter/material.dart';
+
+import '../core/accounts.dart';
+import 'agent_icon.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+/// The icons a badge can be (`icon:<name>`), with what the chooser calls
+/// them. The names are what the server keeps, so they stay as they are.
+const accountBadgeIcons = <String, (IconData, String)>{
+  'work': (Icons.work, '업무'),
+  'home': (Icons.home, '집'),
+  'school': (Icons.school, '학교'),
+  'star': (Icons.star, '별'),
+  'favorite': (Icons.favorite, '하트'),
+  'bolt': (Icons.bolt, '번개'),
+  'rocket': (Icons.rocket_launch, '로켓'),
+  'code': (Icons.code, '코드'),
+  'science': (Icons.science, '실험'),
+  'cloud': (Icons.cloud, '구름'),
+  'pets': (Icons.pets, '동물'),
+  'music': (Icons.music_note, '음악'),
+  'game': (Icons.sports_esports, '게임'),
+  'coffee': (Icons.coffee, '커피'),
+  'cart': (Icons.shopping_cart, '쇼핑'),
+  'flight': (Icons.flight, '비행기'),
+};
+
+const _iconPrefix = 'icon:';
+
+/// The name in an `icon:<name>` badge; null for a text one.
+String? badgeIconName(String badge) => badge.startsWith(_iconPrefix) ? badge.substring(_iconPrefix.length) : null;
+
+/// What a badge draws: its text, or its icon (null for an icon this app
+/// does not know: a plain dot is drawn then).
+({String text, IconData? icon}) badgeShape(String badge) {
+  final name = badgeIconName(badge);
+  if (name == null) return (text: badge.characters.take(2).toString(), icon: null);
+  return (text: '', icon: accountBadgeIcons[name]?.$1);
+}
+
+/// The badge on an icon [size] px square: a pill with a ring in the colour
+/// of the surface around, drawn by AgentIcon past the icon's top right.
+class AccountBadgeMark extends StatelessWidget {
+  const AccountBadgeMark(this.badge, {super.key, required this.size, this.ring});
+  final String badge;
+
+  /// The size of the icon it belongs to.
+  final double size;
+
+  /// The surface around the icon; the page's by default.
+  final Color? ring;
+
+  /// How tall a badge on an icon [size] px is.
+  static double heightFor(double size) => size * 0.6 < 9 ? 9 : size * 0.6;
+
+  /// How wide: one character or icon makes a circle, two a pill.
+  static double widthFor(String badge, double size) {
+    final h = heightFor(size);
+    return badge.isEmpty || badgeShape(badge).text.characters.length < 2 ? h : h * 1.6;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final h = heightFor(size);
+    final shape = badgeShape(badge);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.accent,
+        borderRadius: BorderRadius.circular(h / 2),
+        border: Border.all(color: ring ?? p.bg, width: 1),
+      ),
+      child: Center(
+        child: shape.icon != null
+            ? Icon(shape.icon, size: h * 0.62, color: p.onAccent)
+            : shape.text.isEmpty
+            ? null
+            : Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    shape.text,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: h * 0.68,
+                      height: 1,
+                      fontWeight: FontWeight.w700,
+                      color: p.onAccent,
+                      leadingDistribution: TextLeadingDistribution.even,
+                    ),
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+/// Asks what should mark account [a]: the new badge, '' for none, null
+/// when nothing was chosen.
+Future<String?> chooseAccountBadge(BuildContext context, ClaudeAccount a) => showAppDialog<String>(
+  context: context,
+  builder: (context) => _BadgeChooser(account: a),
+);
+
+class _BadgeChooser extends StatefulWidget {
+  const _BadgeChooser({required this.account});
+  final ClaudeAccount account;
+
+  @override
+  State<_BadgeChooser> createState() => _BadgeChooserState();
+}
+
+class _BadgeChooserState extends State<_BadgeChooser> {
+  late String _badge = widget.account.badge;
+  late final _text = TextEditingController(text: badgeIconName(_badge) == null ? _badge : '');
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _pick(String badge) => setState(() {
+    _badge = badge;
+    _text.text = badgeIconName(badge) == null ? badge : '';
+  });
+
+  Widget _choice(String label, bool selected, VoidCallback onTap, {String? tooltip}) {
+    final chip = ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      visualDensity: VisualDensity.compact,
+      onSelected: (_) => onTap(),
+    );
+    return tooltip == null ? chip : Tooltip(message: tooltip, child: chip);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return AlertDialog(
+      scrollable: true,
+      titlePadding: dialogTitlePadding(context),
+      contentPadding: dialogContentPadding(context),
+      title: const DialogTitle('아이콘 표시'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: AgentIcon('claude', size: 32, badge: _badge),
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Text(widget.account.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text('계정이 여럿일 때 Claude 아이콘 오른쪽 위에 붙어 계정을 구별해 줍니다.', style: TextStyle(fontSize: 12, color: p.muted)),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                _choice('없음', _badge.isEmpty, () => _pick('')),
+                for (var i = 1; i <= 9; i++) _choice('$i', _badge == '$i', () => _pick('$i')),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _text,
+              maxLength: 2,
+              decoration: const InputDecoration(labelText: '직접 입력 (두 글자까지)', hintText: 'A, 개인, 🏠', counterText: ''),
+              onChanged: (v) => setState(() => _badge = v.trim()),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final e in accountBadgeIcons.entries)
+                  Tooltip(
+                    message: e.value.$2,
+                    child: Material(
+                      color: _badge == '$_iconPrefix${e.key}' ? p.accentSoft : Colors.transparent,
+                      shape: RoundedRectangleBorder(
+                        side: BorderSide(color: _badge == '$_iconPrefix${e.key}' ? p.accentLine : p.border),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => _pick('$_iconPrefix${e.key}'),
+                        child: SizedBox(width: 38, height: 34, child: Icon(e.value.$1, size: 18)),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
+        FilledButton(onPressed: () => Navigator.pop(context, _badge), child: const Text('적용')),
+      ],
+    );
+  }
+}

@@ -24,6 +24,13 @@ class Accounts {
   /// What [id] is called in a session; null when there is nothing to tell.
   String? nameOf(String? id) => several ? byId(id)?.name ?? '제거된 계정' : null;
 
+  /// The badge to draw on the icon of a session on account [id] (null: the
+  /// server's own): none unless there are several accounts and it has one.
+  String? badgeOf(String? id) {
+    final b = several ? byId(id)?.badge : null;
+    return b == null || b.isEmpty ? null : b;
+  }
+
   void apply(Object? data) {
     if (data is! Map<String, dynamic>) return;
     list = [for (final a in data['accounts'] as List? ?? const []) ClaudeAccount.fromJson(a as Map<String, dynamic>)];
@@ -66,6 +73,12 @@ class Accounts {
 
   Future<void> rename(String id, String label) async {
     await _call('account.rename', {'id': id, 'label': label});
+    await refresh();
+  }
+
+  /// Marks an account with [badge] ('' for none).
+  Future<void> setBadge(String id, String badge) async {
+    await _call('account.setBadge', {'id': id, 'badge': badge});
     await refresh();
   }
 

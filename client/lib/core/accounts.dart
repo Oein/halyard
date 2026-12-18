@@ -10,6 +10,7 @@ class ClaudeAccount {
   ClaudeAccount({
     required this.id,
     this.label = '',
+    this.badge = '',
     this.email = '',
     this.org = '',
     this.plan = '',
@@ -27,6 +28,9 @@ class ClaudeAccount {
 
   /// What the owner calls it; empty: shown by its email.
   final String label;
+
+  /// What marks it on its icon: '', text, or `icon:name` (account_badge.dart).
+  final String badge;
   final String email, org, plan;
   final AccountState state;
 
@@ -53,6 +57,7 @@ class ClaudeAccount {
   factory ClaudeAccount.fromJson(Map<String, dynamic> j) => ClaudeAccount(
     id: j['id'] as String,
     label: j['label'] as String? ?? '',
+    badge: j['badge'] as String? ?? '',
     email: j['email'] as String? ?? '',
     org: j['org'] as String? ?? '',
     plan: j['plan'] as String? ?? '',

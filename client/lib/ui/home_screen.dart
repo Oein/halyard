@@ -521,7 +521,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           StatusIcon(s.state, size: 11, agents: s.agentsOnly),
           const SizedBox(width: 4),
-          AgentIcon(s.agent ?? 'claude', size: 11),
+          AgentIcon(s.agent ?? 'claude', size: 11, badge: conn.badgeOf(s), badgeLabel: conn.badgeLabelOf(s)),
         ],
       ),
       s.title,

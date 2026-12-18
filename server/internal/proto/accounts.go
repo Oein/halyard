@@ -25,6 +25,10 @@ type AccountInfo struct {
 	ID string `json:"id"`
 	// Label is the name its owner gave it; empty: show Email.
 	Label string `json:"label,omitempty"`
+	// Badge marks the account on its Claude icon: empty for none, up to two
+	// characters (a number, letters, an emoji), or "icon:<name>" for one
+	// of the app's own icons. An app that does not know the name draws none.
+	Badge string `json:"badge,omitempty"`
 	Email string `json:"email,omitempty"`
 	Org   string `json:"org,omitempty"`
 	Plan  string `json:"plan,omitempty"` // pro, max, team, …, as Claude Code says
@@ -80,6 +84,11 @@ type AccountLoginCodeParams struct {
 type AccountRenameParams struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+}
+
+type AccountSetBadgeParams struct {
+	ID    string `json:"id"`
+	Badge string `json:"badge"`
 }
 
 // AccountRemoveResult answers account.remove. Revoked is false when

@@ -215,6 +215,16 @@ class ServerConn extends ChangeNotifier {
   /// manage them.
   bool get hasAccounts => (info?.accounts ?? false) && !isGuest;
 
+  /// Whether the server lets accounts be marked with a badge.
+  bool get canBadgeAccounts => hasAccounts && (info?.accountBadges ?? false);
+
+  /// The badge for [s]'s icon: only a Claude session's, once there are
+  /// several accounts.
+  String? badgeOf(SessionInfo s) => s.claude ? accounts.badgeOf(s.account) : null;
+
+  /// What the badge of [s] says to a screen reader.
+  String? badgeLabelOf(SessionInfo s) => badgeOf(s) == null ? null : accounts.nameOf(s.account);
+
   Future<void> _loadAccounts() async {
     if (!hasAccounts) return accounts.clear();
     try {

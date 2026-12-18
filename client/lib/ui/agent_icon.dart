@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../state/server_conn.dart';
+import 'account_badge.dart';
 import 'theme.dart';
 
 /// The site each agent's icon comes from.
@@ -35,14 +36,44 @@ const _domains = <String, String>{
 };
 
 /// Agent [id]'s icon, [size] square; a robot where it has none or it does
-/// not load.
+/// not load. A [badge] (see AccountBadgeMark) is drawn past its top right
+/// corner, without changing its size; [badgeLabel] names it for a screen
+/// reader (the account's name).
 class AgentIcon extends StatelessWidget {
-  const AgentIcon(this.id, {super.key, this.size = 14});
+  const AgentIcon(this.id, {super.key, this.size = 14, this.badge, this.badgeLabel});
   final String? id;
   final double size;
+  final String? badge;
+  final String? badgeLabel;
 
   @override
   Widget build(BuildContext context) {
+    final icon = _icon(context);
+    final b = badge;
+    if (b == null || b.isEmpty) return icon;
+    final h = AccountBadgeMark.heightFor(size);
+    return Semantics(
+      label: badgeLabel,
+      child: SizedBox.square(
+        dimension: size,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(child: icon),
+            Positioned(
+              top: -h * 0.35,
+              right: -h * 0.35,
+              width: AccountBadgeMark.widthFor(b, size),
+              height: h,
+              child: ExcludeSemantics(child: AccountBadgeMark(b, size: size)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _icon(BuildContext context) {
     final fallback = Icon(Icons.smart_toy_outlined, size: size, color: Palette.of(context).muted);
     final domain = _domains[id ?? 'claude'];
     if (domain == null) return fallback;
