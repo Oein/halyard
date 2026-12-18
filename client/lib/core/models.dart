@@ -926,6 +926,9 @@ class AgentInfo {
 
   /// Stopped (by the user, TaskStop or a kill) rather than done.
   bool get stopped => !running && (status == 'killed' || status == 'stopped');
+
+  /// Ended by an error.
+  bool get failed => !running && status == 'failed';
   final DateTime? startedAt;
   final DateTime? updatedAt;
 

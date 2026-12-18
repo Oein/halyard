@@ -51,11 +51,12 @@ type AgentEnd struct {
 
 // AgentEnds tells which subagents of a session ended, from its events:
 // Claude Code's task notification (a user line or one delivered in the
-// middle of a turn), a TaskStop that succeeded, or the result of an Agent
-// call that ran in the foreground. A SendMessage to an agent starts it
-// again, so what counts is the last of these in the order of the events.
-// The map is keyed by agent id, and by the Agent call's tool use id for
-// foreground agents.
+// middle of a turn), a TaskStop that succeeded, or an Agent call that
+// failed or was interrupted. (One that returned may have gone on in the
+// background; an agent that is done says so in its meta.json.) A
+// SendMessage to an agent starts it again, so what counts is the last of
+// these in the order of the events. The map is keyed by agent id, and by
+// the Agent call's tool use id for failed calls.
 func AgentEnds(events []proto.Event) map[string]AgentEnd {
 	ends := map[string]AgentEnd{}
 	stops := map[string]string{} // TaskStop tool use id → task id
@@ -88,13 +89,22 @@ func AgentEnds(events []proto.Event) map[string]AgentEnd {
 					ends[id] = AgentEnd{"stopped", e.Time}
 				}
 			} else if id, ok := sends[e.ToolUseID]; ok {
-				if !e.IsError {
+				// The agent may be named in the call; the result has its id.
+				sent := struct {
+					Success bool `json:"success"`
+					Pin     struct {
+						ID string `json:"id"`
+					} `json:"pin"`
+				}{Success: true}
+				_ = json.Unmarshal([]byte(e.Text), &sent)
+				if !e.IsError && sent.Success {
 					delete(ends, id)
+					delete(ends, sent.Pin.ID)
 				}
-			} else if calls[e.ToolUseID] && !strings.HasPrefix(e.Text, "Async agent launched") {
-				st := "completed"
-				if e.IsError {
-					st = "failed"
+			} else if calls[e.ToolUseID] && e.IsError {
+				st := "failed"
+				if strings.Contains(e.Text, "interrupted by user") || strings.Contains(e.Text, "doesn't want to proceed") {
+					st = "stopped"
 				}
 				ends[e.ToolUseID] = AgentEnd{st, e.Time}
 			}

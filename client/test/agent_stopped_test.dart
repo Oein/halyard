@@ -7,6 +7,7 @@ void main() {
     expect(of({'running': true}).stopped, isFalse);
     expect(of({'running': false, 'status': 'completed'}).stopped, isFalse);
     expect(of({'running': false, 'status': 'killed'}).stopped, isTrue);
+    expect(of({'running': false, 'status': 'failed'}).failed, isTrue);
     expect(of({'running': false, 'status': 'stopped'}).stopped, isTrue);
   });
 }

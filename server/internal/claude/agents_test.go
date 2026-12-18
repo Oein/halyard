@@ -109,6 +109,9 @@ func TestAgentEnds(t *testing.T) {
 	result := func(id, text string) string {
 		return `{"type":"user","timestamp":"2026-10-31T05:00:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + id + `","content":"` + text + `"}]}}`
 	}
+	failed := func(id, text string) string {
+		return strings.Replace(result(id, text), `"type":"tool_result"`, `"type":"tool_result","is_error":true`, 1)
+	}
 	note := func(id, status string) string {
 		return "<task-notification>\\n<task-id>" + id + "</task-id>\\n<status>" + status + "</status>\\n<summary>Agent</summary>\\n</task-notification>"
 	}
@@ -129,7 +132,7 @@ func TestAgentEnds(t *testing.T) {
 		{"queued notification", []string{queued("a1", "killed")}, map[string]string{"a1": "killed"}},
 		{"user line notification", []string{asUser("a1", "completed")}, map[string]string{"a1": "completed"}},
 		{"TaskStop result alone", []string{use("s1", "TaskStop", `{"task_id":"a1"}`), result("s1", "Successfully stopped task: a1")}, map[string]string{"a1": "stopped"}},
-		{"TaskStop failed", []string{use("s1", "TaskStop", `{"task_id":"a1"}`), result("s1", "no such task")[:0] + `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"s1","is_error":true,"content":"no"}]}}`}, nil},
+		{"TaskStop failed", []string{use("s1", "TaskStop", `{"task_id":"a1"}`), failed("s1", "no such task")}, nil},
 		{"resumed after stop", []string{
 			queued("a1", "killed"), use("m1", "SendMessage", `{"to":"a1","message":"go on"}`), result("m1", "ok"),
 		}, nil},
@@ -137,7 +140,15 @@ func TestAgentEnds(t *testing.T) {
 			queued("a1", "killed"), use("m1", "SendMessage", `{"to":"a1","message":"go on"}`), result("m1", "ok"), queued("a1", "completed"),
 		}, map[string]string{"a1": "completed"}},
 		{"other agents untouched", []string{queued("a1", "failed")}, map[string]string{"a1": "failed"}},
-		{"foreground agent", []string{use("t1", "Agent", `{"prompt":"x"}`), result("t1", "done")}, map[string]string{"t1": "completed"}},
+		{"resumed by name", []string{
+			queued("a1", "killed"), use("m1", "SendMessage", `{"to":"helper","message":"go on"}`), result("m1", `{\"success\":true,\"pin\":{\"id\":\"a1\"}}`),
+		}, nil},
+		{"message not delivered", []string{
+			queued("a1", "killed"), use("m1", "SendMessage", `{"to":"a1","message":"go on"}`), result("m1", `{\"success\":false}`),
+		}, map[string]string{"a1": "killed"}},
+		{"foreground agent returned", []string{use("t1", "Agent", `{"prompt":"x"}`), result("t1", "moved to the background")}, nil},
+		{"foreground agent failed", []string{use("t1", "Agent", `{"prompt":"x"}`), failed("t1", "API error")}, map[string]string{"t1": "failed"}},
+		{"foreground agent interrupted", []string{use("t1", "Agent", `{"prompt":"x"}`), failed("t1", "[Request interrupted by user for tool use]")}, map[string]string{"t1": "stopped"}},
 		{"background launch", []string{use("t1", "Agent", `{"prompt":"x"}`), result("t1", "Async agent launched successfully.")}, nil},
 	}
 	for _, c := range cases {

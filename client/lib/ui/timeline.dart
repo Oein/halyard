@@ -1628,6 +1628,8 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
                   ? (agent.activity?.isNotEmpty ?? false ? agent.activity! : '실행 중')
                   : agent.stopped
                   ? '중지됨 · 도구 ${agent.tools}번'
+                  : agent.failed
+                  ? '실패 · 도구 ${agent.tools}번'
                   : '도구 ${agent.tools}번';
               return Tooltip(
                 message: text,
