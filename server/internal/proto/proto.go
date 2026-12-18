@@ -371,14 +371,17 @@ type TaskOutputResult struct {
 // AgentInfo is a subagent Claude started with the Agent tool, read from
 // the subagents folder Claude Code keeps next to the transcript.
 type AgentInfo struct {
-	ID          string    `json:"id"`
-	Type        string    `json:"type,omitempty"` // "Explore", "general-purpose", …
-	Description string    `json:"description,omitempty"`
-	ToolUseID   string    `json:"toolUseId,omitempty"` // the Agent call in the session's timeline
-	Background  bool      `json:"background,omitempty"`
-	Running     bool      `json:"running"`
-	StartedAt   time.Time `json:"startedAt,omitempty"`
-	UpdatedAt   time.Time `json:"updatedAt,omitempty"`
+	ID          string `json:"id"`
+	Type        string `json:"type,omitempty"` // "Explore", "general-purpose", …
+	Description string `json:"description,omitempty"`
+	ToolUseID   string `json:"toolUseId,omitempty"` // the Agent call in the session's timeline
+	Background  bool   `json:"background,omitempty"`
+	Running     bool   `json:"running"`
+	// Status is how it ended: completed, failed, killed or stopped; "" while
+	// it runs.
+	Status    string    `json:"status,omitempty"`
+	StartedAt time.Time `json:"startedAt,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 	// Activity is what it did last: a tool call, or the start of its text.
 	Activity string `json:"activity,omitempty"`
 	Tools    int    `json:"tools,omitempty"` // tool calls so far
