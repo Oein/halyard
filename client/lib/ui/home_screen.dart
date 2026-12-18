@@ -377,6 +377,10 @@ class _HomeScreenState extends State<HomeScreen> {
     app.notices.add(
       AppNotice(
         '${s?.title ?? '세션'}에서 응답을 기다립니다',
+        title: s?.title ?? '세션',
+        status: '응답을 기다립니다',
+        kind: NoticeKind.permission,
+        group: '$serverId|${r.sessionId}',
         actionLabel: '열기',
         onAction: () => app.openFromNotification('$serverId|${r.sessionId}'),
       ),

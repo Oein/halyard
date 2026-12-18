@@ -203,7 +203,7 @@ class _FilesScreenState extends State<FilesScreen> {
             try {
               if (await ask()) notices.add(AppNotice('${e.name}을 저장했습니다'), key: key);
             } catch (err) {
-              notices.add(AppNotice('$err'));
+              notices.add(AppNotice('$err', kind: NoticeKind.error));
             }
           },
         ),

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:remote_cl/core/transfer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/app.dart';
 import 'package:remote_cl/core/models.dart';
@@ -313,5 +315,137 @@ void main() {
     expect(find.byType(SwitchListTile), findsNothing);
     expect(find.text('테스트 알림 보내기'), findsNothing);
     expect(find.textContaining('macOS, Android, Windows'), findsOneWidget);
+  });
+
+  group('notification center rows', () {
+    Future<void> open(WidgetTester tester, NoticeStore notices, {double width = 360, double scale = 1}) async {
+      tester.view.physicalSize = Size(width, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        NoticeScope(
+          store: notices,
+          child: MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            builder: (c, child) =>
+                MediaQuery(data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(scale)), child: child!),
+            home: Scaffold(body: NotificationCenterButton(notices: notices)),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('알림 센터'));
+      await tester.pumpAndSettle();
+    }
+
+    AppNotice session(String title, String body, {VoidCallback? open, String group = 's1'}) => AppNotice(
+      '$title\n응답 완료: $body',
+      title: title,
+      status: '응답 완료 · 에이전트 4개 진행 중',
+      body: body,
+      kind: NoticeKind.done,
+      group: group,
+      actionLabel: '세션 열기',
+      onAction: open ?? () {},
+    );
+
+    testWidgets('notices of a session are grouped, newest first, older ones on request', (tester) async {
+      final notices = NoticeStore();
+      addTearDown(notices.dispose);
+      notices.add(session('첫 세션', '처음 답'));
+      notices.add(session('다른 세션', '다른 답', group: 's2'));
+      notices.add(session('첫 세션', '나중 답'));
+      await open(tester, notices);
+      expect(find.text('나중 답'), findsOneWidget);
+      expect(find.text('처음 답'), findsNothing);
+      expect(find.text('이전 알림 1개'), findsOneWidget);
+      // The group with the newest notice comes first.
+      expect(tester.getTopLeft(find.text('나중 답')).dy, lessThan(tester.getTopLeft(find.text('다른 답')).dy));
+      expect(find.text('세션 열기'), findsNothing);
+      await tester.tap(find.text('이전 알림 1개'));
+      await tester.pump();
+      expect(find.text('처음 답'), findsOneWidget);
+      expect(find.text('이전 알림 접기'), findsOneWidget);
+    });
+
+    testWidgets('unread ones are marked while open, and a tap on the row opens the session', (tester) async {
+      final notices = NoticeStore();
+      addTearDown(notices.dispose);
+      var opened = 0;
+      notices.add(AppNotice('이미 읽음')..read = true);
+      notices.add(session('세션', '내용', open: () => opened++));
+      await open(tester, notices);
+      expect(notices.unread, 0);
+      final dots = find.byWidgetPredicate(
+        (w) => w is DecoratedBox && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).shape == BoxShape.circle,
+      );
+      expect(dots, findsOneWidget);
+      await tester.tap(find.text('내용'));
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+      // The panel closed first.
+      expect(find.text('알림 센터'), findsNothing);
+    });
+
+    testWidgets('clear all keeps a transfer under way', (tester) async {
+      final notices = NoticeStore();
+      addTearDown(notices.dispose);
+      final progress = ValueNotifier<TransferProgress?>(TransferProgress(1, 4));
+      notices.add(AppNotice('받는 중', progress: progress));
+      notices.add(AppNotice('끝난 알림'));
+      await open(tester, notices);
+      await tester.tap(find.text('모두 지우기'));
+      await tester.pumpAndSettle();
+      expect(find.text('끝난 알림'), findsNothing);
+      expect(find.text('받는 중'), findsOneWidget);
+      expect(notices.entries.length, 1);
+    });
+
+    testWidgets('a long error without an action expands on tap and can be copied', (tester) async {
+      final notices = NoticeStore();
+      addTearDown(notices.dispose);
+      final long = '업로드 실패: ${'아주 긴 오류 설명 ' * 20}끝';
+      notices.add(AppNotice(long, kind: NoticeKind.error));
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await open(tester, notices);
+      expect(find.byType(SelectableText), findsNothing);
+      await tester.tap(find.textContaining('업로드 실패'));
+      await tester.pump();
+      expect(find.byType(SelectableText), findsOneWidget);
+      await tester.tap(find.text('복사'));
+      await tester.pump();
+      expect(copied, long);
+    });
+
+    testWidgets('the close button and swipe remove a notice', (tester) async {
+      final notices = NoticeStore();
+      addTearDown(notices.dispose);
+      notices.add(AppNotice('하나'));
+      notices.add(AppNotice('둘'));
+      await open(tester, notices);
+      await tester.tap(find.byTooltip('알림 지우기').first);
+      await tester.pumpAndSettle();
+      expect(find.text('둘'), findsNothing);
+      await tester.fling(find.text('하나'), const Offset(-300, 0), 2000);
+      await tester.pumpAndSettle();
+      expect(find.text('하나'), findsNothing);
+      expect(find.text('알림이 없습니다'), findsOneWidget);
+    });
+
+    testWidgets('narrow width and large text do not overflow, and touch targets are 40 dp', (tester) async {
+      final notices = NoticeStore();
+      addTearDown(notices.dispose);
+      notices.add(session('아주 아주 긴 세션 제목이 한 줄에 다 들어가지 않을 만큼 길다', '긴 내용 ' * 40));
+      notices.add(AppNotice('파일', progress: ValueNotifier(TransferProgress(1, 3))));
+      notices.add(AppNotice('원격 사본', actionLabel: '서버에 업로드', onUpload: () async {}));
+      await open(tester, notices, width: 320, scale: 2);
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byTooltip('알림 지우기').first).height, greaterThanOrEqualTo(40));
+      expect(tester.getSize(find.widgetWithText(FilledButton, '서버에 업로드')).height, greaterThanOrEqualTo(40));
+    });
   });
 }

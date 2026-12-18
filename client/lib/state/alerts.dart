@@ -2,6 +2,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../core/models.dart';
+import 'notices.dart';
 
 /// Sessions on screen, as "serverId|sessionId": a session view counts
 /// itself in while it shows (see [OnScreenSession]). Counted, since a
@@ -98,6 +99,13 @@ String alertBody(AlertKind kind, String detail, {int agents = 0, int workflows =
     AlertKind.error => '오류로 작업이 멈췄습니다$more',
   };
 }
+
+NoticeKind noticeKind(AlertKind kind) => switch (kind) {
+  AlertKind.done || AlertKind.background => NoticeKind.done,
+  AlertKind.question => NoticeKind.question,
+  AlertKind.permission => NoticeKind.permission,
+  AlertKind.error => NoticeKind.error,
+};
 
 /// One notification per session: a newer one replaces the last.
 int alertId(String key) => key.hashCode & 0x7fffffff;

@@ -3,16 +3,34 @@ import 'package:flutter/widgets.dart';
 
 import '../core/transfer.dart';
 
+/// What a notice is about, for its icon and colour.
+enum NoticeKind { done, permission, question, error, transfer, info }
+
 class AppNotice {
   AppNotice(
     this.text, {
+    this.title,
+    this.status,
+    this.body,
+    this.kind,
+    this.group,
     this.actionLabel,
     this.onAction,
     this.onUpload,
     this.progress,
   }) : time = DateTime.now();
 
+  /// The whole message as plain text; what [title], [status] and [body] say
+  /// when they are not given.
   final String text;
+
+  /// A session's title, what happened to it, and the excerpt, when the
+  /// notice is about a session; a plain notice has only [text].
+  final String? title, status, body;
+  final NoticeKind? kind;
+
+  /// Notices with the same group (a session) are shown together.
+  final Object? group;
   final DateTime time;
   final String? actionLabel;
   final VoidCallback? onAction;
@@ -71,6 +89,27 @@ class NoticeStore extends ChangeNotifier {
       _uploads.remove(key);
       notifyListeners();
     }
+  }
+
+  /// Whether [key]'s notice is a transfer still going on or an upload being
+  /// sent: not cleared with the rest.
+  bool busy(Object key) => _entries[key]?.progress != null || _uploads.contains(key);
+
+  /// The notices, newest first, with those of one group together: the group
+  /// sits where its newest notice is.
+  List<List<MapEntry<Object, AppNotice>>> get groups {
+    final byGroup = <Object, List<MapEntry<Object, AppNotice>>>{};
+    for (final entry in entries) {
+      byGroup.putIfAbsent(entry.value.group ?? entry.key, () => []).add(entry);
+    }
+    return byGroup.values.toList();
+  }
+
+  /// Removes every notice but those [busy].
+  void clear() {
+    final before = _entries.length;
+    _entries.removeWhere((key, _) => !busy(key));
+    if (_entries.length != before) notifyListeners();
   }
 
   void markRead() {
