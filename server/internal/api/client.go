@@ -283,6 +283,9 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.SetAgent(p.ID, p.Agent)
+	case "session.setAccount", "account.list", "account.login", "account.loginCode", "account.loginCancel",
+		"account.rename", "account.setDefault", "account.remove":
+		return c.handleAccounts(req)
 	case "session.setWorktree":
 		p, err := decode[proto.SessionSetWorktreeParams](req.Params)
 		if err != nil {

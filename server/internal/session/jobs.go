@@ -35,7 +35,7 @@ func (m *Manager) Jobs() []proto.BackgroundJob {
 	m.jobs.mu.Lock()
 	defer m.jobs.mu.Unlock()
 	if m.jobs.list == nil {
-		m.jobs.list = claude.ListJobs()
+		m.jobs.list = claude.ListJobs(m.accountDirs()...)
 	}
 	return m.jobs.list
 }
@@ -51,7 +51,7 @@ func (m *Manager) RunJobs(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		list := claude.ListJobs()
+		list := claude.ListJobs(m.accountDirs()...)
 		m.jobs.mu.Lock()
 		changed := !reflect.DeepEqual(list, m.jobs.list)
 		m.jobs.list = list
@@ -79,7 +79,8 @@ func (m *Manager) jobProcess(id string) (*claude.Process, error) {
 	if !claude.ValidJobID(id) {
 		return nil, ErrNotFound
 	}
-	if _, err := os.Stat(filepath.Join(claude.JobsDir(), id)); err != nil {
+	account, ok := m.jobAccount(id)
+	if !ok {
 		return nil, ErrNotFound
 	}
 	path, err := m.cfg.Claude()
@@ -96,7 +97,11 @@ func (m *Manager) jobProcess(id string) (*claude.Process, error) {
 			return nil, fmt.Errorf("%w: the system does not let sailboat open %s. On macOS, allow Halyard in System Settings → Privacy & Security → Files and Folders (or Full Disk Access), then try again", ErrStopped, j.Cwd)
 		}
 		if m.cfg.AutoTrust {
-			if err := claude.EnsureTrusted(path, j.Cwd, nil); err != nil {
+			trust := func() error { return claude.EnsureTrusted(path, j.Cwd, nil) }
+			if account != "" {
+				trust = func() error { return claude.SyncAccountConfig(account, j.Cwd) }
+			}
+			if err := trust(); err != nil {
 				log.Printf("job %s: trusting %s: %v", id, j.Cwd, err)
 			}
 		}
@@ -111,7 +116,7 @@ func (m *Manager) jobProcess(id string) (*claude.Process, error) {
 		}
 	}
 	home, _ := os.UserHomeDir()
-	p, err := claude.Start(claude.Spec{Path: path, Args: []string{"attach", id}, Dir: home, Cols: 120, Rows: 40})
+	p, err := claude.Start(claude.Spec{Path: path, Args: []string{"attach", id}, Dir: home, Cols: 120, Rows: 40, Account: account})
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +125,17 @@ func (m *Manager) jobProcess(id string) (*claude.Process, error) {
 	}
 	m.jobs.procs[id] = p
 	return p, nil
+}
+
+// jobAccount is the config dir of the account background session id is
+// on ("": the machine's own).
+func (m *Manager) jobAccount(id string) (dir string, ok bool) {
+	for _, dir := range append([]string{""}, m.accountDirs()...) {
+		if _, err := os.Stat(filepath.Join(claude.AccountJobsDir(dir), id)); err == nil {
+			return dir, true
+		}
+	}
+	return "", false
 }
 
 func (m *Manager) job(id string) (proto.BackgroundJob, bool) {
@@ -137,7 +153,8 @@ func (m *Manager) RemoveJob(id string) error {
 	if !claude.ValidJobID(id) {
 		return ErrNotFound
 	}
-	if _, err := os.Stat(filepath.Join(claude.JobsDir(), id)); err != nil {
+	account, ok := m.jobAccount(id)
+	if !ok {
 		return ErrNotFound
 	}
 	path, err := m.cfg.Claude()
@@ -155,19 +172,22 @@ func (m *Manager) RemoveJob(id string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "rm", id)
 	cmd.Dir, _ = os.UserHomeDir()
+	if account != "" {
+		cmd.Env = claude.Environ(account)
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		// Claude Code cannot remove a session its daemon lost track of;
 		// nothing runs it, so its files can go.
 		j, _ := m.job(id)
-		if claude.JobLive(id, j.SessionID) {
+		if claude.AccountJobLive(account, id, j.SessionID) {
 			return fmt.Errorf("claude rm %s: %v: %s", id, err, strings.TrimSpace(string(out)))
 		}
 		log.Printf("job %s: claude rm failed (%s); no daemon runs it, removing its files", id, strings.TrimSpace(string(out)))
-		if err := os.RemoveAll(filepath.Join(claude.JobsDir(), id)); err != nil {
+		if err := os.RemoveAll(filepath.Join(claude.AccountJobsDir(account), id)); err != nil {
 			return err
 		}
 	}
-	list := claude.ListJobs()
+	list := claude.ListJobs(m.accountDirs()...)
 	m.jobs.mu.Lock()
 	m.jobs.list = list
 	m.jobs.mu.Unlock()

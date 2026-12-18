@@ -455,13 +455,19 @@ func gitConfig(dir string) (path string, mounts []sail.Mount, err error) {
 // claudePath with args and env) into a terminal that runs it in the
 // session's container. dir is the session's folder of settings; link its
 // way back to sailboat, over the hook socket.
-func (m *Manager) sailSession(s store.Session, dir string, link hooks.Link, claudePath string, args, env []string) (claude.Spec, error) {
+func (m *Manager) sailSession(s store.Session, dir string, link hooks.Link, claudePath, account string, args, env []string) (claude.Spec, error) {
 	configDir := claude.ConfigDir()
 	if err := os.MkdirAll(configDir, 0o700); err != nil {
 		return claude.Spec{}, err
 	}
+	mounts := []sail.Mount{same(configDir, false)}
+	if account != "" {
+		// Another account's folder, whose links lead to the machine's.
+		mounts = append(mounts, same(account, false))
+		configDir = account
+	}
 	run := sailRun{
-		dir: s.Cwd, mounts: []sail.Mount{same(configDir, false)},
+		dir: s.Cwd, mounts: mounts,
 		env: append([]string{
 			// Claude Code refuses bypass mode as root unless told it is in a
 			// sandbox, and the container's user usually is root.

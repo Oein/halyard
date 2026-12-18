@@ -831,6 +831,7 @@ class _SidebarState extends State<Sidebar> {
           UsageFooter(
             conn: conn,
             agent: widget.selected == null ? null : (conn.sessions[widget.selected]?.agent ?? 'claude'),
+            account: conn.sessions[widget.selected]?.account,
           ),
           DeviceFooter(
             conn: conn,

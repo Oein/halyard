@@ -195,6 +195,7 @@ func (c *Config) DataDir() string     { return c.dataDir }
 func (c *Config) ScratchDir() string  { return filepath.Join(c.dataDir, "scratch") }
 func (c *Config) SessionsDir() string { return filepath.Join(c.dataDir, "sessions") }
 func (c *Config) UploadsDir() string  { return filepath.Join(c.dataDir, "uploads") }
+func (c *Config) AccountsDir() string { return filepath.Join(c.dataDir, "accounts") }
 func (c *Config) SocketPath() string  { return filepath.Join(c.dataDir, "rcld.sock") }
 
 // HookSocketPath is the socket sessions in containers reach sailboat by. It

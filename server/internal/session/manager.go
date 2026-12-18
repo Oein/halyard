@@ -82,6 +82,8 @@ type Manager struct {
 	shells shells
 	usage  usage
 	docker dockerCheck
+
+	accounts accounts
 }
 
 type seqCache struct {
@@ -148,9 +150,13 @@ func (m *Manager) Create(p proto.SessionCreateParams) (proto.SessionInfo, error)
 			return proto.SessionInfo{}, err
 		}
 	}
+	account, err := m.newSessionAccount(p.Account)
+	if err != nil {
+		return proto.SessionInfo{}, err
+	}
 	now := time.Now()
 	s := store.Session{
-		Agent: agent, Docker: docker,
+		Agent: agent, Docker: docker, Account: account,
 		ID: id, ClaudeID: id, ProjectID: p.ProjectID, Cwd: cwd,
 		Title: strings.TrimSpace(p.Title), TitleSet: strings.TrimSpace(p.Title) != "",
 		PermissionMode: p.PermissionMode, Model: p.Model,
@@ -252,6 +258,10 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		return err
 	}
 	s = m.repairCwd(s)
+	account, err := m.readyAccount(s)
+	if err != nil {
+		return err
+	}
 	dir := filepath.Join(m.cfg.SessionsDir(), s.ID)
 	// Files the user attached are theirs to show Claude: no need to ask.
 	uploads, err := filepath.Abs(filepath.Join(m.cfg.UploadsDir(), s.ID))
@@ -267,7 +277,11 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 			return errSailfileMissing(filepath.Base(m.sailRoot(s)))
 		}
 	}
-	settings, err := hooks.WriteSettings(dir, m.self, link, m.cfg.PermissionTimeout(), uploads)
+	memory, readable := "", []string{uploads}
+	if account != "" {
+		memory, readable = claude.AccountMemory(s.Cwd), append(readable, claude.AccountReadable(account, s.Cwd)...)
+	}
+	settings, err := hooks.WriteSettings(dir, m.self, link, m.cfg.PermissionTimeout(), memory, readable...)
 	if err != nil {
 		return err
 	}
@@ -307,9 +321,12 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		}
 		if s.Worktree != "" {
 			// claude -w refuses folders whose trust was never accepted.
-			if s.Docker {
+			switch {
+			case account != "":
+				err = claude.SyncAccountConfig(account, s.Cwd)
+			case s.Docker:
 				err = sailTrust(s.Cwd)
-			} else {
+			default:
 				err = claude.EnsureTrusted(path, s.Cwd, env)
 			}
 			if err != nil {
@@ -334,15 +351,19 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		hooks.EnvSession+"="+s.ID,
 		hooks.EnvToken+"="+token,
 	)
-	spec := claude.Spec{Path: path, Args: args, Dir: s.Cwd, Env: env}
+	spec := claude.Spec{Path: path, Args: args, Dir: s.Cwd, Env: env, Account: account}
 	if s.Docker {
 		if m.cfg.AutoTrust {
 			// The dialog would be answered anyway, once it shows.
-			if err := sailTrust(s.Cwd); err != nil {
+			trust := func() error { return sailTrust(s.Cwd) }
+			if account != "" {
+				trust = func() error { return claude.SyncAccountConfig(account, s.Cwd) }
+			}
+			if err := trust(); err != nil {
 				log.Printf("session %s: trusting %s: %v", s.ID, s.Cwd, err)
 			}
 		}
-		if spec, err = m.sailSession(s, dir, link, path, args, env); err != nil {
+		if spec, err = m.sailSession(s, dir, link, path, account, args, env); err != nil {
 			return err
 		}
 	}
@@ -355,6 +376,10 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 	if m.lives[s.ID] != nil {
 		m.mu.Unlock()
 		return ErrRunning
+	}
+	if m.accounts.removing[s.Account] || !m.accountStays(s.Account) {
+		m.mu.Unlock()
+		return errAccountGone
 	}
 	m.lives[s.ID] = l
 	m.mu.Unlock()
@@ -464,6 +489,8 @@ func baseInfo(s store.Session) proto.SessionInfo {
 	}
 	if s.Agent != "" && s.Agent != agents.Claude {
 		info.TranscriptID = transcriptID(s.AgentTranscript)
+	} else {
+		info.Account = s.Account
 	}
 	if s.Agent == "codex" {
 		info.Models = codexModelChoices()
@@ -1470,6 +1497,7 @@ func (m *Manager) uploadPath(sessionID, id string) (string, error) {
 // Cleanup deletes scratch sessions idle for longer than the retention
 // period. It runs at startup and then daily.
 func (m *Manager) Cleanup() {
+	m.cleanAccounts()
 	days := m.cfg.ScratchRetentionDays
 	if days <= 0 {
 		return
@@ -1502,6 +1530,7 @@ func (m *Manager) RunCleanup(ctx context.Context) {
 // Shutdown stops every running claude. Sessions resume on next start.
 func (m *Manager) Shutdown() {
 	m.stopJobProcesses()
+	m.cancelLogin("")
 	m.CloseShells()
 	m.mu.Lock()
 	ls := make([]*live, 0, len(m.lives))

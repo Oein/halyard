@@ -313,6 +313,9 @@ type SessionInfo struct {
 	// first; empty: the app's own list.
 	Efforts   []string `json:"efforts,omitempty"`
 	MuteUntil int64    `json:"muteUntil,omitempty"`
+	// Account is the Claude account the session runs on (AccountInfo.ID);
+	// empty: the server's own, or another agent runs.
+	Account string `json:"account,omitempty"`
 }
 
 // ModelChoice is a model an agent can switch to, with the effort levels
@@ -496,6 +499,10 @@ type ServerInfo struct {
 	Sailfiles bool `json:"sailfiles,omitempty"`
 	// Shares: the server can share a session or a project (share.*).
 	Shares bool `json:"shares,omitempty"`
+	// Accounts: the server keeps several Claude accounts (account.*,
+	// session.setAccount); AccountsProblem is why it cannot add any here.
+	Accounts        bool   `json:"accounts,omitempty"`
+	AccountsProblem string `json:"accountsProblem,omitempty"`
 	// Guest is set for a connection that came in through a share: what it
 	// reaches. Everything else on the server is hidden from it.
 	Guest *GuestInfo `json:"guest,omitempty"`
@@ -715,6 +722,9 @@ type SessionCreateParams struct {
 	Lazy bool `json:"lazy,omitempty"`
 	// Agent is the coding agent to run (agent.list); empty: Claude Code.
 	Agent string `json:"agent,omitempty"`
+	// Account is the Claude account to run on (account.list); empty: the
+	// default one. Owners only.
+	Account string `json:"account,omitempty"`
 }
 
 // AgentUsage is how much of an agent's subscription limits the server's

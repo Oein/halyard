@@ -135,6 +135,7 @@ func (h *Hub) info(c *client) proto.ServerInfo {
 		info.DockerProblem = h.mgr.DockerProblem()
 		info.ContainerRetentionMinutes = h.Store.ContainerRetentionMinutes()
 		info.Shares = true
+		accountsCapability(c, &info)
 	}
 	info.Guest = c.guestInfo()
 	return info

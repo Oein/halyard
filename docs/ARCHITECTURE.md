@@ -71,6 +71,19 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 - 컨테이너가 호스트의 네트워크를 쓰지 않을 때 포트 포워딩은 `docker exec -i <컨테이너> sailboat dial <포트>`의 입출력을 연결로 씁니다(`sail.DialIn`, `Manager.DialContainer`). 호스트의 포트에 아무것도 없을 때만 시도하고, 그 포트를 공유한 세션의 컨테이너부터 봅니다.
 - 세션이 끝나면 래퍼가 `docker stop`을 하고, 래퍼가 강제 종료된 경우를 대비해 데몬도 한 번 더 합니다. 데몬이 시작할 때는 이전 실행이 남긴(`sailboat.data` 라벨이 자기 데이터 폴더인) 컨테이너를 멈춥니다.
 
+### Claude 계정
+
+로그인을 여러 개 두고 세션마다 고릅니다(`internal/session/accounts.go`, `internal/claude/{account,auth}.go`, 프로토콜은 [PROTOCOL](PROTOCOL.md) 8절).
+
+- 서버에 원래 있던 로그인이 첫 계정(`main`)입니다. 폴더도 환경 변수도 바꾸지 않으므로 계정을 추가하지 않은 서버는 전과 똑같이 동작합니다.
+- 추가한 계정은 `~/.local/share/rcld/accounts/<id>/`(0700)를 `CLAUDE_CONFIG_DIR`로 씁니다. 로그인(`.credentials.json`)과 `.claude.json`만 계정마다 따로이고, 설정·skill·플러그인·`projects`(transcript) 등은 원래 설정 폴더로 가는 심볼릭 링크입니다. 그래서 어느 계정으로 resume해도 같은 대화가 이어집니다. 무엇을 공유하는지는 `sharedDirs`·`sharedFiles`에 있고, 목록에 없는 것은 공유하지 않습니다.
+- `.claude.json`에는 로그인 정보가 섞여 있어 링크하지 않습니다. 세션을 시작할 때 MCP 서버, 폴더 신뢰 같은 항목만 골라 옮깁니다(`SyncAccountConfig`).
+- 채택하지 않은 방법: `.credentials.json`을 바꿔치기하면 실행 중인 세션까지 다른 계정으로 넘어갑니다. 설정 폴더를 함께 쓰고 로그인 저장소만 나누면(`CLAUDE_SECURESTORAGE_CONFIG_DIR`) 토큰과 `.claude.json`의 계정 정보가 어긋납니다.
+- 로그인은 `claude auth login`을 실행해 URL을 앱에 보내고 코드를 표준 입력으로 넣습니다. 토큰은 Claude Code가 저장하고 갱신하며, Sailboat는 읽어서 보내거나 기록하지 않습니다.
+- 계정은 claude 프로세스가 시작할 때 정해집니다. 기본 계정을 바꿔도 실행 중인 세션은 그대로이고, 세션을 옮길 때는 쉬고 있는 세션만 다시 시작합니다. 한도에 닿았을 때 자동으로 바꾸는 기능은 없습니다.
+- Claude Code는 링크를 거치는 경로를 자기 폴더 밖으로 보고 권한을 묻습니다. 그래서 추가한 계정의 세션에는 메모리 위치(`autoMemoryDirectory`)를 실제 경로로 주고, 긴 도구 결과를 읽을 수 있게 허용 규칙을 더합니다. 계획 파일(`plans`)은 링크하지 않고 계정마다 둡니다.
+- 한계: MCP 서버의 OAuth 로그인은 계정마다 따로 해야 하고, 원래 계정에서 지운 MCP 서버는 추가한 계정에 남습니다. Windows 서버에서는 심볼릭 링크 권한 때문에 쓸 수 없습니다. macOS에서는 로그인이 키체인에 설정 폴더별로 저장됩니다.
+
 ### 입력
 
 - 프롬프트는 `ESC[200~ … ESC[201~`(bracketed paste)로 보내고, 150 ms 뒤에 `\r`을 따로 보냅니다.
@@ -128,7 +141,7 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 ## 5. 클라이언트 구조 (`client/lib`)
 
 ```
-core/        noise.dart (Noise IK initiator), connection.dart (WS + 청크 + RPC), models.dart
+core/        noise.dart (Noise IK initiator), connection.dart (WS + 청크 + RPC), models.dart, accounts.dart
 data/        storage.dart (키체인. 안 될 때는 0600 파일로 대체)
 state/       app_state.dart (기기 키, 서버 목록), server_conn.dart (재접속, rendezvous, 푸시 라우팅),
              session_controller.dart (타임라인, 재동기화, 대기 요청, 터미널)

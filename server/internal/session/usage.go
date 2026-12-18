@@ -77,7 +77,12 @@ func (m *Manager) usageList() []proto.AgentUsage {
 	defer m.usage.mu.Unlock()
 	var out []proto.AgentUsage
 	for _, a := range agents.Catalog {
-		if u, ok := m.usage.byAgent[a.ID]; ok {
+		id := a.ID
+		if id == agents.Claude {
+			// Of its accounts, the one new sessions run on.
+			id = claudeUsageKey(m.store.DefaultAccount())
+		}
+		if u, ok := m.usage.byAgent[id]; ok {
 			out = append(out, u)
 		}
 	}
@@ -85,21 +90,36 @@ func (m *Manager) usageList() []proto.AgentUsage {
 }
 
 func (m *Manager) setUsage(u proto.AgentUsage) {
-	m.usage.mu.Lock()
-	if m.usage.byAgent == nil {
-		m.usage.byAgent = map[string]proto.AgentUsage{}
-	}
-	old := m.usage.byAgent[u.Agent]
-	m.usage.byAgent[u.Agent] = u
-	m.usage.mu.Unlock()
-	old.UpdatedAt, u.UpdatedAt = time.Time{}, time.Time{}
-	if !reflect.DeepEqual(old, u) {
+	if m.putUsage(u.Agent, u) {
 		m.n.UsageChanged(m.usageList())
 	}
 }
 
-// claudeStatusUsage takes Claude Code's limits from a statusline payload.
-func (m *Manager) claudeStatusUsage(raw json.RawMessage) {
+// putUsage keeps u under key, and reports whether it says anything new.
+func (m *Manager) putUsage(key string, u proto.AgentUsage) bool {
+	m.usage.mu.Lock()
+	if m.usage.byAgent == nil {
+		m.usage.byAgent = map[string]proto.AgentUsage{}
+	}
+	old := m.usage.byAgent[key]
+	m.usage.byAgent[key] = u
+	m.usage.mu.Unlock()
+	old.UpdatedAt, u.UpdatedAt = time.Time{}, time.Time{}
+	return !reflect.DeepEqual(old, u)
+}
+
+// claudeUsageKey is where byAgent has the usage of a Claude account
+// (store.Session.Account).
+func claudeUsageKey(account string) string {
+	if account == "" {
+		return agents.Claude
+	}
+	return agents.Claude + "@" + account
+}
+
+// claudeStatusUsage takes Claude Code's limits from a statusline payload
+// of a session on account.
+func (m *Manager) claudeStatusUsage(account string, raw json.RawMessage) {
 	var p struct {
 		RateLimits map[string]struct {
 			UsedPercentage *float64 `json:"used_percentage"`
@@ -120,8 +140,11 @@ func (m *Manager) claudeStatusUsage(raw json.RawMessage) {
 		}
 		u.Windows = append(u.Windows, proto.UsageWindow{Minutes: w.minutes, UsedPercent: clampPercent(*r.UsedPercentage), ResetsAt: epoch(r.ResetsAt)})
 	}
-	if len(u.Windows) > 0 {
-		m.setUsage(u)
+	if len(u.Windows) > 0 && m.putUsage(claudeUsageKey(account), u) {
+		if account == m.store.DefaultAccount() {
+			m.n.UsageChanged(m.usageList())
+		}
+		m.accountsChanged()
 	}
 }
 

@@ -13,6 +13,7 @@ import '../core/transfer.dart';
 import '../state/alerts.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
+import 'accounts.dart';
 import 'agents.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
@@ -861,6 +862,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     switch (v) {
       case 'model':
         if (info != null) await _pickModel(info);
+      case 'account':
+        if (info != null) await pickSessionAccount(context, widget.conn, info);
       case 'files':
         final info = ctl.info;
         if (info == null) return;
@@ -1411,6 +1414,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     await guard(context, () => widget.conn.call('session.setModel', {'id': widget.sessionId, 'model': model}));
   }
 
+  /// Whether there is another Claude account this session could run on.
+  bool _canPickAccount(SessionInfo info) => widget.conn.hasAccounts && info.claude && widget.conn.accounts.several;
+
   Widget _moreMenu(SessionInfo? info, {bool folded = false}) {
     return Builder(
       builder: (bc) => IconBtn(
@@ -1445,6 +1451,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             if (info?.tasks.isNotEmpty ?? false) menuItem('tasks', '백그라운드 작업'),
             if (info != null && widget.conn.canShare)
               menuItem('share', '공유…', checked: widget.conn.sharesOf(info.id).isNotEmpty),
+            if (info != null && _canPickAccount(info))
+              menuItem('account', 'Claude 계정…', enabled: widget.conn.connected),
             menuItem('rename', '이름 바꾸기'),
             if (ctl.running) menuItem('stop', '$_agentShort 멈추기') else if (!ctl.fresh) menuItem('resume', '재개'),
             if (info?.scratch ?? false) menuItem('promote', '프로젝트로 남기기…'),
@@ -1526,6 +1534,14 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 color: p.muted,
                 icon: Icon(Icons.directions_boat_outlined, size: 11, color: p.muted),
                 tooltip: '이 세션만의 컨테이너에서 실행합니다 (프로젝트의 Sailfile)',
+              ),
+            if (info != null && w >= 480 && _canPickAccount(info))
+              Pill(
+                widget.conn.accounts.nameOf(info.account)!,
+                color: p.muted,
+                icon: Icon(Icons.person_outline, size: 11, color: p.muted),
+                tooltip: '이 세션의 Claude 계정',
+                onTap: () => pickSessionAccount(context, widget.conn, info),
               ),
             if ((info?.runningAgents ?? 0) > 0 && hidden)
               Pill(
@@ -1708,38 +1724,52 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   Widget _freshState(BuildContext context, SessionInfo info) {
     final p = Palette.of(context);
     final project = widget.conn.projectById(info.projectId);
+    final git = project?.git ?? false;
     return EmptyState(
       icon: Icons.chat_bubble_outline,
       title: '$_agentShort에게 말을 걸어 보세요',
       body: ctl.error ?? '첫 메시지를 보내면 ${project?.name ?? '임시 폴더'}에서 ${josa(_agentLong, '이', '가')} 시작됩니다.',
-      action: project != null && project.git
-          ? Container(
-              padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
-              decoration: BoxDecoration(
-                color: p.panel,
-                border: Border.all(color: p.border),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.account_tree_outlined, size: 15, color: p.muted),
-                  const SizedBox(width: 8),
-                  const Text('워크트리에서 작업'),
-                  const SizedBox(width: 4),
-                  Tooltip(
-                    message: '별도 브랜치의 작업 폴더에서 시작합니다',
-                    child: Icon(Icons.help_outline, size: 13, color: p.idle),
+      action: !git && !_canPickAccount(info)
+          ? null
+          : Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (_canPickAccount(info)) AccountChoice(conn: widget.conn, info: info),
+                if (git)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+                    decoration: BoxDecoration(
+                      color: p.panel,
+                      border: Border.all(color: p.border),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.account_tree_outlined, size: 15, color: p.muted),
+                        const SizedBox(width: 8),
+                        const Text('워크트리에서 작업'),
+                        const SizedBox(width: 4),
+                        Tooltip(
+                          message: '별도 브랜치의 작업 폴더에서 시작합니다',
+                          child: Icon(Icons.help_outline, size: 13, color: p.idle),
+                        ),
+                        const SizedBox(width: 8),
+                        Transform.scale(
+                          scale: 0.8,
+                          child: Switch(
+                            value: info.wantWorktree,
+                            onChanged: (v) => guard(context, () => ctl.setWorktree(v)),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  Transform.scale(
-                    scale: 0.8,
-                    child: Switch(value: info.wantWorktree, onChanged: (v) => guard(context, () => ctl.setWorktree(v))),
-                  ),
-                ],
-              ),
-            )
-          : null,
+              ],
+            ),
     );
   }
 

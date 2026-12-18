@@ -236,6 +236,9 @@ func (c *client) guestHandle(req proto.Request) (res any, done bool, err error) 
 		if roleRank[role] < roleRank[store.RoleChat] {
 			return nil, true, forbidden("이 프로젝트에 세션을 만들 권한이 없습니다")
 		}
+		if p.Account != "" {
+			return nil, true, forbidden("Claude 계정은 서버 주인만 고를 수 있습니다")
+		}
 		if role != store.RoleFull {
 			// Nothing that lets the agent act unasked, or names what runs.
 			if p.PermissionMode != "" && p.PermissionMode != "default" && p.PermissionMode != "plan" {

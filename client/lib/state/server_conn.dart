@@ -15,6 +15,7 @@ import '../core/transfer.dart';
 import '../data/storage.dart';
 import '../platform/download_parts.dart';
 import '../platform/push.dart';
+import 'accounts.dart';
 import 'local_server.dart';
 import 'port_forward.dart';
 import 'session_controller.dart';
@@ -202,6 +203,34 @@ class ServerConn extends ChangeNotifier {
   /// Picks the agent of session [id], before it has started.
   Future<void> setAgent(String id, String agent) async {
     final s = SessionInfo.fromJson(await call('session.setAgent', {'id': id, 'agent': agent}) as Map<String, dynamic>);
+    sessions[s.id] = s;
+    _controllers[s.id]?.updateInfo(s);
+    notifyListeners();
+  }
+
+  /// The Claude accounts on the server.
+  late final accounts = Accounts(call: (method, [params]) => call(method, params), changed: notifyListeners);
+
+  /// Whether the server keeps several Claude accounts and this device may
+  /// manage them.
+  bool get hasAccounts => (info?.accounts ?? false) && !isGuest;
+
+  Future<void> _loadAccounts() async {
+    if (!hasAccounts) return accounts.clear();
+    try {
+      await accounts.refresh();
+    } catch (e) {
+      debugPrint('account.list: $e');
+    }
+  }
+
+  /// Has session [id] run on Claude account [account]. A running one starts
+  /// again for it, which [restart] agrees to.
+  Future<void> setSessionAccount(String id, String account, {bool restart = false}) async {
+    final s = SessionInfo.fromJson(
+      await call('session.setAccount', {'id': id, 'account': account, if (restart) 'restart': true})
+          as Map<String, dynamic>,
+    );
     sessions[s.id] = s;
     _controllers[s.id]?.updateInfo(s);
     notifyListeners();
@@ -511,6 +540,7 @@ class ServerConn extends ChangeNotifier {
       await refresh();
       if (_disposed || _conn != c) return;
       unawaited(_loadShares());
+      unawaited(_loadAccounts());
       status = LinkStatus.connected;
       notifyListeners();
       for (final ctl in _controllers.values) {
@@ -724,6 +754,8 @@ class ServerConn extends ChangeNotifier {
       case 'shares.changed':
         shares = [for (final s in d as List) ShareInfo.fromJson(s as Map<String, dynamic>)];
         notifyListeners();
+      case 'accounts.changed':
+        accounts.apply(d);
       case 'devices.changed':
         deviceListRevision++;
         notifyListeners();

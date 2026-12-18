@@ -1,0 +1,94 @@
+import '../core/accounts.dart';
+import '../core/models.dart';
+
+/// What a connection knows of the server's Claude accounts. Empty for a
+/// guest, and with a server from before there were several.
+class Accounts {
+  Accounts({required this._call, required this._changed});
+
+  final Future<dynamic> Function(String method, [Object? params]) _call;
+  final void Function() _changed;
+
+  List<ClaudeAccount> list = [];
+
+  /// The account new sessions run on.
+  String defaultId = ClaudeAccount.main;
+  AccountLogin? login;
+
+  /// More than one: worth telling apart in the sessions.
+  bool get several => list.length > 1;
+
+  /// The account with [id], as a session has it (null: the server's own).
+  ClaudeAccount? byId(String? id) => list.where((a) => a.id == (id ?? ClaudeAccount.main)).firstOrNull;
+
+  /// What [id] is called in a session; null when there is nothing to tell.
+  String? nameOf(String? id) => several ? byId(id)?.name ?? '제거된 계정' : null;
+
+  void apply(Object? data) {
+    if (data is! Map<String, dynamic>) return;
+    list = [for (final a in data['accounts'] as List? ?? const []) ClaudeAccount.fromJson(a as Map<String, dynamic>)];
+    defaultId = data['default'] as String? ?? ClaudeAccount.main;
+    login = data['login'] is Map ? AccountLogin.fromJson(data['login'] as Map<String, dynamic>) : null;
+    _changed();
+  }
+
+  void clear() {
+    list = [];
+    login = null;
+  }
+
+  Future<void> refresh({bool check = false}) async => apply(await _call('account.list', {if (check) 'refresh': true}));
+
+  /// Starts a login: of a new account called [label], or of [account] again.
+  Future<AccountLogin> startLogin({String? account, String label = ''}) async {
+    final l = AccountLogin.fromJson(
+      await _call('account.login', {'account': ?account, if (label.isNotEmpty) 'label': label}) as Map<String, dynamic>,
+    );
+    login = l;
+    _changed();
+    return l;
+  }
+
+  Future<ClaudeAccount> finishLogin(String id, String code) async {
+    final a = ClaudeAccount.fromJson(
+      await _call('account.loginCode', {'id': id, 'code': code.trim()}) as Map<String, dynamic>,
+    );
+    login = null;
+    await refresh();
+    return a;
+  }
+
+  Future<void> cancelLogin(String id) async {
+    await _call('account.loginCancel', {'id': id});
+    if (login?.id == id) login = null;
+    _changed();
+  }
+
+  Future<void> rename(String id, String label) async {
+    await _call('account.rename', {'id': id, 'label': label});
+    await refresh();
+  }
+
+  Future<void> setDefault(String id) async => apply(await _call('account.setDefault', {'id': id}));
+
+  /// Removes an account; false when Anthropic did not confirm that its
+  /// login has ended.
+  Future<bool> remove(String id) async {
+    final r = await _call('account.remove', {'id': id});
+    await refresh();
+    return r is Map && r['revoked'] == true;
+  }
+
+  /// [usage] with Claude Code's split by account, once there are several:
+  /// the server's own list has only the default account's.
+  List<AgentUsage> split(List<AgentUsage> usage) {
+    if (!several) return usage;
+    return [
+      for (final a in list)
+        if (a.usage.isNotEmpty)
+          AgentUsage(agent: 'claude', plan: a.plan, windows: a.usage, updatedAt: a.usageAt, account: a),
+      for (final u in usage)
+        if (u.agent != 'claude') u,
+    ];
+  }
+}

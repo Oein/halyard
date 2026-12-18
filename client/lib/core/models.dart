@@ -2,6 +2,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'accounts.dart';
+
 DateTime? _time(Object? v) {
   if (v is! String || v.isEmpty || v.startsWith('0001-')) return null;
   return DateTime.tryParse(v)?.toLocal();
@@ -101,7 +103,12 @@ class SessionInfo {
     this.suggestion,
     this.models = const [],
     this.efforts,
+    this.account,
   });
+
+  /// The Claude account it runs on ([ClaudeAccount.id]); null: the
+  /// server's own.
+  final String? account;
 
   final String id;
   final String? projectId;
@@ -220,6 +227,7 @@ class SessionInfo {
     id: j['id'] as String,
     projectId: (j['projectId'] as String?)?.isEmpty ?? true ? null : j['projectId'] as String,
     scratch: j['scratch'] as bool? ?? false,
+    account: (j['account'] as String?)?.isEmpty ?? true ? null : j['account'] as String,
     cwd: j['cwd'] as String? ?? '',
     title: j['title'] as String? ?? '',
     state: j['state'] as String? ?? SessionState.exited,
@@ -605,7 +613,16 @@ class ServerInfo {
     this.containerRetentionMinutes = 0,
     this.shares = false,
     this.guest,
+    this.accounts = false,
+    this.accountsProblem,
   });
+
+  /// The server keeps several Claude accounts (an older one, and a guest's
+  /// connection, do not say so).
+  final bool accounts;
+
+  /// Why no account can be added there; null when one can.
+  final String? accountsProblem;
 
   /// The server can share a session or a project with other people.
   final bool shares;
@@ -645,6 +662,8 @@ class ServerInfo {
 
   factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
     shares: j['shares'] as bool? ?? false,
+    accounts: j['accounts'] as bool? ?? false,
+    accountsProblem: (j['accountsProblem'] as String?)?.isEmpty ?? true ? null : j['accountsProblem'] as String,
     guest: j['guest'] is Map
         ? [for (final g in (j['guest'] as Map)['grants'] as List? ?? const []) GuestGrant.fromJson(g as Map<String, dynamic>)]
         : null,
@@ -1290,8 +1309,14 @@ class CodingAgent {
 
 /// How much of an agent's subscription limits the server's account used.
 class AgentUsage {
-  AgentUsage({required this.agent, this.plan, this.windows = const [], this.updatedAt, this.error});
+  AgentUsage({required this.agent, this.plan, this.windows = const [], this.updatedAt, this.error, this.account});
   final String agent;
+
+  /// Whose it is, where Claude Code has several accounts.
+  final ClaudeAccount? account;
+
+  /// Tells its row from the others.
+  String get key => account == null ? agent : '$agent@${account!.id}';
   final String? plan;
   final List<UsageWindow> windows;
   final DateTime? updatedAt;

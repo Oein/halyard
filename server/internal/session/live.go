@@ -30,6 +30,7 @@ type live struct {
 	m         *Manager
 	id        string
 	projectID string
+	account   string // the Claude account it runs on (store.Session.Account)
 	token     string
 	proc      *claude.Process
 	gone      chan struct{} // closed after the process exits and is cleaned up
@@ -162,7 +163,7 @@ func (l *live) settleLocked(toolUseIDs map[string]bool, all bool) {
 
 func newLive(m *Manager, s store.Session, token string) *live {
 	return &live{
-		m: m, id: s.ID, projectID: s.ProjectID, token: token,
+		m: m, id: s.ID, projectID: s.ProjectID, account: s.Account, token: token,
 		gone: make(chan struct{}), ready: make(chan struct{}),
 		state: proto.StateStarting, claudeID: s.ClaudeID,
 		transcript: claude.FindTranscript(s.Cwd, s.ClaudeID),
@@ -684,6 +685,7 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 	}
 	switch event {
 	case "SessionStart":
+		p.TranscriptPath = claude.SharedTranscript(l.m.accountDir(l.account), p.TranscriptPath)
 		l.mu.Lock()
 		changed := false
 		if p.SessionID != "" && p.SessionID != l.claudeID {
@@ -751,6 +753,7 @@ func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json
 		l.mu.Unlock()
 		l.setState(proto.StateIdle, true)
 		if event == "StopFailure" {
+			go l.m.recheckAccount(l.account) // its login may have ended
 			// The apps get the error's first line; a closed iOS app, the
 			// whole message, as it always has.
 			msg := p.Error
@@ -1167,7 +1170,7 @@ func (l *live) setStatus(raw json.RawMessage) {
 	}
 	l.status = append(json.RawMessage(nil), raw...)
 	l.mu.Unlock()
-	l.m.claudeStatusUsage(raw)
+	l.m.claudeStatusUsage(l.account, raw)
 	l.broadcastSoon()
 }
 

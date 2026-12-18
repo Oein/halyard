@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"remotecl/server/internal/agents"
+	"remotecl/server/internal/claude"
 	"remotecl/server/internal/proto"
 )
 
@@ -34,6 +35,9 @@ func (m *Manager) ClaudeModels(ctx context.Context, id string) ([]proto.ModelCho
 		"--output-format", "stream-json", "--verbose", "--no-session-persistence",
 		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
 		"--settings", `{"disableAllHooks":true}`)
+	if s.Account != "" {
+		cmd.Env = claude.Environ(m.accountDir(s.Account))
+	}
 	cmd.Dir = s.Cwd
 	if s.WorktreePath != "" {
 		cmd.Dir = s.WorktreePath

@@ -42,15 +42,35 @@ type jobState struct {
 	UpdatedAt time.Time         `json:"updatedAt"`
 }
 
-// ListJobs returns the background sessions, most recently updated first.
-func ListJobs() []proto.BackgroundJob {
-	dirs, _ := os.ReadDir(JobsDir())
+// AccountJobsDir is JobsDir of the account in dir (account.go).
+func AccountJobsDir(dir string) string {
+	if dir == "" {
+		return JobsDir()
+	}
+	return filepath.Join(dir, "jobs")
+}
+
+// ListJobs returns the background sessions of the machine's own account
+// and of those in accounts, most recently updated first.
+func ListJobs(accounts ...string) []proto.BackgroundJob {
+	var out []proto.BackgroundJob
+	for _, dir := range append([]string{""}, accounts...) {
+		out = append(out, AccountJobs(dir)...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+	return out
+}
+
+// AccountJobs returns the background sessions of the account in dir.
+func AccountJobs(dir string) []proto.BackgroundJob {
+	jobs := AccountJobsDir(dir)
+	dirs, _ := os.ReadDir(jobs)
 	var out []proto.BackgroundJob
 	for _, d := range dirs {
 		if !d.IsDir() || !ValidJobID(d.Name()) {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(JobsDir(), d.Name(), "state.json"))
+		b, err := os.ReadFile(filepath.Join(jobs, d.Name(), "state.json"))
 		if err != nil {
 			continue
 		}
@@ -64,7 +84,6 @@ func ListJobs() []proto.BackgroundJob {
 			Result: s.Output["result"], Cwd: s.Cwd, CwdProblem: CwdProblem(s.Cwd), CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 		})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	return out
 }
 
@@ -101,8 +120,11 @@ func CwdProblem(dir string) string {
 // names the session. A session the daemon lost (it crashed, or the machine
 // slept through it) keeps a "working" state.json that `claude rm` and
 // `claude stop` refuse to touch.
-func JobLive(id, sessionID string) bool {
-	b, err := os.ReadFile(filepath.Join(ConfigDir(), "daemon", "roster.json"))
+func JobLive(id, sessionID string) bool { return AccountJobLive("", id, sessionID) }
+
+// AccountJobLive is JobLive for the account in dir.
+func AccountJobLive(dir, id, sessionID string) bool {
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(AccountJobsDir(dir)), "daemon", "roster.json"))
 	if err != nil {
 		return false
 	}

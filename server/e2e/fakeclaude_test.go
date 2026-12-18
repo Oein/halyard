@@ -23,6 +23,14 @@ import (
 // an untrusted folder). Prompts containing "perm" ask for permission to
 // run a Bash command first.
 func fakeClaude(args []string) {
+	if len(args) >= 2 && args[0] == "auth" {
+		fakeAuth(args[1:])
+		return
+	}
+	if len(args) >= 2 && args[0] == "daemon" {
+		_ = os.WriteFile(claude.ConfigDir()+".daemon", []byte(strings.Join(args, " ")), 0o600)
+		return
+	}
 	if len(args) == 2 && args[0] == "rm" {
 		// `claude rm <id>`: forget a background session. Like Claude Code,
 		// it refuses one still marked working that its daemon lost.
@@ -545,6 +553,11 @@ func fakeClaude(args []string) {
 					rule := strings.Repeat("─", 40)
 					fmt.Print("\x1b[2J\x1b[H● hi\r\n\r\n" + rule + "\r\n❯ \r\n" + rule + "\r\n  ? for shortcuts\r\n")
 					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "footer drawn"}}}})
+					hook("Stop", map[string]any{})
+					continue
+				}
+				if prompt == "whoami" {
+					write(map[string]any{"type": "assistant", "message": map[string]any{"id": mid, "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "account: " + fakeWhoami()}}}})
 					hook("Stop", map[string]any{})
 					continue
 				}

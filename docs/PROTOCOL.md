@@ -70,7 +70,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `fs.write` | `{path, data, offset, done, overwrite?}` | `{path, size}`. 업로드. 4 MB 이하 조각을 `offset` 0부터 순서대로 보내고 마지막 조각에 `done`. 조각은 옆의 숨김 파일에 모였다가 `done`에서 `path`로 바뀜. 이미 있는 파일은 `overwrite` 없이는 `conflict`. 응답을 못 받은 조각은 같은 `offset`으로 다시 보내면 됨(마지막 조각 포함, 10분 안). 다음 조각이 1시간 동안 오지 않으면 숨김 파일은 지워짐 |
 | `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
 | `session.get` | `{id}` | `SessionInfo` |
-| `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?, lazy?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `agent`를 비우면 Claude Code이고, 서버에 Claude Code가 없으면 설치된 첫 에이전트. `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름. `lazy`면 claude를 띄우지 않고 `new` 상태로 만들며, 첫 `session.input`이 그 메시지로 시작함 (worktree 이름도 그 메시지에서). Docker 모드에서 프로젝트에 Sailfile이 없으면 세션을 만들지 않고 오류 코드 `sailfile_missing`: 클라이언트가 `sailfile.templates`로 고르게 하거나 직접 쓰게 해서 `sailfile.put`한 뒤 다시 요청한다. Docker 모드로 만든 세션은 `SessionInfo.docker`가 true |
+| `session.create` | `{projectId?, title?, permissionMode?, model?, prompt?, worktree?, worktreeName?, lazy?, account?}` | `SessionInfo`. `projectId`가 없으면 scratch 세션. `agent`를 비우면 Claude Code이고, 서버에 Claude Code가 없으면 설치된 첫 에이전트. `account`는 Claude 계정(아래 8)이고 비우면 기본 계정(손님은 지정할 수 없음). `worktree`를 비우면 프로젝트의 `alwaysWorktree`를 따름. `lazy`면 claude를 띄우지 않고 `new` 상태로 만들며, 첫 `session.input`이 그 메시지로 시작함 (worktree 이름도 그 메시지에서). Docker 모드에서 프로젝트에 Sailfile이 없으면 세션을 만들지 않고 오류 코드 `sailfile_missing`: 클라이언트가 `sailfile.templates`로 고르게 하거나 직접 쓰게 해서 `sailfile.put`한 뒤 다시 요청한다. Docker 모드로 만든 세션은 `SessionInfo.docker`가 true |
 | `session.commands` | `{id}` | `[{name, description, hint?, source?, terminal?}]`. "/" 자동완성용. Claude Code 기본 명령 + 프로젝트·사용자의 `.claude/commands/*.md`와 `skills/*/SKILL.md`(`source` `project`·`user`), claude.ai에서 동기화된 skill(`anthropic-skills:<이름>`, `synced`), 설치된 플러그인의 명령과 skill(`<플러그인>:<이름>`, `plugin`). `terminal`은 결과가 TUI에만 나오는 명령 |
 | `session.setWorktree` | `{id, on}` | `SessionInfo`. 시작 전(`new`) 세션의 worktree 사용 여부 (`wantWorktree`) |
 | `session.setMode` | `{id, mode}` | `{}`. `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions` 중 하나. 화면 하단 표시가 그 모드가 될 때까지 Shift+Tab을 보냄. `new` 세션이면 그 모드로 시작하도록 저장만 함 |
@@ -108,6 +108,14 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `share.create` | `{kind, targetId, role?}` | `ShareInfo`. 세션(`kind: "session"`)이나 프로젝트(`"project"`) 하나를 공유. `role`은 `view`(기본, 읽기만), `chat`(메시지와 질문 답변, 승인 불가), `full`(승인·`!` 명령·터미널까지). 같은 대상·역할의 공유가 이미 있으면 그것을 돌려줌. 손님은 호출할 수 없음 |
 | `share.list` | — | `ShareInfo[]`: `{id, kind, targetId, title, role, createdAt, webUrl?, appUri?, devices, online}`. `webUrl`은 브라우저용, `appUri`는 앱용(`rcl://pair?…`) 링크이고 공개 주소가 없으면 빠짐. `devices`는 그 공유로 들어온 앱 수, `online`은 지금 접속한 손님 수 |
 | `share.revoke` | `{id}` | `{}`. 링크가 무효가 되고 그 공유로 들어온 연결이 끊김. 다른 공유가 없는 손님 기기는 삭제됨 |
+| `account.list` | `{refresh?}` | `AccountList`: `{accounts: AccountInfo[], default, login?}`. 아래 8. `refresh`면 로그인 상태를 지금 다시 확인 |
+| `account.login` | `{account?, label?}` | `AccountLogin`: `{id, url, account?, expires}`. 새 계정(`label`은 이름) 또는 `account`의 로그인을 다시 시작. 진행 중이던 로그인은 취소됨 |
+| `account.loginCode` | `{id, code}` | `AccountInfo`. 로그인 페이지에 나온 코드(`…#…`)로 끝냄. 코드가 틀리면 그 로그인도 끝나므로 `account.login`부터 다시. 코드 모양이 아니면 오류만 나고 로그인은 이어짐. 이미 있는 계정이면 `conflict` |
+| `account.loginCancel` | `{id}` | `{}` |
+| `account.rename` | `{id, label}` | `AccountInfo`. 빈 이름이면 이메일로 보임 |
+| `account.setDefault` | `{id}` | `AccountList`. 이후에 만드는 세션의 계정. 있는 세션은 그대로 |
+| `account.remove` | `{id}` | `{revoked}`. 로그아웃하고 서버에서 지움. `revoked`가 false면 Anthropic이 로그인 종료를 확인해 주지 않은 것(서버에서는 지워짐). 그 계정으로 실행 중인 세션이나 백그라운드 세션이 있으면 `conflict`, `main`은 오류 |
+| `session.setAccount` | `{id, account, restart?}` | `SessionInfo`. 세션을 다른 계정으로 옮김. 멈춘 세션은 다음 시작부터 적용. 실행 중이면 `restart`가 있어야 하고(없으면 `conflict`) 세션을 다시 시작해 대화를 이어감. 일하는 중이거나 대기 중인 요청·백그라운드 작업·공유한 포트가 있으면 `conflict` |
 | `device.list` / `device.revoke {id}` / `device.rename {name}` | | `DeviceInfo.guest`는 공유로 들어온 기기 |
 | `push.register` | `{token, sandbox}` | `{}` |
 
@@ -145,6 +153,7 @@ ExitPlanMode는 훅의 allow를 Claude Code가 따르지 않고 늘 터미널에
 | `port.data` | `{stream, data(base64)}` | 스트림을 연 클라이언트. 다른 푸시와 응답이 모두 나간 뒤에 보내므로 큰 응답이 세션 갱신을 막지 않는다 |
 | `port.closed` | `{stream, error?}` | 스트림을 연 클라이언트. 서버 쪽에서 연결이 끝났을 때 |
 | `shares.changed` | `ShareInfo[]` | 손님이 아닌 클라이언트. 공유가 생기거나 끝날 때, 손님이 들어오거나 나갈 때 |
+| `accounts.changed` | `AccountList` | 손님이 아닌 클라이언트. 계정, 로그인 상태, 기본 계정, 진행 중인 로그인이 바뀔 때 |
 | `session.btw` | `{sessionId, btw:{id, question, answer, state, time}}` | 구독자. `state`는 `asking`·`done`·`failed`. Claude Code는 `/btw`를 transcript에 쓰지 않으므로 Sailboat가 오버레이의 "c to copy"(OSC 52)로 답을 받아 기록한다 |
 
 ## 5. 타임라인 이벤트
@@ -200,6 +209,17 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 | `chat` (승인 불가) | `session.input`(`!`로 시작하는 셸 명령은 거부), `session.interrupt`·`sendNow`·`dropQueued`·`resume`, `upload.put`, `fs.complete`. `permission.respond`는 `kind: "question"` 요청에 `answers`로 답하는 것만(도구·trust·메뉴 요청, `terminal`·`applySuggestion`·`updatedInput`·`option`은 거부). 프로젝트를 공유받았으면 그 프로젝트에 `session.create`(권한 모드는 `default`·`plan`만, `prompt`가 `!`로 시작하면 거부) |
 | `full` (전체 권한) | 위의 제한 없음(`!` 명령, 모든 `permission.respond`, 어떤 권한 모드로든 `session.create`). 그 세션의 `terminal.attach`·`detach`·`resize`·`input`(`job:`·`shell:` 터미널은 제외), `session.key`, `session.setMode`·`setModel`·`setEffort`·`setFast`·`setAgent`·`setWorktree`, `session.rewind`·`kill`·`rename` |
 
-역할과 무관하게 손님 기기(앱·웹 앱)는 `device.rename`, `push.register`를 쓸 수 있습니다(대체 페이지의 연결에는 없음). 어떤 손님에게도 `fs.list`·`fs.read`·`fs.write`, `shell.*`, `port.*`, `session.delete`·`archive`·`promote`, `project.*`(목록 제외), `server.*`(info 제외), `share.*`, `device.revoke`는 없습니다.
+역할과 무관하게 손님 기기(앱·웹 앱)는 `device.rename`, `push.register`를 쓸 수 있습니다(대체 페이지의 연결에는 없음). 어떤 손님에게도 `fs.list`·`fs.read`·`fs.write`, `shell.*`, `port.*`, `session.delete`·`archive`·`promote`, `project.*`(목록 제외), `server.*`(info 제외), `share.*`, `account.*`, `session.setAccount`, `device.revoke`는 없습니다.
 
-공유받지 않은 세션은 없는 세션과 똑같이 `not_found`입니다. 세션 공유의 `project.list`에는 그 세션의 프로젝트가 나오지만 보이는 세션은 공유받은 것뿐입니다. 푸시도 공유받은 세션의 것만 갑니다(`session.state`, `session.event`, `permission.*`, `alert`, APNs). `usage.changed`, `shells.changed`, `jobs.changed`, `devices.changed`, `shares.changed`는 손님에게 가지 않습니다.
+공유받지 않은 세션은 없는 세션과 똑같이 `not_found`입니다. 세션 공유의 `project.list`에는 그 세션의 프로젝트가 나오지만 보이는 세션은 공유받은 것뿐입니다. 푸시도 공유받은 세션의 것만 갑니다(`session.state`, `session.event`, `permission.*`, `alert`, APNs). `usage.changed`, `shells.changed`, `jobs.changed`, `devices.changed`, `shares.changed`, `accounts.changed`는 손님에게 가지 않습니다.
+
+## 8. Claude 계정
+
+서버에 Claude 로그인을 여러 개 두고 세션마다 고릅니다. `ServerInfo.accounts`가 true인 서버에만 있고, 손님의 `server.info`에는 없습니다. `ServerInfo.accountsProblem`이 있으면 그 서버에서는 계정을 추가할 수 없습니다(Windows).
+
+- `AccountInfo`: `{id, label?, email?, org?, plan?, state, authMethod?, expiresAt?, usage?, usageAt?}`. `id`가 `main`인 계정은 서버에 원래 있던 로그인(`~/.claude`)이고 항상 첫 번째입니다. `plan`은 Claude Code가 알려 준 값(`pro`, `max` 등), `authMethod`는 claude.ai 로그인이 아닌 것(API 키 등)을 쓰고 있을 때만 있습니다.
+- `state`: `ok`(로그인됨), `signedOut`(로그인이 없거나 끝남), `unknown`(확인하지 못함). `ok`는 서버에 저장된 로그인을 보고 한 판단입니다. Anthropic 쪽에서 로그인이 끝난 것은 그 계정의 요청이 실패한 뒤에야 알 수 있습니다.
+- `usage`는 그 계정의 세션이 마지막으로 알려 준 한도(`AgentUsage.windows`와 같은 형식)입니다. `usage.get`과 `usage.changed`의 `claude` 항목은 기본 계정의 것입니다.
+- `SessionInfo.account`는 세션의 계정이고, `main`이거나 Claude Code 세션이 아니면 빠집니다. 계정을 모르는 클라이언트는 무시하면 됩니다.
+- 로그인: `account.login`이 준 `url`을 아무 브라우저에서나 열어 로그인하고, 페이지에 나온 코드를 `account.loginCode`로 보냅니다. 10분 안에 끝내야 하고 서버 전체에서 한 번에 하나입니다. `AccountList.login`에 진행 중인 로그인이 있으므로 앱을 닫았다 열어도 이어 갈 수 있습니다.
+- 토큰은 어떤 메시지에도 들어가지 않습니다.

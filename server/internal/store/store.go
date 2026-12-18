@@ -86,6 +86,9 @@ type Session struct {
 	// Docker: the session runs in a container of its own (Docker mode was
 	// on when it was made), built from its project's Sailfile.
 	Docker bool `json:"docker,omitempty"`
+	// Account is the Claude account the session runs on (Store.Account);
+	// empty: the machine's own login.
+	Account string `json:"account,omitempty"`
 }
 
 func (s *Session) Scratch() bool { return s.ProjectID == "" }
@@ -147,6 +150,10 @@ type state struct {
 	// once it has been stopped this long; 0 keeps it for as long as the
 	// session.
 	ContainerRetentionMinutes int `json:"containerRetentionMinutes,omitempty"`
+	// Accounts are the Claude accounts added (see accounts.go), and
+	// DefaultAccount the one new sessions run on; empty: the machine's own.
+	Accounts       map[string]*Account `json:"accounts,omitempty"`
+	DefaultAccount string              `json:"defaultAccount,omitempty"`
 }
 
 type Store struct {

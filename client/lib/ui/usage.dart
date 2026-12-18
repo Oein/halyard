@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../core/accounts.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'agent_icon.dart';
@@ -85,8 +86,11 @@ class _Bar extends StatelessWidget {
 /// it: each agent's icon, a bar of its fullest limit, and its limits'
 /// percents. On hover (a tap on a phone) the whole of it shows.
 class UsageFooter extends StatefulWidget {
-  const UsageFooter({super.key, required this.conn, this.agent});
+  const UsageFooter({super.key, required this.conn, this.agent, this.account});
   final ServerConn conn;
+
+  /// The Claude account of the session in view (null: the server's own).
+  final String? account;
 
   /// The agent of the session in view: the line shows only its usage
   /// (all of them without one, or when it has none to show).
@@ -98,8 +102,13 @@ class UsageFooter extends StatefulWidget {
 
 class _UsageFooterState extends State<UsageFooter> {
   List<AgentUsage> _shown(List<AgentUsage> rows) {
-    final mine = rows.where((u) => u.agent == (widget.agent ?? '')).toList();
-    return mine.isEmpty ? rows : mine;
+    final account = widget.account ?? ClaudeAccount.main;
+    bool other(AgentUsage u) => u.account != null && u.account!.id != account;
+    final mine = rows.where((u) => u.agent == (widget.agent ?? '') && !other(u)).toList();
+    if (mine.isNotEmpty) return mine;
+    // Nothing known of this one: another account's would pass for it.
+    final rest = widget.agent == 'claude' ? rows.where((u) => !other(u)).toList() : rows;
+    return rest.isEmpty ? rows : rest;
   }
 
   final _portal = OverlayPortalController();
@@ -138,7 +147,7 @@ class _UsageFooterState extends State<UsageFooter> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final rows = [
-      for (final u in widget.conn.usage)
+      for (final u in widget.conn.accounts.split(widget.conn.usage))
         if (u.windows.isNotEmpty) u,
     ];
     if (rows.isEmpty) return const SizedBox.shrink();
@@ -275,10 +284,12 @@ class _UsagePanelState extends State<UsagePanel> {
       listenable: widget.conn,
       builder: (context, _) {
         final rows = [
-          for (final u in widget.conn.usage)
+          for (final u in widget.conn.accounts.split(widget.conn.usage))
             if (u.windows.isNotEmpty) u,
         ];
-        final detail = rows.where((u) => u.agent == _detail).firstOrNull;
+        String name(AgentUsage u) =>
+            [widget.conn.agentById(u.agent)?.name ?? u.agent, ?u.account?.name].join(' · ');
+        final detail = rows.where((u) => u.key == _detail).firstOrNull;
         // Beside each other where they fit; on a phone stacked, the agent in
         // full above the list, both as wide as the screen allows.
         final room = MediaQuery.sizeOf(context).width - 12;
@@ -317,16 +328,16 @@ class _UsagePanelState extends State<UsagePanel> {
               Divider(height: 1, color: p.border),
               for (final u in rows)
                 MouseRegion(
-                  onEnter: (_) => setState(() => _detail = u.agent),
+                  onEnter: (_) => setState(() => _detail = u.key),
                   // The hovered row is the one shown in full: its select
                   // fill is the hover.
                   child: InkWell(
                     hoverColor: Colors.transparent,
-                    onTap: () => setState(() => _detail = _detail == u.agent ? null : u.agent),
+                    onTap: () => setState(() => _detail = _detail == u.key ? null : u.key),
                     child: Ink(
-                      color: _detail == u.agent ? p.select : null,
+                      color: _detail == u.key ? p.select : null,
                       padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
-                      child: _AgentRow(u, name: widget.conn.agentById(u.agent)?.name ?? u.agent),
+                      child: _AgentRow(u, name: name(u)),
                     ),
                   ),
                 ),
@@ -336,7 +347,7 @@ class _UsagePanelState extends State<UsagePanel> {
         );
         final full = detail == null
             ? null
-            : card(_Detail(detail, name: widget.conn.agentById(detail.agent)?.name ?? detail.agent), width: 300);
+            : card(_Detail(detail, name: name(detail)), width: 300);
         if (narrow) {
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -360,7 +371,8 @@ class _UsagePanelState extends State<UsagePanel> {
   }
 }
 
-String _plan(String? plan) => plan == null || plan.isEmpty ? '' : plan[0].toUpperCase() + plan.substring(1);
+/// A plan as it is shown: "Max".
+String planLabel(String? plan) => plan == null || plan.isEmpty ? '' : plan[0].toUpperCase() + plan.substring(1);
 
 /// When the soonest limit resets.
 DateTime? _soonest(AgentUsage u) {
@@ -393,9 +405,9 @@ class _AgentRow extends StatelessWidget {
                       text: name,
                       style: const TextStyle(fontWeight: FontWeight.w500),
                     ),
-                    if (_plan(u.plan).isNotEmpty)
+                    if (planLabel(u.plan).isNotEmpty)
                       TextSpan(
-                        text: ' · ${_plan(u.plan)}',
+                        text: ' · ${planLabel(u.plan)}',
                         style: TextStyle(color: p.muted),
                       ),
                     if (reset != null)

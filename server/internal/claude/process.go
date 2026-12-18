@@ -46,6 +46,10 @@ type Spec struct {
 	Env  []string // added to the daemon's environment
 	Cols int
 	Rows int
+
+	// Account is the config dir of the Claude account to run on
+	// (account.go); empty: the machine's own.
+	Account string
 }
 
 // Process is one claude TUI running in a PTY.
@@ -77,7 +81,7 @@ func Start(s Spec) (*Process, error) {
 	if s.Rows <= 0 {
 		s.Rows = DefaultRows
 	}
-	env := append(cleanEnv(os.Environ()), "TERM=xterm-256color", "COLORTERM=truecolor")
+	env := append(AccountEnv(cleanEnv(os.Environ()), s.Account), "TERM=xterm-256color", "COLORTERM=truecolor")
 	env = append(env, s.Env...)
 	t, err := startTTY(s.Path, s.Args, s.Dir, env, s.Cols, s.Rows)
 	if err != nil {

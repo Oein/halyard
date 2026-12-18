@@ -96,7 +96,7 @@ func TestCodexMCPArgs(t *testing.T) {
 func TestWriteSettingsCommands(t *testing.T) {
 	dir := t.TempDir()
 	link := Link{Socket: "/s", Session: "id", Token: "t"}
-	path, err := WriteSettings(dir, "/bin/sailboat", link, time.Minute)
+	path, err := WriteSettings(dir, "/bin/sailboat", link, time.Minute, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,13 +48,14 @@ var toolEvents = map[string]bool{"PreToolUse": true, "PermissionRequest": true}
 
 // WriteSettings writes the session's settings file and returns its path.
 // self is the absolute path of the sailboat executable. Claude may read the
-// folders in readable (absolute paths) without asking.
+// folders in readable (absolute paths) without asking. memory, unless
+// empty, is where it keeps its memory.
 //
 // The hooks get the way back to sailboat (link) as arguments, not only in the
 // environment: Claude Code can scrub variables named like secrets
 // (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB) from what hooks see, and the file is
 // only readable by its owner.
-func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration, readable ...string) (string, error) {
+func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration, memory string, readable ...string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -88,6 +89,9 @@ func WriteSettings(dir, self string, link Link, permissionTimeout time.Duration,
 		allow = append(allow, "Read(/"+filepath.ToSlash(d)+"/**)")
 	}
 	settings["permissions"] = map[string]any{"allow": allow}
+	if memory != "" {
+		settings["autoMemoryDirectory"] = memory
+	}
 	b, _ := json.MarshalIndent(settings, "", "  ")
 	path := filepath.Join(dir, "settings.json")
 	return path, config.WriteFileAtomic(path, b, 0o600)
