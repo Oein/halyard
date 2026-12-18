@@ -503,6 +503,8 @@ type ServerInfo struct {
 	// session.setAccount); AccountsProblem is why it cannot add any here.
 	Accounts        bool   `json:"accounts,omitempty"`
 	AccountsProblem string `json:"accountsProblem,omitempty"`
+	// AccountsDisable: accounts can be turned off (account.setDisabled).
+	AccountsDisable bool `json:"accountsDisable,omitempty"`
 	// Guest is set for a connection that came in through a share: what it
 	// reaches. Everything else on the server is hidden from it.
 	Guest *GuestInfo `json:"guest,omitempty"`

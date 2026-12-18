@@ -1415,7 +1415,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   }
 
   /// Whether there is another Claude account this session could run on.
-  bool _canPickAccount(SessionInfo info) => widget.conn.hasAccounts && info.claude && widget.conn.accounts.several;
+  bool _canPickAccount(SessionInfo info) => widget.conn.hasAccounts && info.claude && widget.conn.accounts.showsAccount(info.account);
 
   Widget _moreMenu(SessionInfo? info, {bool folded = false}) {
     return Builder(

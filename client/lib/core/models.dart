@@ -615,6 +615,7 @@ class ServerInfo {
     this.guest,
     this.accounts = false,
     this.accountsProblem,
+    this.accountsDisable = false,
   });
 
   /// The server keeps several Claude accounts (an older one, and a guest's
@@ -623,6 +624,9 @@ class ServerInfo {
 
   /// Why no account can be added there; null when one can.
   final String? accountsProblem;
+
+  /// Accounts can be turned off there (an older server cannot).
+  final bool accountsDisable;
 
   /// The server can share a session or a project with other people.
   final bool shares;
@@ -664,6 +668,7 @@ class ServerInfo {
     shares: j['shares'] as bool? ?? false,
     accounts: j['accounts'] as bool? ?? false,
     accountsProblem: (j['accountsProblem'] as String?)?.isEmpty ?? true ? null : j['accountsProblem'] as String,
+    accountsDisable: j['accountsDisable'] as bool? ?? false,
     guest: j['guest'] is Map
         ? [for (final g in (j['guest'] as Map)['grants'] as List? ?? const []) GuestGrant.fromJson(g as Map<String, dynamic>)]
         : null,

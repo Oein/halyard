@@ -37,6 +37,8 @@ type AccountInfo struct {
 	// Usage is the account's limits as its sessions last reported them.
 	Usage   []UsageWindow `json:"usage,omitempty"`
 	UsageAt *time.Time    `json:"usageAt,omitempty"`
+	// Disabled: the owner turned it off in the app. Its login is as it was.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // AccountList answers account.list.
@@ -80,6 +82,12 @@ type AccountLoginCodeParams struct {
 type AccountRenameParams struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+}
+
+// AccountSetDisabledParams turns an account off or on again (account.setDisabled).
+type AccountSetDisabledParams struct {
+	ID       string `json:"id"`
+	Disabled bool   `json:"disabled"`
 }
 
 // AccountRemoveResult answers account.remove. Revoked is false when

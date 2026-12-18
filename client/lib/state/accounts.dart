@@ -15,14 +15,21 @@ class Accounts {
   String defaultId = ClaudeAccount.main;
   AccountLogin? login;
 
-  /// More than one: worth telling apart in the sessions.
-  bool get several => list.length > 1;
+  /// The ones not turned off: what the app shows and offers.
+  List<ClaudeAccount> get enabled => [for (final a in list) if (!a.disabled) a];
+
+  /// More than one in use: worth telling apart in the sessions.
+  bool get several => enabled.length > 1;
+
+  /// Whether a session on [id] shows its account: there are several, or it
+  /// is still on one that was turned off.
+  bool showsAccount(String? id) => several || (byId(id)?.disabled ?? false);
 
   /// The account with [id], as a session has it (null: the server's own).
   ClaudeAccount? byId(String? id) => list.where((a) => a.id == (id ?? ClaudeAccount.main)).firstOrNull;
 
   /// What [id] is called in a session; null when there is nothing to tell.
-  String? nameOf(String? id) => several ? byId(id)?.name ?? '제거된 계정' : null;
+  String? nameOf(String? id) => showsAccount(id) ? byId(id)?.name ?? '제거된 계정' : null;
 
   void apply(Object? data) {
     if (data is! Map<String, dynamic>) return;
@@ -70,6 +77,10 @@ class Accounts {
   }
 
   Future<void> setDefault(String id) async => apply(await _call('account.setDefault', {'id': id}));
+
+  /// Turns an account off, or on again.
+  Future<void> setDisabled(String id, bool disabled) async =>
+      apply(await _call('account.setDisabled', {'id': id, 'disabled': disabled}));
 
   /// Removes an account; false when Anthropic did not confirm that its
   /// login has ended.

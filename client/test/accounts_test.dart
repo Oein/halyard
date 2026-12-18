@@ -69,6 +69,12 @@ class _Conn extends ServerConn {
       case 'account.setDefault':
         def = p['id'] as String;
         return answer;
+      case 'account.setDisabled':
+        for (final a in server) {
+          if (a['id'] == p['id']) a['disabled'] = p['disabled'];
+        }
+        if (p['disabled'] == true && def == p['id']) def = server.firstWhere((a) => a['disabled'] != true)['id'] as String;
+        return answer;
       case 'account.remove':
         server.removeWhere((a) => a['id'] == p['id']);
         return {'revoked': true};
@@ -84,7 +90,7 @@ class _Conn extends ServerConn {
 Future<_Conn> _connected(WidgetTester tester) async {
   final c = _Conn((await tester.runAsync(DhKeyPair.generate))!)
     ..status = LinkStatus.connected
-    ..info = ServerInfo.fromJson({'accounts': true});
+    ..info = ServerInfo.fromJson({'accounts': true, 'accountsDisable': true});
   c.accounts.apply(c.answer);
   return c;
 }
@@ -300,6 +306,112 @@ void main() {
     c.server.removeLast();
     c.accounts.apply(c.answer);
     expect(c.accounts.split(c.usage), same(c.usage));
+  });
+
+  testWidgets('an account turned off leaves the list, sits in a collapsed section and comes back', (tester) async {
+    tester.view.physicalSize = const Size(900, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = await _connected(tester);
+    c.sessions['s1'] = SessionInfo.fromJson({'id': 's1', 'state': 'idle', 'account': 'b1'});
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: SingleChildScrollView(child: AccountsSettings(conn: c)),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('사용 안 함 '), findsNothing);
+
+    // A running session on it: what happens is said first.
+    await tester.tap(find.byTooltip('Work 더보기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('사용 안 함'));
+    await tester.pumpAndSettle();
+    expect(find.text('Work 계정을 사용 안 함으로 바꿀까요?'), findsOneWidget);
+    expect(find.textContaining('실행 중인 세션 1개는 끝날 때까지 그대로'), findsOneWidget);
+    await tester.tap(find.text('사용 안 함').last);
+    await tester.pumpAndSettle();
+    expect(c.calls.last, 'account.setDisabled b1 true');
+    expect(c.accounts.enabled.map((a) => a.id), ['main']);
+    expect(c.accounts.several, isFalse);
+    // Dimmed in a collapsed section, with a name still for its session.
+    expect(find.text('사용 안 함 1개'), findsOneWidget);
+    expect(find.text('Work'), findsNothing);
+    expect(c.accounts.nameOf('b1'), 'Work');
+    expect(c.accounts.nameOf(null), isNull);
+    await tester.tap(find.text('사용 안 함 1개'));
+    await tester.pumpAndSettle();
+    expect(find.text('Work'), findsOneWidget);
+    await tester.tap(find.text('다시 사용'));
+    await tester.pumpAndSettle();
+    expect(c.calls.last, 'account.setDisabled b1 false');
+    expect(c.accounts.several, isTrue);
+    expect(find.textContaining('사용 안 함 '), findsNothing);
+
+    // The default one: which takes its place is said. The last one stays.
+    await tester.tap(find.byTooltip('home@example.test 더보기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('사용 안 함'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('기본 계정은 Work 계정으로 바뀝니다'), findsOneWidget);
+    await tester.tap(find.text('취소'));
+    await tester.pumpAndSettle();
+    expect(c.calls.last, 'account.setDisabled b1 false');
+  });
+
+  testWidgets('a session on an account turned off is still named, and the picker leaves it out', (tester) async {
+    tester.view.physicalSize = const Size(1100, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = await _connected(tester);
+    c.server[1]['disabled'] = true;
+    c.accounts.apply(c.answer);
+    expect(c.accounts.several, isFalse);
+    expect(c.accounts.showsAccount('b1'), isTrue);
+    expect(c.accounts.showsAccount(null), isFalse);
+    c.sessions['s'] = SessionInfo.fromJson({'id': 's', 'state': 'idle', 'agent': 'claude', 'account': 'b1'});
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: SessionView(conn: c, sessionId: 's', embedded: true),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Work'), findsOneWidget);
+    await tester.tap(find.byTooltip('더보기').last);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Claude 계정…'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('이 세션의 Claude 계정'), findsOneWidget);
+    expect(find.text('home@example.test'), findsOneWidget);
+    expect(find.textContaining('work@example.test'), findsNothing);
+    await tester.tapAt(const Offset(3, 3));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('without the capability the choice is not offered', (tester) async {
+    tester.view.physicalSize = const Size(900, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = await _connected(tester);
+    c.info = ServerInfo.fromJson({'accounts': true});
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: SingleChildScrollView(child: AccountsSettings(conn: c)),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Work 더보기'));
+    await tester.pumpAndSettle();
+    expect(find.text('다시 로그인'), findsOneWidget);
+    expect(find.text('사용 안 함'), findsNothing);
   });
 
   testWidgets('an older server and a guest have no accounts', (tester) async {

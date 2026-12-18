@@ -52,6 +52,12 @@ func (c *client) handleAccounts(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.SetDefaultAccount(c.ctx, p.ID)
+	case "account.setDisabled":
+		p, err := decode[proto.AccountSetDisabledParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.SetAccountDisabled(c.ctx, p.ID, p.Disabled)
 	case "account.remove":
 		p, err := decode[proto.IDParams](req.Params)
 		if err != nil {
@@ -77,6 +83,6 @@ func (h *Hub) AccountsChanged(list proto.AccountList) {
 // accounts. A guest's are told nothing.
 func accountsCapability(c *client, info *proto.ServerInfo) {
 	if !c.guest {
-		info.Accounts, info.AccountsProblem = true, claude.AccountsProblem()
+		info.Accounts, info.AccountsProblem, info.AccountsDisable = true, claude.AccountsProblem(), true
 	}
 }
