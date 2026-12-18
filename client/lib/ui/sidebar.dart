@@ -328,6 +328,8 @@ class _SidebarState extends State<Sidebar> {
         onTap: () => _tap(s.id),
         onLongPress: isDesktop ? null : () => setState(() => _picked.add(s.id)),
         onMenu: (at) => _picked.length > 1 && _picked.contains(s.id) ? _bulkMenu(at) : _sessionMenu(s, at),
+        badge: widget.conn.badgeOf(s),
+        badgeLabel: widget.conn.badgeLabelOf(s),
       ),
     ),
   );
@@ -587,6 +589,8 @@ class _SidebarState extends State<Sidebar> {
                   onTap: () => widget.onOpen(s.id),
                   onMenu: (at) => _sessionMenu(s, at),
                   subtitle: s.scratch ? '임시' : projectById[s.projectId]?.name,
+                  badge: conn.badgeOf(s),
+                  badgeLabel: conn.badgeLabelOf(s),
                   action: IconBtn(
                     icon: Icons.unarchive_outlined,
                     tooltip: '보관 해제',
@@ -968,6 +972,8 @@ class SessionRow extends StatelessWidget {
     this.onMenu,
     this.subtitle,
     this.action,
+    this.badge,
+    this.badgeLabel,
   });
   final SessionInfo s;
   final bool selected;
@@ -985,6 +991,9 @@ class SessionRow extends StatelessWidget {
 
   /// A button at the end of the row.
   final Widget? action;
+
+  /// What marks the session's Claude account on its icon (AgentIcon.badge).
+  final String? badge, badgeLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -1056,7 +1065,7 @@ class SessionRow extends StatelessWidget {
               ],
               if (roomy) ...[
                 if (s.bypass) ...[const BypassMark(size: 11), const SizedBox(width: 4)],
-                AgentIcon(s.agent ?? 'claude', size: 13),
+                AgentIcon(s.agent ?? 'claude', size: 13, badge: badge, badgeLabel: badgeLabel),
                 const SizedBox(width: 4),
                 if (s.worktree != null) ...[
                   Tooltip(

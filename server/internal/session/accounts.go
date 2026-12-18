@@ -256,7 +256,7 @@ func (m *Manager) recheckAccount(account string) {
 
 func (m *Manager) accountInfo(id string) proto.AccountInfo {
 	a, _ := m.store.Account(id)
-	info := proto.AccountInfo{ID: id, Label: a.Label, Email: a.Email, Org: a.Org, Plan: a.Plan, State: proto.AccountUnknown}
+	info := proto.AccountInfo{ID: id, Label: a.Label, Badge: a.Badge, Email: a.Email, Org: a.Org, Plan: a.Plan, State: proto.AccountUnknown}
 	m.accounts.mu.Lock()
 	s := m.accounts.status[id]
 	m.accounts.mu.Unlock()
@@ -306,6 +306,49 @@ func accountLabel(s string) (string, error) {
 		return "", errors.New("계정 이름은 60자까지, 한 줄로 적어 주세요")
 	}
 	return s, nil
+}
+
+// accountBadge checks a badge its user chose: nothing, up to two
+// characters as a person counts them, or icon:<name>.
+func accountBadge(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if name, ok := strings.CutPrefix(s, "icon:"); ok {
+		if name == "" || len(name) > 24 || strings.ContainsFunc(name, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_')
+		}) {
+			return "", errors.New("아이콘 이름이 올바르지 않습니다")
+		}
+		return s, nil
+	}
+	if len(s) > 64 || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) && r != ' ' }) ||
+		visibleChars(s) > 2 {
+		return "", errors.New("표시는 두 글자까지, 한 줄로 적어 주세요")
+	}
+	return s, nil
+}
+
+// visibleChars counts the characters of s as a person sees them: marks,
+// variation selectors, skin tones and the parts joined by a zero width
+// joiner go with the character before, and two regional indicators are
+// one flag.
+func visibleChars(s string) int {
+	n, joined, flag := 0, false, false
+	for _, r := range s {
+		switch {
+		case joined:
+			joined = false
+		case r == 0x200D:
+			joined = true
+		case unicode.IsMark(r) || r >= 0x1F3FB && r <= 0x1F3FF || r >= 0xE0020 && r <= 0xE007F:
+		case r >= 0x1F1E6 && r <= 0x1F1FF:
+			if flag = !flag; flag {
+				n++
+			}
+		default:
+			n, flag = n+1, false
+		}
+	}
+	return n
 }
 
 // StartLogin starts a login of a new account, or of p.Account again. It
@@ -470,6 +513,7 @@ func (m *Manager) FinishLogin(ctx context.Context, id, code string) (proto.Accou
 	l.timer.Stop()
 	m.checkAccount(ctx, l.account())
 	log.Printf("claude account %s: logged in", l.account())
+	go m.refreshClaudeUsage(storeAccount(l.account()))
 	m.accountsChanged()
 	return m.accountInfo(l.account()), nil
 }
@@ -529,6 +573,22 @@ func (m *Manager) RenameAccount(id, label string) (proto.AccountInfo, error) {
 		return proto.AccountInfo{}, err
 	}
 	if err := m.store.UpdateAccount(id, func(a *store.Account) { a.Label = label }); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			err = errNoAccount
+		}
+		return proto.AccountInfo{}, err
+	}
+	m.accountsChanged()
+	return m.accountInfo(id), nil
+}
+
+// SetAccountBadge sets what marks an account on its icon; empty: none.
+func (m *Manager) SetAccountBadge(id, badge string) (proto.AccountInfo, error) {
+	badge, err := accountBadge(badge)
+	if err != nil {
+		return proto.AccountInfo{}, err
+	}
+	if err := m.store.UpdateAccount(id, func(a *store.Account) { a.Badge = badge }); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			err = errNoAccount
 		}

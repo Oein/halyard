@@ -10,6 +10,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/accounts.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
+import 'account_badge.dart';
+import 'agent_icon.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'usage.dart' show planLabel, windowLabel;
@@ -90,6 +92,7 @@ class _AccountsSettingsState extends State<AccountsSettings> {
     final picked = await showAppMenu<String>(bc, [
       if (a.id != conn.accounts.defaultId) menuItem('default', '새 세션에 사용', enabled: a.state != AccountState.signedOut),
       menuItem('rename', '이름 바꾸기'),
+      if (conn.canBadgeAccounts) menuItem('badge', '아이콘 표시…'),
       menuItem('login', '다시 로그인'),
       if (!a.isMain) ...[const PopupMenuDivider(), menuItem('remove', '제거')],
     ]);
@@ -99,6 +102,9 @@ class _AccountsSettingsState extends State<AccountsSettings> {
         await _run(() => conn.accounts.setDefault(a.id));
       case 'rename':
         await _rename(a);
+      case 'badge':
+        final badge = await chooseAccountBadge(context, a);
+        if (badge != null && badge != a.badge && mounted) await _run(() => conn.accounts.setBadge(a.id, badge));
       case 'login':
         await showAccountLogin(context, conn, account: a);
       case 'remove':
@@ -120,6 +126,10 @@ class _AccountsSettingsState extends State<AccountsSettings> {
       ),
       title: Row(
         children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: AgentIcon('claude', size: 16, badge: a.badge, badgeLabel: a.name),
+          ),
           Flexible(child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
           if (isDefault) ...[const SizedBox(width: 8), Pill('새 세션', color: p.accent)],
         ],
@@ -493,7 +503,15 @@ Future<void> pickSessionAccount(BuildContext context, ServerConn conn, SessionIn
                 size: 18,
                 color: a.id == now ? p.accent : null,
               ),
-              title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: Row(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: AgentIcon('claude', size: 16, badge: a.badge, badgeLabel: a.name),
+                  ),
+                  Flexible(child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ],
+              ),
               subtitle: Text(a.state == AccountState.signedOut ? '로그인이 필요합니다' : accountDetail(a)),
               enabled: a.id == now || a.state != AccountState.signedOut,
               onTap: () => Navigator.pop(context, a.id),

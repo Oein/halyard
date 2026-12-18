@@ -230,6 +230,67 @@ func TestAccounts(t *testing.T) {
 	whoami(t, c, before.ID, "main")
 }
 
+// An account is marked by a badge its owner chose: it is kept on the
+// server, shown to every device, and checked before it is kept.
+func TestAccountBadge(t *testing.T) {
+	e := startAccounts(t)
+	c, _ := e.pair("desk")
+	other, _ := e.pair("phone")
+	if info := call[proto.ServerInfo](t, c, "server.info", nil); !info.AccountBadges {
+		t.Fatalf("server.info %+v", info)
+	}
+	kim := addAccount(t, c, "kim", "Work")
+	if kim.Badge != "" {
+		t.Fatalf("a badge from the start: %+v", kim)
+	}
+	set := func(id, badge string) proto.AccountInfo {
+		return call[proto.AccountInfo](t, c, "account.setBadge", proto.AccountSetBadgeParams{ID: id, Badge: badge})
+	}
+	if a := set(kim.ID, " 2 "); a.Badge != "2" || a.Label != "Work" || a.Email != "kim@example.test" {
+		t.Fatalf("set %+v", a)
+	}
+	// Every device is told, the machine's own account can have one too.
+	await(t, other, "accounts.changed", func(p client.Push) bool {
+		var l proto.AccountList
+		_ = json.Unmarshal(p.Data, &l)
+		return p.Event == proto.PushAccountsChanged && accountIn(l, kim.ID).Badge == "2"
+	})
+	if a := set(proto.MainAccount, "icon:home"); a.Badge != "icon:home" {
+		t.Fatalf("main %+v", a)
+	}
+	l := call[proto.AccountList](t, other, "account.list", nil)
+	if accountIn(l, kim.ID).Badge != "2" || accountIn(l, proto.MainAccount).Badge != "icon:home" {
+		t.Fatalf("accounts %+v", l)
+	}
+	// Kept by the server, and by what it saved.
+	var saved struct {
+		Accounts map[string]struct{ Badge string }
+	}
+	b, err := os.ReadFile(e.cfg.StatePath())
+	if err != nil || json.Unmarshal(b, &saved) != nil {
+		t.Fatalf("state: %v", err)
+	}
+	if saved.Accounts[kim.ID].Badge != "2" || saved.Accounts[proto.MainAccount].Badge != "icon:home" {
+		t.Fatalf("saved %s", b)
+	}
+	if a := set("main", "🏠"); a.Badge != "🏠" {
+		t.Fatalf("emoji %+v", a)
+	}
+	for _, bad := range []string{"123", "ab\ncd", "icon:", "icon:Not Ok", "🏠🏠🏠"} {
+		wantCode(t, c, "account.setBadge", proto.AccountSetBadgeParams{ID: kim.ID, Badge: bad}, proto.ErrBadRequest)
+	}
+	wantCode(t, c, "account.setBadge", proto.AccountSetBadgeParams{ID: "nope", Badge: "1"}, proto.ErrNotFound)
+	if accountIn(call[proto.AccountList](t, c, "account.list", nil), kim.ID).Badge != "2" {
+		t.Fatal("a refused badge changed it")
+	}
+	if a := set(kim.ID, ""); a.Badge != "" {
+		t.Fatalf("cleared %+v", a)
+	}
+	if a, _ := e.st.Account(kim.ID); a.Badge != "" {
+		t.Fatalf("cleared on disk %+v", a)
+	}
+}
+
 // A session moves to another account by starting again there, with its
 // conversation; what is at work is left alone.
 func TestSessionSetAccount(t *testing.T) {
@@ -370,6 +431,7 @@ func TestAccountsAreTheOwners(t *testing.T) {
 		{"account.loginCode", proto.AccountLoginCodeParams{ID: "x", Code: "code-lee"}},
 		{"account.loginCancel", proto.IDParams{ID: "x"}},
 		{"account.rename", proto.AccountRenameParams{ID: kim.ID, Label: "mine"}},
+		{"account.setBadge", proto.AccountSetBadgeParams{ID: kim.ID, Badge: "9"}},
 		{"account.setDefault", proto.IDParams{ID: kim.ID}},
 		{"account.remove", proto.IDParams{ID: kim.ID}},
 		{"session.setAccount", proto.SessionSetAccountParams{ID: s.ID, Account: proto.MainAccount, Restart: true}},

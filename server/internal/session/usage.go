@@ -57,17 +57,13 @@ func (m *Manager) claudeUsageAccounts() []string {
 	return out
 }
 
-// claudeUsageOld reports whether the usage of a Claude account is missing
-// or has not been asked for or heard from a session lately.
+// claudeUsageOld reports whether a Claude account has not been asked for its
+// usage lately. What its sessions report does not count: the limits per
+// model are not in it.
 func (m *Manager) claudeUsageOld(account string) bool {
-	key := claudeUsageKey(account)
 	m.usage.mu.Lock()
 	defer m.usage.mu.Unlock()
-	at := m.usage.tried[key]
-	if u := m.usage.byAgent[key]; u.UpdatedAt.After(at) {
-		at = u.UpdatedAt
-	}
-	return time.Since(at) > usageEvery
+	return time.Since(m.usage.tried[claudeUsageKey(account)]) > usageEvery
 }
 
 // Usage is the agents' usage known, Claude Code first. It asks the
@@ -193,8 +189,10 @@ func (m *Manager) claudeStatusUsage(account string, raw json.RawMessage) {
 	key := claudeUsageKey(account)
 	m.usage.mu.Lock()
 	u.Windows = keepLabelled(m.usage.byAgent[key].Windows, u.Windows, time.Now())
+	failed := m.usage.errs[key] != ""
+	delete(m.usage.errs, key) // newer figures than the fetch that failed
 	m.usage.mu.Unlock()
-	if m.putUsage(key, u) {
+	if m.putUsage(key, u) || failed {
 		m.claudeUsageChanged(account)
 	}
 }

@@ -46,6 +46,12 @@ func (c *client) handleAccounts(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.RenameAccount(p.ID, p.Label)
+	case "account.setBadge":
+		p, err := decode[proto.AccountSetBadgeParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.SetAccountBadge(p.ID, p.Badge)
 	case "account.setDefault":
 		p, err := decode[proto.IDParams](req.Params)
 		if err != nil {
@@ -78,5 +84,6 @@ func (h *Hub) AccountsChanged(list proto.AccountList) {
 func accountsCapability(c *client, info *proto.ServerInfo) {
 	if !c.guest {
 		info.Accounts, info.AccountsProblem = true, claude.AccountsProblem()
+		info.AccountBadges = true
 	}
 }
