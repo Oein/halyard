@@ -433,6 +433,7 @@ func TestAccountsAreTheOwners(t *testing.T) {
 		{"account.rename", proto.AccountRenameParams{ID: kim.ID, Label: "mine"}},
 		{"account.setBadge", proto.AccountSetBadgeParams{ID: kim.ID, Badge: "9"}},
 		{"account.setDefault", proto.IDParams{ID: kim.ID}},
+		{"account.setDisabled", proto.AccountSetDisabledParams{ID: kim.ID, Disabled: true}},
 		{"account.remove", proto.IDParams{ID: kim.ID}},
 		{"session.setAccount", proto.SessionSetAccountParams{ID: s.ID, Account: proto.MainAccount, Restart: true}},
 		{"session.create", proto.SessionCreateParams{ProjectID: proj.ID, Lazy: true, Account: kim.ID}},
@@ -571,4 +572,86 @@ func TestClaudeUsageFetched(t *testing.T) {
 	if len(got) == 0 || got[0].Error == "" || len(got[0].Windows) != 2 {
 		t.Fatalf("usage.get after a failure %+v", got)
 	}
+}
+
+// An account turned off is out of use and sight, the machine's own too: one
+// stays on, the default moves, what runs goes on, and a session there starts
+// again on the default.
+func TestAccountDisable(t *testing.T) {
+	e := startAccounts(t)
+	c, _ := e.pair("desk")
+	if info := call[proto.ServerInfo](t, c, "server.info", nil); !info.AccountsDisable {
+		t.Fatalf("server.info %+v", info)
+	}
+	kim := addAccount(t, c, "kim", "")
+	running := idleSession(t, c, proto.SessionCreateParams{}) // on main
+	stopped := idleSession(t, c, proto.SessionCreateParams{})
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: stopped.ID})
+	dis := func(id string, off bool) proto.AccountList {
+		return call[proto.AccountList](t, c, "account.setDisabled", proto.AccountSetDisabledParams{ID: id, Disabled: off})
+	}
+	wantCode(t, c, "account.setDisabled", proto.AccountSetDisabledParams{ID: "nope", Disabled: true}, proto.ErrNotFound)
+
+	// The default one goes: the other takes its place.
+	l := dis(proto.MainAccount, true)
+	if !accountIn(l, proto.MainAccount).Disabled || accountIn(l, kim.ID).Disabled || l.Default != kim.ID {
+		t.Fatalf("main disabled %+v", l)
+	}
+	await(t, c, "accounts.changed", func(p client.Push) bool {
+		var l proto.AccountList
+		_ = json.Unmarshal(p.Data, &l)
+		return p.Event == proto.PushAccountsChanged && accountIn(l, proto.MainAccount).Disabled
+	})
+	// The last one in use stays.
+	wantCode(t, c, "account.setDisabled", proto.AccountSetDisabledParams{ID: kim.ID, Disabled: true}, proto.ErrConflict)
+	wantCode(t, c, "account.remove", proto.IDParams{ID: kim.ID}, proto.ErrConflict)
+	// Nothing new on it, and nothing moved onto it.
+	wantCode(t, c, "session.create", proto.SessionCreateParams{Lazy: true, Account: proto.MainAccount}, proto.ErrConflict)
+	wantCode(t, c, "account.setDefault", proto.IDParams{ID: proto.MainAccount}, proto.ErrConflict)
+	wantCode(t, c, "session.setAccount", proto.SessionSetAccountParams{ID: stopped.ID, Account: proto.MainAccount}, proto.ErrConflict)
+	if s := call[proto.SessionInfo](t, c, "session.create", proto.SessionCreateParams{Lazy: true}); s.Account != kim.ID {
+		t.Fatalf("new session %+v", s)
+	}
+	// What runs there goes on; the server's own claude login is untouched.
+	if i := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: running.ID}); i.Account != "" || i.State != proto.StateIdle {
+		t.Fatalf("running session %+v", i)
+	}
+	whoami(t, c, running.ID, "main")
+	if _, err := os.Stat(filepath.Join(claude.ConfigDir(), ".credentials.json")); err != nil {
+		t.Fatal(err)
+	}
+	// One that stopped starts on the default.
+	call[proto.SessionInfo](t, c, "session.resume", proto.IDParams{ID: stopped.ID})
+	pollInfo(t, c, stopped.ID, "idle", 20*time.Second, func(i proto.SessionInfo) bool { return i.State == proto.StateIdle })
+	if i := call[proto.SessionInfo](t, c, "session.get", proto.IDParams{ID: stopped.ID}); i.Account != kim.ID {
+		t.Fatalf("resumed %+v", i)
+	}
+	whoami(t, c, stopped.ID, "kim")
+	// The running one can be moved to the one account in use, too.
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: running.ID})
+	if i := call[proto.SessionInfo](t, c, "session.setAccount", proto.SessionSetAccountParams{ID: running.ID, Account: kim.ID}); i.Account != kim.ID {
+		t.Fatalf("moved %+v", i)
+	}
+
+	// Logging in to a disabled account's identity says so.
+	l2 := call[proto.AccountLogin](t, c, "account.login", proto.AccountLoginParams{})
+	_, err := callErr(c, "account.loginCode", proto.AccountLoginCodeParams{ID: l2.ID, Code: "code-main"})
+	if err == nil || !strings.Contains(err.Error(), "사용 안 함") {
+		t.Fatalf("login again: %v", err)
+	}
+
+	// On again as it was, not as the default.
+	l = dis(proto.MainAccount, false)
+	if accountIn(l, proto.MainAccount).Disabled || l.Default != kim.ID {
+		t.Fatalf("main enabled %+v", l)
+	}
+	l = dis(kim.ID, true)
+	if !accountIn(l, kim.ID).Disabled || l.Default != proto.MainAccount {
+		t.Fatalf("kim disabled %+v", l)
+	}
+	if got := call[proto.AccountList](t, c, "account.list", nil); !accountIn(got, kim.ID).Disabled {
+		t.Fatalf("list %+v", got)
+	}
+	// A disabled account is removed on its own terms: not while it runs.
+	wantCode(t, c, "account.remove", proto.IDParams{ID: kim.ID}, proto.ErrConflict)
 }

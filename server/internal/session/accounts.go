@@ -39,6 +39,9 @@ type accounts struct {
 	// for reading by whatever runs claude in one outside a session.
 	files sync.RWMutex
 
+	// choose is held while the accounts in use are changed: so one stays.
+	choose sync.Mutex
+
 	// starting is held while a login starts, so there is one at a time.
 	starting sync.Mutex
 
@@ -91,6 +94,9 @@ var (
 	errNoAccount       = &proto.Error{Code: proto.ErrNotFound, Message: "Claude 계정을 찾을 수 없습니다"}
 	errNoLogin         = &proto.Error{Code: proto.ErrNotFound, Message: "진행 중인 로그인이 없습니다. 시간이 지났다면 처음부터 다시 시작하세요"}
 	errSignedOut       = conflict("이 계정은 로그인이 끝났습니다. 다시 로그인한 뒤에 쓸 수 있습니다")
+	errDisabled        = conflict("이 계정은 사용 안 함으로 되어 있습니다. 다시 사용으로 바꾼 뒤에 고르세요")
+	errLastAccount     = conflict("사용 중인 계정이 하나뿐이라 사용 안 함으로 바꿀 수 없습니다")
+	errDockerDisabled  = errors.New("이 세션의 계정은 사용 안 함이고, 이 서버의 Docker 세션은 서버 기본 계정으로만 실행할 수 있습니다. 서버 기본 계정을 다시 사용으로 바꾸세요")
 )
 
 // storeAccount is id as store.Session.Account has it.
@@ -131,8 +137,12 @@ func (m *Manager) newSessionAccount(id string) (string, error) {
 	if id == "" {
 		return m.store.DefaultAccount(), nil
 	}
-	if _, ok := m.store.Account(id); !ok {
+	a, ok := m.store.Account(id)
+	if !ok {
 		return "", errNoAccount
+	}
+	if a.Disabled {
+		return "", errDisabled
 	}
 	return storeAccount(id), nil
 }
@@ -141,6 +151,29 @@ func (m *Manager) newSessionAccount(id string) (string, error) {
 func (m *Manager) accountStays(account string) bool {
 	_, ok := m.store.Account(protoAccount(account))
 	return ok
+}
+
+// enabledAccount is the account session s runs on: its own, or the default
+// one when its own is disabled, which is also stored then. Nothing changes
+// for a session already running, which does not come here, nor for one of
+// another agent.
+func (m *Manager) enabledAccount(s store.Session) (store.Session, error) {
+	if s.Agent != "" && s.Agent != agents.Claude {
+		return s, nil
+	}
+	if a, _ := m.store.Account(protoAccount(s.Account)); !a.Disabled {
+		return s, nil
+	}
+	to := m.store.DefaultAccount()
+	if foreign, _ := m.foreign(); s.Docker && foreign && to != "" {
+		return s, errDockerDisabled
+	}
+	u, err := m.store.UpdateSession(s.ID, func(x *store.Session) { x.Account = to })
+	if err != nil {
+		return s, ErrNotFound
+	}
+	log.Printf("session %s: claude account %s is disabled, now on %s", s.ID, protoAccount(s.Account), protoAccount(to))
+	return u, nil
 }
 
 // readyAccount gets the account of session s ready for claude to start on,
@@ -256,7 +289,10 @@ func (m *Manager) recheckAccount(account string) {
 
 func (m *Manager) accountInfo(id string) proto.AccountInfo {
 	a, _ := m.store.Account(id)
-	info := proto.AccountInfo{ID: id, Label: a.Label, Badge: a.Badge, Email: a.Email, Org: a.Org, Plan: a.Plan, State: proto.AccountUnknown}
+	info := proto.AccountInfo{
+		ID: id, Label: a.Label, Badge: a.Badge, Email: a.Email, Org: a.Org, Plan: a.Plan,
+		State: proto.AccountUnknown, Disabled: a.Disabled,
+	}
 	m.accounts.mu.Lock()
 	s := m.accounts.status[id]
 	m.accounts.mu.Unlock()
@@ -537,6 +573,9 @@ func (m *Manager) addAccount(l *accountLogin) error {
 			if name == "" {
 				name = have.Email
 			}
+			if have.Disabled {
+				return conflict("이미 있는 계정입니다(%s). 사용 안 함으로 되어 있으니 설정에서 다시 사용으로 바꾸세요", name)
+			}
 			return conflict("이미 있는 계정입니다(%s). 그 계정의 로그인이 끝났다면 목록에서 다시 로그인하세요", name)
 		}
 	}
@@ -600,8 +639,12 @@ func (m *Manager) SetAccountBadge(id, badge string) (proto.AccountInfo, error) {
 
 // usableAccount refuses accounts that are gone or logged out.
 func (m *Manager) usableAccount(ctx context.Context, id string) error {
-	if _, ok := m.store.Account(id); !ok {
+	a, ok := m.store.Account(id)
+	if !ok {
 		return errNoAccount
+	}
+	if a.Disabled {
+		return errDisabled
 	}
 	if m.checkAccount(ctx, id) {
 		m.accountsChanged()
@@ -615,6 +658,8 @@ func (m *Manager) usableAccount(ctx context.Context, id string) error {
 // SetDefaultAccount has new sessions run on account id. The ones there are
 // stay on theirs.
 func (m *Manager) SetDefaultAccount(ctx context.Context, id string) (proto.AccountList, error) {
+	m.accounts.choose.Lock()
+	defer m.accounts.choose.Unlock()
 	if err := m.usableAccount(ctx, id); err != nil {
 		return proto.AccountList{}, err
 	}
@@ -623,6 +668,64 @@ func (m *Manager) SetDefaultAccount(ctx context.Context, id string) (proto.Accou
 	}
 	m.accountsChanged()
 	m.n.UsageChanged(m.usageList())
+	return m.accountList(), nil
+}
+
+// SetAccountDisabled turns an account off, or on again as it was. One in
+// use always stays, and the default one is replaced by another that can be
+// used. Sessions running on it go on; they move when started again.
+func (m *Manager) SetAccountDisabled(ctx context.Context, id string, disabled bool) (proto.AccountList, error) {
+	m.accounts.choose.Lock()
+	defer m.accounts.choose.Unlock()
+	a, ok := m.store.Account(id)
+	if !ok {
+		return proto.AccountList{}, errNoAccount
+	}
+	if a.Disabled == disabled {
+		return m.accountList(), nil
+	}
+	moved := false
+	if disabled {
+		var others []string
+		for _, o := range m.accountIDs() {
+			if b, _ := m.store.Account(o); o != id && !b.Disabled {
+				others = append(others, o)
+			}
+		}
+		if len(others) == 0 {
+			return proto.AccountList{}, errLastAccount
+		}
+		if storeAccount(id) == m.store.DefaultAccount() {
+			next := ""
+			for _, o := range others {
+				if m.usableAccount(ctx, o) == nil {
+					next = o
+					break
+				}
+			}
+			if next == "" {
+				return proto.AccountList{}, conflict("이 계정이 기본 계정인데, 넘겨받을 수 있는 다른 계정이 없습니다. 다른 계정에 로그인한 뒤에 사용 안 함으로 바꾸세요")
+			}
+			if err := m.store.SetDefaultAccount(storeAccount(next)); err != nil {
+				return proto.AccountList{}, errNoAccount
+			}
+			moved = true
+		}
+	}
+	if err := m.store.UpdateAccount(id, func(a *store.Account) { a.Disabled = disabled }); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			err = errNoAccount
+		}
+		return proto.AccountList{}, err
+	}
+	log.Printf("claude account %s: disabled=%t", id, disabled)
+	m.accountsChanged()
+	if !disabled {
+		m.Usage() // its figures are old by now
+	}
+	if moved {
+		m.n.UsageChanged(m.usageList())
+	}
 	return m.accountList(), nil
 }
 
@@ -683,8 +786,22 @@ func (m *Manager) RemoveAccount(ctx context.Context, id string) (proto.AccountRe
 	if id == proto.MainAccount {
 		return res, errors.New("서버 기본 계정은 제거할 수 없습니다. 서버 터미널의 claude도 이 로그인을 씁니다")
 	}
-	if _, ok := m.store.Account(id); !ok {
+	m.accounts.choose.Lock()
+	defer m.accounts.choose.Unlock()
+	have, ok := m.store.Account(id)
+	if !ok {
 		return res, errNoAccount
+	}
+	if !have.Disabled {
+		inUse := false
+		for _, o := range m.accountIDs() {
+			if b, _ := m.store.Account(o); o != id && !b.Disabled {
+				inUse = true
+			}
+		}
+		if !inUse {
+			return res, conflict("사용 중인 계정이 하나뿐이라 제거할 수 없습니다. 다른 계정을 사용으로 바꾸거나 추가한 뒤에 제거하세요")
+		}
 	}
 	m.mu.Lock()
 	running := 0

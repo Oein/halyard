@@ -120,7 +120,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `account.rename` | `{id, label}` | `AccountInfo`. 빈 이름이면 이메일로 보임 |
 | `account.setBadge` | `{id, badge}` | `AccountInfo`. 계정의 Claude 아이콘 오른쪽 위에 붙는 표시. 빈 문자열이면 없음, 두 글자까지(숫자·글자·이모지), 또는 `icon:<이름>`(소문자·숫자·`_`, 24자까지). `main`에도 쓸 수 있고 `accounts.changed`가 감. 올바르지 않으면 `bad_request`. `ServerInfo.accountBadges`가 true인 서버에만 있음 |
 | `account.setDefault` | `{id}` | `AccountList`. 이후에 만드는 세션의 계정. 있는 세션은 그대로 |
-| `account.remove` | `{id}` | `{revoked}`. 로그아웃하고 서버에서 지움. `revoked`가 false면 Anthropic이 로그인 종료를 확인해 주지 않은 것(서버에서는 지워짐). 그 계정으로 실행 중인 세션이나 백그라운드 세션이 있으면 `conflict`, `main`은 오류 |
+| `account.setDisabled` | `{id, disabled}` | `AccountList`. 계정을 앱에서 쓰지 않게(또는 다시 쓰게) 함. 로그인은 그대로이고 서버 터미널의 claude도 그대로 씀. `main`도 끌 수 있음. 켜 둔 계정이 하나는 남아야 하고(마지막 하나면 `conflict`), 기본 계정을 끄면 로그아웃되지 않은 다른 계정이 기본이 됨(없으면 `conflict`). 꺼진 계정은 새 세션·기본 계정·`session.setAccount`로 고를 수 없고(`conflict`), 그 계정으로 돌던 세션은 그대로 돌다가 다음에 시작할 때 기본 계정으로 옮겨 실행됨. `ServerInfo.accountsDisable`이 있는 서버에만 있음 |
+| `account.remove` | `{id}` | `{revoked}`. 켜 둔 마지막 계정이면 `conflict`. 로그아웃하고 서버에서 지움. `revoked`가 false면 Anthropic이 로그인 종료를 확인해 주지 않은 것(서버에서는 지워짐). 그 계정으로 실행 중인 세션이나 백그라운드 세션이 있으면 `conflict`, `main`은 오류 |
 | `session.setAccount` | `{id, account, restart?}` | `SessionInfo`. 세션을 다른 계정으로 옮김. 멈춘 세션은 다음 시작부터 적용. 실행 중이면 `restart`가 있어야 하고(없으면 `conflict`) 세션을 다시 시작해 대화를 이어감. 일하는 중이거나 대기 중인 요청·백그라운드 작업·공유한 포트가 있으면 `conflict` |
 | `device.list` / `device.revoke {id}` / `device.rename {name}` | | `DeviceInfo.guest`는 공유로 들어온 기기 |
 | `push.register` | `{token, sandbox}` | `{}` |
@@ -221,9 +222,9 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 
 ## 8. Claude 계정
 
-서버에 Claude 로그인을 여러 개 두고 세션마다 고릅니다. `ServerInfo.accounts`가 true인 서버에만 있고, 손님의 `server.info`에는 없습니다. `ServerInfo.accountsProblem`이 있으면 그 서버에서는 계정을 추가할 수 없습니다(Windows).
+서버에 Claude 로그인을 여러 개 두고 세션마다 고릅니다. `ServerInfo.accounts`가 true인 서버에만 있고, 손님의 `server.info`에는 없습니다. `ServerInfo.accountsDisable`이 있으면 `account.setDisabled`를 쓸 수 있습니다. `ServerInfo.accountsProblem`이 있으면 그 서버에서는 계정을 추가할 수 없습니다(Windows).
 
-- `AccountInfo`: `{id, label?, badge?, email?, org?, plan?, state, authMethod?, expiresAt?, usage?, usageAt?, usageError?}`. `id`가 `main`인 계정은 서버에 원래 있던 로그인(`~/.claude`)이고 항상 첫 번째입니다. `plan`은 Claude Code가 알려 준 값(`pro`, `max` 등), `authMethod`는 claude.ai 로그인이 아닌 것(API 키 등)을 쓰고 있을 때만 있습니다.
+- `AccountInfo`: `{id, label?, badge?, email?, org?, plan?, state, authMethod?, expiresAt?, usage?, usageAt?, usageError?, disabled?}`. `disabled`는 앱에서 꺼 둔 계정입니다. `id`가 `main`인 계정은 서버에 원래 있던 로그인(`~/.claude`)이고 항상 첫 번째입니다. `plan`은 Claude Code가 알려 준 값(`pro`, `max` 등), `authMethod`는 claude.ai 로그인이 아닌 것(API 키 등)을 쓰고 있을 때만 있습니다.
 - `state`: `ok`(로그인됨), `signedOut`(로그인이 없거나 끝남), `unknown`(확인하지 못함). `ok`는 서버에 저장된 로그인을 보고 한 판단입니다. Anthropic 쪽에서 로그인이 끝난 것은 그 계정의 요청이 실패한 뒤에야 알 수 있습니다.
 - `usage`는 그 계정의 마지막 한도(`AgentUsage.windows`와 같은 형식)입니다. 열린 세션이 없어도 서버가 계정마다 `claude -p /usage`(모델 호출 없음)로 직접 가져오고(10분마다, `usage.get`의 `refresh`로 바로), 실행 중인 세션의 statusline 값도 받습니다. 모델별 주간 한도는 `minutes` 10080에 `label`(모델 이름)이 붙은 창입니다. `usageError`는 마지막으로 가져오지 못한 이유로, 다음에 성공하면 사라지며 그동안 `usage`는 지우지 않습니다. 로그아웃된 계정과 API 키 계정은 묻지 않습니다. `usage.get`과 `usage.changed`의 `claude` 항목은 기본 계정의 것입니다.
 - `SessionInfo.account`는 세션의 계정이고, `main`이거나 Claude Code 세션이 아니면 빠집니다. 계정을 모르는 클라이언트는 무시하면 됩니다.

@@ -258,6 +258,9 @@ func (m *Manager) launch(s store.Session, firstPrompt string) error {
 		return err
 	}
 	s = m.repairCwd(s)
+	if s, err = m.enabledAccount(s); err != nil {
+		return err
+	}
 	account, err := m.readyAccount(s)
 	if err != nil {
 		return err

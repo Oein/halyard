@@ -20,6 +20,9 @@ type Account struct {
 	OrgID     string    `json:"orgId,omitempty"`
 	Plan      string    `json:"plan,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
+	// Disabled keeps the account out of use and sight in the app; its login
+	// is untouched. The machine's own can be disabled too.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // Accounts are the accounts added, oldest first. The machine's own
@@ -90,7 +93,7 @@ func (s *Store) DeleteAccount(id string) ([]string, error) {
 	}
 	delete(s.st.Accounts, id)
 	if s.st.DefaultAccount == id {
-		s.st.DefaultAccount = ""
+		s.st.DefaultAccount = s.enabledAccountLocked(id)
 	}
 	var moved []string
 	for _, x := range s.st.Sessions {
@@ -119,4 +122,26 @@ func (s *Store) SetDefaultAccount(id string) error {
 	}
 	s.st.DefaultAccount = id
 	return s.saveLocked()
+}
+
+// enabledAccountLocked is an account (as Session.Account has it) that is not
+// disabled, other than the added one except: the machine's own first, then
+// the oldest. "" when it is the machine's own, or when none is.
+func (s *Store) enabledAccountLocked(except string) string {
+	if main := s.st.Accounts[proto.MainAccount]; main == nil || !main.Disabled {
+		return ""
+	}
+	var best *Account
+	for id, a := range s.st.Accounts {
+		if id == proto.MainAccount || id == except || a.Disabled {
+			continue
+		}
+		if best == nil || a.CreatedAt.Before(best.CreatedAt) {
+			best = a
+		}
+	}
+	if best != nil {
+		return best.ID
+	}
+	return ""
 }

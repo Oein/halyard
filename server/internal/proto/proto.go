@@ -505,6 +505,8 @@ type ServerInfo struct {
 	AccountsProblem string `json:"accountsProblem,omitempty"`
 	// AccountBadges: account.setBadge is there.
 	AccountBadges bool `json:"accountBadges,omitempty"`
+	// AccountsDisable: accounts can be turned off (account.setDisabled).
+	AccountsDisable bool `json:"accountsDisable,omitempty"`
 	// Guest is set for a connection that came in through a share: what it
 	// reaches. Everything else on the server is hidden from it.
 	Guest *GuestInfo `json:"guest,omitempty"`

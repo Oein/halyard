@@ -38,6 +38,9 @@ class AccountsSettings extends StatefulWidget {
 class _AccountsSettingsState extends State<AccountsSettings> {
   bool _busy = false;
 
+  /// Whether the accounts turned off are listed.
+  bool _showOff = false;
+
   ServerConn get conn => widget.conn;
 
   @override
@@ -88,18 +91,54 @@ class _AccountsSettingsState extends State<AccountsSettings> {
     });
   }
 
+  /// Turns [a] off after saying what that does, or on again.
+  Future<void> _toggle(ClaudeAccount a) async {
+    if (!a.disabled) {
+      final accounts = conn.accounts;
+      final others = [for (final o in accounts.enabled) if (o.id != a.id) o];
+      final next = others.where((o) => o.state != AccountState.signedOut).firstOrNull ?? others.firstOrNull;
+      final running = conn.sessions.values.where((s) => s.claude && s.running && (s.account ?? ClaudeAccount.main) == a.id).length;
+      final isDefault = accounts.defaultId == a.id;
+      if (isDefault || running > 0) {
+        final ok = await confirmAction(
+          context,
+          title: '${a.name} 계정을 사용 안 함으로 바꿀까요?',
+          body: [
+            '이 앱에서 보이지 않고 새 세션에도 쓰이지 않습니다. 서버의 로그인은 그대로이고, 언제든 다시 사용으로 바꿀 수 있습니다.',
+            if (isDefault && next != null) '새 세션의 기본 계정은 ${next.name} 계정으로 바뀝니다.',
+            if (running > 0)
+              '이 계정으로 실행 중인 세션 $running개는 끝날 때까지 그대로 돌고, 다시 시작할 때 기본 계정으로 실행됩니다.',
+          ].join('\n\n'),
+          confirm: '사용 안 함',
+        );
+        if (!ok || !mounted) return;
+      }
+    }
+    await _run(() => conn.accounts.setDisabled(a.id, !a.disabled));
+  }
+
   Future<void> _menu(BuildContext bc, ClaudeAccount a) async {
+    final canOff = conn.info?.accountsDisable ?? false;
     final picked = await showAppMenu<String>(bc, [
-      if (a.id != conn.accounts.defaultId) menuItem('default', '새 세션에 사용', enabled: a.state != AccountState.signedOut),
-      menuItem('rename', '이름 바꾸기'),
-      if (conn.canBadgeAccounts) menuItem('badge', '아이콘 표시…'),
-      menuItem('login', '다시 로그인'),
-      if (!a.isMain) ...[const PopupMenuDivider(), menuItem('remove', '제거')],
+      if (a.disabled) ...[
+        menuItem('toggle', '다시 사용'),
+        menuItem('rename', '이름 바꾸기'),
+        if (!a.isMain) ...[const PopupMenuDivider(), menuItem('remove', '제거')],
+      ] else ...[
+        if (a.id != conn.accounts.defaultId) menuItem('default', '새 세션에 사용', enabled: a.state != AccountState.signedOut),
+        menuItem('rename', '이름 바꾸기'),
+        if (conn.canBadgeAccounts) menuItem('badge', '아이콘 표시…'),
+        menuItem('login', '다시 로그인'),
+        if (canOff) menuItem('toggle', '사용 안 함', enabled: conn.accounts.enabled.length > 1),
+        if (!a.isMain) ...[const PopupMenuDivider(), menuItem('remove', '제거')],
+      ],
     ]);
     if (picked == null || !mounted) return;
     switch (picked) {
       case 'default':
         await _run(() => conn.accounts.setDefault(a.id));
+      case 'toggle':
+        await _toggle(a);
       case 'rename':
         await _rename(a);
       case 'badge':
@@ -118,6 +157,34 @@ class _AccountsSettingsState extends State<AccountsSettings> {
     final mine = conn.sessions.values.where((s) => s.claude && (s.account ?? ClaudeAccount.main) == a.id);
     final running = mine.where((s) => s.running).length;
     final detail = accountDetail(a);
+    if (a.disabled) {
+      return Opacity(
+        opacity: 0.55,
+        child: ListTile(
+          leading: const Icon(Icons.block, size: 18),
+          title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            [if (detail.isNotEmpty) detail, mine.isEmpty ? '세션 없음' : '세션 ${mine.length}개'].join(' · '),
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: conn.connected && !_busy ? () => _toggle(a) : null,
+                child: const Text('다시 사용'),
+              ),
+              Builder(
+                builder: (bc) => IconBtn(
+                  icon: Icons.more_horiz,
+                  tooltip: '${a.name} 더보기',
+                  onPressed: conn.connected && !_busy ? () => _menu(bc, a) : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return ListTile(
       leading: Icon(
         isDefault ? Icons.radio_button_checked : Icons.radio_button_off,
@@ -182,6 +249,7 @@ class _AccountsSettingsState extends State<AccountsSettings> {
         final accounts = conn.accounts;
         final login = accounts.login;
         final problem = conn.info?.accountsProblem;
+        final off = [for (final a in accounts.list) if (a.disabled) a];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -196,7 +264,7 @@ class _AccountsSettingsState extends State<AccountsSettings> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final a in accounts.list) _tile(context, a),
+                  for (final a in accounts.enabled) _tile(context, a),
                   if (login != null && login.expires.isAfter(DateTime.now()))
                     ListTile(
                       leading: const Icon(Icons.hourglass_empty, size: 18),
@@ -212,6 +280,14 @@ class _AccountsSettingsState extends State<AccountsSettings> {
                     enabled: conn.connected && problem == null && !_busy,
                     onTap: () => showAccountLogin(context, conn),
                   ),
+                  if (off.isNotEmpty) ...[
+                    ListTile(
+                      leading: Icon(_showOff ? Icons.expand_less : Icons.expand_more, size: 18),
+                      title: Text('사용 안 함 ${off.length}개'),
+                      onTap: () => setState(() => _showOff = !_showOff),
+                    ),
+                    if (_showOff) for (final a in off) _tile(context, a),
+                  ],
                 ],
               ),
             ),
@@ -496,7 +572,7 @@ Future<void> pickSessionAccount(BuildContext context, ServerConn conn, SessionIn
       return SimpleDialog(
         title: const Text('이 세션의 Claude 계정'),
         children: [
-          for (final a in conn.accounts.list)
+          for (final a in conn.accounts.enabled)
             ListTile(
               leading: Icon(
                 a.id == now ? Icons.radio_button_checked : Icons.radio_button_off,

@@ -48,11 +48,13 @@ var polled = map[string]func(*Manager){
 }
 
 // claudeUsageAccounts are the Claude accounts (as the store has them, ""
-// for the machine's own) whose usage is asked for.
+// for the machine's own) whose usage is asked for: the ones in use.
 func (m *Manager) claudeUsageAccounts() []string {
 	var out []string
 	for _, id := range m.accountIDs() {
-		out = append(out, storeAccount(id))
+		if a, _ := m.store.Account(id); !a.Disabled {
+			out = append(out, storeAccount(id))
+		}
 	}
 	return out
 }

@@ -45,6 +45,8 @@ type AccountInfo struct {
 	// UsageError is why the last time the server asked for them failed;
 	// empty after one that did not.
 	UsageError string `json:"usageError,omitempty"`
+	// Disabled: the owner turned it off in the app. Its login is as it was.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // AccountList answers account.list.
@@ -93,6 +95,12 @@ type AccountRenameParams struct {
 type AccountSetBadgeParams struct {
 	ID    string `json:"id"`
 	Badge string `json:"badge"`
+}
+
+// AccountSetDisabledParams turns an account off or on again (account.setDisabled).
+type AccountSetDisabledParams struct {
+	ID       string `json:"id"`
+	Disabled bool   `json:"disabled"`
 }
 
 // AccountRemoveResult answers account.remove. Revoked is false when
