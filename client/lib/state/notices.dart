@@ -91,9 +91,9 @@ class NoticeStore extends ChangeNotifier {
     }
   }
 
-  /// Whether [key]'s notice is a transfer still going on or an upload being
-  /// sent: not cleared with the rest.
-  bool busy(Object key) => _entries[key]?.progress != null || _uploads.contains(key);
+  /// Whether [key]'s notice is a transfer still going on, or an upload that
+  /// waits for its user or is being sent: not cleared with the rest.
+  bool busy(Object key) => _entries[key]?.progress != null || _entries[key]?.onUpload != null || _uploads.contains(key);
 
   /// The notices, newest first, with those of one group together: the group
   /// sits where its newest notice is.
