@@ -103,6 +103,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `terminal.input` | `{id, data(base64)}` | `{}` |
 | `upload.put` | `{sessionId, name, data(base64), id?, offset?, more?}` | `{id, path}`. 한 번에 20 MB 이하. 큰 파일은 조각으로 순서대로 보낸다: 첫 조각은 `id` 없이, 나머지는 받은 `id`와 시작 `offset`으로. 마지막 조각만 `more`를 뺀다. 마지막 조각이 들어와야 파일이 생긴다. 응답을 못 받은 조각은 `fs.write`처럼 다시 보낼 수 있다 |
 | `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |
+| `usage.get` | `{refresh?}` | `AgentUsage[]`. 아는 값을 바로 주고, 10분이 지난 것은 다시 물어 `usage.changed`·`accounts.changed`로 알림. `refresh`면 모두 지금 다시 물음 |
+| `usage.history` | `{agent, account?}` | `{windows: [{minutes, label?, points: [{t, p}]}]}`. 시간에 따른 사용량(`t`는 unix 초, `p`는 퍼센트)으로 30일까지. `account`는 Claude 계정의 id(없거나 `main`이면 서버 기본 계정). 하루가 지난 구간은 점을 줄여서 주되 초기화된 지점은 남김. 앱이 연결되지 않아도 서버가 30분마다 사용량을 물어 쌓음. 주인만 쓸 수 있고 `ServerInfo.usageHistory`가 true인 서버에만 있음 |
 | `job.list` | | `BackgroundJob[]`: Claude Code 백그라운드 세션(`claude agents`), 최근 것부터. `{id, sessionId?, name?, intent?, state, detail?, tempo?, needsYou?, needs?, result?, cwd?, cwdProblem?, createdAt, updatedAt}`. `cwdProblem`: 폴더가 없으면 `missing`, 접근이 막히면 `denied`. 이때 `terminal.attach`는 이유를 담은 오류 |
 | `job.remove` | `{id}` | `{}`. `claude rm`으로 백그라운드 세션을 지우고 `jobs.changed` push |
 | `task.output` | `{sessionId, taskId}` | `{task, text, size, truncated?}`. 백그라운드 작업(`SessionInfo.tasks`) 출력 파일의 마지막 64KB |

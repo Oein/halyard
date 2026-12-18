@@ -90,6 +90,6 @@ func (h *Hub) AccountsChanged(list proto.AccountList) {
 func accountsCapability(c *client, info *proto.ServerInfo) {
 	if !c.guest {
 		info.Accounts, info.AccountsProblem = true, claude.AccountsProblem()
-		info.AccountBadges, info.AccountsDisable = true, true
+		info.AccountBadges, info.AccountsDisable, info.UsageHistory = true, true, true
 	}
 }

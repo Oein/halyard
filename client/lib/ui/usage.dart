@@ -11,6 +11,7 @@ import '../state/usage_rows.dart';
 import 'agent_icon.dart';
 import 'layered_bar.dart';
 import 'theme.dart';
+import 'usage_chart.dart';
 import 'widgets.dart';
 
 /// "5h", "wk", or the window's length.
@@ -468,7 +469,19 @@ class _UsagePanelState extends State<UsagePanel> {
         final full = detail == null
             ? null
             : card(
-                SingleChildScrollView(child: _Detail(detail, name: name(detail))),
+                SingleChildScrollView(
+                  child: _Detail(
+                    detail,
+                    name: name(detail),
+                    chart: widget.conn.hasUsageHistory
+                        ? UsageChart(
+                            key: ValueKey(widget.conn.usageId(detail)),
+                            usage: detail,
+                            fetch: () => widget.conn.usageHistory(detail.agent, widget.conn.usageAccount(detail)),
+                          )
+                        : null,
+                  ),
+                ),
                 width: 300,
                 maxHeight: narrow ? height * 0.4 : null,
               );
@@ -614,9 +627,12 @@ class _AgentRow extends StatelessWidget {
 
 /// One agent's limits in full: each with its bar, percent and reset.
 class _Detail extends StatelessWidget {
-  const _Detail(this.u, {required this.name});
+  const _Detail(this.u, {required this.name, this.chart});
   final AgentUsage u;
   final String name;
+
+  /// The usage over time, under the last bar.
+  final Widget? chart;
 
   @override
   Widget build(BuildContext context) {
@@ -685,7 +701,11 @@ class _Detail extends StatelessWidget {
           ],
           // Why the last fetch failed, as the server said.
           if (u.error != null && u.error!.isNotEmpty)
-            SelectableText(u.error!, style: TextStyle(fontSize: 11, color: p.muted)),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SelectableText(u.error!, style: TextStyle(fontSize: 11, color: p.muted)),
+            ),
+          ?chart,
         ],
       ),
     );
@@ -740,6 +760,19 @@ class UsageSettings extends StatelessWidget {
                         onChanged: (on) => conn.setUsageHidden(conn.usageId(u), !on),
                       ),
                   ],
+                ),
+              ),
+            if (conn.hasUsageHistory)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Material(
+                  color: p.panel,
+                  shape: RoundedRectangleBorder(
+                    side: BorderSide(color: p.border),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: const UsageGraphSwitch(),
                 ),
               ),
             Padding(

@@ -86,6 +86,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'compactHeader',
       'nativeFullScreen',
       'keepInTray',
+      'usageGraph',
       'lastAgent',
       'sidebarOpen',
       'inspectorOpen',
@@ -125,6 +126,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     compactHeader = prefs['compactHeader'] == 'true';
     nativeFullScreen = prefs['nativeFullScreen'] != 'false';
     keepInTray = prefs['keepInTray'] != 'false';
+    usageGraph = prefs['usageGraph'] != 'false';
     unawaited(_tellNativeFullScreen());
     lastAgent = prefs['lastAgent'] ?? 'claude';
     try {
@@ -549,6 +551,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     uploadImagesAsWebp = on;
     notifyListeners();
     unawaited(_storage.set('uploadImagesAsWebp', '$on'));
+  }
+
+  /// The usage graph under an agent's limits.
+  bool usageGraph = true;
+
+  void setUsageGraph(bool on) {
+    usageGraph = on;
+    notifyListeners();
+    unawaited(_storage.set('usageGraph', '$on'));
   }
 
   /// Session headers in one line (title only) rather than two.

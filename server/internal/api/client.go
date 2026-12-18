@@ -608,6 +608,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 			go m.RefreshUsage()
 		}
 		return orEmpty(m.Usage()), nil
+	case "usage.history":
+		p, err := decode[proto.UsageHistoryParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.UsageHistory(p), nil
 	case "system.get":
 		return sysstat.Get(), nil
 	case "agent.list":
