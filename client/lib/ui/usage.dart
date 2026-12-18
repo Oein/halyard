@@ -464,7 +464,7 @@ class _UsagePanelState extends State<UsagePanel> {
               const SizedBox(height: 4),
             ],
           ),
-          maxHeight: narrow && detail != null ? height * 0.55 : null,
+          maxHeight: narrow && detail != null ? height * 0.45 : null,
         );
         final full = detail == null
             ? null
@@ -483,16 +483,19 @@ class _UsagePanelState extends State<UsagePanel> {
                   ),
                 ),
                 width: 300,
-                maxHeight: narrow ? height * 0.4 : null,
               );
         if (narrow) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (full != null) ...[full, const SizedBox(height: 6)],
-              list,
-            ],
+          // The one opened takes what the list leaves.
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (full != null) ...[Flexible(child: full), const SizedBox(height: 6)],
+                list,
+              ],
+            ),
           );
         }
         return Row(
@@ -762,6 +765,13 @@ class UsageSettings extends StatelessWidget {
                   ],
                 ),
               ),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                '끈 계정도 그대로 쓸 수 있습니다. 사이드바와 사용량 창에서만 숨깁니다. 이 기기에만 적용됩니다.',
+                style: TextStyle(fontSize: 12, color: p.muted),
+              ),
+            ),
             if (conn.hasUsageHistory)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -775,13 +785,6 @@ class UsageSettings extends StatelessWidget {
                   child: const UsageGraphSwitch(),
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                '끈 계정도 그대로 쓸 수 있습니다. 사이드바와 사용량 창에서만 숨깁니다. 이 기기에만 적용됩니다.',
-                style: TextStyle(fontSize: 12, color: p.muted),
-              ),
-            ),
           ],
         );
       },
