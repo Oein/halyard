@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../state/server_conn.dart';
 import '../state/usage_rows.dart';
 import 'agent_icon.dart';
+import 'layered_bar.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -255,7 +256,9 @@ class _UsageFooterState extends State<UsageFooter> {
   }
 }
 
-/// One agent in the footer's line: icon, its fullest limit's bar, percents.
+/// One agent in the footer's line: icon, a bar, percents. Two limits (5h and
+/// a week) share one layered bar and each percent has its bar's colour in a
+/// dot; otherwise the bar is of the fullest limit.
 class _CompactAgent extends StatelessWidget {
   const _CompactAgent(this.u);
   final AgentUsage u;
@@ -263,19 +266,46 @@ class _CompactAgent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final pair = limitPair(u.windows);
     final top = u.windows.isEmpty ? null : u.windows.map((w) => w.usedPercent).reduce((a, b) => a > b ? a : b);
+    final style = TextStyle(fontSize: 11, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()]);
+    TextSpan percent(UsageWindow w, Color dot) => TextSpan(
+      children: [
+        TextSpan(text: '● ', style: TextStyle(color: dot, fontSize: 8)),
+        TextSpan(
+          text: '${w.usedPercent.round()}%',
+          style: TextStyle(color: percentColor(p, w.usedPercent)),
+        ),
+      ],
+    );
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         AgentIcon(u.agent, size: 12),
         const SizedBox(width: 5),
-        if (top != null) ...[_Bar(top, width: 22, height: 3), const SizedBox(width: 5)],
+        if (pair != null) ...[
+          LayeredBar(short: pair.short, long: pair.long, width: 34),
+          const SizedBox(width: 5),
+        ] else if (top != null) ...[
+          _Bar(top, width: 22, height: 3),
+          const SizedBox(width: 5),
+        ],
         Flexible(
-          child: Text(
-            top == null ? u.note ?? '' : u.windows.map((w) => '${w.usedPercent.round()}%').join(' · '),
+          child: Text.rich(
+            pair != null
+                ? TextSpan(
+                    children: [
+                      percent(pair.short, shortLimitColor(p)),
+                      const TextSpan(text: ' · '),
+                      percent(pair.long, longLimitColor(p)),
+                    ],
+                  )
+                : TextSpan(
+                    text: top == null ? u.note ?? '' : u.windows.map((w) => '${w.usedPercent.round()}%').join(' · '),
+                  ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()]),
+            style: style,
           ),
         ),
       ],
