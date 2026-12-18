@@ -81,11 +81,11 @@ func TestWorkflowRuns(t *testing.T) {
 
 	// A run agent opens like any subagent.
 	write(t, filepath.Join(run, "agent-a2.meta.json"), `{"agentType":"workflow-subagent","description":"verify:aws","workflowPhase":"Verify"}`)
-	info, evs, err := Agent(tr, "a2")
+	info, evs, err := Agent(tr, "a2", ReadAll)
 	if err != nil || !info.Running || info.Phase != "Verify" || info.Description != "verify:aws" || len(evs) == 0 {
 		t.Fatalf("agent %+v %d %v", info, len(evs), err)
 	}
-	info, _, _ = Agent(tr, "a1")
+	info, _, _ = Agent(tr, "a1", ReadAll)
 	if info.Running {
 		t.Fatal("a returned agent still running")
 	}

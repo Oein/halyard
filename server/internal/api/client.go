@@ -459,7 +459,7 @@ func (c *client) handle(req proto.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return m.Agent(p.ID, p.AgentID)
+		return m.AgentPage(p)
 	case "session.events":
 		p, err := decode[proto.SessionEventsParams](req.Params)
 		if err != nil {

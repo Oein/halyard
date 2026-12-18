@@ -22,7 +22,7 @@ type transcriptCache struct {
 }
 
 type transcriptSnapshot struct {
-	path   string
+	key    string
 	file   os.FileInfo
 	events []proto.Event
 	weight int64
@@ -32,46 +32,67 @@ const transcriptCacheBudget = 96 << 20
 
 func (m *Manager) stoppedTimeline(s store.Session) ([]proto.Event, error) {
 	path, parser := transcriptOf(s)
-	cache := &m.transcripts
+	events, err := m.transcripts.read(path, path, func() (events []proto.Event, cacheable bool, err error) {
+		cacheable = true
+		if s.Agent == "codex" {
+			// A rewind segment also depends on its base files. Those can
+			// change independently of the segment's identity and mtime.
+			if meta, ok := agents.ReadCodexMeta(path); ok && meta.HistoryBase != nil {
+				cacheable = false
+			}
+			events, _, err = agents.ReadCodexAll(path)
+		} else {
+			events, err = claude.ReadAllWith(path, parser())
+		}
+		events, _ = claude.Active(events, "")
+		return events, cacheable, err
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return events, err
+}
+
+// readAgent parses a subagent's transcript. Subagents' have keys of their
+// own: they are kept as parsed, before claude.Active.
+func (m *Manager) readAgent(path string) ([]proto.Event, error) {
+	return m.transcripts.read("agent:"+path, path, func() ([]proto.Event, bool, error) {
+		events, err := claude.ReadAll(path)
+		return events, true, err
+	})
+}
+
+// readCodexAgent is readAgent for a Codex subagent's rollout.
+func (m *Manager) readCodexAgent(path string, meta agents.CodexMeta) ([]proto.Event, error) {
+	return m.transcripts.read("agent:"+path, path, func() ([]proto.Event, bool, error) {
+		events, err := agents.ReadCodexChild(path, meta)
+		return events, meta.HistoryBase == nil, err
+	})
+}
+
+// read returns what parse made of the file at path, kept under key until
+// the file changes. The events are shared: not to be changed.
+func (c *transcriptCache) read(key, path string, parse func() (events []proto.Event, cacheable bool, err error)) ([]proto.Event, error) {
 	hash := fnv.New32a()
 	_, _ = hash.Write([]byte(path))
-	reader := &cache.readers[hash.Sum32()%uint32(len(cache.readers))]
+	reader := &c.readers[hash.Sum32()%uint32(len(c.readers))]
 	reader.Lock()
 	defer reader.Unlock()
 
 	file, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}
-	if events, ok := cache.get(path, file); ok {
+	if events, ok := c.get(key, file); ok {
 		return events, nil
 	}
-
-	var events []proto.Event
-	cacheable := true
-	if s.Agent == "codex" {
-		// A rewind segment also depends on its base files. Those can
-		// change independently of the segment's identity and mtime.
-		if meta, ok := agents.ReadCodexMeta(path); ok && meta.HistoryBase != nil {
-			cacheable = false
-		}
-		events, _, err = agents.ReadCodexAll(path)
-	} else {
-		events, err = claude.ReadAllWith(path, parser())
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	events, cacheable, err := parse()
 	if err != nil {
 		return nil, err
 	}
-	events, _ = claude.Active(events, "")
 	if after, err := os.Stat(path); cacheable && err == nil && sameTranscriptFile(file, after) {
-		cache.put(transcriptSnapshot{
-			path: path, file: file, events: events,
+		c.put(transcriptSnapshot{
+			key: key, file: file, events: events,
 			weight: file.Size() + int64(len(events))*256,
 		})
 	}
@@ -82,11 +103,11 @@ func sameTranscriptFile(a, b os.FileInfo) bool {
 	return a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && os.SameFile(a, b)
 }
 
-func (c *transcriptCache) get(path string, file os.FileInfo) ([]proto.Event, bool) {
+func (c *transcriptCache) get(key string, file os.FileInfo) ([]proto.Event, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for i, entry := range c.entries {
-		if entry.path != path {
+		if entry.key != key {
 			continue
 		}
 		if !sameTranscriptFile(entry.file, file) {

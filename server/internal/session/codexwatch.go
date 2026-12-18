@@ -188,7 +188,7 @@ func (m *Manager) codexAgent(s store.Session, agentID string) (proto.SessionAgen
 		}
 		l.mu.Unlock()
 	}
-	info, evs, meta, err := agents.CodexChild(agentID, known)
+	info, evs, meta, err := agents.CodexChild(agentID, known, m.readCodexAgent)
 	if errors.Is(err, os.ErrNotExist) {
 		return proto.SessionAgentResult{}, ErrNotFound
 	}

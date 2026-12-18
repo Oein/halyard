@@ -61,7 +61,7 @@ func (c *AgentCache) List(transcript string) []proto.AgentInfo {
 		fi, err := os.Stat(filepath.Join(dir, "agent-"+id+".jsonl"))
 		e, ok := c.seen[id]
 		if err == nil && (!ok || fi.Size() != e.size || !fi.ModTime().Equal(e.mod)) {
-			info, _, _ := readAgent(dir, id)
+			info, _, _ := readAgent(dir, id, ReadAll)
 			e = agentEntry{size: fi.Size(), mod: fi.ModTime(), info: info}
 			c.seen[id] = e
 		}
@@ -75,8 +75,12 @@ func (c *AgentCache) List(transcript string) []proto.AgentInfo {
 	return out
 }
 
-// Agent reads one subagent of the transcript at path, with its timeline.
-func Agent(transcript, id string) (proto.AgentInfo, []proto.Event, error) {
+// readFunc parses the transcript at path: ReadAll, or a cache before it.
+type readFunc = func(path string) ([]proto.Event, error)
+
+// Agent reads one subagent of the transcript at path, with its timeline,
+// parsing the agent's own transcript with read.
+func Agent(transcript, id string, read readFunc) (proto.AgentInfo, []proto.Event, error) {
 	if !agentID.MatchString(id) {
 		return proto.AgentInfo{}, nil, os.ErrNotExist
 	}
@@ -86,12 +90,12 @@ func Agent(transcript, id string) (proto.AgentInfo, []proto.Event, error) {
 	if err != nil {
 		// An agent of a workflow run: in that run's folder.
 		if wdir := workflowAgentDir(transcript, id); wdir != "" {
-			return workflowAgent(wdir, id)
+			return workflowAgent(wdir, id, read)
 		}
 		return proto.AgentInfo{}, nil, err
 	}
 	_ = json.Unmarshal(b, &m)
-	info, evs, err := readAgent(dir, id)
+	info, evs, err := readAgent(dir, id, read)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return proto.AgentInfo{}, nil, err
 	}
@@ -102,13 +106,13 @@ func Agent(transcript, id string) (proto.AgentInfo, []proto.Event, error) {
 }
 
 // readAgent parses an agent's transcript and sums it up.
-func readAgent(dir, id string) (proto.AgentInfo, []proto.Event, error) {
+func readAgent(dir, id string, read readFunc) (proto.AgentInfo, []proto.Event, error) {
 	path := filepath.Join(dir, "agent-"+id+".jsonl")
 	var info proto.AgentInfo
 	if fi, err := os.Stat(path); err == nil {
 		info.UpdatedAt = fi.ModTime()
 	}
-	evs, err := ReadAll(path)
+	evs, err := read(path)
 	for _, e := range evs {
 		if info.StartedAt.IsZero() && !e.Time.IsZero() {
 			info.StartedAt = e.Time
@@ -153,7 +157,7 @@ func firstLine(s string, n int) string {
 
 // workflowAgent reads an agent of a workflow run, running until the run's
 // journal has its result.
-func workflowAgent(dir, id string) (proto.AgentInfo, []proto.Event, error) {
+func workflowAgent(dir, id string, read readFunc) (proto.AgentInfo, []proto.Event, error) {
 	var m struct {
 		Description   string `json:"description"`
 		WorkflowPhase string `json:"workflowPhase"`
@@ -161,7 +165,7 @@ func workflowAgent(dir, id string) (proto.AgentInfo, []proto.Event, error) {
 	if b, err := os.ReadFile(filepath.Join(dir, "agent-"+id+".meta.json")); err == nil {
 		_ = json.Unmarshal(b, &m)
 	}
-	info, evs, err := readAgent(dir, id)
+	info, evs, err := readAgent(dir, id, read)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return proto.AgentInfo{}, nil, err
 	}

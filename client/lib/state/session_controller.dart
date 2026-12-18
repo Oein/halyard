@@ -28,6 +28,11 @@ class UploadJob {
   bool cancelled = false;
 }
 
+/// Part of a subagent's timeline, as `session.agent` replies. [mark] names
+/// the timeline up to the last of [events]; a server from before paging
+/// sends none, and every event. [reset]: [events] replace what came before.
+typedef AgentPage = ({AgentInfo agent, List<TimelineEvent> events, String? mark, bool hasOlder, bool reset});
+
 class UploadCancelled implements Exception {
   const UploadCancelled();
   @override
@@ -441,15 +446,25 @@ class SessionController extends ChangeNotifier {
     return [for (final m in r) (m as Map<String, dynamic>)['path'] as String];
   }
 
-  /// One subagent and its whole timeline. Its events are all sidechain
-  /// ones; here they are the main line.
-  Future<(AgentInfo, List<TimelineEvent>)> agent(String agentId) async {
-    final r = await _server.call('session.agent', {'id': id, 'agentId': agentId}) as Map<String, dynamic>;
+  /// One subagent and the newest page of its timeline; all that came after
+  /// [mark], or the page before [beforeSeq], when given. Its events are all
+  /// sidechain ones; here they are the main line.
+  Future<AgentPage> agent(String agentId, {String? mark, int? beforeSeq}) async {
+    final r = await _server.call('session.agent', {
+      'id': id,
+      'agentId': agentId,
+      'limit': beforeSeq == null ? 300 : 200,
+      'mark': ?mark,
+      'beforeSeq': ?beforeSeq,
+    }) as Map<String, dynamic>;
     return (
-      AgentInfo.fromJson(r['agent'] as Map<String, dynamic>),
-      [
+      agent: AgentInfo.fromJson(r['agent'] as Map<String, dynamic>),
+      events: [
         for (final e in r['events'] as List) TimelineEvent.fromJson({...e as Map<String, dynamic>, 'sidechain': false}),
       ],
+      mark: r['mark'] as String?,
+      hasOlder: r['hasOlder'] as bool? ?? false,
+      reset: r['reset'] as bool? ?? false,
     );
   }
 

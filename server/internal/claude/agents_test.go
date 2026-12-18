@@ -45,11 +45,11 @@ func TestAgents(t *testing.T) {
 		t.Fatal("finished agent still running")
 	}
 
-	info, evs, err := Agent(transcript, "a1")
+	info, evs, err := Agent(transcript, "a1", ReadAll)
 	if err != nil || len(evs) != 2 || info.Tools != 1 {
 		t.Fatalf("Agent = %+v, %d events, %v", info, len(evs), err)
 	}
-	if _, _, err := Agent(transcript, "../s"); err == nil {
+	if _, _, err := Agent(transcript, "../s", ReadAll); err == nil {
 		t.Fatal("read outside the subagents folder")
 	}
 }

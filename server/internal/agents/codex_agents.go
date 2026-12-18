@@ -472,8 +472,9 @@ func codexAgentInfo(a CodexAgent, m CodexMeta, mod time.Time, tools int, activit
 
 // CodexChild reads subagent id's rollout (its own history, without the
 // parent's copy before it): its info, as known from the rollout alone
-// (a, the parent's record of it, when known), and its events.
-func CodexChild(id string, a *CodexAgent) (proto.AgentInfo, []proto.Event, CodexMeta, error) {
+// (a, the parent's record of it, when known), and its events, parsed by
+// read (ReadCodexChild, or a cache before it).
+func CodexChild(id string, a *CodexAgent, read func(path string, m CodexMeta) ([]proto.Event, error)) (proto.AgentInfo, []proto.Event, CodexMeta, error) {
 	path := TranscriptPath("codex", id)
 	if path == "" {
 		return proto.AgentInfo{}, nil, CodexMeta{}, os.ErrNotExist
@@ -482,7 +483,7 @@ func CodexChild(id string, a *CodexAgent) (proto.AgentInfo, []proto.Event, Codex
 	if !ok || !m.Subagent {
 		return proto.AgentInfo{}, nil, m, os.ErrNotExist
 	}
-	evs, err := ReadCodexWith(path, &CodexParser{MinOrdinal: m.HistoryStart})
+	evs, err := read(path, m)
 	ch := &codexChild{}
 	ch.add(evs)
 	var mod time.Time
@@ -494,6 +495,11 @@ func CodexChild(id string, a *CodexAgent) (proto.AgentInfo, []proto.Event, Codex
 		agent = *a
 	}
 	return codexAgentInfo(agent, m, mod, ch.tools, ch.activity, ch.first), evs, m, err
+}
+
+// ReadCodexChild parses the subagent's rollout at path, whose meta is m.
+func ReadCodexChild(path string, m CodexMeta) ([]proto.Event, error) {
+	return ReadCodexWith(path, &CodexParser{MinOrdinal: m.HistoryStart})
 }
 
 // noteSpawn keeps a spawn_agent call, open until its agent answers.

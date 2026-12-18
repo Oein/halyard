@@ -148,7 +148,8 @@ class _AgentRow extends StatelessWidget {
   }
 }
 
-/// One agent's conversation, refreshed while it runs.
+/// One agent's conversation: its newest part, the rest as the user scrolls
+/// up, and what is new while it runs.
 class AgentScreen extends StatefulWidget {
   const AgentScreen({super.key, required this.ctl, required this.agent});
   final SessionController ctl;
@@ -165,9 +166,24 @@ class _AgentScreenState extends State<AgentScreen> {
   Timer? _poll;
   bool _loading = false;
 
+  /// Names [_events] to the server; null with one that sends them all.
+  String? _mark;
+  bool _hasOlder = false;
+  bool _loadingOlder = false;
+  Object? _olderError;
+
+  /// Goes up when [_events] are replaced: a reply asked for before that
+  /// does not fit them.
+  int _gen = 0;
+  final _scroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(() {
+      // After a failure, only when asked: not again at every pixel.
+      if (_olderError == null && _scroll.position.pixels > _scroll.position.maxScrollExtent - 300) _loadOlder();
+    });
     _load();
     _poll = Timer.periodic(const Duration(seconds: 2), (_) {
       if (_agent.running) _load();
@@ -177,27 +193,87 @@ class _AgentScreenState extends State<AgentScreen> {
   @override
   void dispose() {
     _poll?.cancel();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _replace(AgentPage r) {
+    _gen++;
+    _agent = r.agent;
+    _events = r.events;
+    _mark = r.mark;
+    _hasOlder = r.hasOlder;
+    _olderError = null;
   }
 
   Future<void> _load() async {
     if (_loading) return;
     _loading = true;
+    final gen = _gen;
+    final mark = _mark;
     try {
-      final (a, evs) = await widget.ctl.agent(widget.agent.id);
-      if (mounted) {
-        setState(() {
-          _agent = a;
-          _events = evs;
-          _error = null;
-        });
-      }
+      final r = await widget.ctl.agent(widget.agent.id, mark: mark);
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _error = null;
+        if (mark == null || r.mark == null || r.reset) return _replace(r);
+        _agent = r.agent;
+        _events = [..._events!, ...r.events];
+        _mark = r.mark;
+      });
     } catch (e) {
       if (mounted) setState(() => _error = e);
     } finally {
       _loading = false;
     }
   }
+
+  Future<void> _loadOlder() async {
+    if (!_hasOlder || _loadingOlder) return;
+    final gen = _gen;
+    setState(() {
+      _loadingOlder = true;
+      _olderError = null;
+    });
+    try {
+      final r = await widget.ctl.agent(widget.agent.id, mark: _mark, beforeSeq: _events!.first.seq);
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        if (r.mark == null || r.reset) return _replace(r);
+        // Not its agent: one that has ended stops the polls, and the last
+        // events come with them.
+        _events = [...r.events, ..._events!];
+        _hasOlder = r.hasOlder;
+      });
+    } catch (e) {
+      if (mounted && gen == _gen) setState(() => _olderError = e);
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
+  }
+
+  Widget _olderRow(Palette p) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(8),
+      child: _loadingOlder
+          ? const CircularProgressIndicator()
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_olderError != null)
+                  Text(
+                    '이전 메시지를 불러오지 못했습니다\n$_olderError',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: p.muted),
+                  ),
+                TextButton(
+                  onPressed: _loadOlder,
+                  child: Text(_olderError == null ? '이전 메시지 불러오기' : '다시 시도'),
+                ),
+              ],
+            ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -207,7 +283,20 @@ class _AgentScreenState extends State<AgentScreen> {
       for (final e in evs ?? const <TimelineEvent>[])
         if (e.kind == EventKind.toolResult && e.toolUseId != null) e.toolUseId!: e,
     };
-    final items = evs == null ? const <TimelineItem>[] : buildItems(evs, results, running: _agent.running);
+    // A result whose call is on an older page waits for it: shown on its
+    // own, its row would close and move once the call is there.
+    final calls = {
+      if (_hasOlder)
+        for (final e in evs!)
+          if (e.kind == EventKind.toolUse) e.toolUseId,
+    };
+    final shown = _hasOlder
+        ? [
+            for (final e in evs!)
+              if (e.kind != EventKind.toolResult || e.toolUseId == null || calls.contains(e.toolUseId)) e,
+          ]
+        : evs;
+    final items = shown == null ? const <TimelineItem>[] : buildItems(shown, results, running: _agent.running);
     return Scaffold(
       appBar: PanelHeader(
         title: _agent.description ?? '에이전트',
@@ -227,7 +316,7 @@ class _AgentScreenState extends State<AgentScreen> {
       body: switch ((evs, _error)) {
         (null, final e?) => EmptyState(icon: Icons.error_outline, title: '에이전트를 불러오지 못했습니다', body: '$e'),
         (null, _) => const Center(child: CircularProgressIndicator()),
-        _ when items.isEmpty => const EmptyState(icon: Icons.hub_outlined, title: '아직 아무것도 하지 않았습니다'),
+        _ when items.isEmpty && !_hasOlder => const EmptyState(icon: Icons.hub_outlined, title: '아직 아무것도 하지 않았습니다'),
         _ => AttachmentScope(
           load: widget.ctl.download,
           read: widget.ctl.readPath,
@@ -236,7 +325,12 @@ class _AgentScreenState extends State<AgentScreen> {
             // The chat's own list: rows kept by item, and found again by
             // seq when a new call lands below them, so a row the user
             // opened stays open across the polls.
-            child: TimelineList(items: items, padding: const EdgeInsets.fromLTRB(20, 12, 20, 16)),
+            child: TimelineList(
+              items: items,
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              older: _hasOlder ? _olderRow(p) : null,
+            ),
           ),
         ),
       },

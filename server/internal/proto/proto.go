@@ -977,12 +977,30 @@ type SessionBtw struct {
 type SessionAgentParams struct {
 	ID      string `json:"id"`
 	AgentID string `json:"agentId"`
+	// Limit asks for a page: the newest Limit events, or with BeforeSeq
+	// those before it. 0 (apps before paging) is the whole timeline.
+	Limit     int   `json:"limit,omitempty"`
+	BeforeSeq int64 `json:"beforeSeq,omitempty"`
+	// Mark is the Mark of the newest events the app has. Without BeforeSeq
+	// it asks for all events after them, however many.
+	Mark string `json:"mark,omitempty"`
 }
 
-// SessionAgentResult is one subagent and its whole timeline.
+// SessionAgentResult is one subagent and its timeline, or a page of it.
+// Agent always sums up the whole timeline.
 type SessionAgentResult struct {
 	Agent  AgentInfo `json:"agent"`
 	Events []Event   `json:"events"`
+	// Mark names the timeline up to the last of Events: it changes when
+	// any event up to there does. Set only on pages.
+	Mark string `json:"mark,omitempty"`
+	// HasOlder: events come before this page. Not told with the events
+	// after a Mark.
+	HasOlder bool `json:"hasOlder,omitempty"`
+	// Reset: the timeline up to the Mark asked with is no longer the same
+	// (rewritten, rolled back). Events are the newest page, to replace
+	// what the app has.
+	Reset bool `json:"reset,omitempty"`
 }
 
 type SessionEventsParams struct {

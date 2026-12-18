@@ -594,7 +594,7 @@ func (m *Manager) Agent(id, agentID string) (proto.SessionAgentResult, error) {
 		path = l.transcript
 		l.mu.Unlock()
 	}
-	info, evs, err := claude.Agent(path, agentID)
+	info, evs, err := claude.Agent(path, agentID, m.readAgent)
 	if errors.Is(err, os.ErrNotExist) {
 		return proto.SessionAgentResult{}, ErrNotFound
 	}

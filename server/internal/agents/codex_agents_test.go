@@ -347,7 +347,7 @@ func TestCodexChildMinOrdinal(t *testing.T) {
 	}
 
 	codexHome(t, time.Time{}, fxParent, fxChild)
-	info, evs2, m, err := CodexChild(childID, &CodexAgent{ThreadID: childID, Path: "/root/counter", CallID: "c", Status: CodexAgentCompleted})
+	info, evs2, m, err := CodexChild(childID, &CodexAgent{ThreadID: childID, Path: "/root/counter", CallID: "c", Status: CodexAgentCompleted}, ReadCodexChild)
 	if err != nil || len(evs2) != len(evs) || m.Nickname != "Banach" {
 		t.Fatalf("child %v %d %+v", err, len(evs2), m)
 	}
@@ -355,7 +355,7 @@ func TestCodexChildMinOrdinal(t *testing.T) {
 		info.Activity != "`wc -l a.txt` reported 1 line." || info.UpdatedAt.IsZero() {
 		t.Fatalf("info %+v", info)
 	}
-	if _, _, _, err := CodexChild(parentID, nil); err == nil {
+	if _, _, _, err := CodexChild(parentID, nil, ReadCodexChild); err == nil {
 		t.Fatal("the parent passed for a subagent")
 	}
 }
