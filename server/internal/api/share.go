@@ -609,6 +609,7 @@ func (h *Hub) serveShareWS(w http.ResponseWriter, r *http.Request) {
 	log.Printf("api: a browser opened share %s (%s %s) from %s", share.ID, share.Kind, share.TargetID, r.RemoteAddr)
 	c := h.newClient(ctx, cancel, webLink{ws}, device)
 	c.web = true
+	c.ping = ws.Ping
 	c.grants = grants{share}
 	h.mu.Lock()
 	// The share may have been revoked while the page was saying hello.
@@ -665,6 +666,6 @@ func (h *Hub) newClient(ctx context.Context, cancel context.CancelFunc, l link, 
 	h.mu.Unlock()
 	return &client{
 		hub: h, conn: l, device: d, guest: d.Guest, out: make(chan []byte, 1024), bulk: make(chan []byte, 8),
-		subs: map[string]bool{}, terms: map[string]func(){}, ports: map[string]net.Conn{}, ctx: ctx, cancel: cancel,
+		subs: map[string]bool{}, terms: map[string]*term{}, wake: make(chan struct{}, 1), ports: map[string]net.Conn{}, ctx: ctx, cancel: cancel,
 	}
 }

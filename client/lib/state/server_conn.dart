@@ -738,7 +738,7 @@ class ServerConn extends ChangeNotifier {
         _controllers[m['sessionId']]?.removePending(m['requestId'] as String);
         _resolved.add(m['requestId'] as String);
       case 'terminal.data':
-        final t = TerminalData.fromJson(d as Map<String, dynamic>);
+        final t = d is TerminalData ? d : TerminalData.fromJson(d as Map<String, dynamic>);
         _controllers[t.sessionId]?.onTerminalData(t);
       case 'port.data':
         final m = d as Map<String, dynamic>;

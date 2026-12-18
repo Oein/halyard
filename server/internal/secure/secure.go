@@ -200,6 +200,10 @@ type Hello struct {
 	App      string `json:"app,omitempty"` // client version, for logs
 	// Deflate says the client reads compressed messages (see Conn.Send).
 	Deflate bool `json:"deflate,omitempty"`
+	// TerminalStream says the client reads terminal output as messages of
+	// its own, not JSON, and says what it has taken of it (see
+	// proto.MsgTerminalData).
+	TerminalStream bool `json:"terminalStream,omitempty"`
 }
 
 // Welcome is the server's handshake payload.
@@ -211,4 +215,6 @@ type Welcome struct {
 	Name     string `json:"name,omitempty"`
 	// Deflate answers Hello.Deflate: both sides may compress from here on.
 	Deflate bool `json:"deflate,omitempty"`
+	// TerminalStream answers Hello.TerminalStream.
+	TerminalStream bool `json:"terminalStream,omitempty"`
 }

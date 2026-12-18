@@ -1,6 +1,7 @@
 // Talks to the Sailboat server over the Noise protocol. Needs a sailboat binary:
 //   SAILBOAT_BIN=/path/to/sailboat flutter test test/interop_test.dart
 // Skipped when neither SAILBOAT_BIN nor RCLD_BIN is set.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -168,6 +169,54 @@ void main() {
     }
     expect(back.toBytes(), data);
     expect(DateTime.now().millisecondsSinceEpoch - modTime!, inInclusiveRange(0, 60000));
+    await c.close();
+  });
+
+  // Also with a server from before terminal messages, which sends JSON.
+  test('terminal output arrives whole and in order, past what may go untaken', skip: skip, () async {
+    final link = await pairLink();
+    final c = await RclConnection.connect(
+      baseUrl: link.url,
+      key: await DhKeyPair.generate(),
+      serverKey: link.serverKey,
+      deviceName: 'terminal',
+      pairCode: link.code,
+    );
+    final shell = await c.call('shell.open', {'cwd': dir.path}) as Map;
+    final id = 'shell:${shell['id']}';
+    final text = StringBuffer();
+    final done = Completer<void>();
+    var resets = 0, tail = '';
+    final sub = c.pushes.listen((p) {
+      if (p.event != 'terminal.data') return;
+      expect(p.data, c.terminalStream ? isA<TerminalData>() : isA<Map<String, dynamic>>());
+      final d = p.data is TerminalData ? p.data as TerminalData : TerminalData.fromJson(p.data as Map<String, dynamic>);
+      expect(d.sessionId, id);
+      if (d.reset) resets++;
+      final t = utf8.decode(d.data);
+      text.write(t);
+      tail += t;
+      if (tail.contains('end-42\r') && !done.isCompleted) done.complete();
+      tail = tail.substring(max(0, tail.length - 10));
+    });
+    await c.call('terminal.attach', {'id': id, 'cols': 200, 'rows': 40});
+    // About 1.2 MB, slower than it is read: more than the server sends
+    // ahead of what is taken, none of it skipped. An older server cuts off
+    // a client it is too fast for, and gets less to say.
+    final count = c.terminalStream ? 5000 : 200;
+    final script =
+        'i=0; while [ \$i -lt 12 ]; do seq -f "\$i-%05g-0123456789" $count; i=\$((i+1)); sleep 0.1; done; '
+        'echo end-\$((40+2))';
+    await c.call('terminal.input', {'id': id, 'data': base64Encode(utf8.encode('$script\r'))});
+    await done.future.timeout(const Duration(seconds: 30));
+    expect(resets, 1);
+    final lines = RegExp(r'\d+-\d{5}-0123456789$', multiLine: true);
+    expect(
+      [for (final m in lines.allMatches(text.toString().replaceAll('\r', ''))) m[0]],
+      [for (var i = 0; i < 12; i++) for (var n = 1; n <= count; n++) '$i-${'$n'.padLeft(5, '0')}-0123456789'],
+    );
+    await c.call('shell.close', {'id': shell['id']});
+    await sub.cancel();
     await c.close();
   });
 

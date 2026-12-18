@@ -9,22 +9,27 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
    - 클라이언트가 initiator이고, 서버의 정적 공개키는 페어링 링크(`k=`)로 미리 압니다.
    - 메시지 1 (C→S, 프레임 1개): `e, es, s, ss` + payload `Hello`
      ```json
-     {"name": "iPhone", "pair": "ABCDEFGHJK", "protocol": 1, "app": "remote-cl/ios", "deflate": true}
+     {"name": "iPhone", "pair": "ABCDEFGHJK", "protocol": 1, "app": "remote-cl/ios", "deflate": true, "terminalStream": true}
      ```
-     `pair`는 처음 페어링할 때만 넣습니다. `deflate`는 압축된 메시지를 읽을 수 있다는 뜻입니다(아래 3).
+     `pair`는 처음 페어링할 때만 넣습니다. `deflate`는 압축된 메시지를, `terminalStream`은 터미널 메시지를 읽을 수 있다는 뜻입니다(아래 3, 4).
    - 메시지 2 (S→C, 프레임 1개): `e, ee, se` + payload `Welcome`
      ```json
-     {"ok": true, "deviceId": "…", "serverId": "…", "name": "hostname", "deflate": true}
+     {"ok": true, "deviceId": "…", "serverId": "…", "name": "hostname", "deflate": true, "terminalStream": true}
      ```
-     `deflate`는 클라이언트가 `deflate`를 보냈고 서버도 지원할 때만 `true`입니다.
+     `deflate`와 `terminalStream`은 클라이언트가 보냈고 서버도 지원할 때만 `true`입니다.
      거부할 때는 `{"ok": false, "error": "…"}`를 보내고 연결을 닫습니다.
    - 서버는 등록된 기기 키이거나, 유효한 페어링 코드가 함께 온 경우에만 받아들입니다.
-3. 이후의 애플리케이션 메시지는 UTF-8 JSON입니다. 메시지 하나를 여러 청크로 나눠 보냅니다.
+3. 이후의 애플리케이션 메시지는 UTF-8 JSON입니다(예외는 아래 4의 터미널 메시지). 메시지 하나를 여러 청크로 나눠 보냅니다.
    - 각 청크의 평문은 `[flag(1바이트)] + 데이터(최대 60000바이트)`이고, 이를 암호화해 WebSocket 프레임 하나에 담습니다.
    - `flag`는 `0`이면 마지막 청크, `1`이면 뒤에 청크가 더 있다는 뜻입니다.
    - `flag`가 `2`이면 마지막 청크이고, 청크들을 이어 붙인 것이 raw deflate(RFC 1951)로 압축된 메시지라는 뜻입니다. 핸드셰이크에서 양쪽이 `deflate`에 합의했을 때만 보낼 수 있습니다. 메시지마다 따로 압축하며(앞 메시지의 사전을 이어 쓰지 않음), 128바이트 이상이고 압축해서 줄어드는 메시지에만 씁니다. 파일 조각처럼 base64가 대부분인 메시지도 원본 크기 근처까지 줄어듭니다.
    - 메시지 하나의 최대 크기는 64 MiB입니다(압축을 푼 크기 기준).
    - 연결은 한 번에 메시지 하나를 보내므로, 큰 메시지가 가는 동안 다른 메시지는 기다립니다. 그래서 파일은 회선 속도에 맞춰 약 0.5초 분량(64 KiB~4 MiB)의 조각으로 나눠 주고받습니다.
+4. **터미널 메시지**: 핸드셰이크에서 양쪽이 `terminalStream`에 합의하면 다음 두 가지는 JSON이 아닌 바이너리 메시지로 보냅니다. JSON은 `{`로 시작하므로 첫 바이트로 구분합니다. 청크, 압축, 암호화는 다른 메시지와 같습니다.
+   - `0x01` 터미널 출력 (S→C): `[0x01] [flags] [id 길이(1바이트)] [id(UTF-8)] [출력 바이트]`. `flags`의 비트 0은 `reset`입니다. `terminal.data` 푸시를 대신합니다. base64를 거치지 않아 압축한 크기가 절반에서 2/3 정도입니다.
+   - `0x02` 터미널 확인 (C→S): `[0x02] [바이트 수(uint32, big endian)]`. 지난번 확인 뒤로 받아서 처리한 출력의 바이트 수이고, 연결의 모든 터미널을 합한 값입니다. 응답은 없습니다. 클라이언트는 32 KiB를 받을 때마다 보냅니다(그보다 적게 남은 것은 보내지 않아도 됩니다).
+   - 서버는 확인받지 않은 출력이 512 KiB에 이르면 확인이 올 때까지 터미널 출력을 더 보내지 않습니다. 그래서 회선의 버퍼에 오래된 출력이 쌓이지 않고, 키 입력의 결과와 다른 메시지가 그 뒤에서 기다리지 않습니다.
+   - 합의하지 않은 상대와는 `terminal.data` 푸시(JSON)를 쓰고 확인 메시지는 없습니다. 대신 서버가 출력 32 KiB마다 WebSocket ping을 보내고, pong이 오면 그 앞에 보낸 출력을 받은 것으로 셉니다.
 
 ## 2. 메시지
 
@@ -148,7 +153,7 @@ ExitPlanMode는 훅의 allow를 Claude Code가 따르지 않고 늘 터미널에
 | `jobs.changed` | `BackgroundJob[]` | 모든 클라이언트. 백그라운드 세션 목록이 바뀔 때 |
 | `permission.request` | `PermissionRequest` | 모든 클라이언트 |
 | `permission.resolved` | `{sessionId, requestId, behavior}` | 모든 클라이언트 |
-| `terminal.data` | `{sessionId, data(base64), reset?}` | attach한 클라이언트 |
+| `terminal.data` | `{sessionId, data(base64), reset?}` | attach한 클라이언트. `terminalStream`에 합의했으면 바이너리 메시지로 온다(1절의 4). 잇따른 출력은 5 ms 간격으로 모아 최대 64 KiB씩 보낸다. `reset: true`는 화면을 지우고 새로 그리라는 뜻으로, attach한 직후와 클라이언트가 출력을 약 1 MB 넘게 따라오지 못했을 때 온다. 뒤의 경우 중간 출력은 건너뛰고 최근 512 KB를 다시 보낸다 |
 | `server.info` | `ServerInfo` | 모든 클라이언트 (public URL이 바뀔 때) |
 | `port.data` | `{stream, data(base64)}` | 스트림을 연 클라이언트. 다른 푸시와 응답이 모두 나간 뒤에 보내므로 큰 응답이 세션 갱신을 막지 않는다 |
 | `port.closed` | `{stream, error?}` | 스트림을 연 클라이언트. 서버 쪽에서 연결이 끝났을 때 |

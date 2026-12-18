@@ -193,7 +193,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 			return secure.Welcome{Error: msg}
 		}
 		device = d
-		return secure.Welcome{OK: true, DeviceID: d.ID, ServerID: h.ServerID(), Name: h.Name()}
+		return secure.Welcome{OK: true, DeviceID: d.ID, ServerID: h.ServerID(), Name: h.Name(), TerminalStream: hello.TerminalStream}
 	})
 	hcancel()
 	if err != nil {
@@ -206,6 +206,8 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 
 	c := h.newClient(ctx, cancel, conn, device)
 	c.grants = h.grantsOf(device)
+	c.stream = hello.TerminalStream
+	c.ping = ws.Ping
 	h.mu.Lock()
 	// A revoke may have landed while the encrypted handshake was finishing.
 	if _, ok := h.Store.DeviceByKey(device.PublicKey); !ok {

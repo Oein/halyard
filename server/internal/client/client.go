@@ -69,15 +69,35 @@ func Dial(ctx context.Context, baseURL string, kp secure.Keypair, serverKey []by
 	return c, nil
 }
 
+// ackEvery is how much terminal output is taken before the server is told.
+const ackEvery = 32 << 10
+
+func (c *Client) deliver(p Push) {
+	select {
+	case c.Pushes <- p:
+	default: // nobody is reading; drop
+	}
+}
+
 func (c *Client) readLoop() {
 	defer close(c.done)
 	defer close(c.Pushes)
 	var err error
+	taken := 0 // terminal output not yet told the server of
 	for {
 		var b []byte
 		b, err = c.conn.Recv(context.Background())
 		if err != nil {
 			break
+		}
+		if d, err := proto.DecodeTerminalData(b); err == nil && c.Welcome.TerminalStream {
+			raw, _ := json.Marshal(d)
+			c.deliver(Push{Event: proto.PushTerminalData, Data: raw})
+			if taken += len(d.Data); taken >= ackEvery {
+				_ = c.conn.Send(context.Background(), proto.EncodeTerminalAck(taken))
+				taken = 0
+			}
+			continue
 		}
 		var probe struct {
 			Event string          `json:"event"`
@@ -88,10 +108,7 @@ func (c *Client) readLoop() {
 			continue
 		}
 		if probe.Event != "" {
-			select {
-			case c.Pushes <- Push{Event: probe.Event, Data: probe.Data}:
-			default: // nobody is reading; drop
-			}
+			c.deliver(Push{Event: probe.Event, Data: probe.Data})
 			continue
 		}
 		var resp struct {

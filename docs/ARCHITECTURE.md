@@ -12,7 +12,7 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 
 | 채널 | 방향 | 구현 |
 |---|---|---|
-| PTY | sailboat → claude | `internal/claude/process.go`: `creack/pty`, 512 KB 스크롤백, bracketed paste, 키 입력 |
+| PTY | sailboat → claude | `internal/claude/process.go`: `creack/pty`, 512 KB 스크롤백(버퍼는 약 1 MB), bracketed paste, 키 입력 |
 | Hooks | claude → sailboat | `internal/hooks`: 세션별 `settings.json`을 `claude --settings`로 전달. 훅 명령은 `sailboat hook <Event>`이고, unix socket(0600)으로 데몬에 보냄 |
 | Transcript | claude → sailboat | `internal/claude/transcript.go`: `~/.claude/projects/<cwd 키>/<id>.jsonl`을 250 ms 간격으로 읽어 이벤트로 바꿈 |
 | statusLine | claude → sailboat | `sailboat statusline`: 모델, 컨텍스트 사용량, rate limit을 `SessionInfo.status`로 전달 |
@@ -89,6 +89,13 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 - 프롬프트는 `ESC[200~ … ESC[201~`(bracketed paste)로 보내고, 150 ms 뒤에 `\r`을 따로 보냅니다.
 - 한 줄짜리 슬래시 커맨드는 붙여넣기 대신 직접 타이핑합니다. 그래야 커맨드 메뉴가 인식합니다.
 - 중단은 Esc입니다.
+
+### 터미널 출력
+
+- PTY를 읽는 루프는 출력을 프로세스의 버퍼(약 1 MB)에 넣고 바로 다음을 읽습니다. 화면 감지(`watchScreen`)는 별도 goroutine에서 순서대로 처리합니다.
+- attach한 클라이언트는 버퍼를 각자의 속도로 읽습니다(`claude.Follower`, `internal/api/terminal.go`). 연결이 다음 메시지를 보낼 수 있을 때 그동안 쌓인 출력을 한꺼번에 가져가므로, 느린 클라이언트가 claude나 다른 클라이언트를 막지 않고 클라이언트별 대기열도 없습니다.
+- 버퍼에 남은 것보다 더 뒤처진 클라이언트는 끊지 않고 최근 512 KB로 건너뜁니다(`reset: true`).
+- 터미널 출력은 응답·푸시와 번갈아 보냅니다. 앱이 처리했다고 확인하지 않은 출력은 512 KB까지만 내보냅니다([PROTOCOL](PROTOCOL.md) 1절의 4).
 
 ### 알려진 한계
 

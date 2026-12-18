@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -35,9 +34,20 @@ type client struct {
 	// bulk carries forwarded port data; it is sent only when out is empty.
 	bulk chan []byte
 
+	// stream: terminal output goes as proto's terminal messages, and the
+	// app says what it has taken of it.
+	stream bool
+	// ping returns once the app's end has answered a WebSocket ping, and so
+	// has had all that was sent before it; nil where there is none.
+	ping func(context.Context) error
+	// wake tells the write loop of terminal output (see terminal.go).
+	wake chan struct{}
+
 	mu         sync.Mutex
 	subs       map[string]bool
-	terms      map[string]func()
+	terms      map[string]*term
+	inFlight   int // terminal output the app has yet to take
+	unasked    int // part of inFlight no ping was sent after yet (see ask)
 	ports      map[string]net.Conn
 	nextStream int
 }
@@ -73,23 +83,33 @@ func (c *client) enqueue(b []byte) {
 	}
 }
 
-// writeLoop sends replies and pushes first, then forwarded port data.
+// writeLoop sends replies and pushes, taking turns with terminal output,
+// and forwarded port data when there is neither.
 func (c *client) writeLoop() {
-	for {
-		var b []byte
-		select {
-		case <-c.ctx.Done():
-			c.conn.Close()
-			return
-		case b = <-c.out:
-		default:
+	later := time.NewTimer(time.Hour)
+	defer later.Stop()
+	for terminalNext := true; ; terminalNext = !terminalNext {
+		b, wait := c.nextMessage(terminalNext)
+		if b == nil {
+			var due <-chan time.Time
+			if wait > 0 {
+				later.Reset(wait)
+				due = later.C
+			}
 			select {
 			case <-c.ctx.Done():
-				c.conn.Close()
-				return
 			case b = <-c.out:
 			case b = <-c.bulk:
+			case <-c.wake:
+			case <-due:
 			}
+		}
+		if c.ctx.Err() != nil {
+			c.conn.Close()
+			return
+		}
+		if b == nil {
+			continue
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
 		err := c.conn.Send(ctx, b)
@@ -98,7 +118,27 @@ func (c *client) writeLoop() {
 			c.cancel()
 			return
 		}
+		c.ask()
 	}
+}
+
+// nextMessage returns a message that is ready to go, terminal output
+// before others or after them, or nil and when to look for output again.
+func (c *client) nextMessage(terminalFirst bool) (b []byte, wait time.Duration) {
+	if terminalFirst {
+		if b, wait = c.terminalMessage(); b != nil {
+			return b, 0
+		}
+	}
+	select {
+	case b = <-c.out:
+		return b, 0
+	default:
+	}
+	if !terminalFirst {
+		return c.terminalMessage()
+	}
+	return nil, wait
 }
 
 func (c *client) keepalive(ws *websocket.Conn) {
@@ -126,6 +166,10 @@ func (c *client) readLoop() {
 		b, err := c.conn.Recv(c.ctx)
 		if err != nil {
 			return
+		}
+		if n, ok := proto.DecodeTerminalAck(b); ok && c.stream {
+			c.terminalTaken(n)
+			continue
 		}
 		var req proto.Request
 		if err := json.Unmarshal(b, &req); err != nil {
@@ -165,15 +209,6 @@ func (c *client) respond(req proto.Request) {
 		b, _ = json.Marshal(proto.Response{ID: req.ID, Error: &proto.Error{Code: proto.ErrInternal, Message: err.Error()}})
 	}
 	c.enqueue(b)
-}
-
-func (c *client) closeTerms() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for id, stop := range c.terms {
-		stop()
-		delete(c.terms, id)
-	}
 }
 
 func toError(err error) *proto.Error {
@@ -529,12 +564,7 @@ func (c *client) handle(req proto.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.mu.Lock()
-		if stop := c.terms[p.ID]; stop != nil {
-			stop()
-			delete(c.terms, p.ID)
-		}
-		c.mu.Unlock()
+		c.detach(p.ID)
 		return empty{}, nil
 	case "terminal.resize":
 		p, err := decode[proto.TerminalResizeParams](req.Params)
@@ -786,39 +816,6 @@ func (c *client) unsubscribe(id string) {
 	c.mu.Lock()
 	delete(c.subs, id)
 	c.mu.Unlock()
-}
-
-func (c *client) attach(p proto.TerminalAttachParams) error {
-	proc, err := c.hub.mgr.Process(p.ID)
-	if err != nil {
-		return err
-	}
-	c.mu.Lock()
-	if stop := c.terms[p.ID]; stop != nil {
-		stop()
-	}
-	c.mu.Unlock()
-	var replay sync.Mutex
-	replay.Lock()
-	snap, stop := proc.Subscribe(func(b []byte) {
-		replay.Lock()
-		defer replay.Unlock()
-		c.push(proto.PushTerminalData, proto.TerminalData{SessionID: p.ID, Data: b})
-	})
-	c.mu.Lock()
-	c.terms[p.ID] = stop
-	c.mu.Unlock()
-	c.push(proto.PushTerminalData, proto.TerminalData{SessionID: p.ID, Data: snap, Reset: true})
-	replay.Unlock()
-	if p.Cols > 0 && p.Rows > 0 {
-		_ = proc.Resize(p.Cols, p.Rows)
-	}
-	// A shell already has scrollback and a real size on attach. Nudging
-	// its size can race the first command and make it see temporary rows.
-	if !strings.HasPrefix(p.ID, "shell:") {
-		go proc.Redraw()
-	}
-	return nil
 }
 
 func orEmpty[T any](s []T) []T {

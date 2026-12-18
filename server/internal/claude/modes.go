@@ -69,3 +69,20 @@ func (m modes) sequence() []byte {
 	}
 	return out
 }
+
+// restore takes a terminal in any state to the one where output with these
+// modes starts, its screen and scrollback empty.
+func (m modes) restore() []byte {
+	var out []byte
+	for _, n := range trackedModes {
+		c := byte('l')
+		if n == 25 || n == 7 {
+			c = 'h'
+		}
+		out = append(out, "\x1b[?"+strconv.Itoa(n)...)
+		out = append(out, c)
+	}
+	out = append(out, m.sequence()...)
+	// Plain text and character set, the whole screen scrolling, all clear.
+	return append(out, "\x1b[0m\x1b(B\x0f\x1b[r\x1b[H\x1b[2J\x1b[3J"...)
+}

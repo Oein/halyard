@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -21,6 +22,9 @@ const (
 	// scrollback is how much raw terminal output is kept for a client that
 	// attaches to the terminal view later.
 	scrollback = 512 << 10
+	// kept is how far behind a terminal may be and still get all of the
+	// output (see Follower): a burst on a slow connection, say.
+	kept = 1 << 20
 )
 
 // Keys are the named keys clients may send.
@@ -61,13 +65,15 @@ type Process struct {
 	writeMu sync.Mutex
 	closed  bool
 
-	mu      sync.Mutex
-	buf     []byte // scrollback
-	base    modes  // the terminal modes where buf starts
-	subs    map[int]func([]byte)
-	nextSub int
-	cols    int
-	rows    int
+	mu        sync.Mutex
+	buf       []byte // the output kept
+	start     int64  // where in all the output buf starts
+	base      modes  // the terminal modes where buf starts
+	subs      map[int]func([]byte)
+	followers map[*Follower]func()
+	nextSub   int
+	cols      int
+	rows      int
 
 	done     chan struct{}
 	exitErr  error
@@ -87,7 +93,10 @@ func Start(s Spec) (*Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Process{pty: t, subs: map[int]func([]byte){}, cols: s.Cols, rows: s.Rows, done: make(chan struct{})}
+	p := &Process{
+		pty: t, subs: map[int]func([]byte){}, followers: map[*Follower]func(){},
+		cols: s.Cols, rows: s.Rows, done: make(chan struct{}),
+	}
 	go p.readLoop()
 	return p, nil
 }
@@ -132,7 +141,25 @@ func cleanEnv(env []string) []string {
 	return out
 }
 
+// output is a chunk read from the PTY, for those subscribed when it was.
+type output struct {
+	chunk []byte
+	subs  []func([]byte)
+}
+
 func (p *Process) readLoop() {
+	// Subscribers read the screen, which takes longer than reading the PTY
+	// and waits for the session's lock: on a goroutine of their own, they
+	// do not hold up the output on its way to the terminals.
+	outputs, handled := make(chan output, 256), make(chan struct{})
+	go func() {
+		defer close(handled)
+		for o := range outputs {
+			for _, fn := range o.subs {
+				fn(o.chunk)
+			}
+		}
+	}()
 	b := make([]byte, 32<<10)
 	for {
 		n, err := p.pty.Read(b)
@@ -140,30 +167,30 @@ func (p *Process) readLoop() {
 			chunk := append([]byte(nil), b[:n]...)
 			p.mu.Lock()
 			p.buf = append(p.buf, chunk...)
-			if len(p.buf) > scrollback {
-				// Keep a quarter more room than needed, so this is not a
-				// copy per read once the scrollback is full.
-				cut := len(p.buf) - scrollback*3/4
-				// Start at an escape, not inside one.
-				if i := bytes.IndexByte(p.buf[cut:min(cut+256, len(p.buf))], 0x1b); i >= 0 {
-					cut += i
-				}
+			if len(p.buf) > kept*5/4 {
+				// More than needed goes, so this is not a copy per read once
+				// there is enough.
+				cut := p.cutLocked(kept)
 				p.base.scan(p.buf[:cut])
 				p.buf = append([]byte(nil), p.buf[cut:]...)
+				p.start += int64(cut)
 			}
 			subs := make([]func([]byte), 0, len(p.subs))
 			for _, fn := range p.subs {
 				subs = append(subs, fn)
 			}
-			p.mu.Unlock()
-			for _, fn := range subs {
-				fn(chunk)
+			for _, notify := range p.followers {
+				notify()
 			}
+			p.mu.Unlock()
+			outputs <- output{chunk, subs}
 		}
 		if err != nil {
 			break
 		}
 	}
+	close(outputs)
+	<-handled
 	err := p.pty.Wait()
 	p.writeMu.Lock()
 	p.closed = true
@@ -176,8 +203,29 @@ func (p *Process) readLoop() {
 	close(p.done)
 }
 
-// Subscribe calls fn with every chunk of output and returns the scrollback
-// accumulated so far.
+// cutLocked is where the last most bytes of the output kept start, or a
+// little later: at an escape, not inside one.
+func (p *Process) cutLocked(most int) int {
+	cut := max(len(p.buf)-most, 0)
+	if cut > 0 {
+		if i := bytes.IndexByte(p.buf[cut:min(cut+256, len(p.buf))], 0x1b); i >= 0 {
+			cut += i
+		}
+	}
+	return cut
+}
+
+// replayLocked returns the scrollback, and the terminal modes it starts in.
+func (p *Process) replayLocked() ([]byte, modes) {
+	cut := p.cutLocked(scrollback)
+	m := maps.Clone(p.base)
+	m.scan(p.buf[:cut])
+	return p.buf[cut:], m
+}
+
+// Subscribe calls fn with every chunk of output, in order, and returns the
+// scrollback accumulated so far. Whoever cannot take all of it as it comes
+// follows the output instead (see Follow).
 func (p *Process) Subscribe(fn func([]byte)) (snapshot []byte, cancel func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -187,12 +235,73 @@ func (p *Process) Subscribe(fn func([]byte)) (snapshot []byte, cancel func()) {
 	// The modes set in output since dropped (the alternate screen, mouse
 	// reporting, bracketed paste) come first, or a terminal attached late
 	// would not have them.
-	snap := append(p.base.sequence(), p.buf...)
-	return snap, func() {
+	buf, m := p.replayLocked()
+	return append(m.sequence(), buf...), func() {
 		p.mu.Lock()
 		delete(p.subs, id)
 		p.mu.Unlock()
 	}
+}
+
+// Follower reads a process's output at its own pace, from what is kept of it:
+// however far behind it is, it holds up neither the process nor anyone
+// else, and nothing piles up for it.
+type Follower struct {
+	p   *Process
+	pos int64 // in all the output; -1 before the first read
+}
+
+// Follow returns a reader of the output, scrollback first. notify is called
+// when there is more to read; it must not block or call p.
+func (p *Process) Follow(notify func()) *Follower {
+	f := &Follower{p: p, pos: -1}
+	p.mu.Lock()
+	p.followers[f] = notify
+	p.mu.Unlock()
+	return f
+}
+
+// Pending is how much output there is to read, and whether the next read
+// is a replay.
+func (f *Follower) Pending() (n int, replay bool) {
+	f.p.mu.Lock()
+	defer f.p.mu.Unlock()
+	if f.pos < f.p.start {
+		return min(len(f.p.buf), scrollback), true
+	}
+	return int(f.p.start + int64(len(f.p.buf)) - f.pos), false
+}
+
+// Next returns the output that follows what was last returned, at most
+// most bytes of it. The first read, and one after falling so far behind
+// that the output is no longer kept, is a replay: the whole scrollback, for
+// a terminal cleared first.
+func (f *Follower) Next(most int) (b []byte, replay bool) {
+	p := f.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	end := p.start + int64(len(p.buf))
+	if f.pos < p.start {
+		buf, m := p.replayLocked()
+		seq := m.sequence()
+		if f.pos >= 0 {
+			// The terminal was left in the middle of something.
+			seq = m.restore()
+		}
+		f.pos = end
+		return append(seq, buf...), true
+	}
+	b = p.buf[f.pos-p.start:]
+	b = append([]byte(nil), b[:min(len(b), most)]...)
+	f.pos += int64(len(b))
+	return b, false
+}
+
+// Close ends the notifications.
+func (f *Follower) Close() {
+	f.p.mu.Lock()
+	delete(f.p.followers, f)
+	f.p.mu.Unlock()
 }
 
 var ErrExited = errors.New("claude has exited")

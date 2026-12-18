@@ -38,15 +38,38 @@ final _thorough = ZLibCodec(raw: true);
 
 List<int> _deflate(List<int> msg) => (msg.length >= _bigMessage ? _quick : _thorough).encode(msg);
 
-Map<String, dynamic>? _decodeMessage(List<int> msg) {
+// Two messages are not JSON, when both said in the handshake that they
+// know them ("terminalStream"; see server/internal/proto/terminal.go):
+// terminal output as it is, and how much of it was taken here, which keeps
+// the server from sending more than the link and the app keep up with. The
+// first byte, which no JSON starts with, tells them apart.
+const _msgTerminalData = 1;
+const _msgTerminalAck = 2;
+
+/// How much terminal output is taken before the server is told.
+const _ackEvery = 32 << 10;
+
+/// A terminal message: flags, the id's length, the id, the output.
+TerminalData _decodeTerminalData(Uint8List msg) {
+  final data = 3 + msg[2];
+  return TerminalData(
+    sessionId: utf8.decode(Uint8List.sublistView(msg, 3, data)),
+    data: Uint8List.sublistView(msg, data),
+    reset: msg[1] & 1 != 0,
+  );
+}
+
+/// The message's JSON, or the [TerminalData] it is.
+Object? _decodeMessage(List<int> msg) {
   try {
+    if (msg[0] == _msgTerminalData) return _decodeTerminalData(msg is Uint8List ? msg : Uint8List.fromList(msg));
     return jsonDecode(utf8.decode(msg)) as Map<String, dynamic>;
   } catch (_) {
     return null;
   }
 }
 
-Map<String, dynamic>? _inflateAndDecode(List<int> msg) => _decodeMessage(_thorough.decode(msg));
+Object? _inflateAndDecode(List<int> msg) => _decodeMessage(_thorough.decode(msg));
 
 /// [work] on [data] off the UI isolate, for a message large enough to
 /// stall the app. Out here, where the closure takes nothing of a
@@ -87,10 +110,18 @@ String wsUrl(String base) {
 }
 
 class RclConnection {
-  RclConnection._(this._ws, this._send, this._recv, this.welcome) : compressed = welcome['deflate'] == true;
+  RclConnection._(this._ws, this._send, this._recv, this.welcome)
+    : compressed = welcome['deflate'] == true,
+      terminalStream = welcome['terminalStream'] == true;
 
   /// Whether the two sides agreed to compress messages.
   final bool compressed;
+
+  /// Whether terminal output comes as messages of its own, not JSON.
+  final bool terminalStream;
+
+  /// Terminal output taken that the server is not yet told of.
+  int _taken = 0;
 
   final WebSocketChannel _ws;
   final CipherState _send;
@@ -143,6 +174,7 @@ class RclConnection {
           'protocol': protocolVersion,
           'app': app,
           'deflate': !onWeb,
+          'terminalStream': true,
         }),
       );
       ws.sink.add(await hs.writeMessage1(hello));
@@ -202,13 +234,15 @@ class RclConnection {
     if (plain[0] == _flagMore) return;
 
     final msg = _partial.takeBytes();
-    final Map<String, dynamic>? j;
+    final Object? j;
     if (plain[0] == _flagDeflate && compressed) {
       if (msg.length >= _bigMessage) {
         j = await _apart(_inflateAndDecode, msg);
       } else {
         final inflated = _thorough.decode(msg);
-        j = inflated.length >= _bigMessage ? await _apart(_decodeMessage, inflated) : _decodeMessage(inflated);
+        j = inflated.length >= _bigMessage && inflated[0] != _msgTerminalData
+            ? await _apart(_decodeMessage, inflated)
+            : _decodeMessage(inflated);
       }
     } else if (plain[0] == _flagFinal) {
       j = msg.length >= _bigMessage ? await _apart(_decodeMessage, msg) : _decodeMessage(msg);
@@ -217,7 +251,20 @@ class RclConnection {
     } else {
       throw FormatException('unknown frame flag ${plain[0]}');
     }
-    if (isClosed || j == null) return;
+    if (isClosed) return;
+    if (j is TerminalData) {
+      _pushes.add(Push('terminal.data', j));
+      _taken += j.data.length;
+      if (_taken >= _ackEvery) {
+        final ack = ByteData(5)
+          ..setUint8(0, _msgTerminalAck)
+          ..setUint32(1, _taken);
+        _taken = 0;
+        _sendMessage(ack.buffer.asUint8List()).ignore();
+      }
+      return;
+    }
+    if (j is! Map<String, dynamic>) return;
     final event = j['event'];
     if (event is String) {
       _pushes.add(Push(event, j['data']));
