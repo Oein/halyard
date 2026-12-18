@@ -302,10 +302,10 @@ void main() {
     expect(find.text('42%'), findsNothing);
     expect(c.accounts.split(c.usage).map((u) => u.key), ['claude@main', 'claude@b1', 'codex']);
 
-    // With one account, as it always was.
+    // With one account, its row is Claude's, where it was.
     c.server.removeLast();
     c.accounts.apply(c.answer);
-    expect(c.accounts.split(c.usage), same(c.usage));
+    expect(c.accounts.split(c.usage).map((u) => u.key), ['claude', 'codex']);
   });
 
   testWidgets('an account turned off leaves the list, sits in a collapsed section and comes back', (tester) async {

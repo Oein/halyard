@@ -35,6 +35,13 @@ type usage struct {
 	// why the last answer failed (nothing after a good one).
 	tried map[string]time.Time
 	errs  map[string]string
+
+	// Those being asked (asking, asked) end with the manager: closeUsage
+	// cancels ctx and waits for them.
+	ctx     context.Context
+	cancel  context.CancelFunc
+	running sync.WaitGroup
+	closed  bool
 }
 
 // usageEvery is how often an agent (a Claude account, each) is asked
@@ -87,24 +94,39 @@ func (m *Manager) Usage() []proto.AgentUsage {
 	return m.usageList()
 }
 
-// asking marks agent id as being asked; false when it already is.
-func (m *Manager) asking(id string) bool {
+// asking marks agent id as being asked, until asked, and returns the
+// context to ask in; false when it already is, or at shutdown.
+func (m *Manager) asking(id string) (context.Context, bool) {
 	m.usage.mu.Lock()
 	defer m.usage.mu.Unlock()
-	if m.usage.busy[id] {
-		return false
+	if m.usage.busy[id] || m.usage.closed {
+		return nil, false
 	}
 	if m.usage.busy == nil {
 		m.usage.busy = map[string]bool{}
+		m.usage.ctx, m.usage.cancel = context.WithCancel(context.Background())
 	}
 	m.usage.busy[id] = true
-	return true
+	m.usage.running.Add(1)
+	return m.usage.ctx, true
 }
 
 func (m *Manager) asked(id string) {
 	m.usage.mu.Lock()
 	delete(m.usage.busy, id)
 	m.usage.mu.Unlock()
+	m.usage.running.Done()
+}
+
+// closeUsage stops asking, and waits for what is being asked to end.
+func (m *Manager) closeUsage() {
+	m.usage.mu.Lock()
+	m.usage.closed = true
+	if m.usage.cancel != nil {
+		m.usage.cancel()
+	}
+	m.usage.mu.Unlock()
+	m.usage.running.Wait()
 }
 
 func (m *Manager) usageList() []proto.AgentUsage {
@@ -242,7 +264,8 @@ func (m *Manager) claudeUsageError(account string) string {
 // session open.
 func (m *Manager) refreshClaudeUsage(account string) {
 	key := claudeUsageKey(account)
-	if !m.asking(key) {
+	ctx, ok := m.asking(key)
+	if !ok {
 		return
 	}
 	defer m.asked(key)
@@ -254,7 +277,7 @@ func (m *Manager) refreshClaudeUsage(account string) {
 	m.accounts.mu.Lock()
 	old := time.Since(m.accounts.status[id].at) > statusEvery
 	m.accounts.mu.Unlock()
-	if old && m.checkAccount(context.Background(), id) {
+	if old && m.checkAccount(ctx, id) {
 		m.accountsChanged()
 	}
 	var windows []proto.UsageWindow
@@ -266,7 +289,10 @@ func (m *Manager) refreshClaudeUsage(account string) {
 	case info.AuthMethod != "":
 		err = errors.New("not a claude.ai login")
 	default:
-		windows, err = m.fetchClaudeUsage(path, account)
+		windows, err = m.fetchClaudeUsage(ctx, path, account)
+	}
+	if ctx.Err() != nil {
+		return // shutting down
 	}
 	m.accounts.files.RLock()
 	defer m.accounts.files.RUnlock()
@@ -305,10 +331,10 @@ func (m *Manager) refreshClaudeUsage(account string) {
 // hooks, MCP servers, settings and statusline out of it, leave no session
 // behind, and name a model that does not exist, so that a Claude Code
 // which did not know /usage here would fail instead of sending a prompt.
-func (m *Manager) fetchClaudeUsage(path, account string) ([]proto.UsageWindow, error) {
+func (m *Manager) fetchClaudeUsage(ctx context.Context, path, account string) ([]proto.UsageWindow, error) {
 	m.accounts.files.RLock()
 	defer m.accounts.files.RUnlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "-p", "/usage", "--output-format", "stream-json", "--verbose",
 		"--no-session-persistence", "--safe-mode", "--setting-sources", "", "--strict-mcp-config",
@@ -414,11 +440,12 @@ func (m *Manager) refreshCodexUsage() {
 		m.setUsage(proto.AgentUsage{Agent: "codex", UpdatedAt: time.Now(), Error: "not signed in"})
 		return
 	}
-	if !m.asking("codex") {
+	ctx, ok := m.asking("codex")
+	if !ok {
 		return
 	}
 	defer m.asked("codex")
-	u, err := codexRateLimits(path)
+	u, err := codexRateLimits(ctx, path)
 	if err != nil {
 		u = proto.AgentUsage{Agent: "codex", Error: err.Error()}
 	}
@@ -428,8 +455,8 @@ func (m *Manager) refreshCodexUsage() {
 
 // codexRateLimits runs "codex app-server" and reads the account's limits
 // over its JSON-RPC (newline-delimited, on stdio).
-func codexRateLimits(path string) (proto.AgentUsage, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+func codexRateLimits(ctx context.Context, path string) (proto.AgentUsage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	result, err := codexAppRequest(ctx, path, "", "account/rateLimits/read", nil, "-c", "features.plugins=false")
 	if err != nil {
@@ -507,11 +534,12 @@ func (m *Manager) refreshAgyUsage() {
 		m.setUsage(proto.AgentUsage{Agent: "antigravity", UpdatedAt: time.Now(), Error: "not signed in"})
 		return
 	}
-	if !m.asking("antigravity") {
+	ctx, ok := m.asking("antigravity")
+	if !ok {
 		return
 	}
 	defer m.asked("antigravity")
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "-p", "/usage", "--output-format", "json")
 	cmd.Dir = os.TempDir()

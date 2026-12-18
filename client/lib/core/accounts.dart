@@ -20,6 +20,7 @@ class ClaudeAccount {
     this.usage = const [],
     this.usageAt,
     this.disabled = false,
+    this.usageError = '',
   });
 
   /// The server's own login, the one a claude in its terminal uses too.
@@ -48,6 +49,9 @@ class ClaudeAccount {
   /// Turned off in the app: not used, not shown, its login as it was.
   final bool disabled;
 
+  /// Why the last try to fetch its limits failed; older figures may remain.
+  final String usageError;
+
   bool get isMain => id == main;
 
   String get name => label.isNotEmpty
@@ -75,6 +79,7 @@ class ClaudeAccount {
     usage: [for (final w in j['usage'] as List? ?? const []) UsageWindow.fromJson(w as Map<String, dynamic>)],
     usageAt: DateTime.tryParse(j['usageAt'] as String? ?? '')?.toLocal(),
     disabled: j['disabled'] as bool? ?? false,
+    usageError: j['usageError'] as String? ?? '',
   );
 }
 

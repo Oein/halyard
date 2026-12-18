@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 import '../core/accounts.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
+import '../state/usage_rows.dart';
 import 'agent_icon.dart';
+import 'layered_bar.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -101,9 +103,18 @@ class UsageFooter extends StatefulWidget {
 }
 
 class _UsageFooterState extends State<UsageFooter> {
-  List<AgentUsage> _shown(List<AgentUsage> rows) {
+  /// Rows in the line at most: more would not fit the sidebar.
+  static const _lineMax = 3;
+
+  /// The rows of the line; none when the session's own is left out, as the
+  /// others' would pass for it.
+  List<AgentUsage> _shown(List<AgentUsage> all, List<AgentUsage> rows) {
     final account = widget.account ?? ClaudeAccount.main;
     bool other(AgentUsage u) => u.account != null && u.account!.id != account;
+    // Still on an account turned off, which has no row.
+    if (widget.agent == 'claude' && (widget.conn.accounts.byId(account)?.disabled ?? false)) return const [];
+    final theirs = all.where((u) => u.agent == (widget.agent ?? '') && !other(u)).toList();
+    if (theirs.isNotEmpty && theirs.every(widget.conn.usageHidden)) return const [];
     final mine = rows.where((u) => u.agent == (widget.agent ?? '') && !other(u)).toList();
     if (mine.isNotEmpty) return mine;
     // Nothing known of this one: another account's would pass for it.
@@ -144,13 +155,13 @@ class _UsageFooterState extends State<UsageFooter> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: widget.conn, builder: _line);
+
+  Widget _line(BuildContext context, Widget? _) {
     final p = Palette.of(context);
-    final rows = [
-      for (final u in widget.conn.accounts.split(widget.conn.usage))
-        if (u.windows.isNotEmpty) u,
-    ];
+    final rows = widget.conn.shownUsage();
     if (rows.isEmpty) return const SizedBox.shrink();
+    final shown = _shown(widget.conn.usageCandidates(), rows);
     return CompositedTransformTarget(
       link: _link,
       child: OverlayPortal(
@@ -209,10 +220,34 @@ class _UsageFooterState extends State<UsageFooter> {
               ),
               child: Row(
                 children: [
-                  for (final (i, u) in _shown(rows).indexed) ...[
+                  if (shown.isEmpty)
+                    // The session's own is left out: a way into the rest.
+                    Flexible(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.data_usage, size: 12, color: p.muted),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              '사용량',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: p.muted),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  for (final (i, u) in shown.take(_lineMax).indexed) ...[
                     if (i > 0) const SizedBox(width: 10),
                     Flexible(child: _CompactAgent(u)),
                   ],
+                  if (shown.length > _lineMax)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Text('+${shown.length - _lineMax}', style: TextStyle(fontSize: 11, color: p.muted)),
+                    ),
                 ],
               ),
             ),
@@ -223,7 +258,9 @@ class _UsageFooterState extends State<UsageFooter> {
   }
 }
 
-/// One agent in the footer's line: icon, its fullest limit's bar, percents.
+/// One agent in the footer's line: icon, a bar, percents. Two limits (5h and
+/// a week) share one layered bar and each percent has its bar's colour in a
+/// dot; otherwise the bar is of the fullest limit.
 class _CompactAgent extends StatelessWidget {
   const _CompactAgent(this.u);
   final AgentUsage u;
@@ -231,20 +268,46 @@ class _CompactAgent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final top = u.windows.map((w) => w.usedPercent).reduce((a, b) => a > b ? a : b);
+    final pair = limitPair(u.windows);
+    final top = u.windows.isEmpty ? null : u.windows.map((w) => w.usedPercent).reduce((a, b) => a > b ? a : b);
+    final style = TextStyle(fontSize: 11, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()]);
+    TextSpan percent(UsageWindow w, Color dot) => TextSpan(
+      children: [
+        TextSpan(text: '● ', style: TextStyle(color: dot, fontSize: 8)),
+        TextSpan(
+          text: '${w.usedPercent.round()}%',
+          style: TextStyle(color: percentColor(p, w.usedPercent)),
+        ),
+      ],
+    );
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        AgentIcon(u.agent, size: 12),
+        AgentIcon(u.agent, size: 12, badge: u.account?.badge, badgeLabel: u.account?.name),
         const SizedBox(width: 5),
-        _Bar(top, width: 22, height: 3),
-        const SizedBox(width: 5),
+        if (pair != null) ...[
+          LayeredBar(short: pair.short, long: pair.long, width: 34),
+          const SizedBox(width: 5),
+        ] else if (top != null) ...[
+          _Bar(top, width: 22, height: 3),
+          const SizedBox(width: 5),
+        ],
         Flexible(
-          child: Text(
-            u.windows.map((w) => '${w.usedPercent.round()}%').join(' · '),
+          child: Text.rich(
+            pair != null
+                ? TextSpan(
+                    children: [
+                      percent(pair.short, shortLimitColor(p)),
+                      const TextSpan(text: ' · '),
+                      percent(pair.long, longLimitColor(p)),
+                    ],
+                  )
+                : TextSpan(
+                    text: top == null ? u.note ?? '' : u.windows.map((w) => '${w.usedPercent.round()}%').join(' · '),
+                  ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()]),
+            style: style,
           ),
         ),
       ],
@@ -266,14 +329,52 @@ class _UsagePanelState extends State<UsagePanel> {
   String? _detail;
   bool _refreshing = false;
 
+  // After a refresh the spinner goes on until new figures arrive, or for
+  // [_settle]: the server fetches them on its own time.
+  static const _settleAfter = Duration(seconds: 12);
+  Timer? _settle;
+  bool _waiting = false;
+  String _before = '';
+
+  /// When the figures were last updated, to see new ones come.
+  String _stamp() => [for (final u in widget.conn.usageCandidates()) '${u.key} ${u.updatedAt} ${u.error}'].join(',');
+
+  @override
+  void initState() {
+    super.initState();
+    widget.conn.addListener(_changed);
+    // Figures are fetched on the server as they get old; asking is enough.
+    unawaited(widget.conn.fetchUsage());
+  }
+
+  @override
+  void dispose() {
+    widget.conn.removeListener(_changed);
+    _settle?.cancel();
+    super.dispose();
+  }
+
+  void _changed() {
+    if (_waiting && _stamp() != _before) _done();
+  }
+
+  void _done() {
+    _settle?.cancel();
+    _waiting = false;
+    if (mounted && _refreshing) setState(() => _refreshing = false);
+  }
+
   Future<void> _refresh() async {
     setState(() => _refreshing = true);
+    _settle?.cancel();
+    _settle = Timer(_settleAfter, _done);
     try {
       await widget.conn.refreshUsage();
+      _before = _stamp();
+      _waiting = true;
     } catch (_) {
       // an sailboat without it; the list stays
-    } finally {
-      if (mounted) setState(() => _refreshing = false);
+      _done();
     }
   }
 
@@ -283,18 +384,16 @@ class _UsagePanelState extends State<UsagePanel> {
     return ListenableBuilder(
       listenable: widget.conn,
       builder: (context, _) {
-        final rows = [
-          for (final u in widget.conn.accounts.split(widget.conn.usage))
-            if (u.windows.isNotEmpty) u,
-        ];
-        String name(AgentUsage u) =>
-            [widget.conn.agentById(u.agent)?.name ?? u.agent, ?u.account?.name].join(' · ');
+        final rows = widget.conn.shownUsage();
+        String name(AgentUsage u) => usageName(widget.conn, u);
         final detail = rows.where((u) => u.key == _detail).firstOrNull;
         // Beside each other where they fit; on a phone stacked, the agent in
         // full above the list, both as wide as the screen allows.
         final room = MediaQuery.sizeOf(context).width - 12;
         final narrow = room < 320 + 6 + 300;
-        Widget card(Widget child, {double width = 320}) => Material(
+        // Many rows scroll instead of running off a small window.
+        final height = math.max(160.0, MediaQuery.sizeOf(context).height - 120);
+        Widget card(Widget child, {double width = 320, double? maxHeight}) => Material(
           color: p.panel,
           elevation: 10,
           shadowColor: Colors.black54,
@@ -302,7 +401,10 @@ class _UsagePanelState extends State<UsagePanel> {
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: p.border),
           ),
-          child: SizedBox(width: narrow ? math.min(room, 360) : width, child: child),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight ?? height),
+            child: SizedBox(width: narrow ? math.min(room, 360) : width, child: child),
+          ),
         );
         final list = card(
           Column(
@@ -326,28 +428,50 @@ class _UsagePanelState extends State<UsagePanel> {
                 ),
               ),
               Divider(height: 1, color: p.border),
-              for (final u in rows)
-                MouseRegion(
-                  onEnter: (_) => setState(() => _detail = u.key),
-                  // The hovered row is the one shown in full: its select
-                  // fill is the hover.
-                  child: InkWell(
-                    hoverColor: Colors.transparent,
-                    onTap: () => setState(() => _detail = _detail == u.key ? null : u.key),
-                    child: Ink(
-                      color: _detail == u.key ? p.select : null,
-                      padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
-                      child: _AgentRow(u, name: name(u)),
-                    ),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (rows.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                          child: Text('보여 줄 사용량이 없습니다', style: TextStyle(fontSize: 12, color: p.muted)),
+                        ),
+                      for (final u in rows)
+                        MouseRegion(
+                          onEnter: (_) => setState(() => _detail = u.key),
+                          // The hovered row is the one shown in full: its
+                          // select fill is the hover.
+                          child: Material(
+                            color: _detail == u.key ? p.select : Colors.transparent,
+                            child: InkWell(
+                              hoverColor: Colors.transparent,
+                              onTap: () => setState(() => _detail = _detail == u.key ? null : u.key),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
+                                child: _AgentRow(u, name: name(u)),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
+              ),
               const SizedBox(height: 4),
             ],
           ),
+          maxHeight: narrow && detail != null ? height * 0.55 : null,
         );
         final full = detail == null
             ? null
-            : card(_Detail(detail, name: name(detail)), width: 300);
+            : card(
+                SingleChildScrollView(child: _Detail(detail, name: name(detail))),
+                width: 300,
+                maxHeight: narrow ? height * 0.4 : null,
+              );
         if (narrow) {
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -371,6 +495,10 @@ class _UsagePanelState extends State<UsagePanel> {
   }
 }
 
+/// What a row is called: its agent, and its account where there are several.
+String usageName(ServerConn conn, AgentUsage u) =>
+    [conn.agentById(u.agent)?.name ?? u.agent, ?u.account?.name].join(' · ');
+
 /// A plan as it is shown: "Max".
 String planLabel(String? plan) => plan == null || plan.isEmpty ? '' : plan[0].toUpperCase() + plan.substring(1);
 
@@ -389,39 +517,62 @@ class _AgentRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final reset = _soonest(u);
+    // With several accounts the name is what tells them apart: it keeps its
+    // line, and the reset goes below it.
+    final resetText = reset == null ? null : '${untilLabel(reset)} 후 초기화';
+    final apart = u.account != null;
+    Widget line = Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: name,
+            style: const TextStyle(fontWeight: FontWeight.w500),
+          ),
+          if (planLabel(u.plan).isNotEmpty)
+            TextSpan(
+              text: ' · ${planLabel(u.plan)}',
+              style: TextStyle(color: p.muted),
+            ),
+          if (resetText != null && !apart)
+            TextSpan(
+              text: '   $resetText',
+              style: TextStyle(fontSize: 11, color: p.muted),
+            ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 13),
+    );
+    if (apart) line = Tooltip(message: name, waitDuration: rowTooltipWait, child: line);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(padding: const EdgeInsets.only(top: 1), child: AgentIcon(u.agent, size: 18)),
+        Padding(padding: const EdgeInsets.only(top: 1), child: AgentIcon(u.agent, size: 18, badge: u.account?.badge, badgeLabel: u.account?.name)),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: name,
-                      style: const TextStyle(fontWeight: FontWeight.w500),
+              line,
+              if (apart && resetText != null)
+                Text(resetText, style: TextStyle(fontSize: 11, color: p.muted)),
+              if (u.windows.isEmpty && u.note != null)
+                // Why there are no figures; the raw reason is in the tooltip.
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Tooltip(
+                    message: u.error ?? u.note!,
+                    waitDuration: rowTooltipWait,
+                    child: Text(
+                      u.note!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: p.muted),
                     ),
-                    if (planLabel(u.plan).isNotEmpty)
-                      TextSpan(
-                        text: ' · ${planLabel(u.plan)}',
-                        style: TextStyle(color: p.muted),
-                      ),
-                    if (reset != null)
-                      TextSpan(
-                        text: '   ${untilLabel(reset)} 후 초기화',
-                        style: TextStyle(fontSize: 11, color: p.muted),
-                      ),
-                  ],
+                  ),
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 5),
+              if (u.windows.isNotEmpty) const SizedBox(height: 5),
               Wrap(
                 spacing: 10,
                 runSpacing: 4,
@@ -478,7 +629,7 @@ class _Detail extends StatelessWidget {
         children: [
           Row(
             children: [
-              AgentIcon(u.agent, size: 16),
+              AgentIcon(u.agent, size: 16, badge: u.account?.badge, badgeLabel: u.account?.name),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -493,6 +644,10 @@ class _Detail extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
+          if (u.windows.isEmpty && u.note != null) ...[
+            Text(u.note!, style: TextStyle(fontSize: 12.5, color: p.muted)),
+            const SizedBox(height: 12),
+          ],
           for (final w in u.windows) ...[
             Row(
               children: [
@@ -528,6 +683,9 @@ class _Detail extends StatelessWidget {
             _Bar(w.usedPercent, height: 6),
             const SizedBox(height: 12),
           ],
+          // Why the last fetch failed, as the server said.
+          if (u.error != null && u.error!.isNotEmpty)
+            SelectableText(u.error!, style: TextStyle(fontSize: 11, color: p.muted)),
         ],
       ),
     );
@@ -539,4 +697,61 @@ String relativeTimeShort(DateTime t) {
   final d = DateTime.now().difference(t);
   if (d.inHours > 0) return '${d.inHours}시간';
   return '${d.inMinutes}분';
+}
+
+/// In the settings: which accounts and agents the usage view shows on this
+/// device. The ones left out stay usable; only their figures are not shown.
+class UsageSettings extends StatelessWidget {
+  const UsageSettings({super.key, required this.conn});
+  final ServerConn conn;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return ListenableBuilder(
+      listenable: conn,
+      builder: (context, _) {
+        final rows = conn.usageCandidates();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(padding: EdgeInsets.fromLTRB(4, 20, 4, 8), child: SectionLabel('사용량 보기')),
+            if (rows.isEmpty)
+              Text('보여 줄 사용량이 아직 없습니다.', style: TextStyle(fontSize: 12, color: p.muted))
+            else
+              Material(
+                color: p.panel,
+                shape: RoundedRectangleBorder(
+                  side: BorderSide(color: p.border),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    for (final u in rows)
+                      SwitchListTile(
+                        secondary: AgentIcon(u.agent, size: 18, badge: u.account?.badge, badgeLabel: u.account?.name),
+                        title: Text(usageName(conn, u), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: switch ([planLabel(u.plan), ?u.note].where((t) => t.isNotEmpty).join(' · ')) {
+                          '' => null,
+                          final t => Text(t),
+                        },
+                        value: !conn.usageHidden(u),
+                        onChanged: (on) => conn.setUsageHidden(conn.usageId(u), !on),
+                      ),
+                  ],
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                '끈 계정도 그대로 쓸 수 있습니다. 사이드바와 사용량 창에서만 숨깁니다. 이 기기에만 적용됩니다.',
+                style: TextStyle(fontSize: 12, color: p.muted),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }

@@ -60,10 +60,10 @@ void main() {
       ),
     );
     // The line: percents only.
-    expect(find.text('42% · 93%'), findsOneWidget);
+    expect(find.text('● 42% · ● 93%', findRichText: true), findsOneWidget);
     expect(find.text('사용량'), findsNothing);
     final g = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await g.addPointer(location: tester.getCenter(find.text('42% · 93%')));
+    await g.addPointer(location: tester.getCenter(find.text('● 42% · ● 93%', findRichText: true)));
     await tester.pump();
     expect(find.text('사용량'), findsOneWidget);
     expect(find.textContaining('2시간 53분 후 초기화'), findsOneWidget);
@@ -125,13 +125,13 @@ void main() {
     );
     await tester.pumpWidget(app('codex'));
     expect(find.text('79%'), findsOneWidget);
-    expect(find.text('26% · 72%'), findsNothing);
+    expect(find.text('● 26% · ● 72%', findRichText: true), findsNothing);
     await tester.pumpWidget(app('claude'));
-    expect(find.text('26% · 72%'), findsOneWidget);
+    expect(find.text('● 26% · ● 72%', findRichText: true), findsOneWidget);
     expect(find.text('79%'), findsNothing);
     // An agent without usage, or no session: all of them.
     await tester.pumpWidget(app('antigravity'));
-    expect(find.text('26% · 72%'), findsOneWidget);
+    expect(find.text('● 26% · ● 72%', findRichText: true), findsOneWidget);
     expect(find.text('79%'), findsOneWidget);
     await tester.pumpWidget(app(null));
     expect(find.text('79%'), findsOneWidget);
@@ -174,7 +174,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('26% · 72%'));
+    await tester.tap(find.text('● 26% · ● 72%', findRichText: true));
     await tester.pumpAndSettle();
     expect(find.text('사용량'), findsOneWidget);
     await tester.tap(find.text('5시간'));

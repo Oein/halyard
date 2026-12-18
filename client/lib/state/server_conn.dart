@@ -99,6 +99,58 @@ class ServerConn extends ChangeNotifier {
     }
   }
 
+  Future<void>? _usageFetch;
+  DateTime? _usageFetched;
+
+  /// How often the usage is asked for while connected, and how soon after an
+  /// answer it is not asked again (the panel opening).
+  static const usagePollEvery = Duration(minutes: 10);
+  static const _usageFresh = Duration(seconds: 30);
+  Timer? _usagePoll;
+
+  /// Asks for what the server knows of the usage; it fetches what is old by
+  /// itself, and the new figures come as usage.changed / accounts.changed.
+  /// A fetch under way or a fresh answer is reused; never throws.
+  Future<void> fetchUsage({bool force = false}) {
+    if (!connected || isGuest) return Future.value();
+    final at = _usageFetched;
+    if (!force && at != null && DateTime.now().difference(at) < _usageFresh) return Future.value();
+    return _usageFetch ??= () async {
+      try {
+        final u = await call('usage.get');
+        if (u is List) {
+          usage = [for (final x in u) AgentUsage.fromJson(x as Map<String, dynamic>)];
+          notifyListeners();
+        }
+      } catch (_) {
+        // A server without usage.get, or a connection lost: nothing to show.
+      } finally {
+        _usageFetched = DateTime.now();
+        _usageFetch = null;
+      }
+    }();
+  }
+
+  /// Keeps the usage current while connected, with no session open.
+  @visibleForTesting
+  void startUsagePolling() {
+    _usagePoll?.cancel();
+    _usagePoll = Timer.periodic(usagePollEvery, (_) => unawaited(fetchUsage(force: true)));
+  }
+
+  void _stopUsagePolling() {
+    _usagePoll?.cancel();
+    _usagePoll = null;
+    _usageFetched = null;
+  }
+
+  /// Leaves a usage row out of (or back in) the usage view on this device.
+  Future<void> setUsageHidden(String id, bool hidden) async {
+    if (hidden ? !profile.hiddenUsage.add(id) : !profile.hiddenUsage.remove(id)) return;
+    notifyListeners();
+    await onProfileChanged();
+  }
+
   /// What the owner shares with other people (empty for a guest).
   List<ShareInfo> shares = [];
 
@@ -552,6 +604,7 @@ class ServerConn extends ChangeNotifier {
       unawaited(_loadShares());
       unawaited(_loadAccounts());
       status = LinkStatus.connected;
+      startUsagePolling();
       notifyListeners();
       for (final ctl in _controllers.values) {
         // Background session terminals have no timeline to load.
@@ -582,6 +635,7 @@ class ServerConn extends ChangeNotifier {
     if (_conn != c) return;
     _sub?.cancel();
     _conn = null;
+    _stopUsagePolling();
     ports.dropStreams();
     if (_disposed) return;
     status = LinkStatus.offline;
@@ -1146,6 +1200,7 @@ class ServerConn extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _retry?.cancel();
+    _stopUsagePolling();
     _sub?.cancel();
     _conn?.close();
     ports.dispose();

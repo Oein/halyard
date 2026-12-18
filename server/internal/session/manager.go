@@ -1532,6 +1532,7 @@ func (m *Manager) RunCleanup(ctx context.Context) {
 
 // Shutdown stops every running claude. Sessions resume on next start.
 func (m *Manager) Shutdown() {
+	m.closeUsage()
 	m.stopJobProcesses()
 	m.cancelLogin("")
 	m.CloseShells()
