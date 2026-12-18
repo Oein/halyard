@@ -259,6 +259,11 @@ func (p *Parser) Parse(raw []byte) []proto.Event {
 		if a != nil && a.Type == "queued_command" && a.CommandMode == "prompt" && (a.Origin == nil || a.Origin.Kind == "human") {
 			p.parseUser(l, message{Content: a.Prompt}, emit)
 		}
+		// Claude Code's notice that a background task ended, delivered in
+		// the middle of a turn instead of as a user line.
+		if a != nil && a.Type == "queued_command" && a.CommandMode == "task-notification" {
+			p.parseUser(l, message{Content: a.Prompt}, emit)
+		}
 		if a != nil && a.Type == "goal_status" && a.Condition != "" {
 			emit(goalEvent(a))
 		}

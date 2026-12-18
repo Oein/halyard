@@ -28,7 +28,7 @@ func TestAgents(t *testing.T) {
 {"type":"assistant","isSidechain":true,"timestamp":"2026-10-31T05:26:54Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/x/f1.txt"}}]}}
 `)
 	var c AgentCache
-	got := c.List(transcript)
+	got := c.List(transcript, nil)
 	if len(got) != 1 {
 		t.Fatalf("got %d agents", len(got))
 	}
@@ -41,15 +41,15 @@ func TestAgents(t *testing.T) {
 	}
 
 	write("agent-a1.meta.json", `{"agentType":"Explore","description":"Read files","finished":true}`)
-	if got := c.List(transcript); got[0].Running {
+	if got := c.List(transcript, nil); got[0].Running {
 		t.Fatal("finished agent still running")
 	}
 
-	info, evs, err := Agent(transcript, "a1", ReadAll)
+	info, evs, err := Agent(transcript, "a1", nil, ReadAll)
 	if err != nil || len(evs) != 2 || info.Tools != 1 {
 		t.Fatalf("Agent = %+v, %d events, %v", info, len(evs), err)
 	}
-	if _, _, err := Agent(transcript, "../s", ReadAll); err == nil {
+	if _, _, err := Agent(transcript, "../s", nil, ReadAll); err == nil {
 		t.Fatal("read outside the subagents folder")
 	}
 }
@@ -87,5 +87,91 @@ func TestTasks(t *testing.T) {
 	}
 	if ts := Tasks(cut); !ts[0].Running || ts[1].Running {
 		t.Errorf("midway %+v", ts)
+	}
+}
+
+// jsonl joins transcript lines.
+func jsonl(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
+
+func readLines(t *testing.T, lines ...string) []proto.Event {
+	t.Helper()
+	evs, err := ReadEvents(strings.NewReader(jsonl(lines...)), &Parser{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs
+}
+
+func TestAgentEnds(t *testing.T) {
+	use := func(id, name, input string) string {
+		return `{"type":"assistant","timestamp":"2026-10-31T05:00:00Z","message":{"id":"m` + id + `","role":"assistant","content":[{"type":"tool_use","id":"` + id + `","name":"` + name + `","input":` + input + `}]}}`
+	}
+	result := func(id, text string) string {
+		return `{"type":"user","timestamp":"2026-10-31T05:00:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + id + `","content":"` + text + `"}]}}`
+	}
+	note := func(id, status string) string {
+		return "<task-notification>\\n<task-id>" + id + "</task-id>\\n<status>" + status + "</status>\\n<summary>Agent</summary>\\n</task-notification>"
+	}
+	// The notification as a queued attachment, as Claude Code writes it
+	// when it arrives in the middle of a turn.
+	queued := func(id, status string) string {
+		return `{"type":"attachment","timestamp":"2026-10-31T05:00:02Z","attachment":{"type":"queued_command","prompt":"` + note(id, status) +
+			`","commandMode":"task-notification","origin":{"kind":"task-notification"}}}`
+	}
+	asUser := func(id, status string) string {
+		return `{"type":"user","timestamp":"2026-10-31T05:00:02Z","message":{"role":"user","content":"` + note(id, status) + `"}}`
+	}
+	cases := []struct {
+		name  string
+		lines []string
+		want  map[string]string // agent id → status; absent: running
+	}{
+		{"queued notification", []string{queued("a1", "killed")}, map[string]string{"a1": "killed"}},
+		{"user line notification", []string{asUser("a1", "completed")}, map[string]string{"a1": "completed"}},
+		{"TaskStop result alone", []string{use("s1", "TaskStop", `{"task_id":"a1"}`), result("s1", "Successfully stopped task: a1")}, map[string]string{"a1": "stopped"}},
+		{"TaskStop failed", []string{use("s1", "TaskStop", `{"task_id":"a1"}`), result("s1", "no such task")[:0] + `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"s1","is_error":true,"content":"no"}]}}`}, nil},
+		{"resumed after stop", []string{
+			queued("a1", "killed"), use("m1", "SendMessage", `{"to":"a1","message":"go on"}`), result("m1", "ok"),
+		}, nil},
+		{"ends again after resume", []string{
+			queued("a1", "killed"), use("m1", "SendMessage", `{"to":"a1","message":"go on"}`), result("m1", "ok"), queued("a1", "completed"),
+		}, map[string]string{"a1": "completed"}},
+		{"other agents untouched", []string{queued("a1", "failed")}, map[string]string{"a1": "failed"}},
+		{"foreground agent", []string{use("t1", "Agent", `{"prompt":"x"}`), result("t1", "done")}, map[string]string{"t1": "completed"}},
+		{"background launch", []string{use("t1", "Agent", `{"prompt":"x"}`), result("t1", "Async agent launched successfully.")}, nil},
+	}
+	for _, c := range cases {
+		ends := AgentEnds(readLines(t, c.lines...))
+		got := map[string]string{}
+		for id, e := range ends {
+			got[id] = e.Status
+		}
+		if len(got) != len(c.want) {
+			t.Errorf("%s: ends = %v, want %v", c.name, got, c.want)
+			continue
+		}
+		for id, st := range c.want {
+			if got[id] != st {
+				t.Errorf("%s: ends = %v, want %v", c.name, got, c.want)
+			}
+		}
+	}
+
+	// The list shows an ended agent as stopped, and a live one running.
+	root := t.TempDir()
+	transcript := filepath.Join(root, "s.jsonl")
+	dir := AgentsDir(transcript)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a1", "a2"} {
+		if err := os.WriteFile(filepath.Join(dir, "agent-"+id+".meta.json"), []byte(`{"agentType":"x","toolUseId":"t_`+id+`","requestShape":"background"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var c AgentCache
+	got := c.List(transcript, AgentEnds(readLines(t, queued("a1", "killed"))))
+	if len(got) != 2 || got[0].Running || got[0].Status != "killed" || !got[1].Running || got[1].Status != "" {
+		t.Fatalf("list = %+v", got)
 	}
 }

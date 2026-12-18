@@ -621,7 +621,11 @@ func (m *Manager) Agent(id, agentID string) (proto.SessionAgentResult, error) {
 		path = l.transcript
 		l.mu.Unlock()
 	}
-	info, evs, err := claude.Agent(path, agentID, m.readAgent)
+	var ends map[string]claude.AgentEnd
+	if events, err := m.timeline(id); err == nil {
+		ends = claude.AgentEnds(events)
+	}
+	info, evs, err := claude.Agent(path, agentID, ends, m.readAgent)
 	if errors.Is(err, os.ErrNotExist) {
 		return proto.SessionAgentResult{}, ErrNotFound
 	}

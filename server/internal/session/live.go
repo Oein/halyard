@@ -237,7 +237,11 @@ func (l *live) watchAgents() {
 		l.mu.Lock()
 		path := l.transcript
 		l.mu.Unlock()
-		agents := cache.List(path)
+		// Which ended (stopped, killed, done) the session's events tell.
+		l.mu.Lock()
+		ends := claude.AgentEnds(l.events)
+		l.mu.Unlock()
+		agents := cache.List(path, ends)
 		for i := range agents {
 			// Claude was stopped while it ran: it never finished.
 			if agents[i].Running && agents[i].UpdatedAt.Before(l.startedAt) {

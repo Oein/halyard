@@ -887,6 +887,7 @@ class AgentInfo {
     this.toolUseId,
     this.background = false,
     this.running = false,
+    this.status,
     this.startedAt,
     this.updatedAt,
     this.activity,
@@ -909,6 +910,12 @@ class AgentInfo {
   final String? toolUseId;
   final bool background;
   final bool running;
+
+  /// How it ended: completed, failed, killed, stopped; null while it runs.
+  final String? status;
+
+  /// Stopped (by the user, TaskStop or a kill) rather than done.
+  bool get stopped => !running && (status == 'killed' || status == 'stopped');
   final DateTime? startedAt;
   final DateTime? updatedAt;
 
@@ -923,6 +930,7 @@ class AgentInfo {
     toolUseId: j['toolUseId'] as String?,
     background: j['background'] as bool? ?? false,
     running: j['running'] as bool? ?? false,
+    status: j['status'] as String?,
     startedAt: _time(j['startedAt']),
     updatedAt: _time(j['updatedAt']),
     activity: j['activity'] as String?,

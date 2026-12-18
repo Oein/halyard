@@ -43,8 +43,74 @@ type agentEntry struct {
 	info proto.AgentInfo
 }
 
-// List returns the subagents of the transcript at path, oldest first.
-func (c *AgentCache) List(transcript string) []proto.AgentInfo {
+// AgentEnd is how a subagent ended, as the session's events tell.
+type AgentEnd struct {
+	Status string // completed, failed, killed, stopped
+	At     time.Time
+}
+
+// AgentEnds tells which subagents of a session ended, from its events:
+// Claude Code's task notification (a user line or one delivered in the
+// middle of a turn), a TaskStop that succeeded, or the result of an Agent
+// call that ran in the foreground. A SendMessage to an agent starts it
+// again, so what counts is the last of these in the order of the events.
+// The map is keyed by agent id, and by the Agent call's tool use id for
+// foreground agents.
+func AgentEnds(events []proto.Event) map[string]AgentEnd {
+	ends := map[string]AgentEnd{}
+	stops := map[string]string{} // TaskStop tool use id → task id
+	sends := map[string]string{} // SendMessage tool use id → agent id
+	calls := map[string]bool{}   // Agent tool use ids
+	for _, e := range events {
+		if e.Sidechain {
+			continue
+		}
+		switch e.Kind {
+		case proto.KindToolUse:
+			var in struct {
+				TaskID  string `json:"task_id"`
+				ShellID string `json:"shell_id"`
+				To      string `json:"to"`
+			}
+			switch e.ToolName {
+			case "TaskStop", "KillShell", "KillBash":
+				_ = json.Unmarshal(e.Input, &in)
+				stops[e.ToolUseID] = in.TaskID + in.ShellID
+			case "SendMessage":
+				_ = json.Unmarshal(e.Input, &in)
+				sends[e.ToolUseID] = in.To
+			case "Task", "Agent":
+				calls[e.ToolUseID] = true
+			}
+		case proto.KindToolResult:
+			if id, ok := stops[e.ToolUseID]; ok {
+				if !e.IsError {
+					ends[id] = AgentEnd{"stopped", e.Time}
+				}
+			} else if id, ok := sends[e.ToolUseID]; ok {
+				if !e.IsError {
+					delete(ends, id)
+				}
+			} else if calls[e.ToolUseID] && !strings.HasPrefix(e.Text, "Async agent launched") {
+				st := "completed"
+				if e.IsError {
+					st = "failed"
+				}
+				ends[e.ToolUseID] = AgentEnd{st, e.Time}
+			}
+		case proto.KindTask:
+			var n proto.TaskNote
+			if json.Unmarshal(e.Input, &n) == nil && n.Status != "" {
+				ends[n.TaskID] = AgentEnd{n.Status, e.Time}
+			}
+		}
+	}
+	return ends
+}
+
+// List returns the subagents of the transcript at path, oldest first, those
+// in ends (see AgentEnds) ended.
+func (c *AgentCache) List(transcript string, ends map[string]AgentEnd) []proto.AgentInfo {
 	dir := AgentsDir(transcript)
 	names, _ := filepath.Glob(filepath.Join(dir, "agent-*.meta.json"))
 	if c.seen == nil {
@@ -69,6 +135,7 @@ func (c *AgentCache) List(transcript string) []proto.AgentInfo {
 		info.ID, info.Type, info.Description, info.ToolUseID = id, m.AgentType, m.Description, m.ToolUseID
 		info.Background = m.RequestShape == "background"
 		info.Running = !m.Finished
+		applyEnd(&info, ends)
 		out = append(out, info)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StartedAt.Before(out[j].StartedAt) })
@@ -80,7 +147,7 @@ type readFunc = func(path string) ([]proto.Event, error)
 
 // Agent reads one subagent of the transcript at path, with its timeline,
 // parsing the agent's own transcript with read.
-func Agent(transcript, id string, read readFunc) (proto.AgentInfo, []proto.Event, error) {
+func Agent(transcript, id string, ends map[string]AgentEnd, read readFunc) (proto.AgentInfo, []proto.Event, error) {
 	if !agentID.MatchString(id) {
 		return proto.AgentInfo{}, nil, os.ErrNotExist
 	}
@@ -102,7 +169,19 @@ func Agent(transcript, id string, read readFunc) (proto.AgentInfo, []proto.Event
 	info.ID, info.Type, info.Description, info.ToolUseID = id, m.AgentType, m.Description, m.ToolUseID
 	info.Background = m.RequestShape == "background"
 	info.Running = !m.Finished
+	applyEnd(&info, ends)
 	return info, evs, nil
+}
+
+// applyEnd ends info when the session's events say its agent ended.
+func applyEnd(info *proto.AgentInfo, ends map[string]AgentEnd) {
+	end, ok := ends[info.ID]
+	if e, found := ends[info.ToolUseID]; found && info.ToolUseID != "" && (!ok || e.At.After(end.At)) {
+		end, ok = e, true
+	}
+	if ok {
+		info.Running, info.Status = false, end.Status
+	}
 }
 
 // readAgent parses an agent's transcript and sums it up.

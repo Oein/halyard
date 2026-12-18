@@ -1626,6 +1626,8 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
             builder: (context) {
               final text = agent.running
                   ? (agent.activity?.isNotEmpty ?? false ? agent.activity! : '실행 중')
+                  : agent.stopped
+                  ? '중지됨 · 도구 ${agent.tools}번'
                   : '도구 ${agent.tools}번';
               return Tooltip(
                 message: text,

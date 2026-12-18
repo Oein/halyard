@@ -91,6 +91,7 @@ class _AgentRow extends StatelessWidget {
       final end = a.running ? DateTime.now() : a.updatedAt;
       return [
         a.type ?? 'agent',
+        if (a.stopped) '중지됨',
         if (a.tools > 0) '도구 ${a.tools}회',
         if (start != null && end != null) elapsed(end.difference(start)),
       ].join(' · ');
@@ -108,6 +109,8 @@ class _AgentRow extends StatelessWidget {
               padding: const EdgeInsets.only(top: 2),
               child: a.running
                   ? const AgentsPulse(size: 13)
+                  : a.stopped
+                  ? Icon(Icons.stop_circle_outlined, size: 14, color: p.muted)
                   : Icon(Icons.check_circle_outline, size: 14, color: p.green),
             ),
             const SizedBox(width: 9),
@@ -305,9 +308,11 @@ class _AgentScreenState extends State<AgentScreen> {
             padding: const EdgeInsets.only(right: 8),
             child: Center(
               child: Pill(
-                _agent.running ? '실행 중' : '완료',
-                color: _agent.running ? p.accent : p.green,
-                icon: _agent.running ? const Spinner(size: 10) : Icon(Icons.check, size: 11, color: p.green),
+                _agent.running ? '실행 중' : (_agent.stopped ? '중지됨' : '완료'),
+                color: _agent.running ? p.accent : (_agent.stopped ? p.muted : p.green),
+                icon: _agent.running
+                    ? const Spinner(size: 10)
+                    : Icon(_agent.stopped ? Icons.stop : Icons.check, size: 11, color: _agent.stopped ? p.muted : p.green),
               ),
             ),
           ),
