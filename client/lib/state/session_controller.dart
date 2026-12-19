@@ -493,15 +493,19 @@ class SessionController extends ChangeNotifier {
     }
   }();
 
-  /// A file on the server, e.g. an image Claude read, fetched once.
-  Future<Uint8List> readPath(String path) => _files['\u0000$path'] ??= () async {
-    try {
-      return await _server.readFile(path);
-    } catch (_) {
-      _files.remove('\u0000$path');
-      rethrow;
-    }
-  }();
+  /// A file on the server, e.g. an image Claude read, fetched once for
+  /// each call [at] that read it, as it may be written over in between.
+  Future<Uint8List> readPath(String path, String at) {
+    final key = '\u0000$at\u0000$path';
+    return _files[key] ??= () async {
+      try {
+        return await _server.readFile(path);
+      } catch (_) {
+        _files.remove(key);
+        rethrow;
+      }
+    }();
+  }
 
   /// Attaches [src] to the session in pieces and returns its upload id.
   /// [detail] learns the same as [progress] with its sizes and speed, and

@@ -57,12 +57,6 @@ String windowShort(int minutes) => switch (minutes) {
   _ => '${minutes}m',
 };
 
-Color _barColor(Palette p, double used) => used >= 90
-    ? p.red
-    : used >= 70
-    ? p.amber
-    : p.accent;
-
 class _Bar extends StatelessWidget {
   const _Bar(this.used, {this.width, this.height = 4});
   final double used;
@@ -78,7 +72,7 @@ class _Bar extends StatelessWidget {
         value: used / 100,
         minHeight: height,
         backgroundColor: p.border,
-        color: _barColor(p, used),
+        color: barColor(p, used),
       ),
     );
     return width == null ? bar : SizedBox(width: width, child: bar);
@@ -260,7 +254,7 @@ class _UsageFooterState extends State<UsageFooter> {
 }
 
 /// One agent in the footer's line: icon, a bar, percents. Two limits (5h and
-/// a week) share one layered bar and each percent has its bar's colour in a
+/// a week) share one layered bar and each percent has its fill's colour in a
 /// dot; otherwise the bar is of the fullest limit.
 class _CompactAgent extends StatelessWidget {
   const _CompactAgent(this.u);
@@ -270,6 +264,7 @@ class _CompactAgent extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final pair = limitPair(u.windows);
+    final colors = pair == null ? null : layeredColors(p, pair.short, pair.long);
     final top = u.windows.isEmpty ? null : u.windows.map((w) => w.usedPercent).reduce((a, b) => a > b ? a : b);
     final style = TextStyle(fontSize: 11, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()]);
     TextSpan percent(UsageWindow w, Color dot) => TextSpan(
@@ -298,9 +293,9 @@ class _CompactAgent extends StatelessWidget {
             pair != null
                 ? TextSpan(
                     children: [
-                      percent(pair.short, shortLimitColor(p)),
+                      percent(pair.short, colors!.short),
                       const TextSpan(text: ' · '),
-                      percent(pair.long, longLimitColor(p)),
+                      percent(pair.long, colors.long),
                     ],
                   )
                 : TextSpan(

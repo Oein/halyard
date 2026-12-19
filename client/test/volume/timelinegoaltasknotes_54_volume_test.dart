@@ -24,7 +24,7 @@ Widget _host(List<TimelineItem> items) => MaterialApp(
   home: Scaffold(
     body: AttachmentScope(
       load: (_) async => Uint8List(0),
-      read: (_) async => Uint8List(0),
+      read: (_, _) async => Uint8List(0),
       child: ChatActions(
         onRewind: (_) async {},
         child: TimelineList(items: items, padding: const EdgeInsets.fromLTRB(8, 6, 8, 8)),

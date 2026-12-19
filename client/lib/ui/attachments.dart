@@ -60,7 +60,9 @@ class AttachmentScope extends InheritedWidget {
   final Future<Uint8List> Function(String id) load;
 
   /// Fetches any file on the server by path, e.g. an image Claude read.
-  final Future<Uint8List> Function(String path)? read;
+  /// [at] names the call that read it: the same path may hold another file
+  /// by the next one.
+  final Future<Uint8List> Function(String path, String at)? read;
 
   static AttachmentScope? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AttachmentScope>();
 

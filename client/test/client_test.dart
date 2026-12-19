@@ -3148,22 +3148,22 @@ void main() {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
     );
     final reads = <String>[];
-    Future<Uint8List> read(String path) async {
-      reads.add(path);
+    Future<Uint8List> read(String path, String at) async {
+      reads.add('$at $path');
       return png;
     }
 
-    TimelineEvent use(String path) =>
-        TimelineEvent(seq: 1, kind: EventKind.toolUse, toolName: 'Read', toolUseId: 't', input: {'file_path': path});
+    TimelineEvent use(String path, String id) =>
+        TimelineEvent(seq: 1, kind: EventKind.toolUse, toolName: 'Read', toolUseId: id, input: {'file_path': path});
     final ok = TimelineEvent(seq: 2, kind: EventKind.toolResult, toolUseId: 't');
-    Future<void> show(String path) => tester.pumpWidget(
+    Future<void> show(String path, [String id = 't']) => tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
         home: Scaffold(
           body: AttachmentScope(
             load: (_) async => Uint8List(0),
             read: read,
-            child: ToolRow(use: use(path), result: ok),
+            child: ToolRow(key: ValueKey(id), use: use(path, id), result: ok),
           ),
         ),
       ),
@@ -3175,7 +3175,14 @@ void main() {
     await tester.tap(find.byTooltip('이미지 보기'));
     await tester.pumpAndSettle();
     expect(find.text('shot.png'), findsWidgets);
-    expect(reads, ['/w/shot.png']);
+    expect(reads, ['t /w/shot.png']);
+    // A later read of the same path fetches it again: it may have changed.
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    await show('/w/shot.png', 'u');
+    await tester.tap(find.byTooltip('이미지 보기'));
+    await tester.pumpAndSettle();
+    expect(reads, ['t /w/shot.png', 'u /w/shot.png']);
   });
 }
 

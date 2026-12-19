@@ -19,13 +19,28 @@ import 'usage.dart';
   return (short: plain[0], long: plain[1]);
 }
 
-/// The colour of a limit by which it is: the short window one hue, the
-/// longer another, whichever has the more used. Not the warning colours.
-Color shortLimitColor(Palette p) => p.accent;
-Color longLimitColor(Palette p) => p.green;
+/// A bar's colour by how much is used: amber from 70, red from 90.
+Color barColor(Palette p, double used) => used >= 90
+    ? p.red
+    : used >= 70
+    ? p.amber
+    : p.accent;
+
+/// How much of its colour the fill behind keeps.
+const backFillAlpha = 0.35;
+
+/// The colours of the two fills, one hue by the fuller one's use (two hues in
+/// one bar clash): the one with less used is in front and solid, the other
+/// faded.
+({Color short, Color long}) layeredColors(Palette p, UsageWindow short, UsageWindow long) {
+  final shortFront = short.usedPercent <= long.usedPercent;
+  final solid = barColor(p, shortFront ? long.usedPercent : short.usedPercent);
+  final faded = solid.withValues(alpha: backFillAlpha);
+  return (short: shortFront ? solid : faded, long: shortFront ? faded : solid);
+}
 
 /// One track with both limits' fills from its left: the one with less used
-/// in front, a pixel inside the other, so both read even when close or equal.
+/// in front, over the other at the same height.
 class LayeredBar extends StatelessWidget {
   const LayeredBar({super.key, required this.short, required this.long, this.width = 36, this.height = 6});
   final UsageWindow short, long;
@@ -36,17 +51,18 @@ class LayeredBar extends StatelessWidget {
     final p = Palette.of(context);
     double frac(UsageWindow w) => (w.usedPercent / 100).clamp(0.0, 1.0);
     final shortFront = short.usedPercent <= long.usedPercent;
-    Widget fill(UsageWindow w, Color c, {required bool front}) => Positioned(
-      left: front ? 1 : 0,
-      top: front ? 1 : 0,
-      bottom: front ? 1 : 0,
-      width: front ? (width - 2) * frac(w) : width * frac(w),
+    Widget fill(UsageWindow w, Color c) => Positioned(
+      left: 0,
+      top: 0,
+      bottom: 0,
+      width: width * frac(w),
       child: DecoratedBox(
         decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(height)),
       ),
     );
-    final s = fill(short, shortLimitColor(p), front: shortFront);
-    final l = fill(long, longLimitColor(p), front: !shortFront);
+    final colors = layeredColors(p, short, long);
+    final s = fill(short, colors.short);
+    final l = fill(long, colors.long);
     return Semantics(
       label: '${limitLabel(short)} ${short.usedPercent.round()}%, ${limitLabel(long)} ${long.usedPercent.round()}%',
       excludeSemantics: true,

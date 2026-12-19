@@ -1736,11 +1736,14 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
     return attachKind(path) == AttachKind.image ? path : null;
   }
 
+  /// Names this call among others that read the same path.
+  String get _readAt => widget.use?.toolUseId ?? '${(widget.use ?? widget.result)!.seq}';
+
   VoidCallback? _readImage(BuildContext context) {
     final path = _imagePath();
     final read = AttachmentScope.of(context)?.read;
     if (path == null || read == null) return null;
-    return () => showAttachment(context, path.split('/').last, () => read(path));
+    return () => showAttachment(context, path.split('/').last, () => read(path, _readAt));
   }
 
   @override
@@ -1823,7 +1826,11 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
                     Container(
                       alignment: Alignment.centerLeft,
                       padding: const EdgeInsets.only(top: 8),
-                      child: FileThumb(name: path.split('/').last, cacheKey: 'read:$path', load: () => read(path)),
+                      child: FileThumb(
+                        name: path.split('/').last,
+                        cacheKey: 'read:$_readAt:$path',
+                        load: () => read(path, _readAt),
+                      ),
                     )
                   else if ((
                         ChatActions.of(context)?.workflowFor(use?.toolUseId),

@@ -23,7 +23,7 @@ Widget _host(List<TimelineItem> items, double paneWidth, EdgeInsets padding) => 
         width: paneWidth,
         child: AttachmentScope(
           load: (_) async => Uint8List(0),
-          read: (_) async => Uint8List(0),
+          read: (_, _) async => Uint8List(0),
           child: ChatActions(
             onRewind: null,
             onSendNow: () async {},

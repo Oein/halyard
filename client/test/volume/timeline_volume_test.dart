@@ -75,7 +75,7 @@ Widget _host(List<TimelineItem> items, {List<AgentInfo> agents = const [], List<
       home: Scaffold(
         body: AttachmentScope(
           load: (_) async => Uint8List(0),
-          read: (_) async => Uint8List(0),
+          read: (_, _) async => Uint8List(0),
           child: ChatActions(
             onRewind: null,
             agents: agents,

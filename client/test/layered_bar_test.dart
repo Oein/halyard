@@ -51,23 +51,23 @@ void main() {
   for (final b in Brightness.values) {
     testWidgets('both orders, equal, 0 and 100 ($b)', (tester) async {
       final p = b == Brightness.dark ? Palette.dark : Palette.light;
-      // The week more used: the 5 hours in front, a pixel in.
+      // The week more used: the 5 hours in front, over the week.
       await tester.pumpWidget(_bar(_w(300, 50), _w(10080, 80), brightness: b));
       var f = _fills(tester);
-      expect(f.map((e) => e.$1), [longLimitColor(p), shortLimitColor(p)]);
+      expect(f.map((e) => e.$1), [p.amber.withValues(alpha: backFillAlpha), p.amber]);
       expect(f[0].$3, closeTo(36 * 0.8, 0.01));
-      expect(f[1].$2, 1);
-      expect(f[1].$3, closeTo(34 * 0.5, 0.01));
-      // The 5 hours more used: the week in front, with the same hues.
+      expect(f[1].$2, 0);
+      expect(f[1].$3, closeTo(36 * 0.5, 0.01));
+      // The 5 hours more used: the week in front, in the fuller one's colour.
       await tester.pumpWidget(_bar(_w(300, 83), _w(10080, 77), brightness: b));
       f = _fills(tester);
-      expect(f.map((e) => e.$1), [shortLimitColor(p), longLimitColor(p)]);
+      expect(f.map((e) => e.$1), [p.amber.withValues(alpha: backFillAlpha), p.amber]);
       expect(f[0].$3 - f[1].$3, greaterThan(1), reason: '83 and 77 read as two');
-      // Equal: the back one still shows as a rim round the front one.
+      // Equal: one covers the other; the percents beside tell both.
       await tester.pumpWidget(_bar(_w(300, 77), _w(10080, 77), brightness: b));
       f = _fills(tester);
       expect(f[0].$3, closeTo(36 * 0.77, 0.01));
-      expect(f[1].$3, lessThan(f[0].$3));
+      expect(f[1].$3, f[0].$3);
       expect(tester.getSize(find.byType(LayeredBar)).height, 6);
       // 0 and 100.
       await tester.pumpWidget(_bar(_w(300, 0), _w(10080, 100), brightness: b));
@@ -76,7 +76,8 @@ void main() {
       expect(f[1].$3, 0);
       await tester.pumpWidget(_bar(_w(300, 100), _w(10080, 100), brightness: b));
       expect(tester.takeException(), isNull);
-      expect(shortLimitColor(p), isNot(longLimitColor(p)));
+      f = _fills(tester);
+      expect(f.map((e) => e.$1), [p.red.withValues(alpha: backFillAlpha), p.red]);
     });
   }
 
