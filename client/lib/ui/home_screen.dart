@@ -779,6 +779,7 @@ class _HomeScreenState extends State<HomeScreen> {
       conn.profile.label,
       conn.profile.url,
       conn.route,
+      conn.routeUrl,
       conn.profile.direct.isEmpty,
       conn.profile.local,
       conn.waitingSessions.length,
@@ -1076,7 +1077,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _LinkDot(conn.status, route: conn.profile.direct.isEmpty ? null : conn.route),
+                        _LinkDot(conn.status, route: conn.profile.direct.isEmpty ? null : conn.route, url: conn.routeUrl),
                         if (named) ...[
                           const SizedBox(width: 7),
                           // The name matters more than the tunnel address,
@@ -1201,7 +1202,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _LinkDot(conn.status, route: conn.profile.direct.isEmpty ? null : conn.route),
+              _LinkDot(conn.status, route: conn.profile.direct.isEmpty ? null : conn.route, url: conn.routeUrl),
               const SizedBox(width: 8),
               Flexible(child: Text(conn.profile.label, overflow: TextOverflow.ellipsis)),
               const SizedBox(width: 2),
@@ -1780,8 +1781,12 @@ class _TabSlotState extends State<_TabSlot> {
 }
 
 class _LinkDot extends StatelessWidget {
-  const _LinkDot(this.status, {this.route});
+  const _LinkDot(this.status, {this.route, this.url});
   final LinkStatus status;
+
+  /// The address the connection was made to, to tell a direct one on the
+  /// server's network from one through a router's port forward.
+  final String? url;
 
   /// How the connection is made, said in the tip when the server has both.
   final LinkRoute? route;
@@ -1791,7 +1796,7 @@ class _LinkDot extends StatelessWidget {
     final p = Palette.of(context);
     final (color, tip) = switch (status) {
       LinkStatus.connected => (p.green, switch (route) {
-        LinkRoute.lan => '연결됨 · 같은 네트워크로 직접',
+        LinkRoute.lan => '연결됨 · ${routeLabel(LinkRoute.lan, url ?? '')}',
         LinkRoute.tunnel => '연결됨 · Cloudflare',
         null => '연결됨',
       }),

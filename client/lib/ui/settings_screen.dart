@@ -211,7 +211,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (conn.connected && conn.profile.direct.isNotEmpty)
                 _Row(
                   '연결 경로',
-                  conn.route == LinkRoute.lan ? '같은 네트워크로 직접 (${conn.profile.direct.join(', ')})' : 'Cloudflare 터널',
+                  switch ((conn.route, conn.routeUrl)) {
+                    (LinkRoute.lan, final String url) => '${routeLabel(LinkRoute.lan, url)} (${hostPort(url)})',
+                    (LinkRoute.tunnel, final String url) => routeLabel(LinkRoute.tunnel, url),
+                    _ => '',
+                  },
                 ),
               MuteExpiry(
                 deadlines: [info?.muteUntil ?? 0],

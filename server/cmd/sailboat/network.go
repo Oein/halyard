@@ -33,6 +33,8 @@ type network struct {
 	// onDirect is told the addresses this server has on its own networks
 	// (none when the LAN option is off), each time they change.
 	onDirect func([]string)
+	// onMode is told the tunnel mode in force, each time it is set.
+	onMode func(string)
 	// interfaces reads the machine's interfaces; a test replaces it.
 	interfaces func() []lan.Iface
 
@@ -42,6 +44,28 @@ type network struct {
 	mode      string
 	endTunnel context.CancelFunc
 	endLAN    context.CancelFunc
+	lanAddrs  []string // what the LAN watch found last
+}
+
+// external is the external address in force, or "".
+func (n *network) external() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.cfg.ExternalAddr()
+}
+
+// publishDirectLocked tells the addresses on the server's own networks:
+// the LAN's, then the external one.
+func (n *network) publishDirectLocked() {
+	if n.onDirect == nil {
+		return
+	}
+	var all []string
+	all = append(all, n.lanAddrs...)
+	if x := n.cfg.ExternalAddr(); x != "" {
+		all = append(all, x)
+	}
+	n.onDirect(all)
 }
 
 func (n *network) addr() (string, string) {
@@ -113,9 +137,8 @@ func (n *network) watchLANLocked(cfg *config.Config) {
 		n.endLAN = nil
 	}
 	if !cfg.LANEnabled() {
-		if n.onDirect != nil {
-			n.onDirect(nil)
-		}
+		n.lanAddrs = nil
+		n.publishDirectLocked()
 		return
 	}
 	ctx, cancel := context.WithCancel(n.ctx)
@@ -128,8 +151,9 @@ func (n *network) watchLANLocked(cfg *config.Config) {
 		// Locked, so that one being ended says nothing after the next.
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		if ctx.Err() == nil && n.onDirect != nil {
-			n.onDirect(addrs)
+		if ctx.Err() == nil {
+			n.lanAddrs = addrs
+			n.publishDirectLocked()
 		}
 	})
 }
@@ -145,6 +169,9 @@ func (n *network) startTunnelLocked(cfg *config.Config) {
 		n.clearURL(cfg.Rendezvous.URL)
 	}
 	n.mode = cfg.Tunnel.Mode
+	if n.onMode != nil {
+		n.onMode(n.mode)
+	}
 	go func() {
 		err := tunnel.Run(ctx, cfg, func(u string) {
 			n.mu.Lock()
@@ -170,13 +197,20 @@ func (n *network) reload() error {
 		return err
 	}
 	listenChanged := fresh.BindAddr() != n.listenOn
-	// The LAN option alone does not restart the tunnel: a quick tunnel
-	// would come back on a new address.
+	// The LAN and external options alone do not restart the tunnel: a quick
+	// tunnel would come back on a new address.
 	a, b := fresh.Tunnel, n.cfg.Tunnel
 	a.LAN, b.LAN = false, false
+	a.External, b.External = "", ""
 	tunnelChanged := a != b || fresh.Rendezvous != n.cfg.Rendezvous || fresh.ListenAddr != n.cfg.ListenAddr
 	lanChanged := fresh.LANEnabled() != n.cfg.LANEnabled()
-	if !tunnelChanged && !listenChanged && !lanChanged {
+	if fresh.Tunnel.External != "" {
+		if _, err := config.ParseExternal(fresh.Tunnel.External); err != nil {
+			return fmt.Errorf("tunnel.external: %w", err)
+		}
+	}
+	externalChanged := fresh.ExternalAddr() != n.cfg.ExternalAddr()
+	if !tunnelChanged && !listenChanged && !lanChanged && !externalChanged {
 		return nil
 	}
 	switch fresh.Tunnel.Mode {

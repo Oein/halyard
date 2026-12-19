@@ -70,6 +70,10 @@ class ServerConn extends ChangeNotifier {
 
   /// How [_conn] was made: over the server's own network, or the tunnel.
   LinkRoute? route;
+
+  /// The address [_conn] was made to, which is the one that won the race
+  /// when the server has several.
+  String? routeUrl;
   LinkStatus status = LinkStatus.connecting;
   String? error;
   ServerInfo? info;
@@ -520,7 +524,7 @@ class ServerConn extends ChangeNotifier {
         }
       }
       final c = await _dial(profile.url);
-      _onConnected(c.conn, c.route);
+      _onConnected(c.conn, c.route, c.url);
     } on HandshakeRejected catch (e) {
       status = LinkStatus.rejected;
       error = e.reason;
@@ -533,7 +537,7 @@ class ServerConn extends ChangeNotifier {
           final c = await _dial(moved, direct: const []);
           profile.url = moved;
           await onProfileChanged();
-          _onConnected(c.conn, c.route);
+          _onConnected(c.conn, c.route, c.url);
           _connecting = false;
           return;
         } catch (_) {}
@@ -598,13 +602,14 @@ class ServerConn extends ChangeNotifier {
     _retry = Timer(Duration(seconds: secs), _connect);
   }
 
-  Future<void> _onConnected(RclConnection c, LinkRoute how) async {
+  Future<void> _onConnected(RclConnection c, LinkRoute how, String url) async {
     if (_disposed) {
       c.close().ignore();
       return;
     }
     _conn = c;
     route = how;
+    routeUrl = url;
     _attempt = 0;
     error = null;
     _sub = c.pushes.listen(_onPush);
@@ -669,6 +674,7 @@ class ServerConn extends ChangeNotifier {
     _sub?.cancel();
     _conn = null;
     route = null;
+    routeUrl = null;
     _stopUsagePolling();
     ports.dropStreams();
     if (_disposed) return;

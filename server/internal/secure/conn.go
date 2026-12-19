@@ -102,6 +102,11 @@ func inflated(z []byte) ([]byte, error) {
 
 var ErrRejected = errors.New("handshake rejected")
 
+// ErrBadHandshake marks what a peer sent that is no handshake: not a
+// Noise message for this server, or a payload that is not a hello. (A
+// connection that merely drops or runs out of time is not one.)
+var ErrBadHandshake = errors.New("bad handshake")
+
 // Authorize decides whether a client may connect. It returns the welcome
 // to send; Welcome.OK false rejects the client.
 type Authorize func(peer []byte, hello Hello) Welcome
@@ -121,11 +126,11 @@ func Accept(ctx context.Context, t Transport, kp Keypair, auth Authorize) (*Conn
 	}
 	payload, _, _, err := hs.ReadMessage(nil, msg1)
 	if err != nil {
-		return nil, Hello{}, fmt.Errorf("handshake: %w", err)
+		return nil, Hello{}, fmt.Errorf("%w: %v", ErrBadHandshake, err)
 	}
 	var hello Hello
 	if err := json.Unmarshal(payload, &hello); err != nil {
-		return nil, Hello{}, fmt.Errorf("handshake payload: %w", err)
+		return nil, Hello{}, fmt.Errorf("%w: payload: %v", ErrBadHandshake, err)
 	}
 	peer := append([]byte(nil), hs.PeerStatic()...)
 	w := auth(peer, hello)
@@ -265,7 +270,7 @@ func (w WS) ReadFrame(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	if typ != websocket.MessageBinary {
-		return nil, errors.New("expected a binary frame")
+		return nil, fmt.Errorf("%w: expected a binary frame", ErrBadHandshake)
 	}
 	return b, nil
 }

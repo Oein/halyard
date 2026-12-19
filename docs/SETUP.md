@@ -69,6 +69,7 @@ sailboat devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊
 | `listenAddr` | HTTP/WebSocket 수신 주소. 터널을 쓸 때는 loopback(`127.0.0.1`)으로 두세요. |
 | `tunnel.mode` | `quick`, `named`, `direct`, `none` 중 하나. 아래 표 참고 |
 | `tunnel.lan` | `true`면 `quick`·`named` 터널과 함께 같은 네트워크의 기기가 이 서버에 직접 연결할 수도 있습니다. 기본값은 꺼짐. 아래 "LAN 직접 연결" 참고 |
+| `tunnel.external` | 공유기 포트 포워딩으로 밖에서 닿는 주소(`"my.example.org:7878"`). `quick`·`named`와 함께 쓰고, 기본값은 빈 값(꺼짐). 아래 "포트 포워딩" 참고 |
 | `projectsDir` | 앱에서 clone하거나 scratch 세션을 "프로젝트로 전환"할 때 만들어지는 위치 |
 | `scratchRetentionDays` | 이 기간 동안 쓰지 않은 scratch 세션은 폴더째 삭제됩니다. `0`이면 삭제하지 않습니다. |
 | `permissionTimeoutSec` | 앱에서 권한 요청에 답하지 않을 때 기다리는 시간(초). 지나면 터미널 프롬프트로 넘겨 앱에서는 답할 수 없게 됩니다. `0`(기본값)이면 답할 때까지 기다립니다(최대 7일). |
@@ -122,6 +123,45 @@ sailboat devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊
 sailboat tunnel named -protocol http2
 ```
 
+**포트 포워딩 (`tunnel.external`).** 공유기가 바깥 포트를 이 서버로 넘기게 해 두면 집 밖에서도 Cloudflare를 거치지 않고 직접 연결합니다. LAN 직접 연결과 같은 방식이라 앱은 LAN 주소, 외부 주소, 터널을 한꺼번에 시도하고 먼저 핸드셰이크를 마친 쪽을 씁니다. `quick`·`named`에서만 쓸 수 있고 `tunnel.lan`과 따로 켜고 끌 수 있습니다.
+
+```sh
+sailboat tunnel external my.example.org:7878   # 앱에 알려 줄 바깥 주소 (호스트 이름이나 IP, 포트)
+sailboat tunnel external off
+```
+
+- 재시작 없이 적용되고 터널과 연결도 유지됩니다. 켜면 서버가 `listenAddr`의 포트를 모든 IPv4 주소에서 받습니다. 바깥 포트와 서버 포트는 달라도 됩니다(공유기에서 `8443 → 이 서버의 7878`로 넘겨도 `my.example.org:8443`을 씁니다).
+- 이 주소도 소유자의 기기에만 알려 주고 새 페어링 링크에 들어갑니다. 공유 링크와 손님, rendezvous에는 담기지 않습니다. 설정 파일은 `"tunnel": { "mode": "named", "external": "my.example.org:7878" }`이고 고친 뒤에는 `sailboat reload`를 실행합니다.
+- 서버가 하는 일은 주소를 알려 주는 것뿐입니다. 공유기 설정은 직접 해야 합니다.
+
+공유기에서 할 일(일반):
+1. 서버 컴퓨터에 고정 주소를 줍니다(DHCP 고정 할당).
+2. 포트 포워딩: 프로토콜 TCP, 바깥(WAN) 포트 `7878` → 서버의 LAN 주소, 포트 `7878`.
+3. 공인 IP가 바뀌는 집이라면 DDNS 이름(`my.example.org`)을 만들어 공유기나 서버가 갱신하게 합니다.
+4. 휴대폰을 Wi-Fi가 아닌 모바일 데이터로 두고 `http://my.example.org:7878/healthz`가 `{"ok":true}`로 열리는지 봅니다. 안 열리면 포워딩이나 방화벽 문제입니다.
+
+OpenWrt 예시(`192.168.1.50`이 서버, DDNS는 `ddns-scripts`로 따로 설정):
+
+```sh
+uci add firewall redirect
+uci set firewall.@redirect[-1].name='sailboat'
+uci set firewall.@redirect[-1].src='wan'
+uci set firewall.@redirect[-1].src_dport='7878'
+uci set firewall.@redirect[-1].dest='lan'
+uci set firewall.@redirect[-1].dest_ip='192.168.1.50'
+uci set firewall.@redirect[-1].dest_port='7878'
+uci set firewall.@redirect[-1].proto='tcp'
+uci set firewall.@redirect[-1].target='DNAT'
+uci commit firewall && /etc/init.d/firewall reload
+```
+
+주의할 점:
+- **CGNAT.** 통신사가 공인 IP를 여럿이 나눠 쓰게 하면(WAN 주소가 `100.64.0.0/10`이나 사설 주소) 포워딩은 밖에서 닿지 않습니다. `sailboat tunnel external`이 주소가 사설·CGNAT로 보이면 경고합니다. 이때는 Cloudflare 터널만 쓰세요.
+- 내용은 Noise로 암호화되지만 연결 자체는 `http://`입니다. 열린 포트에서는 `/healthz`가 `{"ok":true}`만 답하고 `/`, `/share`(공유 페이지)는 404입니다. 공유 링크는 터널의 https 주소에서 여세요.
+- 페어링된 키가 없는 상대는 핸드셰이크에서 거부됩니다. 서버는 인증 전 연결을 보호합니다. 핸드셰이크는 15초 안에 끝나야 하고, 인증 전 메시지는 8 KiB까지입니다. 같은 출처(IPv6는 /64)에서 동시에 8개까지 시도할 수 있고, 인증에 10분에 20번 실패하면 10분(되풀이하면 최대 1시간) 새 페어링을 받지 않습니다. 이미 페어링된 기기는 막힌 출처에서도 접속됩니다. 실패는 로그에 30초마다 한 줄로 요약됩니다.
+- 페어링 코드는 영숫자 10자(약 50비트)에 5분 동안 한 번만 쓸 수 있어 위 제한으로는 추측할 수 없습니다. 그래도 긴 시간(`-ttl`)이나 여러 대(`-uses`) 코드는 필요한 동안만 쓰세요.
+- 방화벽이 있다면 서버에서 `listenAddr`의 포트로 들어오는 접속을 허용해야 합니다.
+
 **데스크톱 앱(이 Mac / 이 PC).** 서버 메뉴 → 다른 기기 연결 → **내 도메인**을 고르면 같은 설정을 할 수 있습니다. 화면에 Cloudflare에 넣을 Service 주소가 나오고, 적용한 뒤 도메인이 이 컴퓨터로 연결되는지 확인합니다.
 
 Cloudflare Access 정책은 걸지 마세요. 앱은 브라우저 로그인 화면을 거칠 수 없습니다. 인증은 페어링 키와 Noise 핸드셰이크가 대신합니다.
@@ -152,7 +192,7 @@ sailboat tunnel             # lan 켜짐 여부와 알려 주는 주소를 보�
 
 설정 파일을 직접 고친다면 `"tunnel": { "mode": "quick", "lan": true }`로 쓰고 `sailboat reload`를 실행합니다. 이미 페어링된 기기는 다음에 연결할 때 주소를 `server.info`로 받으므로 다시 페어링할 필요가 없습니다. 방화벽이 있다면 `listenAddr`의 포트(기본 7878)로 들어오는 LAN 접속을 허용해야 합니다.
 
-**데스크톱 앱(이 Mac / 이 PC).** 서버 메뉴 → 다른 기기 연결에서 **인터넷** 또는 **내 도메인**을 고르면 아래에 "같은 네트워크에서는 직접 연결" 스위치가 나옵니다. 켜면 같은 설정이 `config.json`에 적용됩니다. 그 아래에 QR을 만들면 LAN 주소도 링크에 들어갑니다.
+**데스크톱 앱(이 Mac / 이 PC).** 서버 메뉴 → 다른 기기 연결에서 **인터넷** 또는 **내 도메인**을 고르면 아래에 "같은 네트워크에서는 직접 연결" 스위치가 나옵니다. 켜면 같은 설정이 `config.json`에 적용됩니다. 그 아래의 "외부 직접 연결 주소" 칸에 `my.example.org:7878`처럼 적으면 `tunnel.external`이 설정됩니다. 그 아래에 QR을 만들면 LAN 주소와 외부 주소도 링크에 들어갑니다.
 
 ### GitHub 연동
 

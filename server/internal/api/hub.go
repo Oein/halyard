@@ -6,15 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"remotecl/server/internal/config"
 	"remotecl/server/internal/proto"
 	"remotecl/server/internal/secure"
 	"remotecl/server/internal/session"
@@ -47,7 +50,48 @@ type Hub struct {
 	publicURL  string
 	rendezvous string
 	direct     []string
+
+	handshakeWait time.Duration
+	guardOnce     sync.Once
+	g             *guard
+	// tunneled is set while a tunnel (quick or named) fronts the server:
+	// cloudflared reaches it on loopback, and any other peer came in over
+	// the direct port.
+	tunneled atomic.Bool
 }
+
+// handshakeWait overrides handshakeTimeout (tests).
+func (h *Hub) handshakeTimeout() time.Duration {
+	if h.handshakeWait > 0 {
+		return h.handshakeWait
+	}
+	return handshakeTimeout
+}
+
+func (h *Hub) guard() *guard {
+	h.guardOnce.Do(func() {
+		if h.g == nil {
+			h.g = newGuard(defaultLimits, nil)
+		}
+	})
+	return h.g
+}
+
+// ConnState is for http.Server.ConnState: it caps the connections a
+// source may hold open before they are WebSockets.
+func (h *Hub) ConnState(c net.Conn, st http.ConnState) { h.guard().ConnState(c, st) }
+
+// SetTunnelMode tells the hub which tunnel mode is on. With a quick or
+// named tunnel, the share pages are for the tunnel's https address and are
+// not served to anyone who comes in over the direct port, and that port
+// tells strangers nothing of the server.
+func (h *Hub) SetTunnelMode(mode string) {
+	h.tunneled.Store(mode == config.TunnelQuick || mode == config.TunnelNamed)
+}
+
+// viaDirect says whether r came in over the direct port of a tunneled
+// server, that is, not from this computer.
+func (h *Hub) viaDirect(r *http.Request) bool { return h.tunneled.Load() && !isLoopbackPeer(r) }
 
 func (h *Hub) SetManager(m *session.Manager) { h.mgr = m }
 
@@ -181,6 +225,12 @@ func (h *Hub) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if h.viaDirect(r) {
+			// What a stranger at the open port may learn: that something
+			// answers. The server id is for the tunnel's checks.
+			_, _ = w.Write([]byte("{\"ok\":true}\n"))
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "serverId": h.ServerID(), "protocol": proto.ProtocolVersion})
 	})
 	mux.HandleFunc("/ws", h.serveWS)
@@ -188,7 +238,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("/share/", h.serveShare)
 	mux.HandleFunc("/share/ws", h.serveShareWS)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
+		if r.URL.Path != "/" || h.viaDirect(r) {
 			http.NotFound(w, r)
 			return
 		}
@@ -199,22 +249,37 @@ func (h *Hub) Handler() http.Handler {
 }
 
 func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
+	g := h.guard()
+	src, limited := sourceOf(r)
+	done, ok := g.begin(src, limited)
+	if !ok {
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "too many connections", http.StatusTooManyRequests)
+		return
+	}
+	defer done()
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		// Origins do not matter: only clients holding a paired key get past
-		// the handshake.
+		// Origins do not matter: the handshake needs a paired device's
+		// key, and a page in a browser has none (no cookie or other
+		// credential of the browser is ever looked at).
 		InsecureSkipVerify: true,
 	})
 	if err != nil {
 		return
 	}
-	ws.SetReadLimit(256 << 10)
+	// Until the handshake is passed, a peer may say little.
+	ws.SetReadLimit(preAuthLimit)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	hctx, hcancel := context.WithTimeout(ctx, 15*time.Second)
+	// A source that failed too often may still connect with a key that is
+	// paired: that is a lookup, and costs no more than any handshake. What
+	// it may not do is try codes.
+	blocked := limited && g.blocked(src)
+	hctx, hcancel := context.WithTimeout(ctx, h.handshakeTimeout())
 	var device store.Device
 	conn, hello, err := secure.Accept(hctx, secure.WS{C: ws}, h.Key, func(peer []byte, hello secure.Hello) secure.Welcome {
-		d, ok, msg := h.authorize(peer, hello)
+		d, ok, msg := h.authorize(peer, hello, blocked)
 		if !ok {
 			return secure.Welcome{Error: msg}
 		}
@@ -222,11 +287,20 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		return secure.Welcome{OK: true, DeviceID: d.ID, ServerID: h.ServerID(), Name: h.Name(), TerminalStream: hello.TerminalStream}
 	})
 	hcancel()
+	done()
 	if err != nil {
-		log.Printf("api: handshake from %s: %v", r.RemoteAddr, err)
+		// Counted: a key that is not paired, a wrong code, a message that
+		// is no handshake. Not counted: a socket that dropped or ran out
+		// of time, as phones on bad networks and the app's dialing race do.
+		if !limited {
+			log.Printf("api: handshake from %s: %v", r.RemoteAddr, err)
+		} else if errors.Is(err, secure.ErrRejected) || errors.Is(err, secure.ErrBadHandshake) {
+			g.fail(src)
+		}
 		ws.Close(websocket.StatusPolicyViolation, "handshake failed")
 		return
 	}
+	ws.SetReadLimit(postAuthLimit)
 	log.Printf("api: %s connected (%s, app %s)", device.Name, device.ID, hello.App)
 	_ = h.Store.UpdateDevice(device.ID, func(d *store.Device) { d.LastSeen = time.Now() })
 
@@ -264,7 +338,19 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	c.readLoop()
 }
 
-func (h *Hub) authorize(peer []byte, hello secure.Hello) (store.Device, bool, string) {
+// authorize decides on a handshake. With blocked set (its source failed
+// too often) a paired device still passes, but no code or share token is
+// tried.
+func (h *Hub) authorize(peer []byte, hello secure.Hello, blocked bool) (store.Device, bool, string) {
+	if len(hello.Name) > 64 {
+		hello.Name = strings.ToValidUTF8(hello.Name[:64], "")
+	}
+	if blocked {
+		if d, ok := h.Store.DeviceByKey(peer); ok {
+			return d, true, ""
+		}
+		return store.Device{}, false, "too many failed attempts; try again later"
+	}
 	share, shared := h.Store.ShareByToken(hello.Pair)
 	if d, ok := h.Store.DeviceByKey(peer); ok {
 		switch {

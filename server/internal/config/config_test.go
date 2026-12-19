@@ -115,3 +115,72 @@ func TestLANOptionIsOffByDefaultAndBackCompatible(t *testing.T) {
 		t.Fatalf("%v %+v", err, again.Tunnel)
 	}
 }
+
+func TestParseExternal(t *testing.T) {
+	for in, want := range map[string]string{
+		"my.example.org:7878":    "my.example.org:7878",
+		" My.Example.ORG.:443 ":  "my.example.org:443",
+		"203.0.113.7:8080":       "203.0.113.7:8080",
+		"[2001:db8::1]:7878":     "[2001:db8::1]:7878",
+		"[2001:DB8:0:0::1]:7878": "[2001:db8::1]:7878",
+		"nas:7878":               "nas:7878",
+		"a-b.example.org:65535":  "a-b.example.org:65535",
+	} {
+		got, err := ParseExternal(in)
+		if err != nil || got != want {
+			t.Errorf("%q: %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{
+		"", "my.example.org", "my.example.org:", "my.example.org:0", "my.example.org:65536", "my.example.org:78x",
+		"http://my.example.org:7878", "my.example.org:7878/", "user@my.example.org:7878", "my.example.org:7878 x",
+		"2001:db8::1:7878", ":7878", "0.0.0.0:7878", "127.0.0.1:7878", "[::1]:7878", "-a.example.org:1",
+		"a..example.org:1", "ex ample.org:1", "ex_ample.org:1", "[fe80::1%eth0]:7878", "my.example.org:07878",
+	} {
+		if got, err := ParseExternal(in); err == nil {
+			t.Errorf("%q accepted as %q", in, got)
+		}
+	}
+}
+
+func TestExternalOption(t *testing.T) {
+	for _, tc := range []struct {
+		mode, listen, ext, lanAddr string
+		lan                        bool
+		want, bind                 string
+	}{
+		{TunnelQuick, "127.0.0.1:7878", "my.example.org:9000", "", false, "my.example.org:9000", "0.0.0.0:7878"},
+		{TunnelNamed, "127.0.0.1:7878", "my.example.org:9000", "", true, "my.example.org:9000", "0.0.0.0:7878"},
+		{TunnelQuick, "127.0.0.1:7878", "", "", false, "", "127.0.0.1:7878"},
+		// Without a tunnel it does nothing, and a value that is bad is off.
+		{TunnelDirect, "127.0.0.1:7878", "my.example.org:9000", "", false, "", "127.0.0.1:7878"},
+		{TunnelNone, "127.0.0.1:7878", "my.example.org:9000", "", false, "", "127.0.0.1:7878"},
+		{TunnelQuick, "127.0.0.1:7878", "http://my.example.org", "", false, "", "127.0.0.1:7878"},
+	} {
+		c := Config{ListenAddr: tc.listen, Tunnel: Tunnel{Mode: tc.mode, LAN: tc.lan, External: tc.ext}}
+		if c.ExternalAddr() != tc.want || c.BindAddr() != tc.bind {
+			t.Errorf("%+v: external %q bind %s", tc, c.ExternalAddr(), c.BindAddr())
+		}
+	}
+}
+
+func TestExternalOptionIsOffByDefaultAndBackCompatible(t *testing.T) {
+	t.Setenv("RCLD_CONFIG_DIR", t.TempDir())
+	t.Setenv("RCLD_DATA_DIR", t.TempDir())
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(c.Path())
+	if c.Tunnel.External != "" || strings.Contains(string(b), "external") {
+		t.Fatalf("on by default: %s", b)
+	}
+	c.Tunnel.External = "my.example.org:7878"
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load()
+	if err != nil || again.Tunnel.External != "my.example.org:7878" {
+		t.Fatalf("%v %+v", err, again.Tunnel)
+	}
+}

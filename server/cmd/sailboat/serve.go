@@ -97,13 +97,20 @@ func serve(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	srv := &http.Server{Handler: hub.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	nw := &network{ctx: ctx, stop: stop, cfg: cfg, srv: srv}
+	// The port may be open to the internet (tunnel.lan, tunnel.external):
+	// a connection must send its request quickly, in a small header, and
+	// an idle one is closed.
+	srv := &http.Server{
+		Handler: hub.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute,
+		MaxHeaderBytes: 32 << 10, ConnState: hub.ConnState,
+	}
+	hub.SetTunnelMode(cfg.Tunnel.Mode)
+	nw := &network{ctx: ctx, stop: stop, cfg: cfg, srv: srv, onMode: hub.SetTunnelMode}
 	nw.clearURL = func(r string) { hub.SetPublicEndpoint("", r) }
 	nw.onDirect = func(addrs []string) {
 		hub.SetDirect(addrs)
 		if len(addrs) > 0 {
-			log.Printf("lan: reachable directly at %s", strings.Join(addrs, ", "))
+			log.Printf("direct: reachable at %s", strings.Join(addrs, ", "))
 		}
 	}
 	nw.onURL = func(tunnelCtx context.Context, r, u string) {
@@ -192,9 +199,11 @@ type statusInfo struct {
 	ServerID  string `json:"serverId"`
 	PublicURL string `json:"publicUrl"`
 	// Direct are the addresses on the server's own network (LAN option).
-	Direct   []string `json:"direct,omitempty"`
-	Listen   string   `json:"listen"`
-	Tunnel   string   `json:"tunnel"`
+	Direct []string `json:"direct,omitempty"`
+	// External is the address told for the router's port forward.
+	External string `json:"external,omitempty"`
+	Listen   string `json:"listen"`
+	Tunnel   string `json:"tunnel"`
 	Sessions []struct {
 		ID, Title, State, Cwd string
 	} `json:"sessions"`
@@ -236,7 +245,7 @@ func control(ctx context.Context, req ipc.Request, nw *network, hub *api.Hub, mg
 		return struct{}{}, nw.reload()
 	case ipc.OpInfo:
 		listen, mode := nw.addr()
-		s := statusInfo{Version: version, ServerID: hub.ServerID(), PublicURL: hub.PublicURL(), Direct: hub.Direct(), Listen: listen, Tunnel: mode, Devices: len(hub.Store.Devices())}
+		s := statusInfo{Version: version, ServerID: hub.ServerID(), PublicURL: hub.PublicURL(), Direct: hub.Direct(), External: nw.external(), Listen: listen, Tunnel: mode, Devices: len(hub.Store.Devices())}
 		for _, x := range mgr.List(protoListAll) {
 			if x.State != "exited" {
 				s.Sessions = append(s.Sessions, struct{ ID, Title, State, Cwd string }{x.ID, x.Title, x.State, x.Cwd})

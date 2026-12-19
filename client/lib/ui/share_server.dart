@@ -41,6 +41,12 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
   /// Devices on this network connect directly too (beside the internet or
   /// the own domain).
   bool _lan = false;
+
+  /// The address a router's port forward gives this computer, as typed, and
+  /// as saved.
+  final _ext = TextEditingController();
+  String _extSaved = '';
+  String? _extError;
   Timer? _tick;
 
   /// The own-domain form: open while the domain is being chosen, before it
@@ -72,6 +78,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
     _tick?.cancel();
     _host.dispose();
     _token.dispose();
+    _ext.dispose();
     super.dispose();
   }
 
@@ -81,10 +88,12 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
       final d = await LocalServer.domain();
       final service = await LocalServer.url();
       final lan = await LocalServer.lan();
+      final ext = await LocalServer.external();
       if (!mounted) return;
       setState(() {
         _share = s;
         _lan = lan;
+        _ext.text = _extSaved = ext;
         _host.text = d.hostname;
         _hasToken = d.hasToken;
         _service = service;
@@ -194,6 +203,32 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
       // The tunnel is not restarted by this, nor any connection dropped.
       await LocalServer.setShare(share, lan: on);
       if (mounted) setState(() => _lan = on);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted) _changed();
+  }
+
+  Future<void> _setExternal() async {
+    final share = _share;
+    if (share == null || _busy) return;
+    final text = _ext.text.trim();
+    final addr = text.isEmpty ? '' : LocalServer.parseExternal(text);
+    if (addr == null) {
+      setState(() => _extError = 'my.example.org:7878 처럼 http:// 없이 포트까지 입력하세요.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _extError = null;
+    });
+    try {
+      // Nor is the tunnel restarted by this, or any connection dropped.
+      await LocalServer.setShare(share, external: addr);
+      if (mounted) setState(() => _ext.text = _extSaved = addr);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
@@ -376,6 +411,39 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
                 subtitle: const Text('집이나 사무실에서는 Cloudflare를 거치지 않고 더 빠르게 연결합니다. 밖에서는 지금처럼 접속됩니다.'),
                 value: _lan,
                 onChanged: _busy ? null : (v) => unawaited(_setLan(v)),
+              ),
+            if (!_domainForm && (_share == LocalShare.internet || _share == LocalShare.domain))
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _ext,
+                        enabled: !_busy,
+                        onChanged: (_) => setState(() => _extError = null),
+                        onSubmitted: (_) => unawaited(_setExternal()),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          labelText: '외부 직접 연결 주소 (선택)',
+                          hintText: 'my.example.org:7878',
+                          errorText: _extError,
+                          helperText: '공유기가 이 포트를 ${LocalServer.thisComputer}로 포워딩하면 밖에서도 먼저 접속합니다.',
+                          helperMaxLines: 2,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: TextButton(
+                        onPressed: _busy || _ext.text.trim() == _extSaved ? null : () => unawaited(_setExternal()),
+                        child: const Text('적용'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
           ],
           const SizedBox(height: 20),

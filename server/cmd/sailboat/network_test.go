@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -267,6 +268,173 @@ func TestNetworkReloadLANKeepsConnectionsAndTunnel(t *testing.T) {
 	if got := startCount(); got != 1 {
 		t.Fatalf("cloudflared was started %d times; the LAN option must not restart it", got)
 	}
+	n.mu.Lock()
+	if n.endTunnel != nil {
+		n.endTunnel()
+	}
+	n.mu.Unlock()
+}
+
+// The external address (a router's port forward) is told with or without
+// the LAN's, binds the port on every address, and, like the LAN option,
+// applies without restarting the tunnel or dropping a connection.
+func TestNetworkReloadExternalKeepsConnectionsAndTunnel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake cloudflared uses a shell script")
+	}
+	t.Setenv("RCLD_CONFIG_DIR", t.TempDir())
+	t.Setenv("RCLD_DATA_DIR", t.TempDir())
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := ln.Addr().String()
+	_, port, _ := net.SplitHostPort(address)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			kind, data, err := conn.Read(r.Context())
+			if err != nil || conn.Write(r.Context(), kind, data) != nil {
+				return
+			}
+		}
+	})}
+	defer srv.Close()
+
+	dir := t.TempDir()
+	starts := filepath.Join(dir, "starts")
+	fake := filepath.Join(dir, "cloudflared")
+	script := "#!/bin/sh\necho x >> " + starts + "\necho https://test-tunnel.trycloudflare.com >&2\nexec sleep 30\n"
+	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var direct [][]string
+	var modes []string
+	n := &network{ctx: ctx, stop: cancel, cfg: cfg, srv: srv,
+		onURL:  func(context.Context, string, string) {},
+		onMode: func(m string) { mu.Lock(); modes = append(modes, m); mu.Unlock() },
+		onDirect: func(a []string) {
+			mu.Lock()
+			direct = append(direct, a)
+			mu.Unlock()
+		},
+		interfaces: func() []lan.Iface {
+			return []lan.Iface{{Name: "eth0", Up: true, Addrs: []netip.Addr{netip.MustParseAddr("192.168.0.5")}}}
+		},
+	}
+	n.serveLocked(ln, address)
+
+	reload := func(lanOn bool, external string) error {
+		t.Helper()
+		next, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		next.ListenAddr = address
+		next.Tunnel = config.Tunnel{Mode: config.TunnelQuick, CloudflaredPath: fake, LAN: lanOn, External: external}
+		if err := next.Save(); err != nil {
+			t.Fatal(err)
+		}
+		return n.reload()
+	}
+	mustReload := func(lanOn bool, external string) {
+		t.Helper()
+		if err := reload(lanOn, external); err != nil {
+			t.Fatalf("reload lan=%v external=%q: %v", lanOn, external, err)
+		}
+	}
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("timed out: %s", what)
+			}
+		}
+	}
+	lastDirect := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(direct) == 0 {
+			return "<none>"
+		}
+		return strings.Join(direct[len(direct)-1], ",")
+	}
+	startCount := func() int {
+		b, _ := os.ReadFile(starts)
+		return len(b) / 2
+	}
+	mustReload(false, "")
+	waitFor("cloudflared started", func() bool { return startCount() == 1 })
+	conn, _, err := websocket.Dial(ctx, "ws://"+address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	echo := func(msg string) {
+		t.Helper()
+		if err := conn.Write(ctx, websocket.MessageText, []byte(msg)); err != nil {
+			t.Fatal(err)
+		}
+		if _, data, err := conn.Read(ctx); err != nil || string(data) != msg {
+			t.Fatalf("WebSocket %q: %q, %v", msg, data, err)
+		}
+	}
+
+	// External alone: no LAN addresses are told, the port is open.
+	mustReload(false, "My.Example.org:8443")
+	if l, _ := n.addr(); l != "0.0.0.0:"+port {
+		t.Fatalf("listening on %s", l)
+	}
+	if got := n.external(); got != "my.example.org:8443" {
+		t.Fatalf("external %q", got)
+	}
+	waitFor("external told", func() bool { return lastDirect() == "my.example.org:8443" })
+	echo("external")
+	// Beside the LAN: the LAN's first.
+	mustReload(true, "my.example.org:8443")
+	waitFor("both told", func() bool { return lastDirect() == "192.168.0.5:"+port+",my.example.org:8443" })
+	// The LAN off: the external stays and the port stays open.
+	mustReload(false, "my.example.org:8443")
+	waitFor("external only", func() bool { return lastDirect() == "my.example.org:8443" })
+	if l, _ := n.addr(); l != "0.0.0.0:"+port {
+		t.Fatalf("listening on %s", l)
+	}
+	echo("lan off")
+	// A bad address is refused and changes nothing.
+	if err := reload(false, "https://my.example.org:8443"); err == nil {
+		t.Fatal("a url was accepted")
+	}
+	if n.external() != "my.example.org:8443" {
+		t.Fatal("a refused reload changed the address")
+	}
+	// Off again: back to loopback, nothing told.
+	mustReload(false, "")
+	waitFor("told none", func() bool { return lastDirect() == "" })
+	if l, _ := n.addr(); l != address {
+		t.Fatalf("listening on %s", l)
+	}
+	echo("off")
+	time.Sleep(200 * time.Millisecond)
+	if got := startCount(); got != 1 {
+		t.Fatalf("cloudflared was started %d times; the external address must not restart it", got)
+	}
+	mu.Lock()
+	if len(modes) != 1 || modes[0] != config.TunnelQuick {
+		t.Fatalf("mode told %v", modes)
+	}
+	mu.Unlock()
 	n.mu.Lock()
 	if n.endTunnel != nil {
 		n.endTunnel()

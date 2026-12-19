@@ -18,7 +18,13 @@ abstract final class LocalServer {
   static String get thisComputer => _win ? '이 PC' : '이 Mac';
 
   static String get _home => Platform.environment[_win ? 'USERPROFILE' : 'HOME'] ?? '';
-  static String get _root => _win
+  /// A folder to keep the config in instead (tests).
+  @visibleForTesting
+  static String? rootForTesting;
+
+  static String get _root => rootForTesting ?? _root0;
+
+  static String get _root0 => _win
       ? [
           Platform.environment['LOCALAPPDATA'] ?? [_home, 'AppData', 'Local'].join(_sep),
           'remote-cl',
@@ -231,6 +237,38 @@ abstract final class LocalServer {
     return t is Map && t['lan'] == true && (t['mode'] == 'quick' || t['mode'] == 'named');
   }
 
+  /// The address a router's port forward gives this server (tunnel.external),
+  /// or "".
+  static Future<String> external() async {
+    final t = (await _readConfig())['tunnel'];
+    return t is Map ? '${t['external'] ?? ''}' : '';
+  }
+
+  /// [s] as "host:port" in the way sailboat reads it (a host name or an IP
+  /// address and a port, no scheme; an IPv6 address in brackets), or null.
+  static String? parseExternal(String s) {
+    s = s.trim();
+    final m = RegExp(r'^(\[[0-9a-fA-F:.]+\]|[^\s:/@?#\[\]]+):(\d{1,5})$').firstMatch(s);
+    if (m == null) return null;
+    final port = int.parse(m[2]!);
+    if (port < 1 || port > 65535 || m[2]!.length > 1 && m[2]!.startsWith('0')) return null;
+    var host = m[1]!.toLowerCase();
+    if (host.startsWith('[')) {
+      final inner = host.substring(1, host.length - 1);
+      return inner == '::1' || inner == '::' || !inner.contains(':') ? null : '$host:$port';
+    }
+    if (host.endsWith('.')) host = host.substring(0, host.length - 1);
+    final ip = RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(host);
+    if (ip) {
+      final o = host.split('.').map(int.parse).toList();
+      if (o.any((x) => x > 255) || o[0] == 0 || o[0] == 127 || o[0] >= 224) return null;
+      return '$host:$port';
+    }
+    final label = RegExp(r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$');
+    if (host.length > 253 || !host.split('.').every(label.hasMatch)) return null;
+    return '$host:$port';
+  }
+
   /// The own-domain tunnel in the config, to fill in the form with: its
   /// hostname, and whether a token is saved.
   static Future<({String hostname, bool hasToken})> domain() async {
@@ -306,13 +344,16 @@ abstract final class LocalServer {
   /// A tunnel uses [rendezvous] if one has not been configured yet; the own
   /// domain uses [hostname] and [token], or those saved before.
   /// With [lan] (for the internet and the own domain; null keeps what the
-  /// config has) devices on this network also connect directly.
+  /// config has) devices on this network also connect directly. [external]
+  /// is the address a router forwards to this server ("" for none, null
+  /// keeps what the config has).
   static Future<void> setShare(
     LocalShare mode, {
     String? rendezvous,
     String? hostname,
     String? token,
     bool? lan,
+    String? external,
   }) async {
     if (_switchingShare) throw const LocalServerException('공유 방식 변경이 진행 중입니다.');
     if ((mode == LocalShare.internet || mode == LocalShare.domain) && cloudflared() == null) {
@@ -326,7 +367,7 @@ abstract final class LocalServer {
     try {
       await _starting;
       final previous = await _config.exists() ? await _config.readAsString() : null;
-      if (!await _writeConfig(mode: mode, rendezvous: rendezvous, hostname: hostname, token: token, lan: lan)) return;
+      if (!await _writeConfig(mode: mode, rendezvous: rendezvous, hostname: hostname, token: token, lan: lan, external: external)) return;
       final changed = await _config.readAsString();
       try {
         if (await running() || await _listening()) {
@@ -406,6 +447,7 @@ abstract final class LocalServer {
     String? hostname,
     String? token,
     bool? lan,
+    String? external,
   }) async {
     final cfg = await _readConfig();
     final before = jsonEncode(cfg);
@@ -464,11 +506,25 @@ abstract final class LocalServer {
     } else {
       tunnel.remove('lan');
     }
+    // The external address is kept through every change of mode (sailboat
+    // ignores it where it means nothing), so that coming back finds it.
+    if (external != null) {
+      if (external.isEmpty) {
+        tunnel.remove('external');
+      } else {
+        tunnel['external'] = external;
+      }
+    }
     cfg['tunnel'] = tunnel;
     if (jsonEncode(cfg) == before) return false;
     await _saveConfig('${const JsonEncoder.withIndent('  ').convert(cfg)}\n');
     return true;
   }
+
+  /// [_writeConfig], for tests.
+  @visibleForTesting
+  static Future<bool> writeConfigForTesting({LocalShare? mode, bool? lan, String? external}) =>
+      _writeConfig(mode: mode, lan: lan, external: external);
 
   static Future<void> _saveConfig(String text) async {
     final file = _config;

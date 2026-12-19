@@ -540,6 +540,10 @@ func (h *Hub) webApp() fs.FS {
 // serveShare serves the shared page at /share and what it loads under
 // /share/.
 func (h *Hub) serveShare(w http.ResponseWriter, r *http.Request) {
+	if h.viaDirect(r) {
+		http.NotFound(w, r)
+		return
+	}
 	// The token is in the URL's fragment: it must not leak to other sites.
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -572,6 +576,19 @@ func (h *Hub) serveShare(w http.ResponseWriter, r *http.Request) {
 // false, "error": …}, and from then on it is the app's protocol, one JSON
 // message per frame.
 func (h *Hub) serveShareWS(w http.ResponseWriter, r *http.Request) {
+	if h.viaDirect(r) {
+		http.NotFound(w, r)
+		return
+	}
+	g := h.guard()
+	src, limited := sourceOf(r)
+	done, ok := g.begin(src, limited)
+	if !ok {
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "too many connections", http.StatusTooManyRequests)
+		return
+	}
+	defer done()
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// The token is what lets a browser in, from whatever page.
 		InsecureSkipVerify: true,
@@ -579,19 +596,27 @@ func (h *Hub) serveShareWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	ws.SetReadLimit(1 << 20)
+	ws.SetReadLimit(preAuthLimit)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	hctx, hcancel := context.WithTimeout(ctx, 15*time.Second)
+	blocked := limited && g.blocked(src)
+	hctx, hcancel := context.WithTimeout(ctx, h.handshakeTimeout())
 	_, b, err := ws.Read(hctx)
 	var hello struct {
 		Token string `json:"token"`
 	}
+	malformed := false
 	if err == nil {
-		err = json.Unmarshal(b, &hello)
+		if err = json.Unmarshal(b, &hello); err != nil {
+			malformed = true
+		}
 	}
-	share, ok := h.Store.ShareByToken(hello.Token)
+	var share store.Share
+	if blocked {
+		hello.Token = "" // no token is tried from a source that failed too often
+	}
+	share, ok = h.Store.ShareByToken(hello.Token)
 	if err == nil {
 		reply := map[string]any{"ok": ok, "name": h.Name()}
 		if !ok {
@@ -601,10 +626,15 @@ func (h *Hub) serveShareWS(w http.ResponseWriter, r *http.Request) {
 		err = ws.Write(hctx, websocket.MessageText, rb)
 	}
 	hcancel()
+	done()
+	if limited && !blocked && (malformed || (err == nil && !ok)) {
+		g.fail(src)
+	}
 	if err != nil || !ok {
 		ws.Close(websocket.StatusPolicyViolation, "not shared")
 		return
 	}
+	ws.SetReadLimit(1 << 20)
 	device := store.Device{ID: "web:" + hex.EncodeToString(randomToken(6)), Name: "웹 손님", Guest: true, Shares: []string{share.ID}}
 	log.Printf("api: a browser opened share %s (%s %s) from %s", share.ID, share.Kind, share.TargetID, r.RemoteAddr)
 	c := h.newClient(ctx, cancel, webLink{ws}, device)

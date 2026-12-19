@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -82,6 +85,67 @@ type Tunnel struct {
 	// no tunnel or already are the direct address). The server then listens
 	// on every address, and the tunnel keeps reaching it on loopback.
 	LAN bool `json:"lan,omitempty"`
+	// External is an address ("host:port", e.g. "my.example.org:7878") that
+	// reaches this server from outside through a port forward on the
+	// router, told to the owner's devices as the LAN addresses are (quick
+	// and named only). Empty means off. The outer port may differ from the
+	// one the server listens on.
+	External string `json:"external,omitempty"`
+}
+
+// ParseExternal checks an external address and returns it in its usual
+// spelling: a host name or an IP address, and a port, without a scheme
+// (an IPv6 address in brackets).
+func ParseExternal(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", errors.New("empty address")
+	}
+	if strings.Contains(s, "://") || strings.ContainsAny(s, "/@ ?#") {
+		return "", fmt.Errorf("%q: give host:port only, without http:// or a path", s)
+	}
+	host, port, err := net.SplitHostPort(s)
+	if err != nil {
+		return "", fmt.Errorf("%q is not host:port (an IPv6 address goes in brackets: [2001:db8::1]:7878)", s)
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return "", fmt.Errorf("%q: the port must be 1-65535", port)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		if ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() || ip.Zone() != "" {
+			return "", fmt.Errorf("%s cannot be reached from outside", host)
+		}
+		return net.JoinHostPort(ip.String(), port), nil
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if len(host) > 253 || host == "" {
+		return "", fmt.Errorf("%q is not a host name", host)
+	}
+	for _, l := range strings.Split(host, ".") {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return "", fmt.Errorf("%q is not a host name", host)
+		}
+		for _, r := range l {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return "", fmt.Errorf("%q is not a host name", host)
+			}
+		}
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+// ExternalAddr is the external address, when it is on and valid: the
+// option, in a mode where it applies. A value that does not parse is off.
+func (c *Config) ExternalAddr() string {
+	if c.Tunnel.External == "" || (c.Tunnel.Mode != TunnelQuick && c.Tunnel.Mode != TunnelNamed) {
+		return ""
+	}
+	a, err := ParseExternal(c.Tunnel.External)
+	if err != nil {
+		return ""
+	}
+	return a
 }
 
 // LANEnabled says whether the direct LAN address is on: the option, in a
@@ -91,9 +155,9 @@ func (c *Config) LANEnabled() bool {
 }
 
 // BindAddr is the address the HTTP server listens on: ListenAddr, or with
-// the LAN on, the same port on every IPv4 address.
+// the LAN or the external address on, the same port on every IPv4 address.
 func (c *Config) BindAddr() string {
-	if !c.LANEnabled() {
+	if !c.LANEnabled() && c.ExternalAddr() == "" {
 		return c.ListenAddr
 	}
 	_, port, err := net.SplitHostPort(c.ListenAddr)

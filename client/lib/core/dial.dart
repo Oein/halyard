@@ -15,6 +15,41 @@ class Dialed<T> {
   final String url;
 }
 
+/// Whether a direct address ("host:port" or a url) is on a network of the
+/// server's own, as a private, shared (Tailscale, carrier-grade NAT),
+/// link-local or loopback address, or a local name, is; any other, such as
+/// a name or public address forwarded through a router, is reached from
+/// outside. Told from the address alone, which is all the app knows of it.
+bool isSameNetwork(String address) {
+  var host = Uri.tryParse(directUrl(address))?.host.toLowerCase() ?? '';
+  if (host.endsWith('.')) host = host.substring(0, host.length - 1);
+  if (host.isEmpty) return false;
+  final v4 = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$').firstMatch(host);
+  if (v4 != null) {
+    final a = int.parse(v4[1]!), b = int.parse(v4[2]!);
+    return a == 10 ||
+        a == 127 ||
+        (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168) ||
+        (a == 169 && b == 254) ||
+        (a == 100 && b >= 64 && b <= 127);
+  }
+  if (host.contains(':')) {
+    final first = int.tryParse(host.split(':').first.isEmpty ? '0' : host.split(':').first, radix: 16) ?? 0xffff;
+    return host == '::1' || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80;
+  }
+  return !host.contains('.') || host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.home.arpa');
+}
+
+/// How a connection that was made to [url] by [route] is called.
+String routeLabel(LinkRoute route, String url) => switch (route) {
+  LinkRoute.tunnel => 'Cloudflare 터널',
+  LinkRoute.lan => isSameNetwork(url) ? '같은 네트워크로 직접' : '직접 연결',
+};
+
+/// [url] as the "host:port" it is shown as.
+String hostPort(String url) => url.replaceFirst(RegExp(r'^https?://'), '').replaceFirst(RegExp(r'/+$'), '');
+
 /// The address a direct "host:port" is dialed at.
 String directUrl(String hostPort) => hostPort.contains('://') ? hostPort : 'http://$hostPort';
 
