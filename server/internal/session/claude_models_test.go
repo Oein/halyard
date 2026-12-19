@@ -99,9 +99,9 @@ func TestModelsOldKeptOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Make the entry old; the old list is given at once, and kept after a failed refresh.
-	key := modelsKey(bin, "")
+	key := protoAccount("")
 	m.models.mu.Lock()
-	m.models.entries[key] = modelEntry{At: time.Now().Add(-2 * modelsOld), Models: m.models.entries[key].Models}
+	m.models.entries[key] = modelEntry{At: time.Now().Add(-2 * modelsOld), By: claudeStamp(bin), Models: m.models.entries[key].Models}
 	m.models.mu.Unlock()
 	fail.Store(true)
 	l, err := m.claudeModelList(context.Background(), bin, "")

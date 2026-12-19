@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'theme.dart';
 import 'widgets.dart';
@@ -117,7 +118,9 @@ class ChoiceRow extends StatefulWidget {
 }
 
 class _ChoiceRowState extends State<ChoiceRow> {
-  bool _focused = false;
+  /// Focused by a key: opened by a click or a tap, the row in effect is
+  /// marked enough without an outline.
+  bool _keyed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -137,66 +140,72 @@ class _ChoiceRowState extends State<ChoiceRow> {
       onTap: widget.onTap,
       child: Opacity(
         opacity: enabled ? 1 : 0.5,
-        child: Material(
-          color: current ? p.select : Colors.transparent,
-          child: InkWell(
-            autofocus: widget.autofocus,
-            onTap: widget.onTap,
-            hoverColor: p.hover,
-            focusColor: p.hover,
-            onFocusChange: (f) => setState(() => _focused = f),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
-                // A focused row has an outline, not only a tint.
-                border: Border.all(color: _focused ? p.accent : Colors.transparent, width: 2),
-              ),
-              child: Row(
-                children: [
-                  if (widget.current != null)
-                    SizedBox(
-                      width: 28,
-                      child: current ? Icon(Icons.check, size: 18, color: p.accent) : null,
-                    ),
-                  if (widget.leading != null) Padding(padding: const EdgeInsets.only(right: 10), child: widget.leading),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          widget.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: current ? FontWeight.w700 : FontWeight.w500,
-                          ),
-                        ),
-                        if (widget.subtitle != null && widget.subtitle!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              widget.subtitle!,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+          child: Material(
+            color: current ? p.select : Colors.transparent,
+            borderRadius: rowRadius,
+            child: InkWell(
+              autofocus: widget.autofocus,
+              onTap: widget.onTap,
+              borderRadius: rowRadius,
+              hoverColor: p.hover,
+              focusColor: p.hover,
+              onFocusChange: (f) => setState(() => _keyed = f && HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                // A row focused from the keyboard has an outline, not only a tint.
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: rowRadius,
+                  border: Border.all(color: _keyed ? p.accent : Colors.transparent, width: 1.5),
+                ),
+                child: Row(
+                  children: [
+                    if (widget.current != null)
+                      SizedBox(
+                        width: 28,
+                        child: current ? Icon(Icons.check, size: 18, color: p.accent) : null,
+                      ),
+                    if (widget.leading != null) Padding(padding: const EdgeInsets.only(right: 10), child: widget.leading),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: current ? FontWeight.w700 : FontWeight.w500,
                             ),
                           ),
-                      ],
-                    ),
-                  ),
-                  if (current)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: Text(
-                        widget.selectedLabel,
-                        style: theme.textTheme.bodySmall?.copyWith(color: p.accent, fontWeight: FontWeight.w600),
+                          if (widget.subtitle != null && widget.subtitle!.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                widget.subtitle!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  if (widget.trailing != null)
-                    Padding(padding: const EdgeInsets.only(left: 8), child: widget.trailing),
-                ],
+                    if (current)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Text(
+                          widget.selectedLabel,
+                          style: theme.textTheme.bodySmall?.copyWith(color: p.accent, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    if (widget.trailing != null)
+                      Padding(padding: const EdgeInsets.only(left: 8), child: widget.trailing),
+                  ],
+                ),
               ),
             ),
           ),

@@ -17,14 +17,15 @@ import (
 
 	"remotecl/server/internal/agents"
 	"remotecl/server/internal/claude"
+	"remotecl/server/internal/config"
 	"remotecl/server/internal/proto"
 )
 
 // The models Claude Code offers come from its "initialize" control request
 // (no prompt, no model turn). Asking takes seconds, and much longer on a
-// busy machine, so the answer is kept per account and claude binary: given
-// at once, refreshed in the background when old, kept when a refresh fails,
-// and saved to the data dir so a restart does not lose it.
+// busy machine, so the answer is kept per account: given at once, refreshed
+// in the background when old or from another claude, kept when a refresh
+// fails, and saved to the data dir so a restart does not lose it.
 
 const (
 	modelsOld     = 6 * time.Hour
@@ -33,14 +34,15 @@ const (
 
 type modelEntry struct {
 	At     time.Time           `json:"at"`
+	By     string              `json:"by"` // the claude asked (claudeStamp)
 	Models []proto.ModelChoice `json:"models"`
 }
 
 type claudeModelCache struct {
 	mu      sync.Mutex
 	loaded  bool
-	entries map[string]modelEntry
-	flights map[string]*modelFlight // fetches under way, by key
+	entries map[string]modelEntry   // by account (as in the protocol)
+	flights map[string]*modelFlight // fetches under way, by account
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -65,10 +67,10 @@ func (m *Manager) closeModels() {
 	c.wg.Wait()
 }
 
-// modelsKey names what the list depends on: the account and the claude
-// binary (its path and, as a version, its size and mtime).
-func modelsKey(path, account string) string {
-	key := path + "|" + account
+// claudeStamp tells one claude from another: its path and, as a version,
+// its size and mtime.
+func claudeStamp(path string) string {
+	key := path
 	if fi, err := os.Stat(path); err == nil {
 		key += fmt.Sprintf("|%d|%d", fi.Size(), fi.ModTime().Unix())
 	}
@@ -98,9 +100,8 @@ func (m *Manager) saveModels(entries map[string]modelEntry) {
 	if err != nil {
 		return
 	}
-	tmp := m.modelsFile() + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, m.modelsFile())
+	if err := config.WriteFileAtomic(m.modelsFile(), b, 0o600); err != nil {
+		log.Printf("claude models: %v", err)
 	}
 }
 
@@ -109,11 +110,11 @@ func (m *Manager) saveModels(entries map[string]modelEntry) {
 // the fetch (shared by whoever asks) until ctx ends.
 func (m *Manager) claudeModelList(ctx context.Context, path, account string) ([]proto.ModelChoice, error) {
 	c := &m.models
-	key := modelsKey(path, account)
+	key, by := protoAccount(account), claudeStamp(path)
 	c.mu.Lock()
 	m.loadModels()
 	e, have := c.entries[key]
-	fl := m.startModelFetch(key, path, account, !have || time.Since(e.At) > modelsOld)
+	fl := m.startModelFetch(key, by, path, account, !have || e.By != by || time.Since(e.At) > modelsOld)
 	c.mu.Unlock()
 	if have {
 		return e.Models, nil
@@ -136,7 +137,7 @@ func (m *Manager) claudeModelList(ctx context.Context, path, account string) ([]
 
 // startModelFetch returns the fetch of key under way, starting one when
 // want; c.mu is held. Nil: none, or the manager is closed.
-func (m *Manager) startModelFetch(key, path, account string, want bool) *modelFlight {
+func (m *Manager) startModelFetch(key, by, path, account string, want bool) *modelFlight {
 	c := &m.models
 	if fl := c.flights[key]; fl != nil {
 		return fl
@@ -165,7 +166,7 @@ func (m *Manager) startModelFetch(key, path, account string, want bool) *modelFl
 		delete(c.flights, key)
 		fl.err = err
 		if err == nil && len(list) > 0 {
-			c.entries[key] = modelEntry{At: time.Now(), Models: list}
+			c.entries[key] = modelEntry{At: time.Now(), By: by, Models: list}
 			if !c.closed {
 				m.saveModels(c.entries)
 			}

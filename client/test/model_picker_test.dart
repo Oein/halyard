@@ -60,6 +60,13 @@ void main() {
     expect(currentModelIndex(_list, 'claude-opus-5-5'), 1);
     expect(currentModelIndex(_list, 'claude-opus-5-5[1m]'), 1);
     expect(currentModelIndex(_list, 'default'), 0);
+    const long = [
+      ModelChoice(id: 'sonnet', name: 'Sonnet', resolvedModel: 'claude-sonnet-5-5'),
+      ModelChoice(id: 'sonnet[1m]', name: 'Sonnet 1M', resolvedModel: 'claude-sonnet-5-5[1m]'),
+    ];
+    expect(currentModelIndex(long, 'sonnet[1m]'), 1);
+    expect(currentModelIndex(long, 'claude-sonnet-5-5[1m]'), 1);
+    expect(currentModelIndex(long, 'claude-sonnet-5-5'), 0);
     expect(currentModelIndex(_list, ''), 0);
     expect(currentModelIndex(_list, 'claude-opus-4-1'), 3);
     expect(currentModelIndex(_list, 'nothing'), -1);

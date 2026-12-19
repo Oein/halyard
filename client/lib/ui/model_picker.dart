@@ -14,8 +14,15 @@ String _bare(String id) => id.replaceFirst(RegExp(r'\[[^\]]*\]$'), '').trim();
 int currentModelIndex(List<ModelChoice> choices, String current) {
   final now = _bare(current);
   if (now.isEmpty) return choices.indexWhere((c) => c.id == 'default');
-  final exact = choices.indexWhere((c) => c.id == current || _bare(c.id) == now);
-  if (exact >= 0) return exact;
+  // As it is written first: "sonnet[1m]" may be listed beside "sonnet".
+  for (final same in <bool Function(ModelChoice)>[
+    (c) => c.id == current,
+    (c) => c.id != 'default' && c.resolvedModel == current,
+    (c) => _bare(c.id) == now,
+  ]) {
+    final i = choices.indexWhere(same);
+    if (i >= 0) return i;
+  }
   final byFull = [
     for (var i = 0; i < choices.length; i++)
       if (choices[i].resolvedModel != null && _bare(choices[i].resolvedModel!) == now) i,
