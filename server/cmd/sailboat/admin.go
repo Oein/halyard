@@ -117,6 +117,9 @@ func status() error {
 	}
 	fmt.Printf("sailboat %s, server id %s\n", s.Version, s.ServerID)
 	fmt.Printf("listening on %s, tunnel %s, public URL %s\n", s.Listen, s.Tunnel, orNone(s.PublicURL))
+	if len(s.Direct) > 0 {
+		fmt.Printf("direct on this network: %s\n", strings.Join(s.Direct, ", "))
+	}
 	fmt.Printf("%d paired device(s), %d running session(s)\n", s.Devices, len(s.Sessions))
 	for _, x := range s.Sessions {
 		fmt.Printf("  %s  %-8s %s  (%s)\n", x.ID[:8], x.State, x.Title, x.Cwd)

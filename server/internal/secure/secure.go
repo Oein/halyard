@@ -158,6 +158,9 @@ type PairURI struct {
 	Name       string // human-readable server name
 	ServerID   string
 	Rendezvous string // optional rendezvous base URL
+	// LAN are the server's addresses on its own network ("host:port"), for
+	// the owner's device to try before URL. Older apps ignore them.
+	LAN []string
 }
 
 func (u PairURI) String() string {
@@ -171,6 +174,9 @@ func (u PairURI) String() string {
 	q.Set("id", u.ServerID)
 	if u.Rendezvous != "" {
 		q.Set("r", u.Rendezvous)
+	}
+	if len(u.LAN) > 0 {
+		q.Set("l", strings.Join(u.LAN, ","))
 	}
 	return "rcl://pair?" + q.Encode()
 }
@@ -186,6 +192,9 @@ func ParsePairURI(s string) (PairURI, error) {
 		return PairURI{}, errors.New("pairing link has a bad key")
 	}
 	u := PairURI{URL: q.Get("u"), PublicKey: k, Code: q.Get("c"), Name: q.Get("n"), ServerID: q.Get("id"), Rendezvous: q.Get("r")}
+	if l := q.Get("l"); l != "" {
+		u.LAN = strings.Split(l, ",")
+	}
 	if u.URL == "" {
 		return PairURI{}, errors.New("pairing link has no url")
 	}

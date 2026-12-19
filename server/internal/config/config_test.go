@@ -67,3 +67,51 @@ func TestClaudeGivesUpWhenItStaysGone(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestLANOption(t *testing.T) {
+	for _, tc := range []struct {
+		mode, listen  string
+		lan           bool
+		enabled       bool
+		bind, service string
+	}{
+		{TunnelQuick, "127.0.0.1:7878", false, false, "127.0.0.1:7878", "127.0.0.1:7878"},
+		{TunnelQuick, "127.0.0.1:7878", true, true, "0.0.0.0:7878", "127.0.0.1:7878"},
+		{TunnelNamed, "127.0.0.1:9000", true, true, "0.0.0.0:9000", "127.0.0.1:9000"},
+		{TunnelNamed, "0.0.0.0:9000", true, true, "0.0.0.0:9000", "127.0.0.1:9000"},
+		// Direct and none have no tunnel to be beside: the option does nothing.
+		{TunnelDirect, "127.0.0.1:7878", true, false, "127.0.0.1:7878", "127.0.0.1:7878"},
+		{TunnelNone, "127.0.0.1:7878", true, false, "127.0.0.1:7878", "127.0.0.1:7878"},
+	} {
+		c := Config{ListenAddr: tc.listen, Tunnel: Tunnel{Mode: tc.mode, LAN: tc.lan}}
+		if c.LANEnabled() != tc.enabled || c.BindAddr() != tc.bind || c.ServiceAddr() != tc.service {
+			t.Errorf("%+v: enabled %v bind %s service %s", tc, c.LANEnabled(), c.BindAddr(), c.ServiceAddr())
+		}
+	}
+}
+
+// Configs written before the option have none, and a config without it is
+// written without it.
+func TestLANOptionIsOffByDefaultAndBackCompatible(t *testing.T) {
+	t.Setenv("RCLD_CONFIG_DIR", t.TempDir())
+	t.Setenv("RCLD_DATA_DIR", t.TempDir())
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Tunnel.LAN {
+		t.Fatal("on by default")
+	}
+	b, _ := os.ReadFile(c.Path())
+	if strings.Contains(string(b), "lan") {
+		t.Fatalf("saved config mentions it: %s", b)
+	}
+	c.Tunnel.LAN = true
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load()
+	if err != nil || !again.Tunnel.LAN {
+		t.Fatalf("%v %+v", err, again.Tunnel)
+	}
+}

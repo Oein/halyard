@@ -119,6 +119,12 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 - 데몬은 loopback에서만 수신합니다(direct 모드 제외). cloudflared가 아웃바운드 연결로 외부에 노출합니다.
   - `quick`: `*.trycloudflare.com`, 계정 불필요
   - `named`: 토큰과 고정 호스트 이름
+- **LAN 직접 연결** (`tunnel.lan`, `quick`·`named`와 함께만, 기본 꺼짐):
+  - 서버는 `listenAddr`의 포트를 `0.0.0.0`에서 받고(`Config.BindAddr`), cloudflared는 계속 `127.0.0.1`로 닿습니다(`Config.ServiceAddr`). 훅은 유닉스 소켓과 `127.0.0.1` TCP로만 받으므로(`ipc.ServeTCP`는 loopback이 아닌 주소를 거부) LAN에서는 닿지 않습니다.
+  - `internal/lan`이 사설 IPv4와 Tailscale(`100.64/10`) 주소를 10초마다 읽어 바뀌면 `Hub.SetDirect`로 알립니다. docker·veth·브리지 같은 가상 인터페이스와 IPv6는 뺍니다.
+  - 주소는 소유자 연결의 `server.info.direct`와 새 페어링 링크의 `l=`에만 들어갑니다. 손님 연결, 공유 링크, rendezvous에는 넣지 않습니다.
+  - LAN 옵션만 바뀌는 reload는 listener만 다시 바인딩하고 터널은 다시 시작하지 않습니다(quick 주소가 바뀌지 않도록). 이미 열린 WebSocket은 유지됩니다.
+  - 클라이언트는 `core/dial.dart`의 `dialBoth`로 happy-eyeballs처럼 연결합니다. LAN 주소를 먼저 시도하고 0.3초 안에 끝나지 않으면(또는 모두 실패하면 즉시) 터널도 시도합니다. 핸드셰이크를 먼저 마친 쪽이 이기고 늦게 끝난 쪽은 닫습니다. LAN 실패는 오류로 보이지 않습니다. 서버 키를 모르는 상대는 Noise IK 메시지 1(페어링 코드가 든 `Hello` 포함)을 복호화할 수 없으므로, 같은 IP의 다른 기기에는 아무 비밀도 새지 않고 핸드셰이크 실패로 끝나 터널로 넘어갑니다.
 - TLS는 Cloudflare에서 끝나므로 그 위에 **Noise IK**를 얹습니다.
   - 서버 정적 키는 `~/.config/rcld/server_key.json`에 있습니다.
   - 기기 키는 앱의 키체인에 있습니다.

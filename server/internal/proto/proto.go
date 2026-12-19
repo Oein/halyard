@@ -512,6 +512,11 @@ type ServerInfo struct {
 	AccountsDisable bool `json:"accountsDisable,omitempty"`
 	// UsageHistory: usage.history answers (owners only).
 	UsageHistory bool `json:"usageHistory,omitempty"`
+	// Direct are the addresses ("host:port") this server answers at on its
+	// own network, beside the tunnel. An owner's connection has the list
+	// (empty when there are none); a guest's has null, and never learns
+	// them.
+	Direct []string `json:"direct"`
 	// Guest is set for a connection that came in through a share: what it
 	// reaches. Everything else on the server is hidden from it.
 	Guest *GuestInfo `json:"guest,omitempty"`

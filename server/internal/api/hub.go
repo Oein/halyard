@@ -46,6 +46,7 @@ type Hub struct {
 	clients    map[*client]struct{}
 	publicURL  string
 	rendezvous string
+	direct     []string
 }
 
 func (h *Hub) SetManager(m *session.Manager) { h.mgr = m }
@@ -62,6 +63,25 @@ func (h *Hub) SetPublicEndpoint(u, rendezvous string) {
 	if changed {
 		h.each(func(c *client) { c.push(proto.PushServerInfo, h.info(c)) })
 	}
+}
+
+// SetDirect records the addresses this server is reachable at on its own
+// network and tells the owner's connected clients when they change.
+func (h *Hub) SetDirect(addrs []string) {
+	h.mu.Lock()
+	changed := !slices.Equal(h.direct, addrs)
+	h.direct = slices.Clone(addrs)
+	h.mu.Unlock()
+	if changed {
+		h.eachOwner(func(c *client) { c.push(proto.PushServerInfo, h.info(c)) })
+	}
+}
+
+// Direct are the addresses SetDirect last gave.
+func (h *Hub) Direct() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.direct)
 }
 
 func (h *Hub) PublicURL() string {
@@ -83,7 +103,7 @@ func (h *Hub) NewPairing(ttl time.Duration, uses int) (proto.Pairing, error) {
 		return proto.Pairing{}, errors.New("pairing codes may last up to 24h and pair up to 20 devices")
 	}
 	h.mu.Lock()
-	pub, rendezvous := h.publicURL, h.rendezvous
+	pub, rendezvous, direct := h.publicURL, h.rendezvous, slices.Clone(h.direct)
 	h.mu.Unlock()
 	if pub == "" {
 		return proto.Pairing{}, errors.New("the tunnel has no public URL yet; try again in a few seconds")
@@ -91,7 +111,7 @@ func (h *Hub) NewPairing(ttl time.Duration, uses int) (proto.Pairing, error) {
 	code, exp := h.Pairer.NewCodeFor(ttl, uses)
 	u := secure.PairURI{
 		URL: pub, PublicKey: h.Key.Public, Code: code, Name: h.Name(),
-		ServerID: h.ServerID(), Rendezvous: rendezvous,
+		ServerID: h.ServerID(), Rendezvous: rendezvous, LAN: direct,
 	}
 	return proto.Pairing{URI: u.String(), Code: code, URL: pub, Expires: exp}, nil
 }
@@ -138,6 +158,12 @@ func (h *Hub) info(c *client) proto.ServerInfo {
 		accountsCapability(c, &info)
 	}
 	info.Guest = c.guestInfo()
+	if !c.guest {
+		info.Direct = h.Direct()
+		if info.Direct == nil {
+			info.Direct = []string{}
+		}
+	}
 	return info
 }
 

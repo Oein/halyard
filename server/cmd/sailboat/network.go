@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"os/exec"
 	"sync"
+	"time"
 
 	"remotecl/server/internal/config"
+	"remotecl/server/internal/lan"
 	"remotecl/server/internal/tunnel"
 )
 
@@ -28,12 +30,18 @@ type network struct {
 	// clearURL forgets the address of a tunnel left, until the new one
 	// names its own.
 	clearURL func(string)
+	// onDirect is told the addresses this server has on its own networks
+	// (none when the LAN option is off), each time they change.
+	onDirect func([]string)
+	// interfaces reads the machine's interfaces; a test replaces it.
+	interfaces func() []lan.Iface
 
 	mu        sync.Mutex
 	ln        net.Listener
 	listenOn  string
 	mode      string
 	endTunnel context.CancelFunc
+	endLAN    context.CancelFunc
 }
 
 func (n *network) addr() (string, string) {
@@ -93,7 +101,34 @@ func (n *network) serveLocked(ln net.Listener, addr string) {
 func (n *network) startTunnel() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.watchLANLocked(n.cfg)
 	n.startTunnelLocked(n.cfg)
+}
+
+// watchLANLocked follows the addresses cfg's LAN option offers, or tells
+// there are none when it is off.
+func (n *network) watchLANLocked(cfg *config.Config) {
+	if n.endLAN != nil {
+		n.endLAN()
+		n.endLAN = nil
+	}
+	if !cfg.LANEnabled() {
+		if n.onDirect != nil {
+			n.onDirect(nil)
+		}
+		return
+	}
+	ctx, cancel := context.WithCancel(n.ctx)
+	n.endLAN = cancel
+	read := n.interfaces
+	if read == nil {
+		read = lan.Interfaces
+	}
+	go lan.Watch(ctx, cfg.Port(), 10*time.Second, read, func(addrs []string) {
+		if ctx.Err() == nil && n.onDirect != nil {
+			n.onDirect(addrs)
+		}
+	})
 }
 
 // startTunnelLocked runs the tunnel cfg names; cfg is not changed after.
@@ -117,7 +152,7 @@ func (n *network) startTunnelLocked(cfg *config.Config) {
 		})
 		if err != nil && ctx.Err() == nil {
 			log.Printf("tunnel: %v", err)
-			log.Printf("tunnel: clients can only reach %s", cfg.ListenAddr)
+			log.Printf("tunnel: clients can only reach %s", cfg.BindAddr())
 		}
 	}()
 }
@@ -131,9 +166,14 @@ func (n *network) reload() error {
 	if err != nil {
 		return err
 	}
-	listenChanged := fresh.ListenAddr != n.listenOn
-	tunnelChanged := fresh.Tunnel != n.cfg.Tunnel || fresh.Rendezvous != n.cfg.Rendezvous || listenChanged
-	if !tunnelChanged {
+	listenChanged := fresh.BindAddr() != n.listenOn
+	// The LAN option alone does not restart the tunnel: a quick tunnel
+	// would come back on a new address.
+	a, b := fresh.Tunnel, n.cfg.Tunnel
+	a.LAN, b.LAN = false, false
+	tunnelChanged := a != b || fresh.Rendezvous != n.cfg.Rendezvous || fresh.ListenAddr != n.cfg.ListenAddr
+	lanChanged := fresh.LANEnabled() != n.cfg.LANEnabled()
+	if !tunnelChanged && !listenChanged && !lanChanged {
 		return nil
 	}
 	switch fresh.Tunnel.Mode {
@@ -153,12 +193,15 @@ func (n *network) reload() error {
 		return fmt.Errorf("unknown tunnel mode %q", fresh.Tunnel.Mode)
 	}
 	if listenChanged {
-		if err := n.listenLocked(fresh.ListenAddr); err != nil {
+		if err := n.listenLocked(fresh.BindAddr()); err != nil {
 			return err
 		}
 	}
 	n.cfg = fresh
-	n.startTunnelLocked(fresh)
+	if tunnelChanged {
+		n.startTunnelLocked(fresh)
+	}
+	n.watchLANLocked(fresh)
 	log.Printf("reloaded: listening on %s, tunnel %s", n.listenOn, n.mode)
 	return nil
 }

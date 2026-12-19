@@ -100,6 +100,12 @@ func serve(args []string) error {
 	srv := &http.Server{Handler: hub.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	nw := &network{ctx: ctx, stop: stop, cfg: cfg, srv: srv}
 	nw.clearURL = func(r string) { hub.SetPublicEndpoint("", r) }
+	nw.onDirect = func(addrs []string) {
+		hub.SetDirect(addrs)
+		if len(addrs) > 0 {
+			log.Printf("lan: reachable directly at %s", strings.Join(addrs, ", "))
+		}
+	}
 	nw.onURL = func(tunnelCtx context.Context, r, u string) {
 		hub.SetPublicEndpoint(u, r)
 		if r != "" && u != "" {
@@ -121,10 +127,10 @@ func serve(args []string) error {
 			}
 		}
 	}
-	if err := nw.listen(cfg.ListenAddr); err != nil {
+	if err := nw.listen(cfg.BindAddr()); err != nil {
 		return err
 	}
-	log.Printf("sailboat %s listening on %s (server id %s, tunnel %s)", version, cfg.ListenAddr, hub.ServerID(), cfg.Tunnel.Mode)
+	log.Printf("sailboat %s listening on %s (server id %s, tunnel %s)", version, cfg.BindAddr(), hub.ServerID(), cfg.Tunnel.Mode)
 
 	go mgr.RunCleanup(ctx)
 	// What a session in a container may ask: its hooks, no more. Each
@@ -185,9 +191,11 @@ type statusInfo struct {
 	Version   string `json:"version"`
 	ServerID  string `json:"serverId"`
 	PublicURL string `json:"publicUrl"`
-	Listen    string `json:"listen"`
-	Tunnel    string `json:"tunnel"`
-	Sessions  []struct {
+	// Direct are the addresses on the server's own network (LAN option).
+	Direct   []string `json:"direct,omitempty"`
+	Listen   string   `json:"listen"`
+	Tunnel   string   `json:"tunnel"`
+	Sessions []struct {
 		ID, Title, State, Cwd string
 	} `json:"sessions"`
 	Devices int `json:"devices"`
@@ -228,7 +236,7 @@ func control(ctx context.Context, req ipc.Request, nw *network, hub *api.Hub, mg
 		return struct{}{}, nw.reload()
 	case ipc.OpInfo:
 		listen, mode := nw.addr()
-		s := statusInfo{Version: version, ServerID: hub.ServerID(), PublicURL: hub.PublicURL(), Listen: listen, Tunnel: mode, Devices: len(hub.Store.Devices())}
+		s := statusInfo{Version: version, ServerID: hub.ServerID(), PublicURL: hub.PublicURL(), Direct: hub.Direct(), Listen: listen, Tunnel: mode, Devices: len(hub.Store.Devices())}
 		for _, x := range mgr.List(protoListAll) {
 			if x.State != "exited" {
 				s.Sessions = append(s.Sessions, struct{ ID, Title, State, Cwd string }{x.ID, x.Title, x.State, x.Cwd})

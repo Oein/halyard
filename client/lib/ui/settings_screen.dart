@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../core/dial.dart';
 import '../core/models.dart';
 import '../data/storage.dart';
 import '../platform/notifications.dart';
@@ -207,6 +208,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
               ),
               _Row('주소', conn.profile.url, selectable: true, monospace: true),
+              if (conn.connected && conn.profile.direct.isNotEmpty)
+                _Row(
+                  '연결 경로',
+                  conn.route == LinkRoute.lan ? '같은 네트워크로 직접 (${conn.profile.direct.join(', ')})' : 'Cloudflare 터널',
+                ),
               MuteExpiry(
                 deadlines: [info?.muteUntil ?? 0],
                 builder: (_) => MuteSettingTile(

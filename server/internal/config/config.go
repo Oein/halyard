@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,6 +77,49 @@ type Tunnel struct {
 	// empty for cloudflared's choice. http2 runs over TCP 443 and holds up
 	// on networks that drop or throttle UDP.
 	Protocol string `json:"protocol,omitempty"`
+	// LAN also lets devices on this computer's network connect directly,
+	// beside the tunnel (quick and named only; the other modes either have
+	// no tunnel or already are the direct address). The server then listens
+	// on every address, and the tunnel keeps reaching it on loopback.
+	LAN bool `json:"lan,omitempty"`
+}
+
+// LANEnabled says whether the direct LAN address is on: the option, in a
+// mode where it applies.
+func (c *Config) LANEnabled() bool {
+	return c.Tunnel.LAN && (c.Tunnel.Mode == TunnelQuick || c.Tunnel.Mode == TunnelNamed)
+}
+
+// BindAddr is the address the HTTP server listens on: ListenAddr, or with
+// the LAN on, the same port on every IPv4 address.
+func (c *Config) BindAddr() string {
+	if !c.LANEnabled() {
+		return c.ListenAddr
+	}
+	_, port, err := net.SplitHostPort(c.ListenAddr)
+	if err != nil {
+		return c.ListenAddr
+	}
+	return net.JoinHostPort("0.0.0.0", port)
+}
+
+// ServiceAddr is the address cloudflared reaches the server at: always
+// loopback, whatever the server listens on.
+func (c *Config) ServiceAddr() string {
+	host, port, err := net.SplitHostPort(c.ListenAddr)
+	if err != nil {
+		return c.ListenAddr
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// Port is the port the server listens on.
+func (c *Config) Port() string {
+	_, port, _ := net.SplitHostPort(c.ListenAddr)
+	return port
 }
 
 // Docker is how sessions' containers are made in Docker mode.
