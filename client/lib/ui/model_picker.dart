@@ -104,7 +104,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
           children: [
             const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
             const SizedBox(width: 10),
-            Expanded(child: Text('모델 목록을 불러오는 중…', style: theme.textTheme.bodySmall?.copyWith(color: p.muted))),
+            Expanded(child: Text('모델 목록 불러오는 중…', style: theme.textTheme.bodySmall?.copyWith(color: p.muted))),
           ],
         ),
       );

@@ -119,7 +119,7 @@ void main() {
   testWidgets('loading keeps the list shown and usable', (tester) async {
     final done = Completer<List<ModelChoice>>();
     final result = await _open(tester, initial: _list, load: () => done.future);
-    expect(find.text('모델 목록을 불러오는 중…'), findsOneWidget);
+    expect(find.text('모델 목록 불러오는 중…'), findsOneWidget);
     await tester.tap(find.text('Sonnet'));
     await tester.pumpAndSettle();
     expect(await result, 'sonnet');
