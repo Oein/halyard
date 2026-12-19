@@ -125,6 +125,9 @@ func (n *network) watchLANLocked(cfg *config.Config) {
 		read = lan.Interfaces
 	}
 	go lan.Watch(ctx, cfg.Port(), 10*time.Second, read, func(addrs []string) {
+		// Locked, so that one being ended says nothing after the next.
+		n.mu.Lock()
+		defer n.mu.Unlock()
 		if ctx.Err() == nil && n.onDirect != nil {
 			n.onDirect(addrs)
 		}

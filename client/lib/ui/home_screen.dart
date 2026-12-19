@@ -779,6 +779,7 @@ class _HomeScreenState extends State<HomeScreen> {
       conn.profile.label,
       conn.profile.url,
       conn.route,
+      conn.profile.direct.isEmpty,
       conn.profile.local,
       conn.waitingSessions.length,
       conn.agents.length,
@@ -1075,7 +1076,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _LinkDot(conn.status, route: conn.route),
+                        _LinkDot(conn.status, route: conn.profile.direct.isEmpty ? null : conn.route),
                         if (named) ...[
                           const SizedBox(width: 7),
                           // The name matters more than the tunnel address,
@@ -1200,7 +1201,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _LinkDot(conn.status, route: conn.route),
+              _LinkDot(conn.status, route: conn.profile.direct.isEmpty ? null : conn.route),
               const SizedBox(width: 8),
               Flexible(child: Text(conn.profile.label, overflow: TextOverflow.ellipsis)),
               const SizedBox(width: 2),
