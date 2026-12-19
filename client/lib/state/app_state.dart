@@ -412,6 +412,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       existing
         ..url = link.url
         ..rendezvous = link.rendezvous ?? existing.rendezvous
+        ..direct = link.direct
         ..paired = false;
       p = existing;
     } else {
@@ -421,6 +422,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         url: link.url,
         serverKey: link.serverKey,
         rendezvous: link.rendezvous,
+        direct: link.direct,
         local: local,
       );
       servers.removeWhere((s) => s.serverId == p.serverId && p.serverId.isNotEmpty);

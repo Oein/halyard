@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import '../core/connection.dart';
+import '../core/dial.dart';
 import '../core/models.dart';
 import '../core/noise.dart';
 import '../core/transfer.dart';
@@ -66,6 +67,9 @@ class ServerConn extends ChangeNotifier {
   Future<void> _deviceMuteSync = Future.value();
 
   RclConnection? _conn;
+
+  /// How [_conn] was made: over the server's own network, or the tunnel.
+  LinkRoute? route;
   LinkStatus status = LinkStatus.connecting;
   String? error;
   ServerInfo? info;
@@ -516,7 +520,7 @@ class ServerConn extends ChangeNotifier {
         }
       }
       final c = await _dial(profile.url);
-      _onConnected(c);
+      _onConnected(c.conn, c.route);
     } on HandshakeRejected catch (e) {
       status = LinkStatus.rejected;
       error = e.reason;
@@ -526,10 +530,10 @@ class ServerConn extends ChangeNotifier {
       final moved = await _lookupMoved();
       if (moved != null) {
         try {
-          final c = await _dial(moved);
+          final c = await _dial(moved, direct: const []);
           profile.url = moved;
           await onProfileChanged();
-          _onConnected(c);
+          _onConnected(c.conn, c.route);
           _connecting = false;
           return;
         } catch (_) {}
@@ -543,13 +547,22 @@ class ServerConn extends ChangeNotifier {
     }
   }
 
-  Future<RclConnection> _dial(String url) => RclConnection.connect(
-    baseUrl: url,
-    key: identity,
-    serverKey: profile.serverKey,
-    deviceName: deviceName,
-    pairCode: profile.paired ? null : pairCode,
-    app: 'remote-cl/${kIsWeb ? 'web' : Platform.operatingSystem}',
+  /// Connects through the tunnel at [url] and, when the server has
+  /// addresses on its own network, to those too (see [dialBoth]). A browser
+  /// and this computer's own server have no such addresses to use.
+  Future<Dialed<RclConnection>> _dial(String url, {List<String>? direct}) => dialBoth<RclConnection>(
+    tunnelUrl: url,
+    direct: kIsWeb || profile.local ? const [] : (direct ?? profile.direct),
+    dial: (u, timeout) => RclConnection.connect(
+      baseUrl: u,
+      key: identity,
+      serverKey: profile.serverKey,
+      deviceName: deviceName,
+      pairCode: profile.paired ? null : pairCode,
+      app: 'remote-cl/${kIsWeb ? 'web' : Platform.operatingSystem}',
+      timeout: timeout,
+    ),
+    close: (c) => c.close().ignore(),
   );
 
   Future<String?> _lookupMoved() async {
@@ -585,12 +598,13 @@ class ServerConn extends ChangeNotifier {
     _retry = Timer(Duration(seconds: secs), _connect);
   }
 
-  Future<void> _onConnected(RclConnection c) async {
+  Future<void> _onConnected(RclConnection c, LinkRoute how) async {
     if (_disposed) {
       c.close().ignore();
       return;
     }
     _conn = c;
+    route = how;
     _attempt = 0;
     error = null;
     _sub = c.pushes.listen(_onPush);
@@ -602,10 +616,12 @@ class ServerConn extends ChangeNotifier {
         await onProfileChanged();
       }
       info = ServerInfo.fromJson(await c.call('server.info') as Map<String, dynamic>);
+      var changed = _learnDirect(info!);
       if (info!.hostname.isNotEmpty && profile.name != info!.hostname) {
         profile.name = info!.hostname;
-        await onProfileChanged();
+        changed = true;
       }
+      if (changed) await onProfileChanged();
       await refresh();
       if (_disposed || _conn != c) return;
       unawaited(_loadShares());
@@ -626,6 +642,16 @@ class ServerConn extends ChangeNotifier {
     }
   }
 
+  /// Remembers the addresses the server says it has on its own network,
+  /// which are only told to an owner's device: nothing from a guest's
+  /// connection, nor from a server that does not say, changes them.
+  bool _learnDirect(ServerInfo i) {
+    final d = i.direct;
+    if (d == null || i.guest != null || profile.local || listEquals(d, profile.direct)) return false;
+    profile.direct = d;
+    return true;
+  }
+
   Future<void> _registerPush() async {
     if (info?.pushEnabled != true) return;
     await syncDeviceMute();
@@ -642,6 +668,7 @@ class ServerConn extends ChangeNotifier {
     if (_conn != c) return;
     _sub?.cancel();
     _conn = null;
+    route = null;
     _stopUsagePolling();
     ports.dropStreams();
     if (_disposed) return;
@@ -833,7 +860,7 @@ class ServerConn extends ChangeNotifier {
       case 'server.info':
         info = ServerInfo.fromJson(d as Map<String, dynamic>);
         final u = info!.publicUrl;
-        var changed = false;
+        var changed = _learnDirect(info!);
         if (u != null && u.isNotEmpty && u != profile.url && u.startsWith('https://')) {
           profile.url = u;
           changed = true;

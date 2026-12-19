@@ -224,6 +224,13 @@ abstract final class LocalServer {
     };
   }
 
+  /// Whether the config also lets devices on this network connect directly,
+  /// beside the internet or own-domain tunnel (tunnel.lan).
+  static Future<bool> lan() async {
+    final t = (await _readConfig())['tunnel'];
+    return t is Map && t['lan'] == true && (t['mode'] == 'quick' || t['mode'] == 'named');
+  }
+
   /// The own-domain tunnel in the config, to fill in the form with: its
   /// hostname, and whether a token is saved.
   static Future<({String hostname, bool hasToken})> domain() async {
@@ -298,7 +305,15 @@ abstract final class LocalServer {
   /// Changes how devices reach sailboat while leaving the running process up.
   /// A tunnel uses [rendezvous] if one has not been configured yet; the own
   /// domain uses [hostname] and [token], or those saved before.
-  static Future<void> setShare(LocalShare mode, {String? rendezvous, String? hostname, String? token}) async {
+  /// With [lan] (for the internet and the own domain; null keeps what the
+  /// config has) devices on this network also connect directly.
+  static Future<void> setShare(
+    LocalShare mode, {
+    String? rendezvous,
+    String? hostname,
+    String? token,
+    bool? lan,
+  }) async {
     if (_switchingShare) throw const LocalServerException('공유 방식 변경이 진행 중입니다.');
     if ((mode == LocalShare.internet || mode == LocalShare.domain) && cloudflared() == null) {
       throw LocalServerException(
@@ -311,7 +326,7 @@ abstract final class LocalServer {
     try {
       await _starting;
       final previous = await _config.exists() ? await _config.readAsString() : null;
-      if (!await _writeConfig(mode: mode, rendezvous: rendezvous, hostname: hostname, token: token)) return;
+      if (!await _writeConfig(mode: mode, rendezvous: rendezvous, hostname: hostname, token: token, lan: lan)) return;
       final changed = await _config.readAsString();
       try {
         if (await running() || await _listening()) {
@@ -385,7 +400,13 @@ abstract final class LocalServer {
   /// every interface plus this Mac's current address for the network.
   /// A config sailboat wrote with its own defaults (a quick tunnel, before the
   /// app wrote one) is set to off. Returns whether the file changed.
-  static Future<bool> _writeConfig({LocalShare? mode, String? rendezvous, String? hostname, String? token}) async {
+  static Future<bool> _writeConfig({
+    LocalShare? mode,
+    String? rendezvous,
+    String? hostname,
+    String? token,
+    bool? lan,
+  }) async {
     final cfg = await _readConfig();
     final before = jsonEncode(cfg);
     final tunnel = cfg['tunnel'] is Map ? Map<String, dynamic>.from(cfg['tunnel'] as Map) : <String, dynamic>{};
@@ -435,6 +456,14 @@ abstract final class LocalServer {
     // A direct address means nothing to a tunnel; the own domain's hostname
     // is kept so that it is filled in next time.
     if (wasDirect && mode != LocalShare.network && mode != LocalShare.domain) tunnel.remove('hostname');
+    // Beside a tunnel only: the other choices either are the direct address
+    // or have none. The listen address stays on loopback, which is where the
+    // tunnel reaches sailboat; sailboat listens on the network by itself.
+    if ((mode == LocalShare.internet || mode == LocalShare.domain) && (lan ?? tunnel['lan'] == true)) {
+      tunnel['lan'] = true;
+    } else {
+      tunnel.remove('lan');
+    }
     cfg['tunnel'] = tunnel;
     if (jsonEncode(cfg) == before) return false;
     await _saveConfig('${const JsonEncoder.withIndent('  ').convert(cfg)}\n');

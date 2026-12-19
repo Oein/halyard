@@ -17,12 +17,14 @@ class ServerProfile {
     required this.url,
     required this.serverKey,
     this.rendezvous,
+    List<String>? direct,
     this.paired = false,
     this.local = false,
     this.lastSession,
     this.alias,
     Set<String>? hiddenUsage,
-  }) : hiddenUsage = hiddenUsage ?? {};
+  }) : hiddenUsage = hiddenUsage ?? {},
+       direct = direct ?? [];
 
   /// Stable id derived from the server key; also the rendezvous key.
   final String serverId;
@@ -30,6 +32,11 @@ class ServerProfile {
   String url;
   final Uint8List serverKey;
   String? rendezvous;
+
+  /// The server's addresses on its own network ("host:port"), tried beside
+  /// [url] when it has the LAN option on; empty otherwise. Only an owner's
+  /// device is ever given them.
+  List<String> direct;
 
   /// True once a handshake succeeded, so the pairing code is spent.
   bool paired;
@@ -62,6 +69,7 @@ class ServerProfile {
     'url': url,
     'serverKey': base64Encode(serverKey),
     if (rendezvous != null) 'rendezvous': rendezvous,
+    if (direct.isNotEmpty) 'direct': direct,
     'paired': paired,
     if (local) 'local': true,
     'lastSession': ?lastSession,
@@ -75,6 +83,7 @@ class ServerProfile {
     url: j['url'] as String,
     serverKey: base64Decode(j['serverKey'] as String),
     rendezvous: j['rendezvous'] as String?,
+    direct: [for (final a in j['direct'] as List? ?? const []) a as String],
     paired: j['paired'] as bool? ?? false,
     local: j['local'] as bool? ?? false,
     lastSession: j['lastSession'] as String?,

@@ -90,7 +90,7 @@ func runOnce(ctx context.Context, bin string, cfg *config.Config, onURL func(str
 		args = append(args, "--protocol", p)
 	}
 	if cfg.Tunnel.Mode == config.TunnelQuick {
-		args = append(args, "--url", "http://"+cfg.ListenAddr)
+		args = append(args, "--url", "http://"+cfg.ServiceAddr())
 	} else {
 		args = append(args, "run")
 	}

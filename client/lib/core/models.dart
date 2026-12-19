@@ -607,6 +607,7 @@ class ServerInfo {
     required this.protocolVersion,
     required this.hostname,
     this.publicUrl,
+    this.direct,
     this.claudeVersion,
     required this.deviceId,
     required this.home,
@@ -673,6 +674,10 @@ class ServerInfo {
   final int protocolVersion;
   final String hostname;
   final String? publicUrl;
+
+  /// The server's addresses on its own network ("host:port"); empty when it
+  /// has none, null when it does not say (an older server, a guest).
+  final List<String>? direct;
   final String? claudeVersion;
   final String deviceId;
   final String home;
@@ -701,6 +706,7 @@ class ServerInfo {
     protocolVersion: j['protocolVersion'] as int? ?? 0,
     hostname: j['hostname'] as String? ?? '',
     publicUrl: j['publicUrl'] as String?,
+    direct: j['direct'] is List ? [for (final a in j['direct'] as List) a as String] : null,
     claudeVersion: j['claudeVersion'] as String?,
     deviceId: j['deviceId'] as String? ?? '',
     home: j['home'] as String? ?? '',
@@ -1075,8 +1081,13 @@ class PairLink {
     this.name,
     required this.serverId,
     this.rendezvous,
+    this.direct = const [],
   });
   final String url;
+
+  /// The server's addresses on its own network, when the link has them
+  /// (`l`, comma separated); an older app ignores them.
+  final List<String> direct;
   final Uint8List serverKey;
   final String code;
   final String? name;
@@ -1114,6 +1125,10 @@ class PairLink {
       name: q['n'],
       serverId: q['id'] ?? '',
       rendezvous: q['r'],
+      direct: [
+        for (final a in (q['l'] ?? '').split(','))
+          if (a.trim().isNotEmpty) a.trim(),
+      ],
     );
   }
 }

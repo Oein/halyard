@@ -252,3 +252,17 @@ func TestInflateIsBounded(t *testing.T) {
 		t.Fatalf("%v %d", err, len(got))
 	}
 }
+
+func TestPairURIDirectAddresses(t *testing.T) {
+	kp, _ := Suite.GenerateKeypair(rand.Reader)
+	u := PairURI{URL: "https://a-b.trycloudflare.com", PublicKey: kp.Public, Code: "ABC", ServerID: ServerID(kp.Public), LAN: []string{"192.168.0.5:7878", "100.64.0.3:7878"}}
+	got, err := ParsePairURI(u.String())
+	if err != nil || got.URL != u.URL || len(got.LAN) != 2 || got.LAN[1] != "100.64.0.3:7878" {
+		t.Fatalf("%v %+v", err, got)
+	}
+	// Without any, the link is the one older servers made.
+	u.LAN = nil
+	if s := u.String(); strings.Contains(s, "l=") {
+		t.Fatal(s)
+	}
+}

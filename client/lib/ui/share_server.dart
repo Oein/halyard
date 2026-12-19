@@ -37,6 +37,10 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
   bool _many = false;
   bool _copied = false;
   LocalShare? _share;
+
+  /// Devices on this network connect directly too (beside the internet or
+  /// the own domain).
+  bool _lan = false;
   Timer? _tick;
 
   /// The own-domain form: open while the domain is being chosen, before it
@@ -76,9 +80,11 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
       final s = await LocalServer.share();
       final d = await LocalServer.domain();
       final service = await LocalServer.url();
+      final lan = await LocalServer.lan();
       if (!mounted) return;
       setState(() {
         _share = s;
+        _lan = lan;
         _host.text = d.hostname;
         _hasToken = d.hasToken;
         _service = service;
@@ -154,7 +160,7 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
       _error = null;
     });
     try {
-      await LocalServer.setShare(s, rendezvous: rendezvous, hostname: hostname, token: token);
+      await LocalServer.setShare(s, rendezvous: rendezvous, hostname: hostname, token: token, lan: _lan);
       final service = await LocalServer.url();
       if (!mounted) return;
       setState(() {
@@ -175,6 +181,25 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
     }
     // _changed makes a link when server.info reports the new address.
     if (mounted && s != LocalShare.off) _changed();
+  }
+
+  Future<void> _setLan(bool on) async {
+    final share = _share;
+    if (share == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      // The tunnel is not restarted by this, nor any connection dropped.
+      await LocalServer.setShare(share, lan: on);
+      if (mounted) setState(() => _lan = on);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted) _changed();
   }
 
   Future<void> _applyDomain() async {
@@ -344,6 +369,14 @@ class _ShareServerScreenState extends State<ShareServerScreen> {
                 '지금은 ${LocalServer.thisComputer}에서만 접속할 수 있습니다. 다른 기기를 연결하려면 방법을 고르세요. Sailboat가 다시 시작되며 세션이 잠시 끊깁니다.',
             }, style: TextStyle(fontSize: 12, color: p.muted)),
             if (_domainForm || _share == LocalShare.domain) _domainFields(context),
+            if (!_domainForm && (_share == LocalShare.internet || _share == LocalShare.domain))
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('같은 네트워크에서는 직접 연결'),
+                subtitle: const Text('집이나 사무실에서는 Cloudflare를 거치지 않고 더 빠르게 연결합니다. 밖에서는 지금처럼 접속됩니다.'),
+                value: _lan,
+                onChanged: _busy ? null : (v) => unawaited(_setLan(v)),
+              ),
           ],
           const SizedBox(height: 20),
           if (link != null && !expired) ...[

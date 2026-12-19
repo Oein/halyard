@@ -22,6 +22,7 @@ const tunnelUsage = `Usage:
   sailboat tunnel named -hostname rcl.example.com [-token eyJ...] [-protocol http2]
                                            use your own domain through a Cloudflare tunnel
   sailboat tunnel quick [-protocol http2]  use a *.trycloudflare.com address (changes on restart)
+  sailboat tunnel lan on|off               also accept devices on this network directly (with quick or named)
 
 -token takes the token, or the whole "cloudflared service install eyJ..."
 line the Cloudflare dashboard shows; without it, the token saved before is
@@ -38,6 +39,9 @@ func tunnelCmd(args []string) error {
 	}
 	if len(args) == 0 {
 		return showTunnel(cfg)
+	}
+	if args[0] == "lan" {
+		return lanCmd(cfg, args[1:])
 	}
 	mode, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("tunnel "+mode, flag.ContinueOnError)
@@ -62,7 +66,7 @@ func tunnelCmd(args []string) error {
 		return fmt.Errorf("unexpected %q\n\n%s", fs.Arg(0), tunnelUsage)
 	}
 
-	t := cfg.Tunnel
+	t := cfg.Tunnel // the LAN option stays as it is
 	t.Mode = mode
 	switch *protocol {
 	case "":
@@ -125,6 +129,41 @@ func tunnelCmd(args []string) error {
 	return verifyPublic(cfg, "https://"+t.Hostname, s.ServerID)
 }
 
+// lanCmd turns the direct LAN address beside the tunnel on or off, and
+// applies it to the running server without a restart.
+func lanCmd(cfg *config.Config, args []string) error {
+	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+		return fmt.Errorf("usage: sailboat tunnel lan on|off\n\n%s", tunnelUsage)
+	}
+	on := args[0] == "on"
+	if on && cfg.Tunnel.Mode != config.TunnelQuick && cfg.Tunnel.Mode != config.TunnelNamed {
+		return fmt.Errorf("the LAN address goes with a quick or named tunnel (this one is %q); set one first: sailboat tunnel quick", cfg.Tunnel.Mode)
+	}
+	cfg.Tunnel.LAN = on
+	if err := cfg.Save(); err != nil {
+		return err
+	}
+	fmt.Printf("saved to %s\n", cfg.Path())
+	err := call(ipc.OpReload, "", nil)
+	if errors.Is(err, ipc.ErrNotRunning) || (err != nil && strings.Contains(err.Error(), "not running")) {
+		fmt.Println("sailboat is not running; it applies with the next start.")
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("applying it: %w", err)
+	}
+	var s statusInfo
+	if err := call(ipc.OpInfo, "", &s); err != nil {
+		return err
+	}
+	if on {
+		fmt.Printf("applied. Devices on this network connect directly at: %s\n", orNone(strings.Join(s.Direct, ", ")))
+	} else {
+		fmt.Println("applied. Devices connect through the tunnel only.")
+	}
+	return nil
+}
+
 func readToken(cfg *config.Config) (string, error) {
 	fmt.Println("In the Cloudflare dashboard: Zero Trust → Networks → Tunnels → Create a tunnel (Cloudflared).")
 	fmt.Printf("Give it a public hostname whose service is http://%s.\n", serviceAddr(cfg))
@@ -140,12 +179,7 @@ func readToken(cfg *config.Config) (string, error) {
 }
 
 // serviceAddr is the address a tunnel's public hostname should point at.
-func serviceAddr(cfg *config.Config) string {
-	if rest, ok := strings.CutPrefix(cfg.ListenAddr, "0.0.0.0:"); ok {
-		return "127.0.0.1:" + rest
-	}
-	return cfg.ListenAddr
-}
+func serviceAddr(cfg *config.Config) string { return cfg.ServiceAddr() }
 
 func showTunnel(cfg *config.Config) error {
 	t := cfg.Tunnel
@@ -154,6 +188,11 @@ func showTunnel(cfg *config.Config) error {
 		proto = "auto"
 	}
 	fmt.Printf("mode: %s\n", t.Mode)
+	if cfg.LANEnabled() {
+		fmt.Println("lan: on (direct on this network, beside the tunnel)")
+	} else {
+		fmt.Println("lan: off")
+	}
 	switch t.Mode {
 	case config.TunnelNamed:
 		fmt.Printf("hostname: %s\nprotocol: %s\nservice to route it to: http://%s\n", t.Hostname, proto, serviceAddr(cfg))
@@ -168,6 +207,9 @@ func showTunnel(cfg *config.Config) error {
 		return nil
 	}
 	fmt.Printf("public URL: %s\n", orNone(s.PublicURL))
+	if cfg.LANEnabled() {
+		fmt.Printf("direct addresses: %s\n", orNone(strings.Join(s.Direct, ", ")))
+	}
 	if t.Mode == config.TunnelNamed && s.PublicURL != "" {
 		return verifyPublic(cfg, s.PublicURL, s.ServerID)
 	}

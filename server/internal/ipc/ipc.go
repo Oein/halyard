@@ -98,6 +98,12 @@ const TCPPrefix = "tcp:"
 // file permission guards it: h must trust nothing but what a request
 // proves (a session's token).
 func ServeTCP(ctx context.Context, addr string, h Handler) (int, error) {
+	// Sailboat may listen on the LAN for the app; nothing here may.
+	if host, _, err := net.SplitHostPort(addr); err != nil {
+		return 0, err
+	} else if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return 0, fmt.Errorf("ipc: %s is not a loopback address", addr)
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return 0, err

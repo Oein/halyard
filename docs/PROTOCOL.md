@@ -53,7 +53,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 |---|---|---|
 | `server.info` | — | `ServerInfo`. `hostname`은 서버 이름(정했으면 그 이름, 아니면 호스트 이름) |
 | `server.rename` | `{name}` | `{}`. 빈 이름이면 호스트 이름으로 돌아감. 모든 클라이언트에 `server.info` push |
-| `server.pair` | `{ttlSec?, uses?}` | `{uri, code, url, expires}`. 다른 기기를 페어링할 링크 (QR에 `uri`). 기본 5분·1대, 최대 24시간·20대. 공개 주소가 아직 없으면 오류 |
+| `server.pair` | `{ttlSec?, uses?}` | `{uri, code, url, expires}`. 다른 기기를 페어링할 링크 (QR에 `uri`). 기본 5분·1대, 최대 24시간·20대. 공개 주소가 아직 없으면 오류. LAN 직접 연결이 켜져 있으면 `uri`에 `l=host:port,…`(쉼표로 구분한 서버의 LAN 주소)가 더해지고 `u=`는 여전히 터널 주소입니다. 옛 앱은 `l`을 무시합니다 |
 | `server.setDockerMode` | `{enabled}` | `ServerInfo`. Docker 모드(`ServerInfo.dockerMode`)를 켜거나 끔. 이후에 만드는 세션에만 적용되고, 모든 클라이언트에 `server.info` push. 서버에서 docker를 쓸 수 없으면(`ServerInfo.dockerProblem`) 켤 때 오류 |
 | `server.setContainerRetention` | `{minutes}` | `ServerInfo`. 멈춘 Docker 모드 세션의 컨테이너를 지우기까지의 시간(`ServerInfo.containerRetentionMinutes`, 0이면 지우지 않음). 세션은 남고 다음 시작 때 컨테이너를 새로 만듦. 모든 클라이언트에 `server.info` push |
 | `sailfile.templates` | — | `[{id, name, description, content}]`. Sailfile이 없는 프로젝트에 권할 템플릿 |
@@ -147,6 +147,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 
 ExitPlanMode는 훅의 allow를 Claude Code가 따르지 않고 늘 터미널에서 묻기 때문에, rcld는 이 훅을 붙잡지 않고 계획 승인 창을 `kind: "plan"` 메뉴로 보낸다. 계획 본문은 타임라인의 ExitPlanMode `tool_use` 입력(`plan`)에 있다. `input: true`인 선택지("Tell Claude what to change")는 `message`를 함께 보내면 그 자리에 글을 입력하고 Enter를 누른다.
 
+`ServerInfo.direct`는 서버가 같은 네트워크에서 받는 주소(`"192.168.0.5:7878"` 형식)의 배열로, `tunnel.lan`이 켜진 서버에서 소유자의 연결에만 옵니다. 꺼져 있으면 `[]`이고, 손님의 연결에는 `null`입니다(손님에게는 절대 알려 주지 않습니다). 앱은 `[]`를 "없음"으로 기억하고 `null`이나 없는 필드(옛 서버)는 기억한 값을 바꾸지 않습니다. 앱은 이 주소를 `ws://<주소>/ws`로 터널 주소와 함께 시도하고(`u=` 주소는 그대로 터널), 핸드셰이크를 먼저 마친 연결을 씁니다.
+
 ## 4. 푸시
 
 | event | data | 받는 대상 |
@@ -159,7 +161,7 @@ ExitPlanMode는 훅의 allow를 Claude Code가 따르지 않고 늘 터미널에
 | `permission.request` | `PermissionRequest` | 모든 클라이언트 |
 | `permission.resolved` | `{sessionId, requestId, behavior}` | 모든 클라이언트 |
 | `terminal.data` | `{sessionId, data(base64), reset?}` | attach한 클라이언트. `terminalStream`에 합의했으면 바이너리 메시지로 온다(1절의 4). 잇따른 출력은 5 ms 간격으로 모아 최대 64 KiB씩 보낸다. `reset: true`는 화면을 지우고 새로 그리라는 뜻으로, attach한 직후와 클라이언트가 출력을 약 1 MB 넘게 따라오지 못했을 때 온다. 뒤의 경우 중간 출력은 건너뛰고 최근 512 KB를 다시 보낸다 |
-| `server.info` | `ServerInfo` | 모든 클라이언트 (public URL이 바뀔 때) |
+| `server.info` | `ServerInfo` | 모든 클라이언트 (public URL이 바뀔 때). `direct`(LAN 주소)가 바뀔 때는 소유자의 클라이언트에만 |
 | `port.data` | `{stream, data(base64)}` | 스트림을 연 클라이언트. 다른 푸시와 응답이 모두 나간 뒤에 보내므로 큰 응답이 세션 갱신을 막지 않는다 |
 | `port.closed` | `{stream, error?}` | 스트림을 연 클라이언트. 서버 쪽에서 연결이 끝났을 때 |
 | `shares.changed` | `ShareInfo[]` | 손님이 아닌 클라이언트. 공유가 생기거나 끝날 때, 손님이 들어오거나 나갈 때 |

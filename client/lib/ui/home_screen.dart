@@ -10,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../app.dart';
 import '../state/app_state.dart';
+import '../core/dial.dart';
 import '../core/models.dart';
 import '../data/storage.dart';
 import '../state/local_server.dart';
@@ -777,6 +778,7 @@ class _HomeScreenState extends State<HomeScreen> {
       conn.error,
       conn.profile.label,
       conn.profile.url,
+      conn.route,
       conn.profile.local,
       conn.waitingSessions.length,
       conn.agents.length,
@@ -1073,7 +1075,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _LinkDot(conn.status),
+                        _LinkDot(conn.status, route: conn.route),
                         if (named) ...[
                           const SizedBox(width: 7),
                           // The name matters more than the tunnel address,
@@ -1198,7 +1200,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _LinkDot(conn.status),
+              _LinkDot(conn.status, route: conn.route),
               const SizedBox(width: 8),
               Flexible(child: Text(conn.profile.label, overflow: TextOverflow.ellipsis)),
               const SizedBox(width: 2),
@@ -1777,14 +1779,21 @@ class _TabSlotState extends State<_TabSlot> {
 }
 
 class _LinkDot extends StatelessWidget {
-  const _LinkDot(this.status);
+  const _LinkDot(this.status, {this.route});
   final LinkStatus status;
+
+  /// How the connection is made, said in the tip when the server has both.
+  final LinkRoute? route;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final (color, tip) = switch (status) {
-      LinkStatus.connected => (p.green, '연결됨'),
+      LinkStatus.connected => (p.green, switch (route) {
+        LinkRoute.lan => '연결됨 · 같은 네트워크로 직접',
+        LinkRoute.tunnel => '연결됨 · Cloudflare',
+        null => '연결됨',
+      }),
       LinkStatus.connecting => (p.amber, '연결 중…'),
       LinkStatus.offline => (p.red, '오프라인'),
       LinkStatus.rejected => (p.red, '페어링 필요'),
