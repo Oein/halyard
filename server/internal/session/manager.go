@@ -82,6 +82,7 @@ type Manager struct {
 	shells shells
 	usage  usage
 	hist   usageHistory
+	models claudeModelCache
 	stop   chan struct{} // closed by Shutdown
 	once   sync.Once
 	docker dockerCheck
@@ -1542,6 +1543,7 @@ func (m *Manager) RunCleanup(ctx context.Context) {
 func (m *Manager) Shutdown() {
 	m.once.Do(func() { close(m.stop) })
 	m.closeUsage()
+	m.closeModels()
 	defer m.histWrite() // once no session reports any more
 	m.stopJobProcesses()
 	m.cancelLogin("")

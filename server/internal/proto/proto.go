@@ -326,6 +326,10 @@ type ModelChoice struct {
 	Description   string   `json:"description,omitempty"`
 	Efforts       []string `json:"efforts,omitempty"`
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
+	// ResolvedModel is the full model id an alias (ID) stands for, when
+	// the agent says so; Overflow marks an older model the app folds away.
+	ResolvedModel string `json:"resolvedModel,omitempty"`
+	Overflow      bool   `json:"overflow,omitempty"`
 }
 
 type RunningShell struct {

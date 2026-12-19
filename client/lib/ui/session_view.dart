@@ -31,6 +31,7 @@ import 'shells.dart';
 import 'terminal_screen.dart';
 import 'sticky_fold.dart';
 import 'tasks.dart';
+import 'model_picker.dart';
 import 'theme.dart';
 import 'timeline.dart';
 import 'widgets.dart';
@@ -1359,6 +1360,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   bool _canPickModel(SessionInfo? info) =>
       info != null && (info.claude || info.agent == 'codex') && widget.conn.fullAccess(info);
 
+  List<ModelChoice>? _knownClaudeModels;
+
   Future<void> _pickModel(SessionInfo info) async {
     final fallback = info.claude && info.models.isEmpty
         ? const [
@@ -1367,41 +1370,22 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             ModelChoice(id: 'haiku', name: 'Haiku'),
           ]
         : info.models;
-    late final request = info.claude
-        ? widget.conn.call('session.claudeModels', {'id': widget.sessionId}).then(
-            (result) => [for (final model in result as List) ModelChoice.fromJson(model as Map<String, dynamic>)],
-          )
-        : Future.value(info.models);
     final selected = await showAppDialog<String>(
       context: context,
-      builder: (context) => FutureBuilder<List<ModelChoice>>(
-        future: request,
-        initialData: info.claude ? null : info.models,
-        builder: (context, snapshot) {
-          final loading = info.claude && snapshot.connectionState != ConnectionState.done;
-          final models = snapshot.data;
-          final choices = loading ? const <ModelChoice>[] : (models?.isNotEmpty == true ? models! : fallback);
-          return SimpleDialog(
-            title: const Text('모델 변경'),
-            children: [
-              if (loading)
-                const ListTile(leading: CircularProgressIndicator(), title: Text('모델 목록 불러오는 중…')),
-              if (snapshot.hasError)
-                const ListTile(title: Text('모델 목록을 불러오지 못했습니다.')),
-              for (final choice in choices)
-                ListTile(
-                  title: Text(choice.name),
-                  subtitle: choice.description.isEmpty ? null : Text(choice.description),
-                  trailing: choice.id == info.model ? const Icon(Icons.check) : null,
-                  onTap: () => Navigator.pop(context, choice.id),
-                ),
-              if (info.claude || choices.isEmpty && !ctl.running)
-                ListTile(title: const Text('모델 ID 직접 입력'), onTap: () => Navigator.pop(context, ''))
-              else if (choices.isEmpty)
-                const ListTile(title: Text('Codex 모델 목록이 없습니다. 터미널에서 /model을 실행하세요.')),
-            ],
-          );
-        },
+      builder: (context) => ModelPickerDialog(
+        current: info.model ?? '',
+        // The list known from before shows at once while a new one comes.
+        initial: info.claude ? (_knownClaudeModels ?? fallback) : info.models,
+        load: info.claude
+            ? () async {
+                final result = await widget.conn.call('session.claudeModels', {'id': widget.sessionId});
+                final list = [for (final model in result as List) ModelChoice.fromJson(model as Map<String, dynamic>)];
+                if (list.isNotEmpty) _knownClaudeModels = list;
+                return list;
+              }
+            : null,
+        allowManual: info.claude || info.models.isEmpty && !ctl.running,
+        emptyNote: !info.claude && ctl.running ? 'Codex 모델 목록이 없습니다. 터미널에서 /model을 실행하세요.' : null,
       ),
     );
     if (!mounted || selected == null) return;

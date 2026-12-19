@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
+import 'choice_dialog.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -35,23 +36,14 @@ Future<void> editMute(
 }) async {
   final value = await showAppDialog<int>(
     context: context,
-    builder: (context) => SimpleDialog(
-      title: Text(
-        '방해 금지 · $name',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
+    builder: (context) => ChoiceDialog(
+      title: '방해 금지 · $name',
+      footer: [
+        if (muteActive(until)) ChoiceRow(title: '방해 금지 끄기', onTap: () => Navigator.pop(context, 0)),
+      ],
       children: [
         for (final (minutes, label) in _durations)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, minutes),
-            child: Text(label),
-          ),
-        if (muteActive(until))
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 0),
-            child: const Text('방해 금지 끄기'),
-          ),
+          ChoiceRow(title: label, onTap: () => Navigator.pop(context, minutes)),
       ],
     ),
   );

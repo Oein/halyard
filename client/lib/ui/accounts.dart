@@ -12,6 +12,7 @@ import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'account_badge.dart';
 import 'agent_icon.dart';
+import 'choice_dialog.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'usage.dart' show planLabel, windowLabel;
@@ -567,34 +568,20 @@ Future<void> pickSessionAccount(BuildContext context, ServerConn conn, SessionIn
   final now = info.account ?? ClaudeAccount.main;
   final picked = await showAppDialog<String>(
     context: context,
-    builder: (context) {
-      final p = Palette.of(context);
-      return SimpleDialog(
-        title: const Text('이 세션의 Claude 계정'),
-        children: [
-          for (final a in conn.accounts.enabled)
-            ListTile(
-              leading: Icon(
-                a.id == now ? Icons.radio_button_checked : Icons.radio_button_off,
-                size: 18,
-                color: a.id == now ? p.accent : null,
-              ),
-              title: Row(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: AgentIcon('claude', size: 16, badge: a.badge, badgeLabel: a.name),
-                  ),
-                  Flexible(child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                ],
-              ),
-              subtitle: Text(a.state == AccountState.signedOut ? '로그인이 필요합니다' : accountDetail(a)),
-              enabled: a.id == now || a.state != AccountState.signedOut,
-              onTap: () => Navigator.pop(context, a.id),
-            ),
-        ],
-      );
-    },
+    builder: (context) => ChoiceDialog(
+      title: '이 세션의 Claude 계정',
+      children: [
+        for (final a in conn.accounts.enabled)
+          ChoiceRow(
+            title: a.name,
+            subtitle: a.state == AccountState.signedOut ? '로그인이 필요합니다' : accountDetail(a),
+            leading: AgentIcon('claude', size: 16, badge: a.badge, badgeLabel: a.name),
+            current: a.id == now,
+            autofocus: a.id == now,
+            onTap: a.id == now || a.state != AccountState.signedOut ? () => Navigator.pop(context, a.id) : null,
+          ),
+      ],
+    ),
   );
   if (picked == null || picked == now || !context.mounted) return;
   // As it is now: it may have started or stopped meanwhile.

@@ -310,6 +310,8 @@ class ModelChoice {
     this.description = '',
     this.efforts = const [],
     this.defaultEffort,
+    this.resolvedModel,
+    this.overflow = false,
   });
 
   final String id;
@@ -317,6 +319,11 @@ class ModelChoice {
   final String description;
   final List<String> efforts;
   final String? defaultEffort;
+
+  /// The full model id an alias [id] stands for, and whether it is an older
+  /// model (both from newer servers).
+  final String? resolvedModel;
+  final bool overflow;
 
   factory ModelChoice.fromJson(Map<String, dynamic> j) => ModelChoice(
     id: j['id'] as String,
@@ -327,6 +334,8 @@ class ModelChoice {
     description: j['description'] as String? ?? '',
     efforts: [for (final e in (j['efforts'] as List? ?? const [])) e as String],
     defaultEffort: j['defaultEffort'] as String?,
+    resolvedModel: j['resolvedModel'] as String?,
+    overflow: j['overflow'] as bool? ?? false,
   );
 }
 
