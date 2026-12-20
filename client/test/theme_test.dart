@@ -3,9 +3,11 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:remote_cl/app.dart';
 import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
+import 'package:remote_cl/platform/app_version.dart';
 import 'package:remote_cl/state/app_state.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
@@ -216,6 +218,33 @@ void main() {
     await tester.tap(find.text('밑줄'));
     await tester.pumpAndSettle();
     expect(app.terminalPrefs.cursor, TerminalCursorType.underline);
+  });
+
+  testWidgets('phone settings show the version of the app', (tester) async {
+    debugIsDesktop = false;
+    addTearDown(() => debugIsDesktop = null);
+    PackageInfo.setMockInitialValues(
+      appName: 'Halyard',
+      packageName: 'halyard',
+      version: '0.8.48',
+      buildNumber: '848',
+      buildSignature: '',
+    );
+    await AppVersion.load();
+    addTearDown(() => AppVersion.text = '');
+    final (_, w) = await settings(tester);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(w);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('정보'), 200);
+    expect(find.text('Halyard 0.8.48 (848)'), findsOneWidget);
+    await tester.tap(find.text('정보'));
+    await tester.pumpAndSettle();
+    expect(find.text('0.8.48 (848)'), findsOneWidget);
+    expect(find.text('Sailboat'), findsOneWidget);
   });
 
   testWidgets('phone settings resize the app immediately and save the chosen scale', (tester) async {

@@ -10,13 +10,15 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the app's version comes from the latest tag
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
       - name: Build
         working-directory: client
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign $(../scripts/app_version.sh)
       - name: Package
         working-directory: client/build/ios/iphoneos
         run: |

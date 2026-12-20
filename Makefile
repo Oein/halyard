@@ -14,7 +14,7 @@ sailboat:
 # browser loads is kept, compressed.
 WEBAPP := server/internal/api/web/app
 web:
-	cd client && flutter build web --release --base-href /share/ --no-web-resources-cdn --no-wasm-dry-run
+	cd client && flutter build web --release --base-href /share/ --no-web-resources-cdn --no-wasm-dry-run $$(../scripts/app_version.sh)
 	rm -rf $(WEBAPP)
 	mkdir -p $(WEBAPP)/canvaskit/chromium
 	cd client/build/web && cp -r index.html flutter_bootstrap.js flutter.js main.dart.js manifest.json favicon.png version.json icons assets $(CURDIR)/$(WEBAPP)/

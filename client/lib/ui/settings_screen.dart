@@ -6,6 +6,7 @@ import '../app.dart';
 import '../core/dial.dart';
 import '../core/models.dart';
 import '../data/storage.dart';
+import '../platform/app_version.dart';
 import '../platform/notifications.dart';
 import '../state/app_state.dart';
 import '../platform/tray.dart';
@@ -432,6 +433,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+      (
+        Icons.info_outline,
+        '정보',
+        () => [
+          const _Section('버전'),
+          _Card(
+            children: [
+              _Row('Halyard', AppVersion.text.isEmpty ? '알 수 없음' : AppVersion.text, selectable: true),
+              _Row('Sailboat', info?.version ?? '서버에 연결되면 보입니다', selectable: info != null),
+              if (info?.claudeVersion case final v?) _Row('Claude Code', v, selectable: true),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Halyard는 이 앱, Sailboat와 Claude Code는 ${conn.profile.label}에서 돌고 있는 버전입니다.',
+              style: TextStyle(fontSize: 12, color: p.muted),
+            ),
+          ),
+        ],
+      ),
     ];
     // A phone: the categories as a list, each opening on its own, as in
     // the phone's own settings; back returns to the list.
@@ -741,6 +763,7 @@ String? _summary(String category, AppState app, ServerConn conn) => switch (cate
             final n => '$n개 켜짐',
           },
   '서버 목록' => '${app.servers.length}개',
+  '정보' => AppVersion.text.isEmpty ? null : 'Halyard ${AppVersion.text}',
   _ => null,
 };
 

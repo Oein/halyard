@@ -30,8 +30,9 @@ jobs:
           channel: stable
           cache: true
       - name: Build
+        shell: bash
         working-directory: client
-        run: flutter build windows --release
+        run: flutter build windows --release $(../scripts/app_version.sh)
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod

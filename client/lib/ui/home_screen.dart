@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import '../core/dial.dart';
 import '../core/models.dart';
 import '../data/storage.dart';
+import '../platform/app_version.dart';
 import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import '../state/session_controller.dart';
@@ -722,7 +723,10 @@ class _HomeScreenState extends State<HomeScreen> {
     context: context,
     applicationName: 'Halyard',
     applicationIcon: Image.asset('assets/icon.png', width: 56, height: 56),
-    applicationVersion: conn.info == null ? null : 'Sailboat ${conn.info!.version}',
+    applicationVersion: [
+      if (AppVersion.text.isNotEmpty) AppVersion.text,
+      if (conn.info != null) 'Sailboat ${conn.info!.version}',
+    ].join('\n'),
     applicationLegalese: '내 서버의 코딩 에이전트를 원격으로 씁니다.',
   );
 

@@ -293,6 +293,8 @@ Linux 서버에서도 `docker.network`를 `host`가 아닌 값으로 두면 포�
 | iOS | `flutter build ios` 또는 Xcode에서 실행 | Apple Developer 서명이 필요합니다. `ios/Runner.xcworkspace`를 열고 Signing에서 Team을 지정하세요. |
 | Linux | `flutter build linux` | 개발용입니다. `libsecret-1-dev`가 필요합니다. |
 
+앱 버전(설정 → 정보)은 빌드할 때 넣습니다. 예: `flutter build apk --release $(../scripts/app_version.sh)`. 최근 태그에서 버전을 가져오며, 빼고 빌드하면 `0.1.0 (1)`로 표시됩니다.
+
 번들 ID 기본값은 `dev.remotecl.remoteCl`입니다. 본인 것으로 바꾸려면 Xcode의 Signing & Capabilities에서 수정하세요.
 
 ## 3. iOS 푸시 알림 (선택)
