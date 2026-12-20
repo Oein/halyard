@@ -2,6 +2,7 @@
 // this device has not left out.
 import '../core/accounts.dart';
 import '../core/models.dart';
+import '../core/order.dart';
 import 'server_conn.dart';
 
 extension UsageRows on ServerConn {
@@ -20,13 +21,26 @@ extension UsageRows on ServerConn {
 
   /// The rows the usage view could show, in its order: every Claude account,
   /// even before it has figures, and the other agents that have some. Empty
-  /// for a guest. An account turned off is not among them, nor is Claude Code
-  /// with no figures where it is not installed.
+  /// for a guest. An account turned off is not among them, nor is an agent
+  /// hidden on this device, nor Claude Code with no figures where it is not
+  /// installed. Agents and accounts follow this device's order.
   List<AgentUsage> usageCandidates() {
     if (isGuest) return const [];
-    return [
+    final rows = [
       for (final u in accounts.split(usage))
-        if (u.windows.isNotEmpty || (u.note != null && (agentById(u.agent)?.installed ?? true))) u,
+        if (!agentHidden(u.agent) && (u.windows.isNotEmpty || (u.note != null && (agentById(u.agent)?.installed ?? true))))
+          u,
+    ];
+    // An agent's accounts stay in their own order.
+    final order = orderedBy(
+      {for (final a in agents) a.id, for (final u in rows) u.agent},
+      profile.agentOrder,
+      (id) => id,
+    );
+    return [
+      for (final id in order)
+        for (final u in rows)
+          if (u.agent == id) u,
     ];
   }
 

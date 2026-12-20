@@ -1,13 +1,16 @@
 import '../core/accounts.dart';
 import '../core/models.dart';
+import '../core/order.dart';
 
 /// What a connection knows of the server's Claude accounts. Empty for a
 /// guest, and with a server from before there were several.
 class Accounts {
-  Accounts({required this._call, required this._changed});
+  Accounts({required this._call, required this._changed, List<String> Function()? order})
+    : _order = order ?? (() => const []);
 
   final Future<dynamic> Function(String method, [Object? params]) _call;
   final void Function() _changed;
+  final List<String> Function() _order;
 
   List<ClaudeAccount> list = [];
 
@@ -15,8 +18,9 @@ class Accounts {
   String defaultId = ClaudeAccount.main;
   AccountLogin? login;
 
-  /// The ones not turned off: what the app shows and offers.
-  List<ClaudeAccount> get enabled => [for (final a in list) if (!a.disabled) a];
+  /// The ones not turned off, in this device's order: what the app shows and
+  /// offers.
+  List<ClaudeAccount> get enabled => orderedBy(list.where((a) => !a.disabled), _order(), (a) => a.id);
 
   /// More than one in use: worth telling apart in the sessions.
   bool get several => enabled.length > 1;

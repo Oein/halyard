@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:pasteboard/pasteboard.dart';
 
 import '../app.dart';
+import '../core/accounts.dart';
 import '../core/models.dart';
 import '../core/transfer.dart';
 import '../state/alerts.dart';
@@ -864,7 +865,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       case 'model':
         if (info != null) await _pickModel(info);
       case 'account':
-        if (info != null) await pickSessionAccount(context, widget.conn, info);
+        if (info != null) await _pickAccount(info);
       case 'files':
         final info = ctl.info;
         if (info == null) return;
@@ -1360,9 +1361,53 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   bool _canPickModel(SessionInfo? info) =>
       info != null && (info.claude || info.agent == 'codex') && widget.conn.fullAccess(info);
 
-  List<ModelChoice>? _knownClaudeModels;
+  /// Claude's model lists as last fetched, by account: each offers its own.
+  final _claudeModels = <String, List<ModelChoice>>{};
+
+  Future<List<ModelChoice>> _loadClaudeModels(String account) async {
+    final result = await widget.conn.call('session.claudeModels', {'id': widget.sessionId});
+    final list = [for (final model in result as List) ModelChoice.fromJson(model as Map<String, dynamic>)];
+    if (list.isNotEmpty) _claudeModels[account] = list;
+    return list;
+  }
+
+  /// The model as the header names it: the running CLI's name for it, else
+  /// the name in the list it was picked from, else its id.
+  String? _modelLabel(SessionInfo? info) {
+    final id = info?.model;
+    if (info?.modelName case final name?) return name;
+    if (id == null || id.isEmpty) return null;
+    final list = info!.claude ? _claudeModels[info.account ?? ClaudeAccount.main] ?? const [] : info.models;
+    for (final c in list) {
+      if (c.id == id) return c.name;
+    }
+    return id;
+  }
+
+  /// Changes the session's account. Its model may not be one the new account
+  /// offers: that is said now, rather than by a start that fails.
+  Future<void> _pickAccount(SessionInfo info) async {
+    await pickSessionAccount(context, widget.conn, info);
+    if (!mounted) return;
+    final now = widget.conn.sessions[info.id];
+    final model = now?.model;
+    final account = now?.account ?? ClaudeAccount.main;
+    if (now == null || account == (info.account ?? ClaudeAccount.main) || model == null || model.isEmpty) return;
+    final List<ModelChoice> list;
+    try {
+      list = await _loadClaudeModels(account);
+    } catch (_) {
+      return; // an older server, or no list to check against
+    }
+    if (!mounted) return;
+    setState(() {});
+    if (list.isNotEmpty && currentModelIndex(list, model) < 0) {
+      showToast(context, '이 계정의 모델 목록에 $model 모델이 없습니다. 모델을 다시 골라 주세요.');
+    }
+  }
 
   Future<void> _pickModel(SessionInfo info) async {
+    final account = info.account ?? ClaudeAccount.main;
     final fallback = info.claude && info.models.isEmpty
         ? const [
             ModelChoice(id: 'opus', name: 'Opus'),
@@ -1375,15 +1420,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       builder: (context) => ModelPickerDialog(
         current: info.model ?? '',
         // The list known from before shows at once while a new one comes.
-        initial: info.claude ? (_knownClaudeModels ?? fallback) : info.models,
-        load: info.claude
-            ? () async {
-                final result = await widget.conn.call('session.claudeModels', {'id': widget.sessionId});
-                final list = [for (final model in result as List) ModelChoice.fromJson(model as Map<String, dynamic>)];
-                if (list.isNotEmpty) _knownClaudeModels = list;
-                return list;
-              }
-            : null,
+        initial: info.claude ? (_claudeModels[account] ?? fallback) : info.models,
+        load: info.claude ? () => _loadClaudeModels(account) : null,
         allowManual: info.claude || info.models.isEmpty && !ctl.running,
         emptyNote: !info.claude && ctl.running ? 'Codex 모델 목록이 없습니다. 터미널에서 /model을 실행하세요.' : null,
       ),
@@ -1478,7 +1516,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           // more menu, the status to its icon.
           final tight = w < 300;
           final hidden = !widget.inspectorShown;
-          final model = info?.modelName ?? info?.model;
+          final model = _modelLabel(info);
           final selectable = _canPickModel(info);
           final pills = <Widget>[
             Tooltip(
@@ -1527,7 +1565,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                     ? Icon(Icons.person_outline, size: 11, color: p.muted)
                     : AgentIcon('claude', size: 11, badge: widget.conn.badgeOf(info)),
                 tooltip: '이 세션의 Claude 계정',
-                onTap: () => pickSessionAccount(context, widget.conn, info),
+                onTap: () => _pickAccount(info),
               ),
             if ((info?.runningAgents ?? 0) > 0 && hidden)
               Pill(
@@ -1555,7 +1593,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                 tooltip: '실행 중인 백그라운드 작업 보기',
                 onTap: () => showTasks(context, ctl),
               ),
-            if (model != null || (selectable && w >= 760))
+            // Not started, it has no model to show yet: the pill is how one
+            // is picked, however narrow the header.
+            if (model != null || (selectable && (w >= 760 || ctl.fresh)))
               Pill(
                 model ?? '모델 선택',
                 color: p.muted,
@@ -1711,11 +1751,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     final p = Palette.of(context);
     final project = widget.conn.projectById(info.projectId);
     final git = project?.git ?? false;
+    final model = _modelLabel(info);
     return EmptyState(
       icon: Icons.chat_bubble_outline,
       title: '$_agentShort에게 말을 걸어 보세요',
       body: ctl.error ?? '첫 메시지를 보내면 ${project?.name ?? '임시 폴더'}에서 ${josa(_agentLong, '이', '가')} 시작됩니다.',
-      action: !git && !_canPickAccount(info)
+      action: !git && !_canPickAccount(info) && !_canPickModel(info)
           ? null
           : Wrap(
               spacing: 8,
@@ -1723,10 +1764,21 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               alignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (_canPickAccount(info)) AccountChoice(conn: widget.conn, info: info),
+                if (_canPickAccount(info))
+                  AccountChoice(conn: widget.conn, info: info, onPressed: () => _pickAccount(info)),
+                if (_canPickModel(info))
+                  OutlinedButton.icon(
+                    key: const ValueKey('fresh:model'),
+                    onPressed: widget.conn.connected ? () => _pickModel(info) : null,
+                    icon: const Icon(Icons.memory, size: 16),
+                    label: Text('모델: ${model ?? '기본'}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
                 if (git)
+                  // As tall as the buttons beside it.
                   Container(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+                    key: const ValueKey('fresh:worktree'),
+                    height: controlHeight,
+                    padding: const EdgeInsets.only(left: 12, right: 6),
                     decoration: BoxDecoration(
                       color: p.panel,
                       border: Border.all(color: p.border),
@@ -1744,11 +1796,15 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                           child: Icon(Icons.help_outline, size: 13, color: p.idle),
                         ),
                         const SizedBox(width: 8),
-                        Transform.scale(
-                          scale: 0.8,
-                          child: Switch(
-                            value: info.wantWorktree,
-                            onChanged: (v) => guard(context, () => ctl.setWorktree(v)),
+                        // The switch's own 40px would stretch the box.
+                        SizedBox(
+                          height: controlHeight - 4,
+                          child: FittedBox(
+                            child: Switch(
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              value: info.wantWorktree,
+                              onChanged: (v) => guard(context, () => ctl.setWorktree(v)),
+                            ),
                           ),
                         ),
                       ],
@@ -2160,7 +2216,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     // On a short phone the suggestion goes in the button row rather than
     // a line of its own.
     final short = !isDesktop && room < 200;
-    final pickable = widget.conn.installedAgents;
+    // The session's own stays in the list, hidden or not.
+    final offered = {for (final a in widget.conn.installedAgents) a.id, info?.agent ?? 'claude'};
+    final pickable = [
+      for (final a in widget.conn.orderedAgents)
+        if (offered.contains(a.id)) a,
+    ];
     final picker = info != null && info.fresh && pickable.length > 1;
     final suggest = !isDesktop && !busy && _suggestion != null;
     final files = _attachments.isNotEmpty || _uploading;

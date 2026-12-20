@@ -13,6 +13,7 @@ import '../state/local_server.dart';
 import '../state/server_conn.dart';
 import '../state/usage_rows.dart';
 import 'accounts.dart';
+import 'agent_settings.dart';
 import 'desktop_chrome.dart';
 import 'do_not_disturb.dart';
 import 'keybindings.dart';
@@ -143,6 +144,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: app.nativeFullScreen,
                   onChanged: app.setNativeFullScreen,
                 ),
+              SwitchListTile(
+                title: const Text('계정 표시를 크게 보기'),
+                subtitle: const Text('에이전트 아이콘 자리에 계정 표시를 크게 그리고, 에이전트 아이콘은 오른쪽 위에 작게 붙입니다. 이 기기에만 적용됩니다.'),
+                value: app.swapAccountBadge,
+                onChanged: app.setSwapAccountBadge,
+              ),
               SwitchListTile(
                 title: const Text('세션을 터미널로 열기'),
                 subtitle: const Text('채팅 대신 에이전트의 터미널 화면을 그대로 보여 줍니다. 세션마다 위쪽 버튼으로 바꿀 수 있습니다.'),
@@ -320,6 +327,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _Card(children: [_ServerDevices(conn: conn)]),
         ],
       ),
+      if (!conn.isGuest && conn.agents.isNotEmpty)
+        (Icons.smart_toy_outlined, '에이전트', () => [AgentSettings(conn: conn)]),
       if (conn.hasAccounts) (Icons.person_outline, 'Claude 계정', () => [AccountsSettings(conn: conn)]),
       if (conn.usageCandidates().isNotEmpty || conn.profile.hiddenUsage.isNotEmpty)
         (Icons.data_usage, '사용량', () => [UsageSettings(conn: conn)]),
@@ -719,6 +728,7 @@ String? _summary(String category, AppState app, ServerConn conn) => switch (cate
   },
   '터미널' => '${app.terminalPrefs.fontFamily} · ${app.terminalPrefs.fontSize.round()}pt',
   '이 서버' => conn.profile.label,
+  '에이전트' => conn.installedAgents.map((a) => a.name).join(', '),
   'Claude 계정' => conn.accounts.byId(conn.accounts.defaultId)?.name,
   '사용량' => conn.profile.hiddenUsage.isEmpty ? null : '${conn.profile.hiddenUsage.length}개 숨김',
   '이 기기' => app.deviceName,

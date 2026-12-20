@@ -13,6 +13,7 @@ import '../state/server_conn.dart';
 import 'account_badge.dart';
 import 'agent_icon.dart';
 import 'choice_dialog.dart';
+import 'reorder_list.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'usage.dart' show planLabel, windowLabel;
@@ -152,7 +153,7 @@ class _AccountsSettingsState extends State<AccountsSettings> {
     }
   }
 
-  Widget _tile(BuildContext context, ClaudeAccount a) {
+  Widget _tile(BuildContext context, ClaudeAccount a, {int? drag}) {
     final p = Palette.of(context);
     final isDefault = a.id == conn.accounts.defaultId;
     final mine = conn.sessions.values.where((s) => s.claude && (s.account ?? ClaudeAccount.main) == a.id);
@@ -224,6 +225,7 @@ class _AccountsSettingsState extends State<AccountsSettings> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (drag != null) DragHandle(index: drag, name: a.name),
           if (a.state == AccountState.signedOut)
             TextButton(
               onPressed: conn.connected && !_busy ? () => showAccountLogin(context, conn, account: a) : null,
@@ -265,7 +267,15 @@ class _AccountsSettingsState extends State<AccountsSettings> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final a in accounts.enabled) _tile(context, a),
+                  ReorderList(
+                    ids: [for (final a in accounts.enabled) a.id],
+                    onOrder: conn.setAccountOrder,
+                    itemBuilder: (context, i) => _tile(
+                      context,
+                      accounts.enabled[i],
+                      drag: accounts.enabled.length > 1 ? i : null,
+                    ),
+                  ),
                   if (login != null && login.expires.isAfter(DateTime.now()))
                     ListTile(
                       leading: const Icon(Icons.hourglass_empty, size: 18),
@@ -603,13 +613,16 @@ Future<void> pickSessionAccount(BuildContext context, ServerConn conn, SessionIn
 
 /// The account a session not started yet will run on, to change it.
 class AccountChoice extends StatelessWidget {
-  const AccountChoice({super.key, required this.conn, required this.info});
+  const AccountChoice({super.key, required this.conn, required this.info, this.onPressed});
   final ServerConn conn;
   final SessionInfo info;
 
+  /// In place of the plain account chooser.
+  final VoidCallback? onPressed;
+
   @override
   Widget build(BuildContext context) => OutlinedButton.icon(
-    onPressed: conn.connected ? () => pickSessionAccount(context, conn, info) : null,
+    onPressed: conn.connected ? onPressed ?? () => pickSessionAccount(context, conn, info) : null,
     icon: const Icon(Icons.person_outline, size: 16),
     label: Text('${conn.accounts.nameOf(info.account)} 계정', maxLines: 1, overflow: TextOverflow.ellipsis),
   );

@@ -688,12 +688,8 @@ class _HomeScreenState extends State<HomeScreen> {
       final app = AppScope.of(context);
       final last = app.lastAgent;
       bool usable(String id) => conn.installedAgents.any((a) => a.id == id);
-      // Without Claude Code on the server, the first agent that is there.
-      final agent = usable(last)
-          ? last
-          : usable('claude')
-          ? null
-          : conn.installedAgents.where((a) => usable(a.id)).firstOrNull?.id;
+      // Else the first agent offered (null: the server's own, Claude Code).
+      final agent = usable(last) ? last : conn.installedAgents.firstOrNull?.id;
       Future<SessionInfo> create() => conn.createSession(
         projectId: project?.id,
         lazy: true,

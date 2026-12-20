@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import '../core/connection.dart';
 import '../core/dial.dart';
 import '../core/models.dart';
+import '../core/order.dart';
 import '../core/noise.dart';
 import '../core/transfer.dart';
 import '../data/storage.dart';
@@ -260,10 +261,40 @@ class ServerConn extends ChangeNotifier {
   /// The coding agents the server knows, Claude Code first.
   List<CodingAgent> agents = [];
 
-  List<CodingAgent> get installedAgents => [
-    for (final a in agents)
-      if (a.installed) a,
-  ];
+  /// The installed ones in this device's order, hidden ones too.
+  List<CodingAgent> get orderedAgents =>
+      orderedBy(agents.where((a) => a.installed), profile.agentOrder, (a) => a.id);
+
+  /// The ones offered for a new session: not hidden on this device (all of
+  /// them, should every installed one be hidden).
+  List<CodingAgent> get installedAgents {
+    final all = orderedAgents;
+    final shown = [
+      for (final a in all)
+        if (!agentHidden(a.id)) a,
+    ];
+    return shown.isEmpty ? all : shown;
+  }
+
+  bool agentHidden(String id) => profile.hiddenAgents.contains(id);
+
+  Future<void> setAgentHidden(String id, bool hidden) async {
+    if (hidden ? !profile.hiddenAgents.add(id) : !profile.hiddenAgents.remove(id)) return;
+    notifyListeners();
+    await onProfileChanged();
+  }
+
+  Future<void> setAgentOrder(List<String> ids) async {
+    profile.agentOrder = reordered(profile.agentOrder, ids);
+    notifyListeners();
+    await onProfileChanged();
+  }
+
+  Future<void> setAccountOrder(List<String> ids) async {
+    profile.accountOrder = reordered(profile.accountOrder, ids);
+    notifyListeners();
+    await onProfileChanged();
+  }
 
   CodingAgent? agentById(String? id) => agents.where((a) => a.id == (id ?? 'claude')).firstOrNull;
 
@@ -276,7 +307,11 @@ class ServerConn extends ChangeNotifier {
   }
 
   /// The Claude accounts on the server.
-  late final accounts = Accounts(call: (method, [params]) => call(method, params), changed: notifyListeners);
+  late final accounts = Accounts(
+    call: (method, [params]) => call(method, params),
+    changed: notifyListeners,
+    order: () => profile.accountOrder,
+  );
 
   /// Whether the server keeps several Claude accounts and this device may
   /// manage them.

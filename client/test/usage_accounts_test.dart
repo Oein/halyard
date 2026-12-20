@@ -212,6 +212,26 @@ void main() {
     }
   });
 
+  testWidgets('on a phone the list keeps its height with an account opened', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 780);
+    addTearDown(tester.view.reset);
+    final c = await _conn(tester, [
+      for (var i = 0; i < 6; i++) _acc('a$i', label: 'n$i', usage: [_w(300, 10), _w(10080, 80)]),
+    ]);
+    c.usage = [];
+    await tester.pumpWidget(_footer(c, width: 360));
+    await tester.tap(find.byType(UsageFooter));
+    await tester.pumpAndSettle();
+    Finder cards() => find.byWidgetPredicate((w) => w is Material && w.elevation == 10);
+    final before = tester.getRect(cards());
+    await tester.tap(find.textContaining('n0', findRichText: true).last);
+    await tester.pumpAndSettle();
+    expect(cards(), findsNWidgets(2));
+    expect(tester.getRect(cards().last), before);
+    expect(tester.takeException(), isNull);
+  });
+
   group('leaving accounts out of the usage view', () {
     testWidgets('hide and show again, kept on the device, a new account is shown', (tester) async {
       var saved = 0;

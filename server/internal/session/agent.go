@@ -616,7 +616,13 @@ func (m *Manager) SetAgent(id, agent string) (proto.SessionInfo, error) {
 			return proto.SessionInfo{}, fmt.Errorf("%s is not installed on the server", a.Name)
 		}
 	}
-	if _, err := m.store.UpdateSession(id, func(x *store.Session) { x.Agent = agent }); err != nil {
+	// A model and effort picked for one agent mean nothing to another.
+	if _, err := m.store.UpdateSession(id, func(x *store.Session) {
+		if x.Agent != agent {
+			x.Model, x.Effort = "", ""
+		}
+		x.Agent = agent
+	}); err != nil {
 		return proto.SessionInfo{}, err
 	}
 	return m.notifyState(id)

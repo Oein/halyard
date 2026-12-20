@@ -108,6 +108,7 @@ class _UsageFooterState extends State<UsageFooter> {
     bool other(AgentUsage u) => u.account != null && u.account!.id != account;
     // Still on an account turned off, which has no row.
     if (widget.agent == 'claude' && (widget.conn.accounts.byId(account)?.disabled ?? false)) return const [];
+    if (widget.agent != null && widget.conn.agentHidden(widget.agent!)) return const [];
     final theirs = all.where((u) => u.agent == (widget.agent ?? '') && !other(u)).toList();
     if (theirs.isNotEmpty && theirs.every(widget.conn.usageHidden)) return const [];
     final mine = rows.where((u) => u.agent == (widget.agent ?? '') && !other(u)).toList();
@@ -459,7 +460,8 @@ class _UsagePanelState extends State<UsagePanel> {
               const SizedBox(height: 4),
             ],
           ),
-          maxHeight: narrow && detail != null ? height * 0.45 : null,
+          // Stacked, the same cap with one opened or not: the list stays put.
+          maxHeight: narrow ? height * 0.6 : null,
         );
         final full = detail == null
             ? null

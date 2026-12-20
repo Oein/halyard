@@ -84,6 +84,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'uploadImagesAsWebp',
       'fileEditor',
       'compactHeader',
+      'swapAccountBadge',
       'nativeFullScreen',
       'keepInTray',
       'usageGraph',
@@ -124,6 +125,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (prefs['notify.${k.name}'] == 'false') _notifyOff.add(k);
     }
     compactHeader = prefs['compactHeader'] == 'true';
+    swapAccountBadge = prefs['swapAccountBadge'] == 'true';
     nativeFullScreen = prefs['nativeFullScreen'] != 'false';
     keepInTray = prefs['keepInTray'] != 'false';
     usageGraph = prefs['usageGraph'] != 'false';
@@ -571,6 +573,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     compactHeader = on;
     notifyListeners();
     unawaited(_storage.set('compactHeader', '$on'));
+  }
+
+  /// The account's badge in the agent icon's place, the agent small at its
+  /// top right (see AgentIcon), rather than the other way round.
+  bool swapAccountBadge = false;
+
+  void setSwapAccountBadge(bool on) {
+    swapAccountBadge = on;
+    notifyListeners();
+    unawaited(_storage.set('swapAccountBadge', '$on'));
   }
 
   /// Flutter's frame timing graphs over the app, for finding out why it

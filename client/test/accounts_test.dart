@@ -11,6 +11,7 @@ import 'package:remote_cl/ui/accounts.dart';
 import 'package:remote_cl/ui/session_view.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/usage.dart';
+import 'package:remote_cl/ui/widgets.dart';
 
 Map<String, dynamic> _window(int minutes, double used) => {'minutes': minutes, 'usedPercent': used};
 
@@ -218,6 +219,29 @@ void main() {
     await pick();
     expect(c.calls.last, 'session.setAccount s1 b1');
   });
+
+  for (final desktop in [true, false]) {
+    testWidgets('the fresh session controls are one height (${desktop ? 'desktop' : 'touch'})', (tester) async {
+      debugIsDesktop = desktop;
+      addTearDown(() => debugIsDesktop = null);
+      final c = await _connected(tester);
+      c.projects = [
+        Project.fromJson({'id': 'p', 'name': 'app', 'path': '/app', 'git': true}),
+      ];
+      c.sessions['s'] = SessionInfo.fromJson({'id': 's', 'projectId': 'p', 'agent': 'claude', 'state': 'new'});
+      await tester.pumpWidget(_app(Scaffold(body: SessionView(conn: c, sessionId: 's', embedded: true))));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // What is drawn: a touch button's tap target is taller than its box.
+      double drawn(Finder button) => tester.getSize(find.descendant(of: button, matching: find.byType(Material))).height;
+      expect(drawn(find.byType(AccountChoice)), controlHeight);
+      expect(drawn(find.byKey(const ValueKey('fresh:model'))), controlHeight);
+      expect(tester.getSize(find.byKey(const ValueKey('fresh:worktree'))).height, controlHeight);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+  }
 
   for (final width in [380.0, 1100.0]) {
     testWidgets('a session shows its account and offers the others ($width wide)', (tester) async {

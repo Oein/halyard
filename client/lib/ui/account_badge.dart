@@ -43,9 +43,11 @@ String? badgeIconName(String badge) => badge.startsWith(_iconPrefix) ? badge.sub
 
 /// The badge on an icon [size] px square: a pill with a ring in the colour
 /// of the surface around, drawn by AgentIcon past the icon's top right.
+/// [full]: in the icon's place instead, a rounded square that size.
 class AccountBadgeMark extends StatelessWidget {
-  const AccountBadgeMark(this.badge, {super.key, required this.size, this.ring});
+  const AccountBadgeMark(this.badge, {super.key, required this.size, this.ring, this.full = false});
   final String badge;
+  final bool full;
 
   /// The size of the icon it belongs to.
   final double size;
@@ -65,17 +67,20 @@ class AccountBadgeMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final h = heightFor(size);
+    final h = full ? size : heightFor(size);
     final shape = badgeShape(badge);
+    // Two characters have to share the square's width.
+    final textScale = !full ? 0.68 : (shape.text.characters.length < 2 ? 0.74 : 0.64);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: p.accent,
-        borderRadius: BorderRadius.circular(h / 2),
-        border: Border.all(color: ring ?? p.bg, width: 1),
+        borderRadius: BorderRadius.circular(full ? h / 4 : h / 2),
+        // The ring sets it off an icon under it; in that place there is none.
+        border: full ? null : Border.all(color: ring ?? p.bg, width: 1),
       ),
       child: Center(
         child: shape.icon != null
-            ? Icon(shape.icon, size: h * 0.62, color: p.onAccent)
+            ? Icon(shape.icon, size: h * (full ? 0.72 : 0.62), color: p.onAccent)
             : shape.text.isEmpty
             ? null
             : Padding(
@@ -86,7 +91,7 @@ class AccountBadgeMark extends StatelessWidget {
                     shape.text,
                     maxLines: 1,
                     style: TextStyle(
-                      fontSize: h * 0.68,
+                      fontSize: h * textScale,
                       height: 1,
                       fontWeight: FontWeight.w700,
                       color: p.onAccent,
@@ -166,7 +171,7 @@ class _BadgeChooserState extends State<_BadgeChooser> {
               ],
             ),
             const SizedBox(height: 4),
-            Text('계정이 여럿일 때 Claude 아이콘 오른쪽 위에 붙어 계정을 구별해 줍니다.', style: TextStyle(fontSize: 12, color: p.muted)),
+            Text('계정이 여럿일 때 Claude 아이콘에 붙어 계정을 구별해 줍니다.', style: TextStyle(fontSize: 12, color: p.muted)),
             const SizedBox(height: 16),
             Wrap(
               spacing: 6,

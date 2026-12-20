@@ -23,7 +23,13 @@ class ServerProfile {
     this.lastSession,
     this.alias,
     Set<String>? hiddenUsage,
+    List<String>? agentOrder,
+    Set<String>? hiddenAgents,
+    List<String>? accountOrder,
   }) : hiddenUsage = hiddenUsage ?? {},
+       agentOrder = agentOrder ?? [],
+       hiddenAgents = hiddenAgents ?? {},
+       accountOrder = accountOrder ?? [],
        direct = direct ?? [];
 
   /// Stable id derived from the server key; also the rendezvous key.
@@ -53,6 +59,13 @@ class ServerProfile {
   /// Usage rows left out of the usage view on this device (see usageId).
   final Set<String> hiddenUsage;
 
+  /// The order this device lists the agents and the Claude accounts in (ids);
+  /// those not in it follow, as the server lists them.
+  List<String> agentOrder, accountOrder;
+
+  /// Agents this device does not offer for new sessions.
+  final Set<String> hiddenAgents;
+
   /// The name shown: the alias if there is one; the local server is
   /// "이 Mac" ("이 PC" on Windows) until its owner names it.
   String get label {
@@ -75,6 +88,9 @@ class ServerProfile {
     'lastSession': ?lastSession,
     if (alias?.trim().isNotEmpty ?? false) 'alias': alias!.trim(),
     if (hiddenUsage.isNotEmpty) 'hiddenUsage': hiddenUsage.toList()..sort(),
+    if (agentOrder.isNotEmpty) 'agentOrder': agentOrder,
+    if (hiddenAgents.isNotEmpty) 'hiddenAgents': hiddenAgents.toList()..sort(),
+    if (accountOrder.isNotEmpty) 'accountOrder': accountOrder,
   };
 
   factory ServerProfile.fromJson(Map<String, dynamic> j) => ServerProfile(
@@ -89,6 +105,9 @@ class ServerProfile {
     lastSession: j['lastSession'] as String?,
     alias: j['alias'] as String?,
     hiddenUsage: {for (final id in j['hiddenUsage'] as List? ?? const []) id as String},
+    agentOrder: [for (final id in j['agentOrder'] as List? ?? const []) id as String],
+    hiddenAgents: {for (final id in j['hiddenAgents'] as List? ?? const []) id as String},
+    accountOrder: [for (final id in j['accountOrder'] as List? ?? const []) id as String],
   );
 }
 
