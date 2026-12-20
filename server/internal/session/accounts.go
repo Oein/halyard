@@ -730,8 +730,10 @@ func (m *Manager) SetAccountDisabled(ctx context.Context, id string, disabled bo
 }
 
 // SetSessionAccount has a session run on another account from its next
-// start on: its conversation is in no account's own files, so claude
-// resumes it there. A running session has to be started again for that,
+// start on: its conversation is in no account's own files, so claude can
+// resume it there. It first asks whether to copy the conversation to that
+// account (claude.AccountMenu), which the user answers: it shares the
+// history with the account. A running session has to be started again for that,
 // which restart asks for; only one with nothing under way is.
 func (m *Manager) SetSessionAccount(ctx context.Context, p proto.SessionSetAccountParams) (proto.SessionInfo, error) {
 	s, err := m.store.Session(p.ID)

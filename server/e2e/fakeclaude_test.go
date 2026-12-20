@@ -250,6 +250,51 @@ func fakeClaude(args []string) {
 	}
 
 	hook("SessionStart", map[string]any{"source": map[bool]string{true: "resume", false: "startup"}[resume], "permission_mode": mode})
+	// Claude Code 2.1.353 on: a conversation started on another account is
+	// only gone on with as a copy of its own, which it asks about a while
+	// after the hook.
+	if os.Getenv("FAKE_OWNER") == "1" {
+		old, _ := os.ReadFile(transcript)
+		_, owner, _ := strings.Cut(string(old[max(0, bytes.LastIndex(old, []byte(`"accountUuid":"`))):]), `:"`)
+		if resume && !strings.HasPrefix(owner, fakeWhoami()+`"`) {
+			time.Sleep(700 * time.Millisecond)
+			ask := func(head string, sel int, options ...string) int {
+				for {
+					fmt.Print("\x1b[2J\x1b[H▔▔▔▔▔▔▔▔\r\n" + head + "\r\n\r\n")
+					for i, o := range options {
+						fmt.Printf("  %s %s\r\n", map[bool]string{true: "❯", false: " "}[i == sel], o)
+					}
+					fmt.Print("\r\n\r\n  enter to confirm · esc to cancel\r\n")
+					switch c := string(<-in); c {
+					case "\x1b[A":
+						sel = max(0, sel-1)
+					case "\x1b[B":
+						sel = min(len(options)-1, sel+1)
+					case "\r":
+						return sel
+					default: // typed text, its Enter included, or Esc
+						os.Exit(0)
+					}
+				}
+			}
+			who := fakeWhoami() + "@example.test"
+			for {
+				if ask("  This session belongs to another account\r\n\r\n  Started as    another account\r\n  Logged in as  "+who, 0,
+					"Exit Claude Code", "Change login", "Copy to "+who+" and continue") != 2 {
+					os.Exit(0)
+				}
+				if ask("  Copy this session to "+who+"?\r\n\r\n  Continuing this conversation in a new account shares its history.", 1, "Continue", "Go Back") == 0 {
+					break
+				}
+			}
+			id = fmt.Sprintf("00000000-0000-4000-8000-%012d", time.Now().UnixNano()%1e12)
+			transcript = filepath.Join(filepath.Dir(transcript), id+".jsonl")
+			hookTranscript = transcript
+			_ = os.WriteFile(transcript, old, 0o600)
+			hook("SessionStart", map[string]any{"source": "fork", "permission_mode": mode})
+		}
+		write(map[string]any{"type": "session-owner", "accountUuid": fakeWhoami()})
+	}
 	footers := map[string]string{
 		"default": "⏸ manual mode on", "acceptEdits": "⏵⏵ accept edits on", "plan": "⏸ plan mode on",
 		"bypassPermissions": "⏵⏵ bypass permissions on", "auto": "⏵⏵ auto mode on",

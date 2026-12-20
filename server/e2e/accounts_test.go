@@ -291,6 +291,54 @@ func TestAccountBadge(t *testing.T) {
 	}
 }
 
+// Claude Code asks before it goes on with another account's conversation:
+// the app gets the question, and a prompt sent meanwhile is refused rather
+// than typed into it.
+func TestSessionOfAnotherAccount(t *testing.T) {
+	t.Setenv("FAKE_OWNER", "1")
+	e := startAccounts(t)
+	c, _ := e.pair("desk")
+	kim := addAccount(t, c, "kim", "")
+	s := idleSession(t, c, proto.SessionCreateParams{})
+	whoami(t, c, s.ID, "main")
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	pollInfo(t, c, s.ID, "stopped", 20*time.Second, func(i proto.SessionInfo) bool { return i.State == proto.StateExited })
+	call[proto.SessionInfo](t, c, "session.setAccount", proto.SessionSetAccountParams{ID: s.ID, Account: kim.ID})
+
+	call[proto.SessionInfo](t, c, "session.resume", proto.IDParams{ID: s.ID})
+	if _, err := callErr(c, "session.input", proto.SessionInputParams{ID: s.ID, Text: "too early"}); err == nil {
+		t.Fatal("a prompt went into the dialog")
+	}
+	answer := func(title string, option int) {
+		t.Helper()
+		var m claude.Menu
+		i := pollInfo(t, c, s.ID, title, 20*time.Second, func(i proto.SessionInfo) bool {
+			m = claude.Menu{}
+			if len(i.Pending) == 1 {
+				_ = json.Unmarshal(i.Pending[0].Input, &m)
+			}
+			return strings.Contains(m.Title, title)
+		})
+		if m.Kind != claude.AccountMenu || i.State != proto.StateWaiting {
+			t.Fatalf("asked %+v, %s", m, i.State)
+		}
+		call[struct{}](t, c, "permission.respond", proto.PermissionRespondParams{SessionID: s.ID, RequestID: i.Pending[0].RequestID, Behavior: "allow", Option: option})
+	}
+	answer("다른 계정으로 시작", 3)
+	answer("복사할까요", 1)
+	pollInfo(t, c, s.ID, "idle", 20*time.Second, func(i proto.SessionInfo) bool { return i.State == proto.StateIdle && len(i.Pending) == 0 })
+	whoami(t, c, s.ID, "kim")
+	if evs := call[[]proto.Event](t, c, "session.events", proto.SessionEventsParams{ID: s.ID}); !hasText(evs, "account: main") || !hasText(evs, "account: kim") {
+		t.Fatalf("events %+v", evs)
+	}
+
+	// The copy is the account's own: nothing is asked the next time.
+	call[struct{}](t, c, "session.kill", proto.IDParams{ID: s.ID})
+	pollInfo(t, c, s.ID, "stopped", 20*time.Second, func(i proto.SessionInfo) bool { return i.State == proto.StateExited })
+	call[proto.SessionInfo](t, c, "session.resume", proto.IDParams{ID: s.ID})
+	whoami(t, c, s.ID, "kim")
+}
+
 // A session moves to another account by starting again there, with its
 // conversation; what is at work is left alone.
 func TestSessionSetAccount(t *testing.T) {

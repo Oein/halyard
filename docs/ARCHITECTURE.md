@@ -76,7 +76,7 @@ Orca(stablyai/orca)에서 가져온 방식입니다. 별도의 에이전트를 �
 로그인을 여러 개 두고 세션마다 고릅니다(`internal/session/accounts.go`, `internal/claude/{account,auth}.go`, 프로토콜은 [PROTOCOL](PROTOCOL.md) 8절).
 
 - 서버에 원래 있던 로그인이 첫 계정(`main`)입니다. 폴더도 환경 변수도 바꾸지 않으므로 계정을 추가하지 않은 서버는 전과 똑같이 동작합니다.
-- 추가한 계정은 `~/.local/share/rcld/accounts/<id>/`(0700)를 `CLAUDE_CONFIG_DIR`로 씁니다. 로그인(`.credentials.json`)과 `.claude.json`만 계정마다 따로이고, 설정·skill·플러그인·`projects`(transcript) 등은 원래 설정 폴더로 가는 심볼릭 링크입니다. 그래서 어느 계정으로 resume해도 같은 대화가 이어집니다. 무엇을 공유하는지는 `sharedDirs`·`sharedFiles`에 있고, 목록에 없는 것은 공유하지 않습니다.
+- 추가한 계정은 `~/.local/share/rcld/accounts/<id>/`(0700)를 `CLAUDE_CONFIG_DIR`로 씁니다. 로그인(`.credentials.json`)과 `.claude.json`만 계정마다 따로이고, 설정·skill·플러그인·`projects`(transcript) 등은 원래 설정 폴더로 가는 심볼릭 링크입니다. 그래서 어느 계정으로 resume해도 같은 대화가 이어집니다. 다만 Claude Code(2.1.353에서 확인)는 다른 계정으로 시작한 대화를 resume하면 새 계정으로 복사할지 먼저 묻습니다. 이 대화상자는 `ParseAccountMenu`가 읽어 앱에 선택 요청으로 띄우고, 기록을 새 계정과 공유하는 일이므로 대신 답하지 않습니다. 무엇을 공유하는지는 `sharedDirs`·`sharedFiles`에 있고, 목록에 없는 것은 공유하지 않습니다.
 - `.claude.json`에는 로그인 정보가 섞여 있어 링크하지 않습니다. 세션을 시작할 때 MCP 서버, 폴더 신뢰 같은 항목만 골라 옮깁니다(`SyncAccountConfig`).
 - 채택하지 않은 방법: `.credentials.json`을 바꿔치기하면 실행 중인 세션까지 다른 계정으로 넘어갑니다. 설정 폴더를 함께 쓰고 로그인 저장소만 나누면(`CLAUDE_SECURESTORAGE_CONFIG_DIR`) 토큰과 `.claude.json`의 계정 정보가 어긋납니다.
 - 로그인은 `claude auth login`을 실행해 URL을 앱에 보내고 코드를 표준 입력으로 넣습니다. 토큰은 Claude Code가 저장하고 갱신하며, Sailboat는 읽어서 보내거나 기록하지 않습니다.

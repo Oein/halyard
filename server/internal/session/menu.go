@@ -35,6 +35,11 @@ func (l *live) screenMenuLocked() *claude.Menu {
 			},
 		}
 	}
+	if l.agent.ID == "" {
+		if m := claude.ParseAccountMenu(screen); m != nil {
+			return m
+		}
+	}
 	return claude.ParseMenu(screen)
 }
 

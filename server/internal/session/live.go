@@ -60,6 +60,7 @@ type live struct {
 	exitErr    string
 	screen     claude.Screen
 	trusted    bool
+	resumed    bool // started to go on with an earlier conversation
 	// texts counts the replies read from the transcript; textsAtPrompt is
 	// the count when the last prompt was submitted (see alertDone).
 	texts         int
@@ -169,6 +170,7 @@ func newLive(m *Manager, s store.Session, token string) *live {
 		transcript: claude.FindTranscript(s.Cwd, s.ClaudeID),
 		pending:    map[string]*pending{}, preTool: map[string]string{},
 		startedAt: time.Now(),
+		resumed:   s.Started,
 	}
 }
 
@@ -1091,6 +1093,7 @@ func (l *live) input(text string) error {
 	if l.agent.ID != "" {
 		return l.agentInput(text)
 	}
+	l.awaitInputBox()
 	// A dialog on screen (a permission, a question, a menu) would take the
 	// typed text and its Enter as an answer. One just answered leaves the
 	// screen a moment later, so it gets a little while to go.
@@ -1128,6 +1131,29 @@ func (l *live) input(text string) error {
 		go l.checkSubmitted(submits)
 	}
 	return nil
+}
+
+// awaitInputBox waits, after a resume, for Claude's input box. One whose
+// conversation is another account's asks about that first, some time after
+// its SessionStart hook ran, and Enter there would exit Claude. The box's
+// footer, naming the mode, is never drawn before that dialog is answered.
+func (l *live) awaitInputBox() {
+	if !l.resumed {
+		return
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
+		l.mu.Lock()
+		there := l.screen.Mode() != "" || len(l.pending) > 0
+		l.mu.Unlock()
+		if there {
+			return
+		}
+		select {
+		case <-l.proc.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // startShell shows a "!" command as running, nil for other text: Claude
