@@ -208,7 +208,12 @@ void main() {
       }
       run.ctl.updateInfo(run.ctl.info!);
       await tester.pump();
-      final chipsBox = find.ancestor(of: find.byType(Wrap), matching: find.byType(ConstrainedBox)).first;
+      final chipsBox = find
+          .ancestor(
+            of: find.ancestor(of: find.byType(InputChip).first, matching: find.byType(Wrap)),
+            matching: find.byType(ConstrainedBox),
+          )
+          .first;
       final h = tester.getSize(chipsBox).height;
       final chip = tester.getSize(find.byType(InputChip).first);
       report('60 attachments + 20 uploads', s, run, [

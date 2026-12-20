@@ -76,12 +76,14 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      final ring = find.descendant(of: find.byType(Wrap).first, matching: find.byType(CircularProgressIndicator));
+      // The attachments' own row: the header's pills are a Wrap too.
+      final row = find.ancestor(of: find.byTooltip('올리기 취소').first, matching: find.byType(Wrap));
+      final ring = find.descendant(of: row, matching: find.byType(CircularProgressIndicator));
       expect(ring, findsOneWidget);
       final percent = find.text('42%');
       expect(percent, findsOneWidget);
       final viewport = tester.getRect(
-        find.ancestor(of: find.byType(Wrap).first, matching: find.byType(Scrollable)).first,
+        find.ancestor(of: row, matching: find.byType(Scrollable)).first,
       );
       final r = tester.getRect(ring);
       final t = tester.getRect(percent);

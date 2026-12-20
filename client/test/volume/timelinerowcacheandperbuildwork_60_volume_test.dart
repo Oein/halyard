@@ -50,6 +50,9 @@ final Widget _app = MaterialApp(
   ),
 );
 
+/// The timeline's list is a ListView of its own kind, which byType misses.
+final _listView = find.byWidgetPredicate((w) => w is ListView);
+
 List<TimelineItem> _items(List<TimelineEvent> evs) => buildItems(evs, {
   for (final e in evs)
     if (e.kind == EventKind.toolResult && e.toolUseId != null) e.toolUseId!: e,
@@ -165,12 +168,12 @@ void main() {
     await tester.pumpWidget(_host(items));
     // Scroll up through the whole session, then back down.
     for (var i = 0; i < 400; i++) {
-      await tester.drag(find.byType(ListView), const Offset(0, 600));
+      await tester.drag(_listView, const Offset(0, 600));
       await tester.pump();
     }
     final alive = tester.widgetList(find.byType(ToolRow, skipOffstage: false)).length;
     for (var i = 0; i < 400; i++) {
-      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      await tester.drag(_listView, const Offset(0, -600));
       await tester.pump();
     }
     Future<double> avg(List<TimelineItem> Function() make) async {
@@ -218,11 +221,13 @@ void main() {
     ];
     await tester.pumpWidget(_host(_items(events)));
     for (var i = 0; i < 16; i++) {
-      await tester.drag(find.byType(ListView), const Offset(0, 360));
+      await tester.drag(_listView, const Offset(0, 360));
       await tester.pump();
     }
+    // The drags did scroll it, or there was nothing to drop.
+    final scroll = tester.state<ScrollableState>(find.descendant(of: _listView, matching: find.byType(Scrollable)).first);
+    expect(scroll.position.pixels, greaterThan(2000));
     final retained = tester.widgetList(find.byType(ToolRow, skipOffstage: false)).length;
-    expect(retained, lessThan(24));
+    expect(retained, inInclusiveRange(1, 23));
   });
-
 }

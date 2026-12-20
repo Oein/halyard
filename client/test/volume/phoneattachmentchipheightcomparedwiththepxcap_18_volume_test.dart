@@ -77,7 +77,7 @@ void main() {
     // The attachments' own scroll (the view has others: the header's pills,
     // the input's backstop).
     final cap = tester.getRect(
-      find.ancestor(of: find.byType(Wrap).first, matching: find.byType(SingleChildScrollView)).first,
+      find.ancestor(of: cancel, matching: find.byType(SingleChildScrollView)).first,
     );
     // ignore: avoid_print
     print('file=$file fileVisual=$fileVisual upload=$upload cap=${cap.height}');

@@ -75,7 +75,7 @@ void main() {
 
       final cancel = find.byTooltip('올리기 취소');
       expect(cancel, findsOneWidget);
-      final wrap = tester.getRect(find.byType(Wrap).first);
+      final wrap = tester.getRect(find.ancestor(of: cancel, matching: find.byType(Wrap)));
       final c = tester.getRect(cancel);
       FlutterError.onError = old;
       await tester.pumpWidget(const SizedBox());
