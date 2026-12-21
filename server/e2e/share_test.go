@@ -190,6 +190,8 @@ func TestShareSession(t *testing.T) {
 	} {
 		wantCode(t, g, method, params, proto.ErrForbidden)
 	}
+	// A file read for a session takes full access there; this guest chats.
+	wantCode(t, g, "fs.read", proto.FSReadParams{Path: "/etc/passwd", SessionID: a.ID}, proto.ErrForbidden)
 
 	// The owner sees who came in.
 	devs := call[[]proto.DeviceInfo](t, owner, "device.list", nil)

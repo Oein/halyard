@@ -273,6 +273,10 @@ func (c *client) guestHandle(req proto.Request) (res any, done bool, err error) 
 		if rule.session == "sessionId" {
 			id = p.SessionID
 		}
+		if id == "" {
+			// Not about a session (fs.read of any path): the owner's.
+			return nil, true, forbidden("공유받은 범위에서는 할 수 없는 작업입니다")
+		}
 		switch role = c.role(id); {
 		case role == "":
 			// As for a session that does not exist: a guest learns nothing
