@@ -1133,7 +1133,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
 
   Goal? get _latestGoal {
     if (_goalRevision != ctl.revision) {
-      _goal = Goal.latest(ctl.events);
+      _goal = Goal.latest(ctl.goalEvents);
       _goalRevision = ctl.revision;
     }
     return _goal;

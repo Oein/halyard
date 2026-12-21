@@ -558,6 +558,32 @@ void main() {
     expect(cell.getAttributes(0) & 0x7fff, 0, reason: 'no underline or dim on the first cell');
   });
 
+  test('a goal set before the first page still counts, until older events bring it', () async {
+    final conn = _SlowConn(await DhKeyPair.generate());
+    final ctl = SessionController(conn, 's', null);
+    final sync = ctl.resync();
+    conn.reply.complete({
+      'session': {'id': 's', 'state': 'working', 'transcriptId': 's'},
+      'events': [
+        {'seq': 500, 'kind': 'user', 'text': 'go on'},
+      ],
+      'goals': [
+        {
+          'seq': 3,
+          'kind': 'goal',
+          'text': 'Ship it',
+          'input': {'status': 'set'},
+        },
+      ],
+    });
+    await sync;
+    expect(ctl.events.map((e) => e.seq), [500], reason: 'not part of the page');
+    expect(Goal.latest(ctl.goalEvents)?.condition, 'Ship it');
+    // Paged in, it is counted once.
+    ctl.events.insert(0, ev(3, EventKind.goal, text: 'Ship it', input: {'status': 'set'}));
+    expect(ctl.goalEvents.where((e) => e.kind == EventKind.goal).length, 1);
+  });
+
   test('live events arriving before the subscribe reply do not hide older ones', () async {
     final conn = _SlowConn(await DhKeyPair.generate());
     final ctl = SessionController(conn, 's', null);

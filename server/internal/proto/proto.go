@@ -1009,7 +1009,11 @@ type SessionSubscribeParams struct {
 type SessionSubscribeResult struct {
 	Session SessionInfo `json:"session"`
 	Events  []Event     `json:"events"`
-	Btws    []Btw       `json:"btws"`
+	// Goals are the goal events (KindGoal) before Events, when a first
+	// subscription's page leaves older events out: what the session's goal
+	// is worked out from. They are not part of the page.
+	Goals []Event `json:"goals,omitempty"`
+	Btws  []Btw   `json:"btws"`
 }
 
 // Btw is a /btw side question. Claude Code answers it in an overlay and

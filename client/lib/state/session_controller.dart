@@ -153,6 +153,17 @@ class SessionController extends ChangeNotifier {
   /// /btw side questions, oldest first.
   final List<Btw> btws = [];
 
+  /// Goal events from before the first page, sent with it: the goal may
+  /// have been set long before what [events] has of the session.
+  List<TimelineEvent> _earlierGoals = const [];
+
+  /// What the session's goal is worked out from ([Goal.latest]): the goal
+  /// events before [events], then [events].
+  Iterable<TimelineEvent> get goalEvents {
+    final first = events.firstOrNull?.seq;
+    return _earlierGoals.where((e) => first == null || e.seq < first).followedBy(events);
+  }
+
   /// Goes up whenever [events], [results] or [btws] change, so what is
   /// built from them is built again only then.
   int revision = 0;
@@ -213,6 +224,12 @@ class SessionController extends ChangeNotifier {
           revision++;
           _transcriptId = s.transcriptId;
           if (since != 0) continue; // fetch it from the start
+        }
+        // Sent with a first page only; a later one adds to what is here.
+        if (since == 0) {
+          _earlierGoals = [
+            for (final e in r['goals'] as List? ?? const []) TimelineEvent.fromJson(e as Map<String, dynamic>),
+          ];
         }
         updateInfo(s);
         btws

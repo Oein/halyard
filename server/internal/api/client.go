@@ -511,14 +511,14 @@ func (c *client) handle(req proto.Request) (any, error) {
 		if p.SinceSeq == 0 {
 			limit = 300 // older events are paged in with session.events
 		}
-		evs, err := m.Events(p.ID, p.SinceSeq, limit)
+		evs, goals, err := m.Subscription(p.ID, p.SinceSeq, limit)
 		if err != nil {
 			return nil, err
 		}
 		if n := len(evs); n > 0 {
 			info.LastSeq = evs[n-1].Seq
 		}
-		return proto.SessionSubscribeResult{Session: info, Events: orEmpty(evs), Btws: orEmpty(m.Btws(p.ID))}, nil
+		return proto.SessionSubscribeResult{Session: info, Events: orEmpty(evs), Goals: goals, Btws: orEmpty(m.Btws(p.ID))}, nil
 	case "session.unsubscribe":
 		p, err := decode[proto.IDParams](req.Params)
 		if err != nil {

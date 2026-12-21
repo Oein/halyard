@@ -16,7 +16,7 @@ void showGoal(BuildContext context, SessionController ctl) => showPanel<void>(
     body: ListenableBuilder(
       listenable: ctl,
       builder: (context, _) {
-        final g = Goal.latest(ctl.events);
+        final g = Goal.latest(ctl.goalEvents);
         if (g == null) return const EmptyState(icon: Icons.flag_outlined, title: '설정한 목표가 없습니다');
         return ListView(padding: const EdgeInsets.all(16), children: [GoalCard(g, clamp: false)]);
       },

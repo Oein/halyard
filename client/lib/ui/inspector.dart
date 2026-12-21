@@ -83,7 +83,7 @@ class _InspectorState extends State<Inspector> {
     _of = ctl;
     _revision = ctl.revision;
     _todos = latestTodos(ctl.events);
-    _goal = Goal.latest(ctl.events);
+    _goal = Goal.latest(ctl.goalEvents);
     _files = fileChanges(ctl.events, ctl.results);
   }
 

@@ -378,7 +378,7 @@ class Goal {
   bool get active => status == 'set' || status == 'checked';
 
   /// The newest goal, active or not; null when none was ever set.
-  static Goal? latest(List<TimelineEvent> events) {
+  static Goal? latest(Iterable<TimelineEvent> events) {
     Goal? g;
     for (final e in events) {
       if (e.kind != EventKind.goal) continue;

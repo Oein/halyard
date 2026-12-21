@@ -91,7 +91,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.rename` | `{id, title}` | `SessionInfo` |
 | `session.archive` | `{id, archived}` | `SessionInfo` |
 | `session.promote` | `{id, name, path?}` | `SessionInfo`. 멈춰 있는 scratch 세션을 프로젝트로 전환 |
-| `session.subscribe` | `{id, sinceSeq}` | `{session, events, btws}`. `sinceSeq`가 0이면 최근 300개만. `btws`는 그 세션의 `/btw` 질문 전부 |
+| `session.subscribe` | `{id, sinceSeq}` | `{session, events, goals?, btws}`. `sinceSeq`가 0이면 최근 300개만. 그때 잘린 앞부분에 목표 이벤트(`goal`)가 있으면 `goals`로 따로 보냅니다(타임라인에는 넣지 않고 현재 목표를 계산하는 데만 씀. Codex는 목표가 바뀔 때만 이벤트를 남기므로 오래전에 정한 목표가 첫 페이지에 없을 수 있음). `btws`는 그 세션의 `/btw` 질문 전부 |
 | `session.unsubscribe` | `{id}` | `{}` |
 | `session.events` | `{id, beforeSeq?, limit?}` | `Event[]` (과거 방향으로 페이지 조회) |
 | `session.agent` | `{id, agentId, limit?, beforeSeq?, mark?}` | `{agent, events, mark?, hasOlder?, reset?}`. Claude가 Agent 도구로 띄운(또는 Codex의) subagent 하나와 그 타임라인. `limit`이 없으면 전체를 `{agent, events}`로만 보냄(페이지 조회 전의 앱). `limit`만 있으면 최근 `limit`개, `beforeSeq`를 더하면 그 앞의 `limit`개이고, 더 앞에 이벤트가 있으면 `hasOlder`가 true. `mark`는 타임라인 처음부터 그 응답의 마지막 이벤트까지를 가리키는 값으로, 가지고 있는 가장 최근 이벤트의 `mark`를 `beforeSeq` 없이 보내면 그 뒤의 새 이벤트를 개수 제한 없이 모두 받는다(`hasOlder`는 알리지 않음). `beforeSeq`와 함께 보내도 된다. `mark`까지의 내용이 그사이 바뀌었으면(다시 쓰인 transcript, Codex의 되감기) `reset: true`와 함께 최근 `limit`개가 오므로 가진 것을 모두 바꾼다. `agent`의 합계(`tools`, `startedAt`, `activity`)는 어느 페이지든 전체 기준. 페이지 조회를 모르는 서버는 `mark` 없이 전체를 보냄. 실행 중인 세션의 `SessionInfo.agents`에 `AgentInfo` 목록(`id, type, description, toolUseId, background, running, startedAt, updatedAt, activity, tools`)이 실림 |

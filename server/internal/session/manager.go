@@ -580,6 +580,26 @@ func (m *Manager) Events(id string, sinceSeq int64, limit int) ([]proto.Event, e
 	})
 }
 
+// Subscription is Events, with the goal events from before the page when
+// the page leaves older ones out: a goal set long ago still applies, and
+// Codex tells of one only when it changes, so the page alone may not have
+// it.
+func (m *Manager) Subscription(id string, sinceSeq int64, limit int) (page, goals []proto.Event, err error) {
+	page, err = m.eventPage(id, func(evs []proto.Event) []proto.Event {
+		i := sort.Search(len(evs), func(i int) bool { return evs[i].Seq > sinceSeq })
+		p := newest(evs[i:], limit)
+		if sinceSeq == 0 {
+			for _, e := range evs[:len(evs)-len(p)] {
+				if e.Kind == proto.KindGoal {
+					goals = append(goals, e)
+				}
+			}
+		}
+		return p
+	})
+	return page, goals, err
+}
+
 // EventsBefore pages backwards through the timeline.
 func (m *Manager) EventsBefore(id string, beforeSeq int64, limit int) ([]proto.Event, error) {
 	if limit <= 0 {

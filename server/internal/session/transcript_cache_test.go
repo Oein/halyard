@@ -53,3 +53,39 @@ func TestStoppedTranscriptPages(t *testing.T) {
 		t.Fatalf("cache wasn't invalidated: %+v, %v", recent, err)
 	}
 }
+
+// A goal set before the first page still reaches the app with it: Codex
+// tells of a goal only when it changes.
+func TestSubscriptionCarriesEarlierGoals(t *testing.T) {
+	m, _, _ := newCodexWatchLive(t, "")
+	delete(m.lives, "c1")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	path := filepath.Join(t.TempDir(), "rollout-test.jsonl")
+	var history bytes.Buffer
+	history.WriteString(`{"type":"event_msg","payload":{"type":"thread_goal_updated","goal":{"objective":"Ship it","status":"active"}}}` + "\n")
+	for i := 1; i <= 400; i++ {
+		fmt.Fprintf(&history, "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Message %d\"}]}}\n", i)
+	}
+	if err := os.WriteFile(path, history.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.store.UpdateSession("c1", func(s *store.Session) {
+		s.AgentTranscript, s.Started = path, true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	page, goals, err := m.Subscription("c1", 0, 300)
+	if err != nil || len(page) != 300 {
+		t.Fatalf("page: length %d, error %v", len(page), err)
+	}
+	if len(goals) != 1 || goals[0].Kind != proto.KindGoal || goals[0].Text != "Ship it" || goals[0].Seq >= page[0].Seq {
+		t.Fatalf("earlier goals: %+v", goals)
+	}
+	if _, goals, _ = m.Subscription("c1", 0, 0); goals != nil {
+		t.Fatalf("a whole timeline has its goals in it, got %+v", goals)
+	}
+	if _, goals, _ = m.Subscription("c1", page[0].Seq, 0); goals != nil {
+		t.Fatalf("a later subscription adds to what the app has, got %+v", goals)
+	}
+}
