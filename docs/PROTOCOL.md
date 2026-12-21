@@ -72,7 +72,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 sailboat 밖에서 시작한 세션도 포함. `known`은 앱에 이미 있는 세션, `archived`는 그 세션이 보관함에 있음 |
 | `fs.complete` | `{sessionId, query}` | `[{path, dir?}]`. `@` 언급용. 세션 폴더 안에서 `query`와 맞는 파일·폴더 최대 50개, 잘 맞는 순서. 경로는 세션 폴더 기준이고 폴더는 `/`로 끝남. git 저장소면 `git ls-files`(무시된 파일 제외), 아니면 폴더를 훑음. `query`가 비면 맨 위 단계 |
 | `fs.list` | `{path, showHidden?}` | `{path, parent, entries:[{name, dir, git, size}]}` |
-| `fs.read` | `{path, offset?, limit?}` | `{data(base64), size, modTime}`. 한 번에 최대 4 MB(`limit`으로 더 작게). 큰 파일은 `offset`을 늘려 가며 나눠 받음. `size`는 파일 전체 크기, `modTime`은 마지막으로 바뀐 시각(Unix ms). 연결이 끊겼다 이어받을 때 `size`와 `modTime`이 그대로면 같은 `offset`부터 계속 받고, 달라졌으면 처음부터 다시 받음 |
+| `fs.read` | `{path, offset?, limit?, sessionId?}` | `{data(base64), size, modTime}`. `sessionId`는 파일을 읽는 세션(에이전트가 쓴 링크, 읽은 이미지). 손님은 그 세션에 전체 권한이 있을 때만 읽을 수 있음. 한 번에 최대 4 MB(`limit`으로 더 작게). 큰 파일은 `offset`을 늘려 가며 나눠 받음. `size`는 파일 전체 크기, `modTime`은 마지막으로 바뀐 시각(Unix ms). 연결이 끊겼다 이어받을 때 `size`와 `modTime`이 그대로면 같은 `offset`부터 계속 받고, 달라졌으면 처음부터 다시 받음 |
 | `fs.write` | `{path, data, offset, done, overwrite?}` | `{path, size}`. 업로드. 4 MB 이하 조각을 `offset` 0부터 순서대로 보내고 마지막 조각에 `done`. 조각은 옆의 숨김 파일에 모였다가 `done`에서 `path`로 바뀜. 이미 있는 파일은 `overwrite` 없이는 `conflict`. 응답을 못 받은 조각은 같은 `offset`으로 다시 보내면 됨(마지막 조각 포함, 10분 안). 다음 조각이 1시간 동안 오지 않으면 숨김 파일은 지워짐 |
 | `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
 | `session.get` | `{id}` | `SessionInfo` |
@@ -209,7 +209,7 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 
 - **앱**: `appUri`는 페어링 링크와 같은 형식이고 `c=`에 토큰이 들어 있습니다. 앱은 평소처럼 `Hello.pair`에 넣어 보내고, 서버는 그 기기를 손님 기기로 등록합니다. 이후 연결은 일반 기기와 같습니다(Noise). 손님 기기가 다른 공유 링크를 열면 그 공유가 더해지고, 일반 페어링 코드로 페어링하면 손님이 아닌 기기가 됩니다. 이미 페어링된 기기가 공유 링크를 열어도 권한은 줄지 않습니다.
 - **웹**: `webUrl`은 `<공개 주소>/share#c=<토큰>&k=<서버 키>&id=<서버 ID>&n=<이름>[&r=<rendezvous>]`입니다. `appUri`의 파라미터에서 `u`만 뺀 것으로, 서버 주소는 페이지의 주소입니다. `#` 뒤는 HTTP 요청에 실리지 않습니다. `/share`가 내려 주는 페이지는 둘 중 하나입니다.
-  - **웹 앱**(서버를 `make web`과 함께 빌드했을 때): Flutter 앱을 웹으로 빌드한 것입니다. 브라우저에서 기기 키를 만들어(localStorage) 앱 손님과 똑같이 `/ws`에 Noise로 접속하므로, 서버에는 손님 기기로 등록됩니다. 브라우저에는 zlib이 없어 `Hello.deflate`를 보내지 않습니다.
+  - **웹 앱**(서버를 `make web`과 함께 빌드했을 때): Flutter 앱을 웹으로 빌드한 것입니다. 브라우저에서 기기 키를 만들어(localStorage) 앱 손님과 똑같이 `/ws`에 Noise로 접속하므로, 서버에는 손님 기기로 등록됩니다. 기기 키는 공유 링크마다 따로 만듭니다(키 이름은 서버 id와 토큰의 SHA-256). 그래서 링크는 그 링크가 공유한 것만 보여 주고, 같은 링크를 다시 열면 같은 손님으로 접속합니다. 브라우저에는 zlib이 없어 `Hello.deflate`를 보내지 않습니다.
   - **대체 페이지**(웹 앱 없이 빌드한 서버): HTML 한 장입니다. `/share/ws`에 WebSocket을 열고 첫 메시지로 `{"token": "…"}`을 보냅니다. 서버가 `{"ok": true, "name": "<서버 이름>"}`(실패하면 `{"ok": false, "error": "…"}` 후 종료)으로 답한 뒤에는 2~6절과 같은 프로토콜을 텍스트 프레임 하나에 JSON 메시지 하나씩 주고받습니다(Noise·청크·압축 없음). 이 연결은 HTTPS로만 보호되고, 서버에는 기기로 남지 않습니다.
 
   어느 쪽이든 페이지 자체를 서버 주소에서 받으므로, 터널을 거치는 웹 손님은 터널 사업자를 믿어야 합니다.
@@ -220,9 +220,9 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 |---|---|
 | `view` (보기 전용) | `server.info`, `agent.list`, `project.list`·`session.list`(공유받은 것만), `session.get`·`subscribe`·`unsubscribe`·`events`·`agent`·`commands`·`skills`, `upload.get`, `task.output`. `job.list`·`shell.list`·`usage.get`·`device.list`는 빈 목록 |
 | `chat` (승인 불가) | `session.input`(`!`로 시작하는 셸 명령은 거부), `session.interrupt`·`sendNow`·`dropQueued`·`resume`, `upload.put`, `fs.complete`. `permission.respond`는 `kind: "question"` 요청에 `answers`로 답하는 것만(도구·trust·메뉴 요청, `terminal`·`applySuggestion`·`updatedInput`·`option`은 거부). 프로젝트를 공유받았으면 그 프로젝트에 `session.create`(권한 모드는 `default`·`plan`만, `prompt`가 `!`로 시작하면 거부) |
-| `full` (전체 권한) | 위의 제한 없음(`!` 명령, 모든 `permission.respond`, 어떤 권한 모드로든 `session.create`). 그 세션의 `terminal.attach`·`detach`·`resize`·`input`(`job:`·`shell:` 터미널은 제외), `session.key`, `session.setMode`·`setModel`·`setEffort`·`setFast`·`setAgent`·`setWorktree`, `session.rewind`·`kill`·`rename` |
+| `full` (전체 권한) | 위의 제한 없음(`!` 명령, 모든 `permission.respond`, 어떤 권한 모드로든 `session.create`). 그 세션의 `terminal.attach`·`detach`·`resize`·`input`(`job:`·`shell:` 터미널은 제외), `session.key`, `session.setMode`·`setModel`·`setEffort`·`setFast`·`setAgent`·`setWorktree`, `session.rewind`·`kill`·`rename`, 그 세션의 `sessionId`로 `fs.read`(경로 제한 없음. 전체 권한은 터미널로 어떤 명령이든 실행할 수 있으므로) |
 
-역할과 무관하게 손님 기기(앱·웹 앱)는 `device.rename`, `push.register`를 쓸 수 있습니다(대체 페이지의 연결에는 없음). 어떤 손님에게도 `fs.list`·`fs.read`·`fs.write`, `shell.*`, `port.*`, `session.delete`·`archive`·`promote`, `project.*`(목록 제외), `server.*`(info 제외), `share.*`, `account.*`, `session.setAccount`, `device.revoke`는 없습니다.
+역할과 무관하게 손님 기기(앱·웹 앱)는 `device.rename`, `push.register`를 쓸 수 있습니다(대체 페이지의 연결에는 없음). 어떤 손님에게도 `fs.list`·`fs.write`, `sessionId` 없는 `fs.read`, `shell.*`, `port.*`, `session.delete`·`archive`·`promote`, `project.*`(목록 제외), `server.*`(info 제외), `share.*`, `account.*`, `session.setAccount`, `device.revoke`는 없습니다.
 
 공유받지 않은 세션은 없는 세션과 똑같이 `not_found`입니다. 세션 공유의 `project.list`에는 그 세션의 프로젝트가 나오지만 보이는 세션은 공유받은 것뿐입니다. 푸시도 공유받은 세션의 것만 갑니다(`session.state`, `session.event`, `permission.*`, `alert`, APNs). `usage.changed`, `shells.changed`, `jobs.changed`, `devices.changed`, `shares.changed`, `accounts.changed`는 손님에게 가지 않습니다.
 

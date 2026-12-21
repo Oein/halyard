@@ -89,16 +89,20 @@ class FileLink {
   String get name => path.split(RegExp(r'[/\\]')).last;
 }
 
+/// [session]: the session whose message has the link, which the file is
+/// read for.
 Future<void> openFileLink(
   BuildContext context,
   ServerConn conn,
-  FileLink link,
-) async {
+  FileLink link, {
+  String? session,
+}) async {
   final notices = NoticeScope.maybeOf(context);
   final editor = AppScope.maybeOf(context)?.fileEditor ?? FileEditor.preview;
   final path = link.path;
-  if (!isDesktop || editor == FileEditor.preview) {
-    await showServerFilePreview(context, conn, path, link.name);
+  // A guest's copy could not be uploaded back.
+  if (!isDesktop || editor == FileEditor.preview || conn.isGuest) {
+    await showServerFilePreview(context, conn, path, link.name, session: session);
     return;
   }
 
@@ -106,7 +110,7 @@ Future<void> openFileLink(
   RemoteFileCopy? watched;
   try {
     if (!conn.profile.local) {
-      copy = await _downloadCopy(context, conn, path, link.name);
+      copy = await _downloadCopy(context, conn, path, link.name, session: session);
       if (!context.mounted) {
         await copy.parent.delete(recursive: true);
         return;
@@ -139,7 +143,7 @@ Future<void> openFileLink(
     if (copy != null) await copy.parent.delete(recursive: true);
     if (!context.mounted) return;
     showToast(context, '선택한 편집기를 실행할 수 없어 앱에서 엽니다.');
-    await showServerFilePreview(context, conn, path, link.name);
+    await showServerFilePreview(context, conn, path, link.name, session: session);
   }
 }
 
@@ -147,13 +151,14 @@ Future<void> showServerFilePreview(
   BuildContext context,
   ServerConn conn,
   String path,
-  String name,
-) => showAttachment(
+  String name, {
+  String? session,
+}) => showAttachment(
   context,
   name,
-  () => conn.readFile(path, maxBytes: previewLimitOf(conn)),
-  openOutside: (context) => openServerFileOutside(context, conn, path, name),
-  download: (context) => saveServerFile(context, conn, path, name),
+  () => conn.readFile(path, maxBytes: previewLimitOf(conn), session: session),
+  openOutside: (context) => openServerFileOutside(context, conn, path, name, session: session),
+  download: (context) => saveServerFile(context, conn, path, name, session: session),
 );
 
 /// The largest file [conn]'s server lets the app preview; null: any.
@@ -161,11 +166,11 @@ int? previewLimitOf(ServerConn conn) => conn.info?.previewLimit ?? ServerInfo.de
 
 /// Downloads a server file whole and has the browser save it: on the web,
 /// for one too large to preview.
-Future<void> saveServerFile(BuildContext context, ServerConn conn, String path, String name) async {
+Future<void> saveServerFile(BuildContext context, ServerConn conn, String path, String name, {String? session}) async {
   final got = await withProgressToast<Downloaded>(
     context,
     '$name 내려받는 중',
-    (progress) => conn.download(path, progress: progress),
+    (progress) => conn.download(path, progress: progress, session: session),
   );
   try {
     await FilePicker.saveFile(fileName: Downloads.safeName(name), bytes: await got.read());
@@ -178,11 +183,12 @@ Future<void> openServerFileOutside(
   BuildContext context,
   ServerConn conn,
   String path,
-  String name,
-) async {
+  String name, {
+  String? session,
+}) async {
   final localPath = conn.profile.local
       ? _localPath(conn, path)
-      : (await _downloadCopy(context, conn, path, name)).path;
+      : (await _downloadCopy(context, conn, path, name, session: session)).path;
   await _requireFile(localPath);
   await openExternal(localPath);
 }
@@ -204,12 +210,13 @@ Future<File> _downloadCopy(
   BuildContext context,
   ServerConn conn,
   String path,
-  String name,
-) async {
+  String name, {
+  String? session,
+}) async {
   final downloaded = await withProgressToast<Downloaded>(
     context,
     '$name 내려받는 중',
-    (progress) => conn.download(path, progress: progress),
+    (progress) => conn.download(path, progress: progress, session: session),
   );
   try {
     final dir = await Directory.systemTemp.createTemp('halyard-file-');

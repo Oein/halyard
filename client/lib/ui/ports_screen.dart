@@ -71,16 +71,20 @@ class WindowScope extends InheritedWidget {
 /// The server a session view shows, so links to localhost in it open
 /// through that server.
 class PortScope extends InheritedWidget {
-  const PortScope({super.key, required this.conn, this.workingDirectory, required super.child});
+  const PortScope({super.key, required this.conn, this.workingDirectory, this.sessionId, required super.child});
   final ServerConn conn;
   final String? workingDirectory;
+
+  /// The session whose messages these are: files they link to are read
+  /// for it.
+  final String? sessionId;
 
   static PortScope? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<PortScope>();
 
   static ServerConn? of(BuildContext context) => maybeOf(context)?.conn;
 
   @override
-  bool updateShouldNotify(PortScope old) => old.conn != conn || old.workingDirectory != workingDirectory;
+  bool updateShouldNotify(PortScope old) => old.conn != conn || old.workingDirectory != workingDirectory || old.sessionId != sessionId;
 }
 
 /// A link Claude wrote to a server on its own machine (localhost:3000),

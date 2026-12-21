@@ -584,6 +584,22 @@ void main() {
     expect(ctl.goalEvents.where((e) => e.kind == EventKind.goal).length, 1);
   });
 
+  test("a file is read for the session it was linked from, so a guest with full access may read it", () async {
+    final asked = <Object?>[];
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      if (method == 'fs.read') {
+        asked.add(params);
+        return {'data': base64Encode(utf8.encode('hi')), 'size': 2};
+      }
+      return {};
+    });
+    final ctl = SessionController(conn, 's9', null);
+    addTearDown(ctl.dispose);
+    expect(utf8.decode(await ctl.readPath('/tmp/a.png', 'u1')), 'hi');
+    expect(utf8.decode(await conn.readFile('/tmp/b.txt', session: 's9')), 'hi');
+    expect(asked.map((p) => (p as Map)['sessionId']), ['s9', 's9']);
+  });
+
   test('live events arriving before the subscribe reply do not hide older ones', () async {
     final conn = _SlowConn(await DhKeyPair.generate());
     final ctl = SessionController(conn, 's', null);

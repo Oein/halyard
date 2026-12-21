@@ -516,7 +516,7 @@ class SessionController extends ChangeNotifier {
     final key = '\u0000$at\u0000$path';
     return _files[key] ??= () async {
       try {
-        return await _server.readFile(path);
+        return await _server.readFile(path, session: id);
       } catch (_) {
         _files.remove(key);
         rethrow;

@@ -690,6 +690,9 @@ type FSReadParams struct {
 	Path   string `json:"path"`
 	Offset int64  `json:"offset,omitempty"`
 	Limit  int    `json:"limit,omitempty"` // default and maximum FSChunk
+	// SessionID is the session the file is read for (a link the agent
+	// wrote, an image it read): a guest may read with full access there.
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 type FSReadResult struct {

@@ -199,6 +199,10 @@ var guestRules = map[string]guestRule{
 	"session.rewind":       {session: "id", need: store.RoleFull},
 	"session.kill":         {session: "id", need: store.RoleFull},
 	"session.rename":       {session: "id", need: store.RoleFull},
+	// A file the agent wrote of or read. Full access already runs any
+	// command in the session's terminal, so the path is not kept in its
+	// folder.
+	"fs.read": {session: "sessionId", need: store.RoleFull},
 
 	"device.rename": {app: true},
 	"push.register": {app: true},

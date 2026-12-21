@@ -916,7 +916,7 @@ class MarkdownText extends StatelessWidget {
           final conn = scope?.conn;
           final file = FileLink.parse(href, scope?.workingDirectory);
           if (conn != null && file != null) {
-            guard(context, () => openFileLink(context, conn, file));
+            guard(context, () => openFileLink(context, conn, file, session: scope?.sessionId));
             return;
           }
           final local = uri == null ? null : localLink(uri);

@@ -1112,21 +1112,27 @@ class ServerConn extends ChangeNotifier {
   }
 
   /// A server file, in pieces; [progress] learns how far it is, and how
-  /// fast it goes, after each.
-  Future<Uint8List> readFile(String path, {void Function(TransferProgress at)? progress, int? maxBytes}) async =>
-      (await _fetch(path, progress: progress, maxBytes: maxBytes)).bytes!;
+  /// fast it goes, after each. [session]: the session it is read for, which
+  /// lets a guest with full access there read it.
+  Future<Uint8List> readFile(
+    String path, {
+    void Function(TransferProgress at)? progress,
+    int? maxBytes,
+    String? session,
+  }) async => (await _fetch(path, progress: progress, maxBytes: maxBytes, session: session)).bytes!;
 
   /// Downloads a server file to keep. What comes is kept on disk where the
   /// device has a place for it: the download goes on from there if it
   /// broke off the last time, and the file is the caller's when done.
-  Future<Downloaded> download(String path, {void Function(TransferProgress at)? progress}) async =>
-      _fetch(path, progress: progress, part: await DownloadPart.open(profile.serverId, path));
+  Future<Downloaded> download(String path, {void Function(TransferProgress at)? progress, String? session}) async =>
+      _fetch(path, progress: progress, part: await DownloadPart.open(profile.serverId, path), session: session);
 
   Future<Downloaded> _fetch(
     String path, {
     void Function(TransferProgress at)? progress,
     int? maxBytes,
     DownloadPart? part,
+    String? session,
   }) async {
     final out = BytesBuilder(copy: false);
     final meter = TransferMeter();
@@ -1156,7 +1162,12 @@ class ServerConn extends ChangeNotifier {
         try {
           final limit = pieceFor(speed, most: 4 << 20, unknown: 256 << 10);
           r = await held(
-            () => call('fs.read', {'path': path, 'offset': have(), 'limit': limit}, const Duration(minutes: 2)),
+            () => call('fs.read', {
+              'path': path,
+              'offset': have(),
+              'limit': limit,
+              'sessionId': ?session,
+            }, const Duration(minutes: 2)),
             onWait: (waiting) {
               if (!waiting) return meter.resumed();
               check = true;

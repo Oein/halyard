@@ -1003,6 +1003,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                             child: PortScope(
                               conn: widget.conn,
                               workingDirectory: info?.cwd,
+                              sessionId: ctl.id,
                               child: ChatActions(
                                 // Claude Code's rewind, and Codex's; other agents have none sailboat drives.
                                 onRewind:
