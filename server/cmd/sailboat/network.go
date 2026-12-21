@@ -104,6 +104,7 @@ func (n *network) listenLocked(addr string) error {
 }
 
 func (n *network) serveLocked(ln net.Listener, addr string) {
+	ln = unsentLimited{ln}
 	n.ln, n.listenOn = ln, addr
 	go func() {
 		err := n.srv.Serve(ln)

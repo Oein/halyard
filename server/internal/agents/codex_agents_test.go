@@ -508,7 +508,7 @@ func TestCodexAgentMessageBodies(t *testing.T) {
 	events := codexLines(t, &p,
 		nsCall("m1", "collaboration", "send_message", `{"target":"/root/check","message":"First line\nSecond line"}`),
 		nsCall("m2", "collaboration", "followup_task", `{"target":"/root/check","message":"gAAAAexample="}`),
-		`{"type":"response_item","payload":{"type":"agent_message","author":"/root/check","recipient":"/root","content":[{"type":"input_text","text":"Message Type: MESSAGE\nPayload:\nReply\nSecond line"}]}}`,
+		`{"type":"response_item","payload":{"type":"agent_message","author":"/root/check","recipient":"/root","content":[{"type":"input_text","text":"Message Type: MESSAGE\nPayload:\nReply\nSecond line"},{"type":"encrypted_content","encrypted_content":"gAAAAexample="}]}}`,
 	)
 	if len(events) != 3 {
 		t.Fatalf("events %+v", events)
@@ -522,7 +522,7 @@ func TestCodexAgentMessageBodies(t *testing.T) {
 	var note proto.TaskNote
 	if err := json.Unmarshal(events[2].Input, &note); err != nil || note.AgentMessage == nil ||
 		note.AgentMessage.From != "/root/check" || note.AgentMessage.To != "/root" ||
-		note.AgentMessage.Message != "Reply\nSecond line" {
+		note.AgentMessage.Message != "Reply\nSecond line" || note.AgentMessage.Encrypted {
 		t.Fatalf("received: %s (%v)", events[2].Input, err)
 	}
 }

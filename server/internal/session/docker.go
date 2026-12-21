@@ -39,6 +39,8 @@ type dockerCheck struct {
 	at   time.Time
 	prob string
 	arch string // the containers' architecture, as docker names it
+	// checking: KnownDockerProblem is asking docker in the background.
+	checking bool
 
 	// On a machine that is not Linux (macOS: docker runs a Linux virtual
 	// machine there) a container shares neither its sockets nor its
@@ -238,6 +240,9 @@ func (m *Manager) pruneFetched() {
 // DockerMode reports whether new sessions run in containers.
 func (m *Manager) DockerMode() bool { return m.store.DockerMode() }
 
+// dockerCheckFor is how long what docker answered is taken as still so.
+const dockerCheckFor = 30 * time.Second
+
 // DockerProblem is why Docker mode cannot be used on this server; empty
 // when it can.
 func (m *Manager) DockerProblem() string {
@@ -246,18 +251,58 @@ func (m *Manager) DockerProblem() string {
 	}
 	c := &m.docker
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.at.IsZero() && time.Since(c.at) < 30*time.Second {
+	if !c.at.IsZero() && time.Since(c.at) < dockerCheckFor {
+		defer c.mu.Unlock()
 		return c.prob
 	}
-	c.prob = ""
+	c.mu.Unlock()
+	return m.askDocker()
+}
+
+// KnownDockerProblem is DockerProblem without waiting for docker, which
+// on a busy machine takes seconds: for ServerInfo, which an app asks for
+// to see that its connection is still there. It is what docker answered
+// last, asked again in the background when that is old; only the first
+// time waits.
+func (m *Manager) KnownDockerProblem() string {
+	if m.cfg == nil {
+		return ""
+	}
+	c := &m.docker
+	c.mu.Lock()
+	if c.at.IsZero() {
+		c.mu.Unlock()
+		return m.DockerProblem()
+	}
+	prob := c.prob
+	stale := time.Since(c.at) >= dockerCheckFor && !c.checking
+	if stale {
+		c.checking = true
+	}
+	c.mu.Unlock()
+	if stale {
+		go func() {
+			m.askDocker()
+			c.mu.Lock()
+			c.checking = false
+			c.mu.Unlock()
+		}()
+	}
+	return prob
+}
+
+// askDocker asks docker, without holding the lock while it answers.
+func (m *Manager) askDocker() string {
+	prob := ""
 	arch, err := sail.Check(m.cfg.DockerPath())
 	if err != nil {
-		c.prob = err.Error()
+		prob = err.Error()
 	}
-	c.arch = arch
-	c.at = time.Now()
-	return c.prob
+	c := &m.docker
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.prob, c.arch, c.at = prob, arch, time.Now()
+	return prob
 }
 
 // SetDockerMode turns Docker mode on or off for the sessions made from

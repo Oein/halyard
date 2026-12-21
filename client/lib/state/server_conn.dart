@@ -531,10 +531,13 @@ class ServerConn extends ChangeNotifier {
 
   Future<void> _checkConnection(RclConnection c) async {
     _probing = c;
+    final asked = DateTime.now();
     try {
-      await c.call('server.info', null, const Duration(seconds: 3));
+      await c.call('server.info', null, const Duration(seconds: 8));
     } catch (_) {
       if (_disposed || !focused) return;
+      // Slow, not gone: the answer is behind other output on a slow link.
+      if (!c.isClosed && c.lastReceived.isAfter(asked)) return;
       if (_conn == c) {
         _onDisconnected(c);
         c.close().ignore();

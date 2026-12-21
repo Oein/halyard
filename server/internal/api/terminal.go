@@ -27,8 +27,9 @@ const (
 	// says what it has taken (proto.MsgTerminalAck; see ask for one that
 	// does not). More would wait in the buffers of the network, where
 	// nothing can overtake it or skip it.
-	// It is enough for 2.5 MB a second at 200 ms, and for a whole replay.
-	terminalWindow = 512 << 10
+	// It is enough for 1.25 MB a second at 200 ms, more than a terminal
+	// writes; on a slow link it is how far the screen may lag behind.
+	terminalWindow = 256 << 10
 	// askEvery is how much output goes between two pings (see ask).
 	askEvery = 32 << 10
 )

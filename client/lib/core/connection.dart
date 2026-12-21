@@ -136,6 +136,10 @@ class RclConnection {
   final _partial = BytesBuilder(copy: false);
   Object? _closeError;
 
+  /// When a frame last came from the server.
+  DateTime get lastReceived => _lastReceived;
+  DateTime _lastReceived = DateTime.now();
+
   Stream<Push> get pushes => _pushes.stream;
   Future<void> get done => _done.future;
   bool get isClosed => _done.isCompleted;
@@ -155,7 +159,10 @@ class RclConnection {
         ? WebSocketChannel.connect(Uri.parse(wsUrl(baseUrl)))
         : IOWebSocketChannel.connect(
             Uri.parse(wsUrl(baseUrl)),
-            pingInterval: const Duration(seconds: 20),
+            // Also how long a pong may take: on a link that loses packets
+            // TCP waits longer between its tries each time, and a link
+            // ended for that is made again over the same link.
+            pingInterval: const Duration(seconds: 30),
             connectTimeout: timeout,
           );
     try {
@@ -209,6 +216,7 @@ class RclConnection {
       try {
         while (!isClosed && await frames.moveNext()) {
           final frame = frames.current;
+          _lastReceived = DateTime.now();
           // Keep nonce order and let the stream pause between frames while
           // processing is in flight, including an isolate's work.
           if (!isClosed && frame is List<int>) await _onFrame(frame);

@@ -196,7 +196,7 @@ func (h *Hub) info(c *client) proto.ServerInfo {
 	if h.mgr != nil {
 		info.Sailfiles = true
 		info.DockerMode = h.mgr.DockerMode()
-		info.DockerProblem = h.mgr.DockerProblem()
+		info.DockerProblem = h.mgr.KnownDockerProblem()
 		info.ContainerRetentionMinutes = h.Store.ContainerRetentionMinutes()
 		info.Shares = true
 		accountsCapability(c, &info)
@@ -301,7 +301,12 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.SetReadLimit(postAuthLimit)
-	log.Printf("api: %s connected (%s, app %s)", device.Name, device.ID, hello.App)
+	route := "from " + r.RemoteAddr
+	if h.tunneled.Load() && isLoopbackPeer(r) {
+		route = "tunnel"
+	}
+	since := time.Now()
+	log.Printf("api: %s connected (%s, app %s, %s)", device.Name, device.ID, hello.App, route)
 	_ = h.Store.UpdateDevice(device.ID, func(d *store.Device) { d.LastSeen = time.Now() })
 
 	c := h.newClient(ctx, cancel, conn, device)
@@ -330,7 +335,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		c.closePorts()
 		_ = h.Store.UpdateDevice(device.ID, func(d *store.Device) { d.LastSeen = time.Now() })
 		h.devicesChanged()
-		log.Printf("api: %s disconnected", device.Name)
+		log.Printf("api: %s disconnected (%s, after %s: %s)", device.Name, route, time.Since(since).Round(time.Second), c.endedBy())
 	}()
 
 	go c.writeLoop()

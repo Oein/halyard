@@ -159,12 +159,13 @@ func (p *CodexParser) parseAgentMessage(raw []byte, emit func(proto.Event)) {
 		self = "/root"
 	}
 	kind, payload := codexAgentMessage(joinText(pl.Content))
-	encrypted := codexEncrypted.MatchString(payload) || slices.ContainsFunc(pl.Content, func(c codexContent) bool {
-		return c.Type == "encrypted_content"
-	})
+	encrypted := codexEncrypted.MatchString(payload)
 	if encrypted {
 		payload = ""
 	}
+	encrypted = encrypted || payload == "" && slices.ContainsFunc(pl.Content, func(c codexContent) bool {
+		return c.Type == "encrypted_content"
+	})
 	toSelf := pl.Recipient == self && !under(pl.Author, self)
 	if !toSelf {
 		// Codex counts every agent message as a turn of its own for a

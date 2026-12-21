@@ -30,6 +30,8 @@ type client struct {
 	out    chan []byte
 	ctx    context.Context
 	cancel context.CancelFunc
+	// why the connection ended, when this side ended it (see drop).
+	why string
 
 	// bulk carries forwarded port data; it is sent only when out is empty.
 	bulk chan []byte
@@ -50,6 +52,38 @@ type client struct {
 	unasked    int // part of inFlight no ping was sent after yet (see ask)
 	ports      map[string]net.Conn
 	nextStream int
+}
+
+// The time a link may move nothing before it is taken as gone. Generous:
+// on a link that loses packets TCP waits longer between its tries each
+// time (half a minute after a few), and a connection ended for that costs
+// more than the wait, a reconnect and a resync over that same link.
+const (
+	// keepaliveEvery is how often the app is pinged.
+	keepaliveEvery = 25 * time.Second
+	// stalledAfter is how long an answer to a ping, or a message being
+	// sent, may take.
+	stalledAfter = 60 * time.Second
+)
+
+// drop ends the connection, noting why for the log.
+func (c *client) drop(why string) {
+	c.mu.Lock()
+	if c.why == "" {
+		c.why = why
+	}
+	c.mu.Unlock()
+	c.cancel()
+}
+
+// endedBy is why the connection ended, as far as this side knows.
+func (c *client) endedBy() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.why == "" {
+		return "closed"
+	}
+	return c.why
 }
 
 func (c *client) subscribed(id string) bool {
@@ -79,7 +113,7 @@ func (c *client) enqueue(b []byte) {
 	case <-c.ctx.Done():
 	default:
 		log.Printf("api: %s is not keeping up; disconnecting", c.device.Name)
-		c.cancel()
+		c.drop("not keeping up")
 	}
 }
 
@@ -111,11 +145,11 @@ func (c *client) writeLoop() {
 		if b == nil {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
+		ctx, cancel := context.WithTimeout(c.ctx, stalledAfter)
 		err := c.conn.Send(ctx, b)
 		cancel()
 		if err != nil {
-			c.cancel()
+			c.drop(fmt.Sprintf("send %d bytes: %v", len(b), err))
 			return
 		}
 		c.ask()
@@ -142,18 +176,18 @@ func (c *client) nextMessage(terminalFirst bool) (b []byte, wait time.Duration) 
 }
 
 func (c *client) keepalive(ws *websocket.Conn) {
-	t := time.NewTicker(25 * time.Second)
+	t := time.NewTicker(keepaliveEvery)
 	defer t.Stop()
 	for {
 		select {
 		case <-c.ctx.Done():
 			return
 		case <-t.C:
-			ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
+			ctx, cancel := context.WithTimeout(c.ctx, stalledAfter)
 			err := ws.Ping(ctx)
 			cancel()
 			if err != nil {
-				c.cancel()
+				c.drop(fmt.Sprintf("keepalive: %v", err))
 				return
 			}
 		}
@@ -161,10 +195,10 @@ func (c *client) keepalive(ws *websocket.Conn) {
 }
 
 func (c *client) readLoop() {
-	defer c.cancel()
 	for {
 		b, err := c.conn.Recv(c.ctx)
 		if err != nil {
+			c.drop(fmt.Sprintf("receive: %v", err))
 			return
 		}
 		if n, ok := proto.DecodeTerminalAck(b); ok && c.stream {
