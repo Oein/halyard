@@ -11,7 +11,6 @@ import '../platform/background_transfer.dart';
 import '../platform/download_parts.dart';
 import '../platform/downloads.dart';
 import '../state/notices.dart';
-import '../state/remote_file_copy.dart';
 import '../state/server_conn.dart';
 import 'attachments.dart';
 import 'desktop_chrome.dart';
@@ -113,11 +112,19 @@ class _FilesScreenState extends State<FilesScreen> {
       return;
     }
     final path = _join(e.name);
-    if (e.size > remoteFileLimit) {
+    final limit = previewLimitOf(widget.conn);
+    if (limit != null && e.size > limit) {
       if (isDesktop) {
         guard(context, () => openServerFileOutside(context, widget.conn, path, e.name));
       } else {
-        showToast(context, '${formatSize(e.size)}라 미리 볼 수 없습니다. 내려받아 여세요.');
+        showToast(
+          context,
+          '${formatSize(e.size)}라 미리 볼 수 없습니다',
+          actionLabel: '내려받기',
+          onAction: () {
+            if (mounted && _busy == null) _download(e);
+          },
+        );
       }
       return;
     }

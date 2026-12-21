@@ -55,6 +55,9 @@ type Config struct {
 	// AutoTrust answers Claude Code's "do you trust this folder" dialog
 	// with yes. Registering a project already expresses that trust.
 	AutoTrust bool `json:"autoTrust"`
+	// PreviewLimitMB is the largest file, in MiB, the app opens in its own
+	// preview; a larger one it offers to download instead. 0: no limit.
+	PreviewLimitMB int `json:"previewLimitMB"`
 
 	Rendezvous Rendezvous `json:"rendezvous"`
 	APNs       APNs       `json:"apns"`
@@ -222,6 +225,10 @@ func (a APNs) Enabled() bool {
 	return a.KeyPath != "" && a.KeyID != "" && a.TeamID != "" && a.BundleID != ""
 }
 
+// DefaultPreviewLimitMB is previewLimitMB where config.json does not set
+// it, or sets it below 0.
+const DefaultPreviewLimitMB = 32
+
 func defaults() Config {
 	home, _ := os.UserHomeDir()
 	return Config{
@@ -230,6 +237,7 @@ func defaults() Config {
 		ProjectsDir:          filepath.Join(home, "projects"),
 		ScratchRetentionDays: 7,
 		AutoTrust:            true,
+		PreviewLimitMB:       DefaultPreviewLimitMB,
 	}
 }
 
@@ -280,6 +288,9 @@ func Load() (*Config, error) {
 		// could no longer answer them.
 		if c.PermissionTimeoutSec == 600 {
 			c.PermissionTimeoutSec = 0
+		}
+		if c.PreviewLimitMB < 0 {
+			c.PreviewLimitMB = DefaultPreviewLimitMB
 		}
 	}
 	for _, d := range []string{c.dataDir, c.ScratchDir(), c.SessionsDir(), c.UploadsDir(), filepath.Dir(c.HookSocketPath())} {

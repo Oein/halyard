@@ -21,6 +21,17 @@ class UploadSource {
   final Stream<List<int>> Function() open;
 }
 
+/// A file larger than its reader would take: too large to preview.
+class FileTooLarge implements Exception {
+  const FileTooLarge(this.size);
+
+  /// How large the file is.
+  final int size;
+
+  @override
+  String toString() => '파일이 너무 커서 미리 볼 수 없습니다';
+}
+
 /// The file type its first bytes show, as an extension: phones hand over
 /// photos and screenshots with no extension at all ("스크린샷, 2026-12-01
 /// 오후 6.42.50"), which neither the app nor Claude would then take for

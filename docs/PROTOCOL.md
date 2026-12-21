@@ -52,7 +52,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 
 | 메서드 | params | result |
 |---|---|---|
-| `server.info` | — | `ServerInfo`. `hostname`은 서버 이름(정했으면 그 이름, 아니면 호스트 이름) |
+| `server.info` | — | `ServerInfo`. `hostname`은 서버 이름(정했으면 그 이름, 아니면 호스트 이름). `previewLimitMB`는 앱이 미리보기로 여는 파일의 최대 크기(MiB, config의 `previewLimitMB`, 0이면 제한 없음). 없으면(이전 서버) 32 |
 | `server.rename` | `{name}` | `{}`. 빈 이름이면 호스트 이름으로 돌아감. 모든 클라이언트에 `server.info` push |
 | `server.pair` | `{ttlSec?, uses?}` | `{uri, code, url, expires}`. 다른 기기를 페어링할 링크 (QR에 `uri`). 기본 5분·1대, 최대 24시간·20대. 공개 주소가 아직 없으면 오류. LAN 직접 연결이나 외부 직접 연결이 켜져 있으면 `uri`에 `l=host:port,…`(쉼표로 구분한 서버의 직접 주소)가 더해지고 `u=`는 여전히 터널 주소입니다. 옛 앱은 `l`을 무시합니다 |
 | `server.setDockerMode` | `{enabled}` | `ServerInfo`. Docker 모드(`ServerInfo.dockerMode`)를 켜거나 끔. 이후에 만드는 세션에만 적용되고, 모든 클라이언트에 `server.info` push. 서버에서 docker를 쓸 수 없으면(`ServerInfo.dockerProblem`) 켤 때 오류 |

@@ -1,10 +1,12 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../core/models.dart';
 import '../platform/download_parts.dart';
+import '../platform/downloads.dart';
 import '../state/server_conn.dart';
 import '../state/notices.dart';
 import '../state/remote_file_copy.dart';
@@ -149,9 +151,28 @@ Future<void> showServerFilePreview(
 ) => showAttachment(
   context,
   name,
-  () => conn.readFile(path, maxBytes: remoteFileLimit),
+  () => conn.readFile(path, maxBytes: previewLimitOf(conn)),
   openOutside: (context) => openServerFileOutside(context, conn, path, name),
+  download: (context) => saveServerFile(context, conn, path, name),
 );
+
+/// The largest file [conn]'s server lets the app preview; null: any.
+int? previewLimitOf(ServerConn conn) => conn.info?.previewLimit ?? ServerInfo.defaultPreviewLimit;
+
+/// Downloads a server file whole and has the browser save it: on the web,
+/// for one too large to preview.
+Future<void> saveServerFile(BuildContext context, ServerConn conn, String path, String name) async {
+  final got = await withProgressToast<Downloaded>(
+    context,
+    '$name 내려받는 중',
+    (progress) => conn.download(path, progress: progress),
+  );
+  try {
+    await FilePicker.saveFile(fileName: Downloads.safeName(name), bytes: await got.read());
+  } finally {
+    await got.discard();
+  }
+}
 
 Future<void> openServerFileOutside(
   BuildContext context,

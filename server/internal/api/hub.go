@@ -39,6 +39,8 @@ type Hub struct {
 	// ClaudeVersion is reported in server.info.
 	ClaudeVersion string
 	ProjectsDir   string
+	// PreviewLimitMB is config previewLimitMB, told to clients.
+	PreviewLimitMB int
 	// WebDir is a folder holding the app built for the web, served to
 	// guests in place of the one built into the server (see share.go).
 	WebDir string
@@ -217,6 +219,7 @@ func (h *Hub) baseInfo(c *client, home string) proto.ServerInfo {
 		PublicURL: h.PublicURL(), ClaudeVersion: h.ClaudeVersion, DeviceID: c.device.ID,
 		Home: home, ProjectsDir: h.projectsDir(), PushEnabled: h.Push != nil && h.Push.Enabled(),
 		TerminalInputSize: true, CheckedFileWrites: true, IdleStopMinutes: h.Store.IdleStopMinutes(), MuteUntil: h.Store.ServerMute(),
+		PreviewLimitMB: &h.PreviewLimitMB,
 	}
 }
 

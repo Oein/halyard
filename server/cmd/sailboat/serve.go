@@ -84,6 +84,7 @@ func serve(args []string) error {
 	hub := &api.Hub{
 		Key: kp, Pairer: secure.NewPairer(), Store: st, Version: version,
 		ClaudeVersion: claudeVersion(cfg), ProjectsDir: cfg.ProjectsDir, WebDir: os.Getenv("RCLD_WEB_DIR"),
+		PreviewLimitMB: cfg.PreviewLimitMB,
 	}
 	if p, err := push.New(cfg.APNs); err != nil {
 		log.Printf("push notifications disabled: %v", err)

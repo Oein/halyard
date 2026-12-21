@@ -58,6 +58,7 @@ sailboat devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊
   "scratchRetentionDays": 7,
   "permissionTimeoutSec": 0,
   "autoTrust": true,
+  "previewLimitMB": 32,
   "rendezvous": { "url": "" },
   "apns": {},
   "docker": {}
@@ -74,6 +75,7 @@ sailboat devices revoke <ID>     # 해제 (해당 기기는 즉시 연결이 끊
 | `scratchRetentionDays` | 이 기간 동안 쓰지 않은 scratch 세션은 폴더째 삭제됩니다. `0`이면 삭제하지 않습니다. |
 | `permissionTimeoutSec` | 앱에서 권한 요청에 답하지 않을 때 기다리는 시간(초). 지나면 터미널 프롬프트로 넘겨 앱에서는 답할 수 없게 됩니다. `0`(기본값)이면 답할 때까지 기다립니다(최대 7일). |
 | `autoTrust` | Claude Code의 "이 폴더를 신뢰합니까" 질문에 자동으로 '예'라고 답할지 여부. 프로젝트를 등록했다는 것 자체가 그 폴더를 신뢰한다는 뜻이므로 기본값은 켜짐입니다. |
+| `previewLimitMB` | 앱이 미리보기로 여는 파일의 최대 크기(MiB). 기본값은 `32`이고, 이보다 큰 파일은 미리보기 대신 내려받기를 권합니다. `0`이면 제한 없이 미리 봅니다(파일 전체를 앱 메모리에 올리므로 너무 큰 파일은 피하세요). |
 | `claudePath` | 비워 두면 `PATH`에서 `claude`를 찾습니다. |
 | `docker.path` | Docker 모드에서 쓸 실행 파일. 비워 두면 `PATH`의 `docker`이고, 없으면 macOS의 Docker 앱들이 두는 위치에서 찾습니다. |
 | `docker.network` | 세션 컨테이너의 네트워크. 비워 두면 Linux에서는 `host`, macOS에서는 Docker의 기본 네트워크입니다. 아래 "Docker 모드" 참고 |

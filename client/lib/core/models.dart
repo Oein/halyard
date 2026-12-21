@@ -628,7 +628,22 @@ class ServerInfo {
     this.accountBadges = false,
     this.accountsDisable = false,
     this.usageHistory = false,
+    this.previewLimitMB,
   });
+
+  /// The preview limit where the server does not tell one (an older server).
+  static const defaultPreviewLimit = 32 << 20;
+
+  /// The largest file the app opens in its preview, in MiB (the server's
+  /// previewLimitMB); 0: no limit, null: not told.
+  final int? previewLimitMB;
+
+  /// [previewLimitMB] in bytes; null: no limit.
+  int? get previewLimit => switch (previewLimitMB) {
+    null => defaultPreviewLimit,
+    0 => null,
+    final mb => mb << 20,
+  };
 
   /// The server keeps several Claude accounts (an older one, and a guest's
   /// connection, do not say so).
@@ -714,6 +729,7 @@ class ServerInfo {
     pushEnabled: j['pushEnabled'] as bool? ?? false,
     terminalInputSize: j['terminalInputSize'] as bool? ?? false,
     checkedFileWrites: j['checkedFileWrites'] as bool? ?? false,
+    previewLimitMB: (j['previewLimitMB'] as num?)?.toInt(),
   );
 }
 

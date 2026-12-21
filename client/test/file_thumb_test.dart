@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_cl/core/models.dart';
+import 'package:remote_cl/core/transfer.dart';
 import 'package:remote_cl/ui/attachments.dart';
 import 'package:remote_cl/ui/theme.dart';
 
@@ -47,7 +49,7 @@ void main() {
               onPressed: () => showAttachment(
                 context,
                 'large.pdf',
-                () async => throw StateError('파일이 너무 커서 미리 볼 수 없습니다'),
+                () async => throw const FileTooLarge(40 << 20),
                 openOutside: (_) async {
                   opened++;
                 },
@@ -60,10 +62,17 @@ void main() {
     );
     await tester.tap(find.text('Preview'));
     await tester.pumpAndSettle();
-    expect(find.text('불러오지 못했습니다'), findsOneWidget);
+    expect(find.text('미리 보기에는 너무 큰 파일입니다'), findsOneWidget);
     await tester.tap(find.byTooltip('다른 앱으로 열기'));
     await tester.pumpAndSettle();
     expect(opened, 1);
+  });
+
+  test("the preview limit is the server's, 32 MiB from an older one, none at 0", () {
+    ServerInfo info(Object? mb) => ServerInfo.fromJson({'previewLimitMB': ?mb});
+    expect(info(null).previewLimit, 32 << 20);
+    expect(info(100).previewLimit, 100 << 20);
+    expect(info(0).previewLimit, isNull);
   });
 
   testWidgets('a thumbnail fetches once, through hover rebuilds and being built again', (tester) async {

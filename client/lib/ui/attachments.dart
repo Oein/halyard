@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -12,6 +13,7 @@ import '../core/transfer.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import '../platform/downloads.dart';
 import '../platform/os.dart';
 
 enum AttachKind { image, video, audio, other }
@@ -312,14 +314,24 @@ Future<void> showAttachment(
   String name,
   Future<Uint8List> Function() load, {
   Future<void> Function(BuildContext context)? openOutside,
-}) => showPanel(context, _Preview(name: name, load: load, openOutside: openOutside), width: 900, height: 700);
+  Future<void> Function(BuildContext context)? download,
+}) => showPanel(
+  context,
+  _Preview(name: name, load: load, openOutside: openOutside, download: download),
+  width: 900,
+  height: 700,
+);
 
 class _Preview extends StatefulWidget {
-  const _Preview({required this.name, required this.load, this.openOutside});
+  const _Preview({required this.name, required this.load, this.openOutside, this.download});
   final String name;
   final Future<Uint8List> Function() load;
 
   final Future<void> Function(BuildContext context)? openOutside;
+
+  /// Fetches the whole file to save, for one [load] refused as too large
+  /// to preview ([FileTooLarge]).
+  final Future<void> Function(BuildContext context)? download;
 
   @override
   State<_Preview> createState() => _PreviewState();
@@ -346,47 +358,93 @@ class _PreviewState extends State<_Preview> {
 
   static bool get _canOpenOutside => !kIsWeb && (Os.isMacOS || Os.isWindows || Os.isLinux);
 
+  /// The browser saves a file where the app has no folder of its own.
+  static bool get _canDownload => kIsWeb;
+
+  /// Saves the file through the browser: what the preview has of it, or
+  /// all of it fetched again when it was too large to preview.
+  Future<void> _download() async {
+    final Uint8List data;
+    try {
+      data = await _data;
+    } on FileTooLarge {
+      final download = widget.download;
+      if (download != null && mounted) await download(context);
+      return;
+    }
+    await FilePicker.saveFile(fileName: Downloads.safeName(widget.name), bytes: data);
+  }
+
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: PanelHeader(
-        title: widget.name,
-        actions: [
-          if (_canOpenOutside)
-            IconBtn(icon: Icons.open_in_new, tooltip: '다른 앱으로 열기', onPressed: () => guard(context, _openOutside)),
-        ],
-      ),
-      body: FutureBuilder(
-        future: _data,
-        builder: (context, snap) {
-          if (snap.hasError) return EmptyState(icon: Icons.error_outline, title: '불러오지 못했습니다', body: '${snap.error}');
-          final data = snap.data;
-          if (data == null) return const Center(child: CircularProgressIndicator());
-          // The name's extension, or else what the content shows (a phone's
-          // photo can come with none).
-          final sniffed = sniffExtension(data.length > 64 ? data.sublist(0, 64) : data);
-          var kind = attachKind(widget.name);
-          if (kind == AttachKind.other && sniffed != null) kind = attachKind('x.$sniffed');
-          if (kind == AttachKind.other && (sniffed == 'pdf' || widget.name.toLowerCase().endsWith('.pdf'))) {
-            return _pdf(context, data);
-          }
-          return switch (kind) {
-            AttachKind.image => InteractiveViewer(
-              maxScale: 8,
-              child: Center(
-                child: Image.memory(
-                  data,
-                  errorBuilder: (context, _, _) => _cannot(context, data, '이 기기에서 열 수 없는 이미지 형식입니다'),
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _data,
+    builder: (context, snap) {
+      final tooLarge = snap.error is FileTooLarge;
+      final canDownload = _canDownload && (snap.hasData || (tooLarge && widget.download != null));
+      return Scaffold(
+        appBar: PanelHeader(
+          title: widget.name,
+          actions: [
+            if (canDownload)
+              IconBtn(icon: Icons.download_outlined, tooltip: '내려받기', onPressed: () => guard(context, _download)),
+            if (_canOpenOutside)
+              IconBtn(icon: Icons.open_in_new, tooltip: '다른 앱으로 열기', onPressed: () => guard(context, _openOutside)),
+          ],
+        ),
+        body: Builder(
+          builder: (context) {
+            if (snap.error case FileTooLarge(:final size)) return _tooLarge(context, size, canDownload);
+            if (snap.hasError) return EmptyState(icon: Icons.error_outline, title: '불러오지 못했습니다', body: '${snap.error}');
+            final data = snap.data;
+            if (data == null) return const Center(child: CircularProgressIndicator());
+            // The name's extension, or else what the content shows (a phone's
+            // photo can come with none).
+            final sniffed = sniffExtension(data.length > 64 ? data.sublist(0, 64) : data);
+            var kind = attachKind(widget.name);
+            if (kind == AttachKind.other && sniffed != null) kind = attachKind('x.$sniffed');
+            if (kind == AttachKind.other && (sniffed == 'pdf' || widget.name.toLowerCase().endsWith('.pdf'))) {
+              return _pdf(context, data);
+            }
+            return switch (kind) {
+              AttachKind.image => InteractiveViewer(
+                maxScale: 8,
+                child: Center(
+                  child: Image.memory(
+                    data,
+                    errorBuilder: (context, _, _) => _cannot(context, data, '이 기기에서 열 수 없는 이미지 형식입니다'),
+                  ),
                 ),
               ),
-            ),
-            AttachKind.video || AttachKind.audio => _Player(file: () => _temp(data), audio: kind == AttachKind.audio),
-            AttachKind.other => _text(context, data),
-          };
-        },
-      ),
-    );
-  }
+              AttachKind.video || AttachKind.audio => _Player(file: () => _temp(data), audio: kind == AttachKind.audio),
+              AttachKind.other => _text(context, data),
+            };
+          },
+        ),
+      );
+    },
+  );
+
+  /// A file over the server's preview limit, with a way to save it.
+  Widget _tooLarge(BuildContext context, int size, bool canDownload) => EmptyState(
+    icon: Icons.insert_drive_file_outlined,
+    title: '미리 보기에는 너무 큰 파일입니다',
+    body: formatSize(size),
+    action: canDownload
+        ? _downloadButton(context)
+        : _canOpenOutside
+        ? FilledButton.icon(
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: const Text('다른 앱으로 열기'),
+            onPressed: () => guard(context, _openOutside),
+          )
+        : null,
+  );
+
+  Widget _downloadButton(BuildContext context) => FilledButton.icon(
+    icon: const Icon(Icons.download_outlined, size: 16),
+    label: const Text('내려받기'),
+    onPressed: () => guard(context, _download),
+  );
 
   /// What cannot be shown here, with a way to open it in another app.
   Widget _cannot(BuildContext context, Uint8List data, String title) => EmptyState(
@@ -399,6 +457,8 @@ class _PreviewState extends State<_Preview> {
             label: const Text('다른 앱으로 열기'),
             onPressed: () => guard(context, _openOutside),
           )
+        : _canDownload
+        ? _downloadButton(context)
         : null,
   );
 
@@ -414,6 +474,8 @@ class _PreviewState extends State<_Preview> {
             label: Text(Os.isMacOS ? '미리보기에서 열기' : '열기'),
             onPressed: () => guard(context, _openOutside),
           )
+        : _canDownload
+        ? _downloadButton(context)
         : null,
   );
 

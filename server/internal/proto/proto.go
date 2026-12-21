@@ -492,6 +492,10 @@ type ServerInfo struct {
 	// (0: never); server.setIdleStop sets it.
 	IdleStopMinutes int   `json:"idleStopMinutes"`
 	MuteUntil       int64 `json:"muteUntil,omitempty"`
+	// PreviewLimitMB: the largest file, in MiB, the app opens in its
+	// preview (config previewLimitMB); 0: no limit. Missing from an older
+	// server, where the app keeps to 32.
+	PreviewLimitMB *int `json:"previewLimitMB,omitempty"`
 	// DockerMode: new sessions run in containers built from their
 	// projects' Sailfiles; server.setDockerMode sets it. DockerProblem is
 	// why this server cannot do that (no docker, say); empty when it can.
