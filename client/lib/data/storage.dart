@@ -247,14 +247,16 @@ class AppStorage {
 
   static Future<AppStorage> open() async => AppStorage(await KeyValueStore.open());
 
-  /// The device's Noise static key, created on first launch.
-  Future<DhKeyPair> identity() async {
-    final s = await _kv.read('identity');
+  /// The device's Noise static key, created on first launch. A [scope] keeps a separate key (the browser uses one
+  /// per share link, so a link shows only what it shares).
+  Future<DhKeyPair> identity({String? scope}) async {
+    final key = scope == null ? 'identity' : 'identity:$scope';
+    final s = await _kv.read(key);
     if (s != null) {
       return DhKeyPair.fromPrivate(base64Decode(s));
     }
     final kp = await DhKeyPair.generate();
-    await _kv.write('identity', base64Encode(kp.privateKey));
+    await _kv.write(key, base64Encode(kp.privateKey));
     return kp;
   }
 

@@ -42,9 +42,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// servers is instant instead of a fresh handshake and state load.
   final Map<String, ServerConn> _conns = {};
 
-  static Future<AppState> load() async {
+  /// [connect]: open the saved servers. A share page does not: its link's
+  /// identity would reach them unpaired, which the server counts as a
+  /// failed attempt, before [pair] joins with the link.
+  static Future<AppState> load({String? identityScope, bool connect = true}) async {
     final storage = await AppStorage.open();
-    final identity = await storage.identity();
+    final identity = await storage.identity(scope: identityScope);
     final (servers, name, last) = await (storage.servers(), storage.get('deviceName'), storage.get('lastServer')).wait;
     final s = AppState._(storage, identity, servers, name ?? _defaultDeviceName(), ThemeMode.dark);
     await s._loadPrefs();
@@ -52,9 +55,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final life = WidgetsBinding.instance.lifecycleState;
     s.foreground = life == null || life == AppLifecycleState.resumed;
     final pick = servers.where((x) => x.serverId == last).firstOrNull ?? servers.firstOrNull;
-    if (pick != null) s._open(pick);
-    for (final p in servers) {
-      if (p.paired && p != pick) s._connect(p);
+    if (connect) {
+      if (pick != null) s._open(pick);
+      for (final p in servers) {
+        if (p.paired && p != pick) s._connect(p);
+      }
     }
     s._watchLocal();
     unawaited(DownloadPart.sweep());
