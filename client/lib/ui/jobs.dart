@@ -140,12 +140,16 @@ Future<void> showJobTerminal(BuildContext context, ServerConn conn, BackgroundJo
       appBar: PanelHeader(
         title: job.title,
         actions: [
-          IconBtn(
-            icon: Icons.delete_outline,
-            tooltip: '삭제',
-            onPressed: () async {
+          AsyncActionButton(
+            action: () async {
               if (await removeJob(context, conn, job) && context.mounted) Navigator.pop(context);
             },
+            builder: (onPressed, loading) => IconBtn(
+              icon: Icons.delete_outline,
+              tooltip: '삭제',
+              onPressed: onPressed,
+              loading: loading,
+            ),
           ),
         ],
       ),

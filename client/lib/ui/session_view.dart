@@ -1093,10 +1093,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                         ? '터미널에서 ${josa(_agentLong, '을', '를')} 시작합니다'
                         : '${josa(_agentLong, '이', '가')} 멈춰 있습니다',
                     body: ctl.error,
-                    action: FilledButton.icon(
-                      onPressed: () => guard(context, ctl.resume),
-                      icon: const Icon(Icons.play_arrow, size: 16),
-                      label: Text(fresh ? '시작' : '재개'),
+                    action: AsyncActionButton(
+                      action: () => guard(context, ctl.resume),
+                      builder: (onPressed, loading) => FilledButton.icon(
+                        onPressed: onPressed,
+                        icon: loading ? Semantics(label: '처리 중', child: const Spinner(size: 16)) : const Icon(Icons.play_arrow, size: 16),
+                        label: Text(fresh ? '시작' : '재개'),
+                      ),
                     ),
                   ),
           ),
@@ -1670,20 +1673,27 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               else if (w >= 680)
                 Tooltip(
                   message: '터미널 ($modKey`)',
-                  child: OutlinedButton.icon(
-                    onPressed: info != null && widget.conn.connected ? _openShell : null,
-                    icon: const Icon(Icons.terminal, size: 15),
-                    label: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [const Text('터미널'), const SizedBox(width: 6), Kbd('$modKey`')],
+                  child: AsyncActionButton(
+                    action: info != null && widget.conn.connected ? _openShell : null,
+                    builder: (onPressed, loading) => OutlinedButton.icon(
+                      onPressed: onPressed,
+                      icon: loading ? Semantics(label: '처리 중', child: const Spinner(size: 15)) : const Icon(Icons.terminal, size: 15),
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [const Text('터미널'), const SizedBox(width: 6), Kbd('$modKey`')],
+                      ),
                     ),
                   ),
                 )
               else
-                IconBtn(
-                  icon: Icons.terminal,
-                  tooltip: '터미널 ($modKey`)',
-                  onPressed: info != null && widget.conn.connected ? _openShell : null,
+                AsyncActionButton(
+                  action: info != null && widget.conn.connected ? _openShell : null,
+                  builder: (onPressed, loading) => IconBtn(
+                    icon: Icons.terminal,
+                    tooltip: '터미널 ($modKey`)',
+                    onPressed: onPressed,
+                    loading: loading,
+                  ),
                 ),
               if (app != null && !tight)
                 IconBtn(
@@ -1858,10 +1868,13 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               ),
             ],
             const SizedBox(width: 6),
-            FilledButton.icon(
-              onPressed: () => guard(context, ctl.resume),
-              icon: const Icon(Icons.play_arrow, size: 16),
-              label: const Text('재개'),
+            AsyncActionButton(
+              action: () => guard(context, ctl.resume),
+              builder: (onPressed, loading) => FilledButton.icon(
+                onPressed: onPressed,
+                icon: loading ? Semantics(label: '처리 중', child: const Spinner(size: 16)) : const Icon(Icons.play_arrow, size: 16),
+                label: const Text('재개'),
+              ),
             ),
           ],
         ),
@@ -2444,20 +2457,32 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                   ],
                                   if (busy) ...[
                                     if (w >= 520)
-                                      OutlinedButton.icon(
-                                        style: _rowButton(OutlinedButton.styleFrom()),
-                                        onPressed: () => guard(context, ctl.interrupt),
-                                        icon: const Icon(Icons.stop, size: 14),
-                                        label: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Text('중단'),
-                                            if (!compact) ...[const SizedBox(width: 6), const Kbd('Esc')],
-                                          ],
+                                      AsyncActionButton(
+                                        action: () => guard(context, ctl.interrupt),
+                                        builder: (onPressed, loading) => OutlinedButton.icon(
+                                          style: _rowButton(OutlinedButton.styleFrom()),
+                                          onPressed: onPressed,
+                                          icon: loading ? Semantics(label: '처리 중', child: const Spinner(size: 14)) : const Icon(Icons.stop, size: 14),
+                                          label: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Text('중단'),
+                                              if (!compact) ...[const SizedBox(width: 6), const Kbd('Esc')],
+                                            ],
+                                          ),
                                         ),
                                       )
                                     else
-                                      _composerIcon(Icons.stop, '중단 (Esc)', () => guard(context, ctl.interrupt)),
+                                      AsyncActionButton(
+                                        action: () => guard(context, ctl.interrupt),
+                                        builder: (onPressed, loading) => IconBtn(
+                                          icon: Icons.stop,
+                                          tooltip: '중단 (Esc)',
+                                          boxSize: _composerControlHeight,
+                                          loading: loading,
+                                          onPressed: onPressed,
+                                        ),
+                                      ),
                                     const SizedBox(width: 6),
                                   ],
                                   Tooltip(
@@ -3011,7 +3036,7 @@ class _SessionShellState extends State<_SessionShell> {
         ),
       );
     }
-    final add = IconBtn(icon: Icons.add, tooltip: '새 터미널', size: 14, onPressed: _opening ? null : _add);
+    final add = IconBtn(icon: Icons.add, tooltip: '새 터미널', size: 14, loading: _opening, onPressed: _opening ? null : _add);
     final sh = shells.where((s) => s.id == _selected).firstOrNull ?? shells.last;
     final Widget panel = TerminalPanel(
       key: ValueKey(sh.id),
@@ -3023,11 +3048,15 @@ class _SessionShellState extends State<_SessionShell> {
         add,
         if (WindowScope.of(context) case final w?)
           IconBtn(icon: Icons.tab_outlined, tooltip: '탭으로 열기', size: 14, onPressed: () => w.openShell(sh)),
-        IconBtn(
-          icon: Icons.power_settings_new,
-          tooltip: '셸 끝내기',
-          size: 14,
-          onPressed: () => guard(context, () => widget.conn.closeShell(sh)),
+        AsyncActionButton(
+          action: () => guard(context, () => widget.conn.closeShell(sh)),
+          builder: (onPressed, loading) => IconBtn(
+            icon: Icons.power_settings_new,
+            tooltip: '셸 끝내기',
+            size: 14,
+            onPressed: onPressed,
+            loading: loading,
+          ),
         ),
       ],
     );

@@ -166,7 +166,11 @@ class _SailfileDialogState extends State<_SailfileDialog> {
       ),
       actions: [
         TextButton(onPressed: _saving ? null : () => Navigator.pop(context, false), child: const Text('취소')),
-        FilledButton(onPressed: _saving ? null : _save, child: const Text('저장하고 세션 만들기')),
+        FilledButton.icon(
+          onPressed: _saving ? null : _save,
+          icon: _saving ? const Spinner(size: 16) : const Icon(Icons.save_outlined, size: 16),
+          label: const Text('저장하고 세션 만들기'),
+        ),
       ],
     );
   }

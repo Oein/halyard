@@ -229,7 +229,7 @@ class _AccountsSettingsState extends State<AccountsSettings> {
           if (a.state == AccountState.signedOut)
             TextButton(
               onPressed: conn.connected && !_busy ? () => showAccountLogin(context, conn, account: a) : null,
-              child: const Text('로그인'),
+              child: Text(_busy ? '로그인 중…' : '로그인'),
             ),
           Builder(
             builder: (bc) => IconBtn(
@@ -429,7 +429,7 @@ class _AccountLoginPanelState extends State<AccountLoginPanel> {
       alignment: Alignment.centerLeft,
       child: FilledButton.icon(
         onPressed: _busy || !conn.connected ? null : _start,
-        icon: const Icon(Icons.open_in_new, size: 16),
+        icon: _busy ? const Spinner(size: 16) : const Icon(Icons.open_in_new, size: 16),
         label: const Text('로그인 페이지 열기'),
       ),
     ),

@@ -432,18 +432,28 @@ class _PreviewState extends State<_Preview> {
     action: canDownload
         ? _downloadButton(context)
         : _canOpenOutside
-        ? FilledButton.icon(
-            icon: const Icon(Icons.open_in_new, size: 16),
-            label: const Text('다른 앱으로 열기'),
-            onPressed: () => guard(context, _openOutside),
-          )
+        ? _openOutsideButton(context)
         : null,
   );
 
-  Widget _downloadButton(BuildContext context) => FilledButton.icon(
-    icon: const Icon(Icons.download_outlined, size: 16),
-    label: const Text('내려받기'),
-    onPressed: () => guard(context, _download),
+  Widget _openOutsideButton(BuildContext context, [String label = '다른 앱으로 열기']) => AsyncActionButton(
+    action: () => guard(context, _openOutside),
+    builder: (onPressed, loading) => FilledButton.icon(
+      icon: loading
+          ? Semantics(label: '처리 중', child: const Spinner(size: 16))
+          : const Icon(Icons.open_in_new, size: 16),
+      label: Text(label),
+      onPressed: onPressed,
+    ),
+  );
+
+  Widget _downloadButton(BuildContext context) => AsyncActionButton(
+    action: () => guard(context, _download),
+    builder: (onPressed, loading) => FilledButton.icon(
+      icon: loading ? Semantics(label: '처리 중', child: const Spinner(size: 16)) : const Icon(Icons.download_outlined, size: 16),
+      label: const Text('내려받기'),
+      onPressed: onPressed,
+    ),
   );
 
   /// What cannot be shown here, with a way to open it in another app.
@@ -452,11 +462,7 @@ class _PreviewState extends State<_Preview> {
     title: title,
     body: formatSize(data.length),
     action: _canOpenOutside
-        ? FilledButton.icon(
-            icon: const Icon(Icons.open_in_new, size: 16),
-            label: const Text('다른 앱으로 열기'),
-            onPressed: () => guard(context, _openOutside),
-          )
+        ? _openOutsideButton(context)
         : _canDownload
         ? _downloadButton(context)
         : null,
@@ -469,11 +475,7 @@ class _PreviewState extends State<_Preview> {
     title: 'PDF 문서',
     body: '${formatSize(data.length)}${_canOpenOutside ? '' : ' · 이 기기에서는 앱 안에서 볼 수 없습니다'}',
     action: _canOpenOutside
-        ? FilledButton.icon(
-            icon: const Icon(Icons.open_in_new, size: 16),
-            label: Text(Os.isMacOS ? '미리보기에서 열기' : '열기'),
-            onPressed: () => guard(context, _openOutside),
-          )
+        ? _openOutsideButton(context, Os.isMacOS ? '미리보기에서 열기' : '열기')
         : _canDownload
         ? _downloadButton(context)
         : null,

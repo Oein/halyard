@@ -273,6 +273,7 @@ class _SidebarState extends State<Sidebar> {
   // Sessions picked for a bulk action: ⌘/Ctrl-click toggles, Shift-click
   // and dragging across rows pick a range, a long press starts on phones.
   final Set<String> _picked = {};
+  String? _bulkAction;
   String? _anchor;
   String? _dragFrom;
 
@@ -291,6 +292,7 @@ class _SidebarState extends State<Sidebar> {
   }
 
   void _tap(String id) {
+    if (_bulkAction != null) return;
     if (HardwareKeyboard.instance.isShiftPressed) {
       setState(() => _pickRange(_anchor ?? widget.selected ?? id, id));
     } else if (_toggleKey || (!isDesktop && _picked.isNotEmpty)) {
@@ -310,11 +312,12 @@ class _SidebarState extends State<Sidebar> {
 
   Widget _row(SessionInfo s) => Listener(
     onPointerDown: (e) {
+      if (_bulkAction != null) return;
       if (e.kind == PointerDeviceKind.mouse && e.buttons == kPrimaryMouseButton && !_toggleKey) _dragFrom = s.id;
     },
     child: MouseRegion(
       onEnter: (e) {
-        if (_dragFrom != null && e.buttons == kPrimaryMouseButton) {
+        if (_bulkAction == null && _dragFrom != null && e.buttons == kPrimaryMouseButton) {
           setState(() {
             _pickRange(_dragFrom!, s.id);
             _anchor = _dragFrom;
@@ -326,8 +329,15 @@ class _SidebarState extends State<Sidebar> {
         selected: s.id == widget.selected,
         picked: _picked.contains(s.id),
         onTap: () => _tap(s.id),
-        onLongPress: isDesktop ? null : () => setState(() => _picked.add(s.id)),
-        onMenu: (at) => _picked.length > 1 && _picked.contains(s.id) ? _bulkMenu(at) : _sessionMenu(s, at),
+        onLongPress: isDesktop || _bulkAction != null ? null : () => setState(() => _picked.add(s.id)),
+        onMenu: (at) {
+          if (_bulkAction != null) return;
+          if (_picked.length > 1 && _picked.contains(s.id)) {
+            _bulkMenu(at);
+          } else {
+            _sessionMenu(s, at);
+          }
+        },
         badge: widget.conn.badgeOf(s),
         badgeLabel: widget.conn.badgeLabelOf(s),
       ),
@@ -350,6 +360,8 @@ class _SidebarState extends State<Sidebar> {
   }
 
   Future<void> _bulk(String action) async {
+    if (!mounted || _bulkAction != null) return;
+    final conn = widget.conn;
     final list = _pickedSessions;
     if (list.isEmpty) return;
     if (action == 'delete') {
@@ -362,21 +374,30 @@ class _SidebarState extends State<Sidebar> {
       );
       if (!ok) return;
     }
-    if (!mounted) return;
-    await guard(context, () async {
-      for (final s in list) {
-        final ctl = widget.conn.controller(s.id);
-        switch (action) {
-          case 'stop':
-            if (s.running) await ctl.kill();
-          case 'archive':
-            if (!s.archived) await ctl.archive(true);
-          case 'delete':
-            await ctl.delete();
-        }
-      }
+    if (!mounted || _bulkAction != null || widget.conn != conn) return;
+    setState(() {
+      _bulkAction = action;
+      _dragFrom = null;
     });
-    if (mounted) setState(_picked.clear);
+    try {
+      final completed = await guard(context, () async {
+        for (final s in list) {
+          final ctl = conn.controller(s.id);
+          switch (action) {
+            case 'stop':
+              if (s.running) await ctl.kill();
+            case 'archive':
+              if (!s.archived) await ctl.archive(true);
+            case 'delete':
+              await ctl.delete();
+          }
+        }
+        return true;
+      });
+      if (mounted && completed == true) _picked.clear();
+    } finally {
+      if (mounted) setState(() => _bulkAction = null);
+    }
   }
 
   Future<void> _sessionMenu(SessionInfo s, Offset at) async {
@@ -442,9 +463,24 @@ class _SidebarState extends State<Sidebar> {
 
   Widget _bulkBar(BuildContext context) {
     final p = Palette.of(context);
-    final running = _pickedSessions.any((s) => s.running);
+    final busy = _bulkAction != null;
+    final running = _bulkAction == 'stop' || _pickedSessions.any((s) => s.running);
+
+    IconBtn actionButton(String action, IconData icon, String label, String progressLabel, {Color? color}) {
+      final loading = _bulkAction == action;
+      return IconBtn(
+        icon: icon,
+        tooltip: loading ? progressLabel : label,
+        color: busy ? null : color,
+        loading: loading,
+        onPressed: busy ? null : () => _bulk(action),
+      );
+    }
+
     return CallbackShortcuts(
-      bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => setState(_picked.clear)},
+      bindings: {
+        if (!busy) const SingleActivator(LogicalKeyboardKey.escape): () => setState(_picked.clear),
+      },
       child: Container(
         padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
         decoration: BoxDecoration(
@@ -456,10 +492,10 @@ class _SidebarState extends State<Sidebar> {
             Expanded(
               child: Text('${_picked.length}개 선택됨', style: const TextStyle(fontWeight: FontWeight.w500)),
             ),
-            if (running) IconBtn(icon: Icons.stop_circle_outlined, tooltip: '세션 멈추기', onPressed: () => _bulk('stop')),
-            IconBtn(icon: Icons.archive_outlined, tooltip: '보관', onPressed: () => _bulk('archive')),
-            IconBtn(icon: Icons.delete_outline, tooltip: '삭제…', color: p.red, onPressed: () => _bulk('delete')),
-            IconBtn(icon: Icons.close, tooltip: '선택 해제', onPressed: () => setState(_picked.clear)),
+            if (running) actionButton('stop', Icons.stop_circle_outlined, '세션 멈추기', '세션 멈추는 중'),
+            actionButton('archive', Icons.archive_outlined, '보관', '보관 중'),
+            actionButton('delete', Icons.delete_outline, '삭제…', '삭제 중', color: p.red),
+            IconBtn(icon: Icons.close, tooltip: '선택 해제', onPressed: busy ? null : () => setState(_picked.clear)),
           ],
         ),
       ),
@@ -575,7 +611,7 @@ class _SidebarState extends State<Sidebar> {
       if (_showScratch) ..._runningFirst(scratch).map((s) => s.id),
     ];
     final shown = _order.toSet();
-    _picked.removeWhere((id) => !shown.contains(id));
+    if (_bulkAction == null) _picked.removeWhere((id) => !shown.contains(id));
     final anyOpen = groups.any((g) => g.open);
     final archivedItems = !_showArchived
         ? const <_Item>[]
@@ -591,11 +627,15 @@ class _SidebarState extends State<Sidebar> {
                   subtitle: s.scratch ? '임시' : projectById[s.projectId]?.name,
                   badge: conn.badgeOf(s),
                   badgeLabel: conn.badgeLabelOf(s),
-                  action: IconBtn(
-                    icon: Icons.unarchive_outlined,
-                    tooltip: '보관 해제',
-                    size: 14,
-                    onPressed: () => guard(context, () => conn.controller(s.id).archive(false)),
+                  action: AsyncActionButton(
+                    action: () => guard(context, () => conn.controller(s.id).archive(false)),
+                    builder: (onPressed, loading) => IconBtn(
+                      icon: Icons.unarchive_outlined,
+                      tooltip: '보관 해제',
+                      size: 14,
+                      onPressed: onPressed,
+                      loading: loading,
+                    ),
                   ),
                 ),
               ),

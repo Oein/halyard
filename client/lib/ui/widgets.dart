@@ -372,6 +372,36 @@ class SectionLabel extends StatelessWidget {
   }
 }
 
+/// Keeps an asynchronous action disabled until its future settles.
+class AsyncActionButton extends StatefulWidget {
+  const AsyncActionButton({super.key, required this.action, required this.builder});
+
+  final Future<void> Function()? action;
+  final Widget Function(VoidCallback? onPressed, bool loading) builder;
+
+  @override
+  State<AsyncActionButton> createState() => _AsyncActionButtonState();
+}
+
+class _AsyncActionButtonState extends State<AsyncActionButton> {
+  bool _loading = false;
+
+  Future<void> _run() async {
+    final action = widget.action;
+    if (_loading || action == null) return;
+    setState(() => _loading = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(_loading || widget.action == null ? null : _run, _loading);
+}
+
 /// A compact icon button with a tooltip.
 class IconBtn extends StatelessWidget {
   const IconBtn({
@@ -383,6 +413,7 @@ class IconBtn extends StatelessWidget {
     this.boxSize,
     this.color,
     this.mirrored = false,
+    this.loading = false,
   });
   final IconData icon;
   final String tooltip;
@@ -390,6 +421,7 @@ class IconBtn extends StatelessWidget {
   final double size;
   final double? boxSize;
   final Color? color;
+  final bool loading;
 
   /// Flipped left to right, e.g. view_sidebar for a panel on the left.
   final bool mirrored;
@@ -400,11 +432,13 @@ class IconBtn extends StatelessWidget {
     final box = boxSize ?? (size < 16 ? smallControlHeight : controlHeight);
     return IconButton(
       tooltip: tooltip,
-      onPressed: onPressed,
-      icon: Transform.flip(
-        flipX: mirrored,
-        child: Icon(icon, size: size, color: color),
-      ),
+      onPressed: loading ? null : onPressed,
+      icon: loading
+          ? Semantics(label: '처리 중', child: Spinner(size: size))
+          : Transform.flip(
+              flipX: mirrored,
+              child: Icon(icon, size: size, color: color),
+            ),
       visualDensity: VisualDensity.standard,
       style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
       constraints: BoxConstraints.tightFor(width: box, height: box),

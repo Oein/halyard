@@ -44,13 +44,17 @@ Future<void> showShellTerminal(BuildContext context, ServerConn conn, ShellInfo 
       appBar: PanelHeader(
         title: '${title ?? shell.cwd} · ${shell.shell}',
         actions: [
-          IconBtn(
-            icon: Icons.power_settings_new,
-            tooltip: '셸 끝내기',
-            onPressed: () async {
+          AsyncActionButton(
+            action: () async {
               await guard(context, () => conn.closeShell(shell));
               if (context.mounted) Navigator.pop(context);
             },
+            builder: (onPressed, loading) => IconBtn(
+              icon: Icons.power_settings_new,
+              tooltip: '셸 끝내기',
+              onPressed: onPressed,
+              loading: loading,
+            ),
           ),
         ],
       ),
@@ -91,11 +95,15 @@ class ShellRow extends StatelessWidget {
                 style: const TextStyle(fontSize: 13),
               ),
             ),
-            IconBtn(
-              icon: Icons.close,
-              tooltip: '셸 끝내기',
-              size: 13,
-              onPressed: () => guard(context, () => conn.closeShell(shell)),
+            AsyncActionButton(
+              action: () => guard(context, () => conn.closeShell(shell)),
+              builder: (onPressed, loading) => IconBtn(
+                icon: Icons.close,
+                tooltip: '셸 끝내기',
+                size: 13,
+                onPressed: onPressed,
+                loading: loading,
+              ),
             ),
           ],
         ),

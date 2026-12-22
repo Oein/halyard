@@ -192,7 +192,7 @@ class _ShareDialogState extends State<ShareDialog> {
     alignment: Alignment.centerLeft,
     child: OutlinedButton.icon(
       onPressed: _busy ? null : () => _end(share),
-      icon: const Icon(Icons.link_off, size: 16),
+      icon: _busy ? const Spinner(size: 16) : const Icon(Icons.link_off, size: 16),
       label: const Text('공유 끝내기'),
       style: OutlinedButton.styleFrom(foregroundColor: Palette.of(context).red),
     ),
@@ -272,7 +272,7 @@ class _ShareDialogState extends State<ShareDialog> {
               alignment: Alignment.centerLeft,
               child: FilledButton.icon(
                 onPressed: _busy || !conn.connected ? null : _create,
-                icon: const Icon(Icons.link, size: 16),
+                icon: _busy ? const Spinner(size: 16) : const Icon(Icons.link, size: 16),
                 label: Text(switch (_role) {
                   ShareRole.view => '보기 전용 링크 만들기',
                   ShareRole.chat => '승인 불가 링크 만들기',
