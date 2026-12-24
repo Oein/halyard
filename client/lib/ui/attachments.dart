@@ -44,7 +44,7 @@ class Attachment {
   final String id;
 
   /// The original name: upload ids are `<8 hex>-<name>`.
-  String get name => RegExp(r'^[0-9a-f]{8}-').hasMatch(id) ? id.substring(9) : id;
+  String get name => id.replaceFirst(RegExp(r'^(?:[0-9a-f]{8}|[0-9a-f]{32})-'), '');
 }
 
 final _attachedLine = RegExp(r'\n*^Attached file: (.+)$', multiLine: true);

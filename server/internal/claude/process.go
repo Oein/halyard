@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -65,15 +67,16 @@ type Process struct {
 	writeMu sync.Mutex
 	closed  bool
 
-	mu        sync.Mutex
-	buf       []byte // the output kept
-	start     int64  // where in all the output buf starts
-	base      modes  // the terminal modes where buf starts
-	subs      map[int]func([]byte)
-	followers map[*Follower]func()
-	nextSub   int
-	cols      int
-	rows      int
+	mu         sync.Mutex
+	buf        []byte // the output kept
+	generation string
+	start      int64 // where in all the output buf starts
+	base       modes // the terminal modes where buf starts
+	subs       map[int]func([]byte)
+	followers  map[*Follower]func()
+	nextSub    int
+	cols       int
+	rows       int
 
 	done     chan struct{}
 	exitErr  error
@@ -264,18 +267,37 @@ func (p *Process) Watch(fn func([]byte)) {
 // however far behind it is, it holds up neither the process nor anyone
 // else, and nothing piles up for it.
 type Follower struct {
-	p   *Process
-	pos int64 // in all the output; -1 before the first read
+	p          *Process
+	pos        int64 // in all the output; -1 before the first read
+	generation string
 }
 
 // Follow returns a reader of the output, scrollback first. notify is called
 // when there is more to read; it must not block or call p.
 func (p *Process) Follow(notify func()) *Follower {
-	f := &Follower{p: p, pos: -1}
-	p.mu.Lock()
-	p.followers[f] = notify
-	p.mu.Unlock()
+	f, _ := p.FollowFrom(notify, "", 0)
 	return f
+}
+
+// FollowFrom resumes a checkpoint only while its process and output still exist.
+func (p *Process) FollowFrom(notify func(), generation string, offset int64) (*Follower, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.generation == "" {
+		p.generation = uuid.NewString()
+	}
+	f := &Follower{p: p, pos: -1, generation: p.generation}
+	resumed := generation == p.generation && offset >= p.start && offset <= p.start+int64(len(p.buf))
+	if resumed {
+		f.pos = offset
+	}
+	p.followers[f] = notify
+	return f, resumed
+}
+
+// Cursor is the next output offset after Next. The follower has one reader.
+func (f *Follower) Cursor() (string, int64) {
+	return f.generation, f.pos
 }
 
 // Pending is how much output there is to read, and whether the next read

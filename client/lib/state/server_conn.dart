@@ -68,6 +68,27 @@ class ServerConn extends ChangeNotifier {
   Future<void> _deviceMuteSync = Future.value();
 
   RclConnection? _conn;
+  final _lanes = <String, Future<RclConnection?>>{};
+  StreamSubscription<Push>? _terminalPushes;
+  DateTime? _retryTransferLaneAt;
+
+  static const _trackedMethods = {
+    'terminal.input',
+    'session.input',
+    'session.key',
+    'session.interrupt',
+    'permission.respond',
+  };
+
+  static const _transferMethods = {
+    'fs.read',
+    'fs.write',
+    'upload.get',
+    'upload.put',
+    'project.history',
+    'session.events',
+    'session.agent',
+  };
 
   /// How [_conn] was made: over the server's own network, or the tunnel.
   LinkRoute? route;
@@ -601,6 +622,7 @@ class ServerConn extends ChangeNotifier {
       serverKey: profile.serverKey,
       deviceName: deviceName,
       pairCode: profile.paired ? null : pairCode,
+      separateStreams: true,
       app: 'remote-cl/${kIsWeb ? 'web' : Platform.operatingSystem}',
       timeout: timeout,
     ),
@@ -711,6 +733,7 @@ class ServerConn extends ChangeNotifier {
     if (_conn != c) return;
     _sub?.cancel();
     _conn = null;
+    _closeLanes();
     route = null;
     routeUrl = null;
     _stopUsagePolling();
@@ -829,10 +852,102 @@ class ServerConn extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) {
+  Future<RclConnection?> _openLane(RclConnection parent, String url, String token, String lane) async {
+    final RclConnection c;
+    try {
+      c = await RclConnection.connect(
+        baseUrl: url,
+        key: identity,
+        serverKey: profile.serverKey,
+        deviceName: deviceName,
+        parent: token,
+        lane: lane,
+        timeout: const Duration(seconds: 5),
+      );
+    } catch (_) {
+      if (lane == 'transfer' && _conn == parent && !_disposed) {
+        _retryTransferLaneAt = DateTime.now().add(const Duration(seconds: 30));
+      }
+      // An intermediary can reject additional connections. This parent
+      // continues to work with the original single-socket protocol.
+      return null;
+    }
+    if (_disposed || _conn != parent) {
+      c.close().ignore();
+      return null;
+    }
+    if (lane == 'terminal') _terminalPushes = c.pushes.listen(_onPush);
+    unawaited(
+      c.done.then((_) {
+        if (_conn != parent || _disposed) return;
+        _lanes.remove(lane);
+        if (lane == 'terminal') {
+          _terminalPushes?.cancel();
+          _terminalPushes = null;
+          for (final ctl in _controllers.values) {
+            ctl.reattachTerminal();
+          }
+        }
+      }),
+    );
+    return c;
+  }
+
+  void _closeLanes() {
+    _terminalPushes?.cancel();
+    _terminalPushes = null;
+    for (final opening in _lanes.values) {
+      opening.then((c) => c?.close()).ignore();
+    }
+    _lanes.clear();
+    _retryTransferLaneAt = null;
+  }
+
+  Future<dynamic> _callOperation(RclConnection c, String method, Object? params, Duration timeout) async {
+    final id = newOperationId();
+    try {
+      return await c.callOperation(id, method, params, timeout);
+    } catch (e) {
+      if (e is! SocketException && e is! TimeoutException) rethrow;
+      // The operation may have happened before the response was lost.
+      // Recover its receipt through a read-only RPC after reconnecting.
+      Map? receipt;
+      try {
+        await _linkBack(e, null, patience: const Duration(seconds: 10));
+        receipt = await _conn?.call('operation.status', {'id': id}, const Duration(seconds: 5)) as Map?;
+      } catch (_) {
+        // Unknown also covers a server that restarted or lost the receipt.
+      }
+      if (receipt?['state'] == 'done') {
+        final response = receipt!['response'] as Map;
+        final failure = response['error'];
+        if (failure is Map) throw RpcException(failure['code'] as String, failure['message'] as String);
+        return response['result'];
+      }
+      throw RpcException('outcome_unknown', '연결이 끊겨 서버가 요청을 처리했는지 확인할 수 없습니다.');
+    }
+  }
+
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async {
     final c = _conn;
-    if (c == null) return Future.error(const SocketException('Not connected'));
-    return c.call(method, params, timeout);
+    if (c == null) throw const SocketException('Not connected');
+    final token = c.welcome['streamSession'];
+    if (token is String && _trackedMethods.contains(method)) return _callOperation(c, method, params, timeout);
+    final url = routeUrl;
+    final lane = switch (method) {
+      'terminal.attach' || 'terminal.detach' => 'terminal',
+      _ when _transferMethods.contains(method) => 'transfer',
+      _ => null,
+    };
+    if (lane == null || token is! String || url == null) return c.call(method, params, timeout);
+    final retryAt = _retryTransferLaneAt;
+    if (lane == 'transfer' && retryAt != null && !DateTime.now().isBefore(retryAt)) {
+      _retryTransferLaneAt = null;
+      _lanes.remove(lane);
+    }
+    final extra = await _lanes.putIfAbsent(lane, () => _openLane(c, url, token, lane));
+    if (_conn != c || _disposed) throw const SocketException('Not connected');
+    return (extra ?? c).call(method, params, timeout);
   }
 
   void _onPush(Push p) {
@@ -1083,7 +1198,7 @@ class ServerConn extends ChangeNotifier {
 
   /// Completes when the connection is up again; with [cause] when it is
   /// not coming back, or not in time.
-  Future<void> _linkBack(Object cause, bool Function()? stop) {
+  Future<void> _linkBack(Object cause, bool Function()? stop, {Duration? patience}) {
     final done = Completer<void>();
     var waited = Duration.zero;
     void look() {
@@ -1092,7 +1207,7 @@ class ServerConn extends ChangeNotifier {
         done.completeError(cause);
       } else if (_up || (stop?.call() ?? false)) {
         done.complete();
-      } else if (waited >= transferPatience) {
+      } else if (waited >= (patience ?? transferPatience)) {
         done.completeError(cause);
       }
     }
@@ -1154,23 +1269,23 @@ class ServerConn extends ChangeNotifier {
     }
 
     var keep = true;
-    // Asked for in pieces of about half a second: see [pieceFor].
+    // Adapt piece size after seeing how fast the transfer progresses.
     double? speed;
     try {
       for (;;) {
         final Map r;
         try {
-          final limit = pieceFor(speed, most: 4 << 20, unknown: 256 << 10);
           r = await held(
             () => call('fs.read', {
               'path': path,
               'offset': have(),
-              'limit': limit,
+              'limit': pieceFor(speed, most: 4 << 20, unknown: firstPiece),
               'sessionId': ?session,
             }, const Duration(minutes: 2)),
             onWait: (waiting) {
               if (!waiting) return meter.resumed();
               check = true;
+              speed = null;
               progress?.call(meter.held());
             },
           ) as Map;
@@ -1291,6 +1406,7 @@ class ServerConn extends ChangeNotifier {
     _retry?.cancel();
     _stopUsagePolling();
     _sub?.cancel();
+    _closeLanes();
     _conn?.close();
     ports.dispose();
     for (final c in _controllers.values) {

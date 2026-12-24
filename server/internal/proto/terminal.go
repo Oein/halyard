@@ -18,19 +18,36 @@ const (
 	// big-endian uint32, over all of the connection's terminals.
 	MsgTerminalAck = 2
 
-	terminalReset = 1 // flag: TerminalData.Reset
+	terminalReset    = 1
+	terminalCursor   = 2
+	terminalReplay   = 4
+	generationLength = 36 // UUID string
 )
 
 // EncodeTerminalData is d as a terminal message; d.SessionID is at most
 // 255 bytes.
 func EncodeTerminalData(d TerminalData) []byte {
-	b := make([]byte, 0, 3+len(d.SessionID)+len(d.Data))
+	size := 3 + len(d.SessionID) + len(d.Data)
+	if len(d.Generation) == generationLength {
+		size += generationLength + 8
+	}
+	b := make([]byte, 0, size)
 	flags := byte(0)
 	if d.Reset {
 		flags = terminalReset
 	}
+	if d.Replay {
+		flags |= terminalReplay
+	}
+	if len(d.Generation) == generationLength {
+		flags |= terminalCursor
+	}
 	b = append(b, MsgTerminalData, flags, byte(len(d.SessionID)))
 	b = append(b, d.SessionID...)
+	if flags&terminalCursor != 0 {
+		b = append(b, d.Generation...)
+		b = binary.BigEndian.AppendUint64(b, uint64(d.Offset))
+	}
 	return append(b, d.Data...)
 }
 
@@ -39,7 +56,18 @@ func DecodeTerminalData(b []byte) (TerminalData, error) {
 		return TerminalData{}, errors.New("not a terminal.data message")
 	}
 	n := 3 + int(b[2])
-	return TerminalData{SessionID: string(b[3:n]), Data: b[n:], Reset: b[1]&terminalReset != 0}, nil
+	d := TerminalData{SessionID: string(b[3:n]), Reset: b[1]&terminalReset != 0, Replay: b[1]&terminalReplay != 0}
+	if b[1]&terminalCursor != 0 {
+		if len(b) < n+generationLength+8 {
+			return TerminalData{}, errors.New("incomplete terminal cursor")
+		}
+		d.Generation = string(b[n : n+generationLength])
+		n += generationLength
+		d.Offset = int64(binary.BigEndian.Uint64(b[n:]))
+		n += 8
+	}
+	d.Data = b[n:]
+	return d, nil
 }
 
 func EncodeTerminalAck(n int) []byte {

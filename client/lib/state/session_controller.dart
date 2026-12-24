@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
+import '../core/connection.dart' show newOperationId;
 import '../core/models.dart';
 import '../core/transfer.dart';
 import '../core/upload_webp.dart';
@@ -534,6 +535,7 @@ class SessionController extends ChangeNotifier {
     void Function(TransferProgress at)? detail,
   }) async {
     String? upId, name;
+    final startId = newOperationId().replaceAll('-', '');
     // A piece whose connection went is sent again when that is back: the
     // file goes on where it was.
     await _server.sendFile(
@@ -549,6 +551,7 @@ class SessionController extends ChangeNotifier {
           'name': name,
           'data': data,
           'id': ?upId,
+          if (offset == 0) 'startId': startId,
           if (offset > 0) 'offset': offset,
           if (!last) 'more': true,
         }, const Duration(minutes: 2)) as Map<String, dynamic>;
@@ -699,7 +702,13 @@ class SessionController extends ChangeNotifier {
     try {
       final t = terminal;
       final cols = t.viewWidth, rows = t.viewHeight;
-      await _server.call('terminal.attach', {'id': id, 'cols': cols, 'rows': rows});
+      await _server.call('terminal.attach', {
+        'id': id,
+        'cols': cols,
+        'rows': rows,
+        'generation': ?_terminalGeneration,
+        'offset': ?_terminalOffset,
+      });
       _terminalAttached = true;
       // The view can be laid out again while attaching; that resize was
       // not sent, so send the size it has now.
@@ -715,7 +724,12 @@ class SessionController extends ChangeNotifier {
 
   /// Attaches the open terminal again: after a reconnect, or when Claude
   /// starts again in a new process.
-  void reattachTerminal() {
+  void reattachTerminal() async {
+    // A connection may close while its attach RPC is still in flight.
+    // Wait for it to settle before starting an attach on the new route.
+    try {
+      await _attaching;
+    } catch (_) {}
     if (_terminalViews == 0) return;
     _terminalAttached = false;
     unawaited(_attachTerminal().catchError((_) {}));
@@ -723,19 +737,25 @@ class SessionController extends ChangeNotifier {
 
   Future<void> detachTerminal() async {
     if (_terminalViews > 0) _terminalViews--;
+    if (_terminalViews > 0) return;
+    try {
+      await _attaching;
+    } catch (_) {}
     if (_terminalViews > 0 || !_terminalAttached) return;
     _terminalAttached = false;
     await _server.call('terminal.detach', {'id': id}).catchError((_) {});
   }
 
   ByteConversionSink? _decoder;
+  String? _terminalGeneration;
+  int? _terminalOffset;
 
   /// The screen so far is being written, on attaching (not live output).
   bool _replaying = false;
 
   void onTerminalData(TerminalData d) {
     final t = terminal;
-    _replaying = d.reset;
+    _replaying = d.reset || d.replay;
     if (d.reset || _decoder == null) {
       if (d.reset) {
         t.buffer.clear();
@@ -747,6 +767,8 @@ class SessionController extends ChangeNotifier {
           .startChunkedConversion(StringConversionSink.fromStringSink(_TerminalSink(t)));
     }
     _decoder!.add(d.data);
+    _terminalGeneration = d.generation;
+    _terminalOffset = d.offset;
     _replaying = false;
   }
 }

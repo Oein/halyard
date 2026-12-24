@@ -279,7 +279,7 @@ void main() {
     addTearDown(conn.dispose);
     final seen = <TransferProgress>[];
     await conn.writeFile('/p/a.bin', UploadSource.bytes('a.bin', data), progress: seen.add);
-    expect(asked, [0, transferPiece, transferPiece, transferPiece * 2]);
+    expect(asked.take(3), [0, firstPiece, firstPiece]);
     expect(stored.toBytes(), data);
     expect(seen.where((at) => at.waiting), hasLength(1));
     expect(seen.last.fraction, 1);
@@ -309,7 +309,7 @@ void main() {
     });
     addTearDown(conn.dispose);
     await conn.writeFile('/p/a.bin', UploadSource.bytes('a.bin', data));
-    expect(asked, [0, 0, transferPiece]);
+    expect(asked.take(3), [0, 0, firstPiece]);
     expect(stored.toBytes(), data);
 
     // What the server says of a piece sent once is the upload's answer.

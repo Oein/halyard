@@ -721,10 +721,9 @@ void main() {
       final end = off + (4 << 20) < all.length ? off + (4 << 20) : all.length;
       return {'data': base64Encode(all.sublist(off, end)), 'size': all.length};
     });
-    // Two pieces and a bit: three calls.
     final data = Uint8List.fromList(List.generate(transferPiece * 2 + 5, (i) => i % 251));
     await conn.writeFile('/p/a.bin', UploadSource.bytes('a.bin', data));
-    expect(calls, 3);
+    expect(calls, greaterThanOrEqualTo(3));
     final back = await conn.readFile('/p/a.bin');
     expect(back, data);
 
@@ -826,11 +825,17 @@ void main() {
     final id = await conn.controller('s').upload(UploadSource.file(file.path), progress: steps.add);
     expect(id, 'ab12-big.bin');
     expect(stored.toBytes(), data);
-    expect(sent, [
-      {'sessionId': 's', 'name': 'big.bin', 'more': true},
-      {'sessionId': 's', 'name': 'big.bin', 'id': 'ab12-big.bin', 'offset': transferPiece, 'more': true},
-      {'sessionId': 's', 'name': 'big.bin', 'id': 'ab12-big.bin', 'offset': transferPiece * 2},
-    ]);
+    expect(sent, hasLength(greaterThanOrEqualTo(3)));
+    expect(sent.first, {
+      'sessionId': 's',
+      'name': 'big.bin',
+      'startId': matches(RegExp(r'^[0-9a-f]{32}$')),
+      'more': true,
+    });
+    expect(sent[1]['offset'], firstPiece);
+    expect(sent.skip(1).map((p) => p['id']), everyElement('ab12-big.bin'));
+    expect(sent.take(sent.length - 1).map((p) => p['more']), everyElement(true));
+    expect(sent.last.containsKey('more'), isFalse);
     expect(steps.last, 1);
     await dir.delete(recursive: true);
   });

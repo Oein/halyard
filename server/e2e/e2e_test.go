@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"remotecl/server/internal/agents"
 	"remotecl/server/internal/api"
@@ -289,6 +290,8 @@ func TestDeviceConnectionStatusAndRevocation(t *testing.T) {
 	desktop, _ := e.pair("desktop")
 	phone, key := e.pair("phone")
 	id := phone.Welcome.DeviceID
+	// A response on the new socket proves that it was registered in the hub.
+	call[proto.ServerInfo](t, phone, "server.info", nil)
 	await(t, desktop, "a device status change", func(p client.Push) bool {
 		return p.Event == proto.PushDevicesChanged
 	})
@@ -558,6 +561,15 @@ func TestUploadAttachment(t *testing.T) {
 	await(t, c, "echo with attachment", eventKind(s.ID, proto.KindAssistantText, "echo: see\n\nAttached file: "+up.Path))
 
 	// A large file goes up in pieces and shows up only when the last is in.
+	retryable := proto.UploadPutParams{
+		SessionID: s.ID, Name: "retry.txt", Data: []byte("retry"),
+		StartID: "00112233445566778899aabbccddeeff",
+	}
+	original := call[proto.UploadPutResult](t, c, "upload.put", retryable)
+	if retry := call[proto.UploadPutResult](t, c, "upload.put", retryable); retry.ID != original.ID {
+		t.Fatalf("retry created another attachment: %q instead of %q", retry.ID, original.ID)
+	}
+
 	first := call[proto.UploadPutResult](t, c, "upload.put", proto.UploadPutParams{SessionID: s.ID, Name: "big.bin", Data: []byte("abc"), More: true})
 	if _, err := os.Stat(first.Path); !os.IsNotExist(err) {
 		t.Fatalf("half an upload is visible: %v", err)
@@ -567,8 +579,18 @@ func TestUploadAttachment(t *testing.T) {
 	if err := c.Call(ctx, "upload.put", proto.UploadPutParams{SessionID: s.ID, ID: first.ID, Offset: 5, Data: []byte("x")}, nil); err == nil {
 		t.Fatal("a piece at the wrong offset should be refused")
 	}
-	first = call[proto.UploadPutResult](t, c, "upload.put", proto.UploadPutParams{SessionID: s.ID, Name: "big.bin", Data: []byte("abc"), More: true})
+	start := proto.UploadPutParams{
+		SessionID: s.ID, Name: strings.Repeat("한", 75) + ".bin", Data: []byte("abc"),
+		StartID: "ffeeddccbbaa99887766554433221100", More: true,
+	}
+	first = call[proto.UploadPutResult](t, c, "upload.put", start)
+	if !strings.HasSuffix(first.ID, ".bin") || !utf8.ValidString(first.ID) {
+		t.Fatalf("shortened attachment name = %q", first.ID)
+	}
 	call[proto.UploadPutResult](t, c, "upload.put", proto.UploadPutParams{SessionID: s.ID, ID: first.ID, Offset: 3, Data: []byte("def"), More: true})
+	if retry := call[proto.UploadPutResult](t, c, "upload.put", start); retry.ID != first.ID {
+		t.Fatalf("retry created another attachment: %q instead of %q", retry.ID, first.ID)
+	}
 	last := call[proto.UploadPutResult](t, c, "upload.put", proto.UploadPutParams{SessionID: s.ID, ID: first.ID, Offset: 6, Data: []byte("g")})
 	if b, err := os.ReadFile(last.Path); err != nil || string(b) != "abcdefg" || last.ID != first.ID {
 		t.Fatalf("pieced upload = %q, %v (%+v)", b, err, last)

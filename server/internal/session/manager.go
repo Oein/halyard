@@ -4,6 +4,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -88,6 +89,7 @@ type Manager struct {
 	docker dockerCheck
 
 	accounts accounts
+	uploadMu sync.Mutex
 }
 
 type seqCache struct {
@@ -1443,6 +1445,9 @@ func (m *Manager) SaveUpload(p proto.UploadPutParams) (proto.UploadPutResult, er
 		return proto.UploadPutResult{}, err
 	}
 	id := p.ID
+	if p.StartID != "" && (id != "" || p.Offset != 0 || !validHex(p.StartID, 16)) {
+		return proto.UploadPutResult{}, errors.New("invalid upload start id")
+	}
 	switch {
 	case id == "" && p.Offset != 0:
 		return proto.UploadPutResult{}, errors.New("a piece past the start needs the upload's id")
@@ -1451,15 +1456,42 @@ func (m *Manager) SaveUpload(p proto.UploadPutParams) (proto.UploadPutResult, er
 		if name == "" || name == "." || name == "/" || name == ".." {
 			name = "file"
 		}
-		id = randHex(4) + "-" + uploadName(name, p.Data)
+		prefix := p.StartID
+		if prefix == "" {
+			prefix = randHex(4)
+		}
+		id = prefix + "-" + fitUploadName(uploadName(name, p.Data), 255-len(prefix)-len("-")-len("..part"))
 	case id != filepath.Base(id) || strings.HasPrefix(id, ".") || p.Offset <= 0:
 		return proto.UploadPutResult{}, errors.New("invalid upload id")
 	}
 	path := filepath.Join(dir, id)
 	part := filepath.Join(dir, "."+id+".part")
-	// The last piece again, of a file that is attached already.
-	if p.ID != "" && !p.More && sentAlready(part, path, p.Offset, p.Data) {
+	// A retry can arrive on another connection before the first finishes.
+	m.uploadMu.Lock()
+	defer m.uploadMu.Unlock()
+	// The last piece again, including a single-piece upload whose first reply was lost.
+	if (p.ID != "" || p.StartID != "") && !p.More && sentAlready(part, path, p.Offset, p.Data) {
 		return proto.UploadPutResult{ID: id, Path: path}, nil
+	}
+	if p.StartID != "" {
+		if _, err := os.Stat(path); err == nil {
+			return proto.UploadPutResult{}, ErrExists
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return proto.UploadPutResult{}, err
+		}
+	}
+	if p.More && (p.StartID != "" || p.Offset > 0) {
+		// A delayed retry of an earlier piece must not discard bytes
+		// accepted from a newer connection.
+		if f, err := os.Open(part); err == nil {
+			prev := make([]byte, len(p.Data))
+			_, err := f.ReadAt(prev, p.Offset)
+			_ = f.Close()
+			if err == nil && bytes.Equal(prev, p.Data) {
+				keepPart(part)
+				return proto.UploadPutResult{ID: id, Path: path}, nil
+			}
+		}
 	}
 	flags := os.O_WRONLY | os.O_CREATE
 	if p.Offset == 0 {

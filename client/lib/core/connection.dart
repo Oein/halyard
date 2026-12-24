@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:web_socket_channel/io.dart';
@@ -51,11 +52,26 @@ const _ackEvery = 32 << 10;
 
 /// A terminal message: flags, the id's length, the id, the output.
 TerminalData _decodeTerminalData(Uint8List msg) {
-  final data = 3 + msg[2];
+  final idEnd = 3 + msg[2];
+  var data = idEnd;
+  String? generation;
+  int? offset;
+  if (msg[1] & 2 != 0) {
+    const uuidLength = 36;
+    generation = ascii.decode(Uint8List.sublistView(msg, data, data + uuidLength));
+    data += uuidLength;
+    final cursor = ByteData.sublistView(msg, data, data + 8);
+    // Dart web's ByteData does not implement getUint64.
+    offset = cursor.getUint32(0) * 0x100000000 + cursor.getUint32(4);
+    data += 8;
+  }
   return TerminalData(
-    sessionId: utf8.decode(Uint8List.sublistView(msg, 3, data)),
+    sessionId: utf8.decode(Uint8List.sublistView(msg, 3, idEnd)),
+    generation: generation,
+    offset: offset,
     data: Uint8List.sublistView(msg, data),
     reset: msg[1] & 1 != 0,
+    replay: msg[1] & 4 != 0,
   );
 }
 
@@ -109,6 +125,16 @@ String wsUrl(String base) {
   return '$u/ws';
 }
 
+String newOperationId() {
+  final rng = Random.secure();
+  final bytes = List.generate(16, (_) => rng.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-'
+      '${hex.substring(16, 20)}-${hex.substring(20)}';
+}
+
 class RclConnection {
   RclConnection._(this._ws, this._send, this._recv, this.welcome)
     : compressed = welcome['deflate'] == true,
@@ -122,6 +148,7 @@ class RclConnection {
 
   /// Terminal output taken that the server is not yet told of.
   int _taken = 0;
+  Timer? _ackTimer;
 
   final WebSocketChannel _ws;
   final CipherState _send;
@@ -153,6 +180,9 @@ class RclConnection {
     required String deviceName,
     String? pairCode,
     String app = 'remote-cl',
+    bool separateStreams = false,
+    String? parent,
+    String? lane,
     Duration timeout = const Duration(seconds: 20),
   }) async {
     final ws = onWeb
@@ -162,7 +192,7 @@ class RclConnection {
             // Also how long a pong may take: on a link that loses packets
             // TCP waits longer between its tries each time, and a link
             // ended for that is made again over the same link.
-            pingInterval: const Duration(seconds: 30),
+            pingInterval: const Duration(seconds: 60),
             connectTimeout: timeout,
           );
     try {
@@ -182,6 +212,9 @@ class RclConnection {
           'app': app,
           'deflate': !onWeb,
           'terminalStream': true,
+          if (separateStreams) 'separateStreams': true,
+          'parent': ?parent,
+          'lane': ?lane,
         }),
       );
       ws.sink.add(await hs.writeMessage1(hello));
@@ -200,6 +233,9 @@ class RclConnection {
       final w = jsonDecode(utf8.decode(payload)) as Map<String, dynamic>;
       if (w['ok'] != true) {
         throw HandshakeRejected(w['error'] as String? ?? 'Connection refused');
+      }
+      if (lane != null && w['lane'] != lane) {
+        throw const SocketException('Server did not negotiate the stream connection');
       }
       final c = RclConnection._(ws, send, recv, w);
       c._listen(frames);
@@ -264,11 +300,9 @@ class RclConnection {
       _pushes.add(Push('terminal.data', j));
       _taken += j.data.length;
       if (_taken >= _ackEvery) {
-        final ack = ByteData(5)
-          ..setUint8(0, _msgTerminalAck)
-          ..setUint32(1, _taken);
-        _taken = 0;
-        _sendMessage(ack.buffer.asUint8List()).ignore();
+        _ackTerminal();
+      } else if (_taken > 0) {
+        _ackTimer ??= Timer(const Duration(milliseconds: 40), _ackTerminal);
       }
       return;
     }
@@ -289,8 +323,20 @@ class RclConnection {
     }
   }
 
+  void _ackTerminal() {
+    _ackTimer?.cancel();
+    _ackTimer = null;
+    if (isClosed || _taken == 0) return;
+    final ack = ByteData(5)
+      ..setUint8(0, _msgTerminalAck)
+      ..setUint32(1, _taken);
+    _taken = 0;
+    _sendMessage(ack.buffer.asUint8List()).ignore();
+  }
+
   void _finish() {
     if (_done.isCompleted) return;
+    _ackTimer?.cancel();
     final err = SocketException('Connection closed${_closeError != null ? ': $_closeError' : ''}');
     for (final c in _waiting.values) {
       c.completeError(err);
@@ -302,6 +348,7 @@ class RclConnection {
 
   Future<void> _sendMessage(List<int> msg) {
     final next = _sendChain.then((_) async {
+      if (isClosed) throw const SocketException('Not connected');
       var flagFinal = _flagFinal;
       if (compressed && msg.length >= _minDeflate) {
         final plain = msg;
@@ -347,7 +394,13 @@ class RclConnection {
   }
 
   /// Calls [method] and returns the decoded JSON result.
-  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async {
+  Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) =>
+      _call(method, params, timeout);
+
+  Future<dynamic> callOperation(String id, String method, Object? params, Duration timeout) =>
+      _call(method, params, timeout, operationId: id);
+
+  Future<dynamic> _call(String method, Object? params, Duration timeout, {String? operationId}) async {
     if (isClosed) throw const SocketException('Not connected');
     final id = ++_nextId;
     final c = Completer<dynamic>();
@@ -355,7 +408,7 @@ class RclConnection {
     // anyone waits for the answer: that is told below, not as a stray error.
     c.future.ignore();
     _waiting[id] = c;
-    final req = {'id': id, 'method': method, if (params != null) 'params': params};
+    final req = {'id': id, 'method': method, 'params': ?params, 'operationId': ?operationId};
     try {
       await _sendMessage(utf8.encode(jsonEncode(req)));
     } catch (_) {

@@ -25,12 +25,22 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
    - `flag`는 `0`이면 마지막 청크, `1`이면 뒤에 청크가 더 있다는 뜻입니다.
    - `flag`가 `2`이면 마지막 청크이고, 청크들을 이어 붙인 것이 raw deflate(RFC 1951)로 압축된 메시지라는 뜻입니다. 핸드셰이크에서 양쪽이 `deflate`에 합의했을 때만 보낼 수 있습니다. 메시지마다 따로 압축하며(앞 메시지의 사전을 이어 쓰지 않음), 128바이트 이상이고 압축해서 줄어드는 메시지에만 씁니다. 파일 조각처럼 base64가 대부분인 메시지도 원본 크기 근처까지 줄어듭니다.
    - 메시지 하나의 최대 크기는 64 MiB입니다(압축을 푼 크기 기준).
-   - 연결은 한 번에 메시지 하나를 보내므로, 큰 메시지가 가는 동안 다른 메시지는 기다립니다. 그래서 파일은 회선 속도에 맞춰 약 0.5초 분량(64 KiB~4 MiB)의 조각으로 나눠 주고받습니다.
+   - 각 연결은 한 번에 메시지 하나를 보냅니다. 앱은 파일을 처음에 최대 32 KiB씩 주고받고, 이후에는 관측한 전송 속도에 맞춰 8 KiB~4 MiB 사이로 조절합니다.
 4. **터미널 메시지**: 핸드셰이크에서 양쪽이 `terminalStream`에 합의하면 다음 두 가지는 JSON이 아닌 바이너리 메시지로 보냅니다. JSON은 `{`로 시작하므로 첫 바이트로 구분합니다. 청크, 압축, 암호화는 다른 메시지와 같습니다.
    - `0x01` 터미널 출력 (S→C): `[0x01] [flags] [id 길이(1바이트)] [id(UTF-8)] [출력 바이트]`. `flags`의 비트 0은 `reset`입니다. `terminal.data` 푸시를 대신합니다. base64를 거치지 않아 압축한 크기가 절반에서 2/3 정도입니다.
-   - `0x02` 터미널 확인 (C→S): `[0x02] [바이트 수(uint32, big endian)]`. 지난번 확인 뒤로 받아서 처리한 출력의 바이트 수이고, 연결의 모든 터미널을 합한 값입니다. 응답은 없습니다. 클라이언트는 32 KiB를 받을 때마다 보냅니다(그보다 적게 남은 것은 보내지 않아도 됩니다).
+   - `0x02` 터미널 확인 (C→S): `[0x02] [바이트 수(uint32, big endian)]`. 지난번 확인 뒤로 받아서 처리한 출력의 바이트 수이고, 연결의 모든 터미널을 합한 값입니다. 응답은 없습니다. 앱은 32 KiB를 받을 때마다 보내고, 그보다 적게 남은 경우 40 ms 뒤에 보냅니다.
    - 서버는 확인받지 않은 출력이 256 KiB에 이르면 확인이 올 때까지 터미널 출력을 더 보내지 않습니다. 그래서 회선의 버퍼에 오래된 출력이 쌓이지 않고, 키 입력의 결과와 다른 메시지가 그 뒤에서 기다리지 않습니다.
    - 합의하지 않은 상대와는 `terminal.data` 푸시(JSON)를 쓰고 확인 메시지는 없습니다. 대신 서버가 출력 32 KiB마다 WebSocket ping을 보내고, pong이 오면 그 앞에 보낸 출력을 받은 것으로 셉니다.
+
+### 보조 WebSocket과 재연결
+
+서버와 앱을 따로 업데이트할 수 있습니다. 양쪽이 이 기능을 지원하면 제어 연결과 보조 연결을 사용합니다. Cloudflare Tunnel과 직접 연결 모두 기존 `/ws` 주소를 사용하므로 포트나 터널 라우팅을 추가할 필요가 없습니다.
+
+- 앱은 기본 연결의 `Hello`에 `separateStreams: true`를 보냅니다. 지원하는 서버는 `Welcome`에 `streamSession`을 돌려줍니다. 앱은 같은 주소의 `/ws`에 필요할 때 다시 연결해서 같은 기기 키로 인증하고, `Hello`에 `parent: streamSession`과 `lane: "terminal"` 또는 `lane: "transfer"`를 넣습니다. 서버는 성공 시 `Welcome.lane`으로 확인합니다. 기본 연결당 종류별로 한 개씩 허용하며, 기본 연결이 끝나면 함께 닫습니다. 지원 여부나 연결 실패에 따라 앱은 기본 연결로 처리할 수 있습니다.
+- `terminal` 연결은 `terminal.attach`·`terminal.detach`와 터미널 출력 및 ACK를 옮깁니다. 키 입력·크기 조절·인터럽트는 기본 연결에 둡니다. `transfer` 연결은 `fs.read`·`fs.write`·`upload.get`·`upload.put`·`project.history`·`session.events`·`session.agent`를 처리합니다. 각 연결의 TCP 재전송은 다른 연결의 수신 순서를 막지 않습니다. 세 연결은 회선 대역폭을 공유합니다.
+- 이 기능을 협상한 연결의 터미널 출력은 메시지당 최대 16 KiB, 미확인 데이터는 최대 64 KiB입니다. 리플레이가 길면 나눠 보내고, 이어지는 조각은 flags 비트 2로 표시합니다. 비트 1이 있으면 ID 뒤, 출력 데이터 앞에 36바이트 UUID와 8바이트 big-endian 출력 오프셋이 옵니다. 이 값은 해당 메시지를 적용한 뒤 다음에 받아야 할 위치입니다. 리플레이 도중에는 마지막 조각에만 붙습니다.
+- 재연결한 앱은 마지막으로 적용한 `generation`·`offset`을 `terminal.attach`에 넣습니다. 같은 프로세스의 버퍼에 해당 위치가 있으면 거기서 이어서 보내고, 그 외에는 `reset`으로 화면을 다시 그립니다. 대화 구독은 `sinceSeq`를, 파일 전송은 확인한 바이트 오프셋을 사용합니다.
+- `terminal.input`·`session.input`·`session.key`·`session.interrupt`·`permission.respond`는 UUID `operationId`를 요청에 넣을 수 있습니다. 서버는 최근 결과를 기기별 ID로 최대 5분 동안 메모리에 보관합니다. 응답을 잃은 앱은 `operation.status {id}`로 확인합니다. 응답의 `state`는 `done`·`pending`·`unknown` 중 하나이고, `done`이면 `response`에 원래 결과 또는 오류가 옵니다. 앱은 확인할 수 없는 명령을 자동으로 다시 보내지 않습니다.
 
 ## 2. 메시지
 
@@ -103,7 +113,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `terminal.detach` | `{id}` | `{}` |
 | `terminal.resize` | `{id, cols, rows}` | `{}` |
 | `terminal.input` | `{id, data(base64)}` | `{}` |
-| `upload.put` | `{sessionId, name, data(base64), id?, offset?, more?}` | `{id, path}`. 한 번에 20 MB 이하. 큰 파일은 조각으로 순서대로 보낸다: 첫 조각은 `id` 없이, 나머지는 받은 `id`와 시작 `offset`으로. 마지막 조각만 `more`를 뺀다. 마지막 조각이 들어와야 파일이 생긴다. 응답을 못 받은 조각은 `fs.write`처럼 다시 보낼 수 있다 |
+| `upload.put` | `{sessionId, name, data(base64), id?, startId?, offset?, more?}` | `{id, path}`. 한 번에 20 MB 이하. 큰 파일은 조각으로 순서대로 보낸다: 첫 조각은 `id` 없이, 나머지는 받은 `id`와 시작 `offset`으로. 첫 응답을 잃었을 때 같은 업로드로 재시도하려면 첫 조각에 32자리 16진수 `startId`를 넣습니다. 마지막 조각만 `more`를 뺀다. 마지막 조각이 들어와야 파일이 생긴다. 응답을 못 받은 조각은 `fs.write`처럼 다시 보낼 수 있다 |
 | `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |
 | `usage.get` | `{refresh?}` | `AgentUsage[]`. 아는 값을 바로 주고, 10분이 지난 것은 다시 물어 `usage.changed`·`accounts.changed`로 알림. `refresh`면 모두 지금 다시 물음 |
 | `usage.history` | `{agent, account?}` | `{windows: [{minutes, label?, points: [{t, p}]}]}`. 시간에 따른 사용량(`t`는 unix 초, `p`는 퍼센트)으로 30일까지. `account`는 Claude 계정의 id(없거나 `main`이면 서버 기본 계정). 하루가 지난 구간은 점을 줄여서 주되 초기화된 지점은 남김. 앱이 연결되지 않아도 서버가 30분마다 사용량을 물어 쌓음. 주인만 쓸 수 있고 `ServerInfo.usageHistory`가 true인 서버에만 있음 |

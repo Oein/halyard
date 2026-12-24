@@ -2,6 +2,7 @@
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+
 import '../platform/os.dart';
 
 /// A file to send: read as a stream, so a large one never sits whole in
@@ -212,16 +213,18 @@ class TransferMeter {
 }
 
 /// The least a piece carries, however slow the connection.
-const smallestPiece = 64 << 10;
+const smallestPiece = 8 << 10;
+
+/// Start with a small piece until this connection has a speed sample.
+const firstPiece = 32 << 10;
 
 /// How much a piece should carry at [speed] bytes a second, at most
-/// [most]: about half a second's worth. A connection sends one message at
-/// a time, so everything else (what is typed, what Claude says) waits
-/// behind a piece: on a slow connection a megabyte is seconds of that. A
-/// fast one takes large pieces, and is not slowed by asking for each.
+/// [most]. The sample includes the reply time, so the target duration
+/// leaves room for a long round trip without shrinking every piece to
+/// the minimum on a high-latency connection.
 /// [unknown] is the size while no speed is known.
 int pieceFor(double? speed, {required int most, required int unknown}) =>
-    speed == null ? unknown : (speed / 2).round().clamp(smallestPiece, most);
+    speed == null ? unknown : (speed * 1.25).round().clamp(smallestPiece, most);
 
 /// Cuts [src] into pieces of [size] bytes (the last may be shorter, and an
 /// empty stream gives one empty piece); of what [next] says, asked before
@@ -259,7 +262,7 @@ Future<void> sendPieces(
   var off = 0;
   // Smaller pieces on a slow connection, never larger than the usual.
   double? speed;
-  int size() => pieceFor(speed, most: transferPiece, unknown: transferPiece);
+  int size() => pieceFor(speed, most: transferPiece, unknown: firstPiece);
   await for (final piece in pieces(src.open(), transferPiece, next: size)) {
     if (held != null) {
       await send(held, off, false);

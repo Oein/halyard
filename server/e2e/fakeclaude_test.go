@@ -360,8 +360,11 @@ func fakeClaude(args []string) {
 	var feedback []byte
 	pick := 0 // the selected option, 1-based; 0 while no menu shows
 	drawPick := func() {
+		// Flush a redraw as a frame, so the harness does not leave the
+		// terminal on a partially drawn menu between individual writes.
+		var frame strings.Builder
 		if planning {
-			fmt.Print("\x1b[2J\x1b[H────────────────\r\n Claude has written up a plan and is ready to execute. Would you like to proceed?\r\n")
+			frame.WriteString("\x1b[2J\x1b[H────────────────\r\n Claude has written up a plan and is ready to execute. Would you like to proceed?\r\n")
 			opts := []string{"Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"}
 			if len(feedback) > 0 {
 				opts[2] = string(feedback)
@@ -371,20 +374,22 @@ func fakeClaude(args []string) {
 				if i+1 == pick {
 					cur = "❯"
 				}
-				fmt.Printf(" %s %d. %s\r\n", cur, i+1, o)
+				fmt.Fprintf(&frame, " %s %d. %s\r\n", cur, i+1, o)
 			}
-			fmt.Print("    shift+tab to approve with this feedback\r\n ctrl+g to edit in Vim · ~/.claude/plans/fake.md\r\n")
+			frame.WriteString("    shift+tab to approve with this feedback\r\n ctrl+g to edit in Vim · ~/.claude/plans/fake.md\r\n")
+			fmt.Print(frame.String())
 			return
 		}
-		fmt.Print("\x1b[2J\x1b[H> /pick\r\n\r\n  Pick a fruit\r\n  The one you like best.\r\n\r\n")
+		frame.WriteString("\x1b[2J\x1b[H> /pick\r\n\r\n  Pick a fruit\r\n  The one you like best.\r\n\r\n")
 		for i, f := range fruits {
 			cur := " "
 			if i+1 == pick {
 				cur = "❯"
 			}
-			fmt.Printf("  %s %d. %s\r\n", cur, i+1, f)
+			fmt.Fprintf(&frame, "  %s %d. %s\r\n", cur, i+1, f)
 		}
-		fmt.Print("\r\n  Enter to continue · Esc to cancel\r\n")
+		frame.WriteString("\r\n  Enter to continue · Esc to cancel\r\n")
+		fmt.Print(frame.String())
 	}
 	pickReply := func(text string) {
 		pick = 0

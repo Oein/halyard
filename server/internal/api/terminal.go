@@ -36,8 +36,9 @@ const (
 
 // term is a terminal a client is attached to.
 type term struct {
-	out  *claude.Follower
-	next time.Time // no output is sent before
+	out    *claude.Follower
+	next   time.Time // no output is sent before
+	replay []byte    // remaining bytes of a screen reset
 }
 
 func (c *client) attach(p proto.TerminalAttachParams) error {
@@ -49,7 +50,11 @@ func (c *client) attach(p proto.TerminalAttachParams) error {
 	if t := c.terms[p.ID]; t != nil {
 		t.out.Close()
 	}
-	c.terms[p.ID] = &term{out: proc.Follow(c.wakeWriter)}
+	if !c.resumeTerminal {
+		p.Generation = ""
+	}
+	follower, resumed := proc.FollowFrom(c.wakeWriter, p.Generation, p.Offset)
+	c.terms[p.ID] = &term{out: follower}
 	c.mu.Unlock()
 	c.wakeWriter()
 	if p.Cols > 0 && p.Rows > 0 {
@@ -57,7 +62,7 @@ func (c *client) attach(p proto.TerminalAttachParams) error {
 	}
 	// A shell already has scrollback and a real size on attach. Nudging
 	// its size can race the first command and make it see temporary rows.
-	if !strings.HasPrefix(p.ID, "shell:") {
+	if !resumed && !strings.HasPrefix(p.ID, "shell:") {
 		go proc.Redraw()
 	}
 	return nil
@@ -126,24 +131,47 @@ func (c *client) ask() {
 func (c *client) terminalMessage() (msg []byte, wait time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.inFlight >= terminalWindow {
+	window := terminalWindow
+	chunk := terminalChunk
+	if c.resumeTerminal {
+		window = 64 << 10
+		chunk = min(16<<10, window-c.inFlight)
+	}
+	if c.inFlight >= window {
 		return nil, 0 // until the app has taken some
 	}
 	now := time.Now()
 	// In no order, which takes no terminal before another each time.
 	for id, t := range c.terms {
 		n, replay := t.out.Pending()
+		if len(t.replay) > 0 {
+			n, replay = len(t.replay), false
+		}
 		if n == 0 && !replay {
 			continue
 		}
-		if d := t.next.Sub(now); d > 0 && n < terminalChunk {
+		if d := t.next.Sub(now); d > 0 && n < chunk {
 			if wait == 0 || d < wait {
 				wait = d
 			}
 			continue
 		}
 		d := proto.TerminalData{SessionID: id}
-		d.Data, d.Reset = t.out.Next(terminalChunk)
+		if len(t.replay) == 0 {
+			d.Data, d.Reset = t.out.Next(chunk)
+		} else {
+			d.Replay = true
+			d.Data = t.replay
+			t.replay = nil
+		}
+		if c.resumeTerminal {
+			if len(d.Data) > chunk {
+				t.replay = d.Data[chunk:]
+				d.Data = d.Data[:chunk]
+			} else {
+				d.Generation, d.Offset = t.out.Cursor()
+			}
+		}
 		t.next = now.Add(terminalEvery)
 		if c.stream && len(id) <= 255 {
 			c.inFlight += len(d.Data)

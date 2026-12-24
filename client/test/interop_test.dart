@@ -11,7 +11,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/connection.dart';
 import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
+import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/port_forward.dart';
+import 'package:remote_cl/state/server_conn.dart';
 
 void main() {
   final bin = Platform.environment['SAILBOAT_BIN'] ?? Platform.environment['RCLD_BIN'];
@@ -92,6 +94,193 @@ void main() {
     final projects = await c.call('project.list') as List;
     expect(projects, hasLength(1));
     await c.close();
+  });
+
+  test('separate sockets share the paired identity and resume terminal output', skip: skip, () async {
+    final link = await pairLink();
+    final key = await DhKeyPair.generate();
+    final control = await RclConnection.connect(
+      baseUrl: link.url,
+      key: key,
+      serverKey: link.serverKey,
+      deviceName: 'control',
+      pairCode: link.code,
+      separateStreams: true,
+    );
+    addTearDown(control.close);
+    await control.call('server.info');
+    final token = control.welcome['streamSession'] as String;
+    Future<RclConnection> openLane(String lane, {DhKeyPair? asKey, String? via}) => RclConnection.connect(
+      baseUrl: via ?? link.url,
+      key: asKey ?? key,
+      serverKey: link.serverKey,
+      deviceName: lane,
+      parent: token,
+      lane: lane,
+    );
+    final strangerLink = await pairLink();
+    final strangerKey = await DhKeyPair.generate();
+    final stranger = await RclConnection.connect(
+      baseUrl: link.url,
+      key: strangerKey,
+      serverKey: link.serverKey,
+      deviceName: 'other paired device',
+      pairCode: strangerLink.code,
+    );
+    await stranger.close();
+    await expectLater(openLane('terminal', asKey: strangerKey), throwsA(isA<HandshakeRejected>()));
+
+    final terminal = await openLane('terminal');
+    addTearDown(terminal.close);
+    final proxy = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(proxy.close);
+    final downstream = Completer<StreamSubscription<List<int>>>();
+    final relays = proxy.listen((front) async {
+      final target = Uri.parse(link.url);
+      final back = await Socket.connect(target.host, target.port);
+      front.listen(back.add, onDone: back.destroy);
+      downstream.complete(back.listen(front.add, onDone: front.destroy));
+    });
+    addTearDown(relays.cancel);
+    final transfer = await openLane('transfer', via: 'http://127.0.0.1:${proxy.port}');
+    addTearDown(transfer.close);
+    await expectLater(openLane('transfer'), throwsA(isA<HandshakeRejected>()));
+    await expectLater(transfer.call('server.info'), throwsA(isA<RpcException>()));
+    final path = '${dir.path}/lane-test.txt';
+    await File(path).writeAsString('payload');
+    final pipe = await downstream.future;
+    pipe.pause();
+    var transferred = false;
+    final reading = transfer.call('fs.read', {'path': path}).then((data) {
+      transferred = true;
+      return data as Map;
+    });
+    try {
+      final info = await control.call('server.info', null, const Duration(seconds: 2)) as Map;
+      expect(info['deviceId'], control.welcome['deviceId']);
+      expect(transferred, isFalse);
+    } finally {
+      pipe.resume();
+    }
+    final read = await reading;
+    expect(utf8.decode(base64Decode(read['data'] as String)), 'payload');
+
+    final shell = await control.call('shell.open', {'cwd': dir.path}) as Map;
+    final id = 'shell:${shell['id']}';
+    Stream<TerminalData> output(RclConnection c) => c.pushes
+        .where((p) => p.event == 'terminal.data')
+        .map((p) => p.data as TerminalData);
+    final initial = output(terminal).firstWhere((d) => d.generation != null);
+    await terminal.call('terminal.attach', {'id': id});
+    final saved = await initial.timeout(const Duration(seconds: 5));
+    expect(saved.reset, isTrue);
+    await terminal.close();
+    await control.call('terminal.input', {'id': id, 'data': base64Encode(utf8.encode('echo link-back\r'))});
+    final recovered = await openLane('terminal');
+    addTearDown(recovered.close);
+    final resumed = output(recovered).first;
+    await recovered.call('terminal.attach', {'id': id, 'generation': saved.generation, 'offset': saved.offset});
+    final next = await resumed.timeout(const Duration(seconds: 5));
+    expect(next.reset, isFalse);
+    expect(next.generation, saved.generation);
+    expect(next.offset, greaterThan(saved.offset!));
+
+    final operation = newOperationId();
+    final input = {'id': id, 'data': base64Encode(utf8.encode('echo captured\r'))};
+    await control.callOperation(operation, 'terminal.input', input, const Duration(seconds: 5));
+    await control.callOperation(operation, 'terminal.input', input, const Duration(seconds: 5));
+    await expectLater(
+      control.callOperation(operation, 'terminal.input', {...input, 'data': ''}, const Duration(seconds: 5)),
+      throwsA(isA<RpcException>()),
+    );
+    final status = await control.call('operation.status', {'id': operation}) as Map;
+    expect(status['state'], 'done');
+
+    await control.close();
+    await transfer.done.timeout(const Duration(seconds: 5));
+    await recovered.done.timeout(const Duration(seconds: 5));
+    final reconnect = await RclConnection.connect(
+      baseUrl: link.url,
+      key: key,
+      serverKey: link.serverKey,
+      deviceName: 'reconnected',
+      separateStreams: true,
+    );
+    addTearDown(reconnect.close);
+    final receipt = await reconnect.call('operation.status', {'id': operation}) as Map;
+    expect(receipt['state'], 'done');
+    expect((receipt['response'] as Map)['result'], isA<Map>());
+  });
+
+  test('the app restores a terminal after its socket drops', skip: skip, () async {
+    final link = await pairLink();
+    final target = Uri.parse(link.url);
+    final proxy = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final sockets = <Socket>[];
+    var accepted = 0;
+    final relay = proxy.listen((front) async {
+      final back = await Socket.connect(target.host, target.port);
+      sockets.addAll([front, back]);
+      accepted++;
+      front.listen(back.add, onDone: back.destroy, onError: (_) => back.destroy());
+      back.listen(front.add, onDone: front.destroy, onError: (_) => front.destroy());
+    });
+    addTearDown(() async {
+      await relay.cancel();
+      await proxy.close();
+      for (final socket in sockets) {
+        socket.destroy();
+      }
+    });
+    final app = ServerConn(
+      profile: ServerProfile(
+        serverId: link.serverId,
+        name: 'app recovery test',
+        url: 'http://127.0.0.1:${proxy.port}',
+        serverKey: link.serverKey,
+      ),
+      identity: await DhKeyPair.generate(),
+      deviceName: 'app recovery test',
+      pairCode: link.code,
+      onProfileChanged: () async {},
+    );
+    addTearDown(app.dispose);
+    Future<void> waitFor(bool Function() condition) async {
+      final watch = Stopwatch()..start();
+      while (!condition()) {
+        if (watch.elapsed > const Duration(seconds: 10)) {
+          fail('app did not recover (connection status: ${app.status}, sockets: $accepted)');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    app.start();
+    await waitFor(() => app.connected);
+    final shell = await app.call('shell.open', {'cwd': dir.path}) as Map;
+    final id = 'shell:${shell['id']}';
+    final ctl = app.controller(id);
+    await ctl.attachTerminal();
+    Future<void> echo(String word) => app.call('terminal.input', {
+      'id': id,
+      'data': base64Encode(utf8.encode("printf '%s\\n' '${word.substring(0, 4)}'${word.substring(4)}\r")),
+    });
+    await echo('before-drop');
+    await waitFor(() => ctl.terminal.buffer.getText().contains('before-drop'));
+    if (Platform.environment['EXPECT_LEGACY_SERVER'] == '1') {
+      expect(accepted, 1);
+      return;
+    }
+    expect(accepted, 2);
+    final control = app.link;
+    sockets[2].destroy();
+    sockets[3].destroy();
+    await waitFor(() => accepted == 3);
+    await echo('after-drop');
+    await waitFor(() => ctl.terminal.buffer.getText().contains('after-drop'));
+    expect(ctl.terminal.buffer.getText(), contains('before-drop'));
+    expect(app.link, same(control));
+    await ctl.detachTerminal();
   });
 
   test('large compressed messages and concurrent replies are decoded intact', skip: skip, () async {

@@ -12,9 +12,10 @@ const ProtocolVersion = 1
 
 // Request is sent by a client. ID is echoed in the matching Response.
 type Request struct {
-	ID     int64           `json:"id"`
-	Method string          `json:"method"`
-	Params json.RawMessage `json:"params,omitempty"`
+	OperationID string          `json:"operationId,omitempty"`
+	ID          int64           `json:"id"`
+	Method      string          `json:"method"`
+	Params      json.RawMessage `json:"params,omitempty"`
 }
 
 type Response struct {
@@ -446,7 +447,10 @@ type TerminalData struct {
 	SessionID string `json:"sessionId"`
 	Data      []byte `json:"data"` // base64 in JSON
 	// Reset means Data is a replay of the scrollback; clear the screen first.
-	Reset bool `json:"reset,omitempty"`
+	Reset      bool   `json:"reset,omitempty"`
+	Generation string `json:"generation,omitempty"`
+	Replay     bool   `json:"replay,omitempty"`
+	Offset     int64  `json:"offset,omitempty"`
 }
 
 // BackgroundJob is one of Claude Code's background sessions (`claude
@@ -1111,9 +1115,11 @@ type PermissionRespondParams struct {
 }
 
 type TerminalAttachParams struct {
-	ID   string `json:"id"`
-	Cols int    `json:"cols,omitempty"`
-	Rows int    `json:"rows,omitempty"`
+	Generation string `json:"generation,omitempty"`
+	Offset     int64  `json:"offset,omitempty"`
+	ID         string `json:"id"`
+	Cols       int    `json:"cols,omitempty"`
+	Rows       int    `json:"rows,omitempty"`
 }
 
 type TerminalResizeParams struct {
@@ -1174,6 +1180,7 @@ type UploadPutParams struct {
 	Name      string `json:"name"`
 	Data      []byte `json:"data"`
 	ID        string `json:"id,omitempty"`
+	StartID   string `json:"startId,omitempty"`
 	Offset    int64  `json:"offset,omitempty"`
 	More      bool   `json:"more,omitempty"`
 }

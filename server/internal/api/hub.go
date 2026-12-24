@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/proto"
@@ -47,11 +48,13 @@ type Hub struct {
 
 	mgr *session.Manager
 
-	mu         sync.Mutex
-	clients    map[*client]struct{}
-	publicURL  string
-	rendezvous string
-	direct     []string
+	mu             sync.Mutex
+	clients        map[*client]struct{}
+	streamSessions map[string]*client
+	operations     operations
+	publicURL      string
+	rendezvous     string
+	direct         []string
 
 	handshakeWait time.Duration
 	guardOnce     sync.Once
@@ -281,13 +284,32 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	blocked := limited && g.blocked(src)
 	hctx, hcancel := context.WithTimeout(ctx, h.handshakeTimeout())
 	var device store.Device
+	var parent *client
+	var streamSession string
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
 	conn, hello, err := secure.Accept(hctx, secure.WS{C: ws}, h.Key, func(peer []byte, hello secure.Hello) secure.Welcome {
+		if hello.Parent != "" || hello.Lane != "" {
+			var ok bool
+			parent, device, release, ok = h.reserveLane(peer, hello)
+			if !ok {
+				return secure.Welcome{Error: "stream connection unavailable"}
+			}
+			return secure.Welcome{OK: true, DeviceID: device.ID, ServerID: h.ServerID(), TerminalStream: hello.TerminalStream, Lane: hello.Lane}
+		}
 		d, ok, msg := h.authorize(peer, hello, blocked)
 		if !ok {
 			return secure.Welcome{Error: msg}
 		}
 		device = d
-		return secure.Welcome{OK: true, DeviceID: d.ID, ServerID: h.ServerID(), Name: h.Name(), TerminalStream: hello.TerminalStream}
+		if hello.SeparateStreams {
+			streamSession = uuid.NewString()
+		}
+		return secure.Welcome{OK: true, DeviceID: d.ID, ServerID: h.ServerID(), Name: h.Name(), TerminalStream: hello.TerminalStream, StreamSession: streamSession}
 	})
 	hcancel()
 	done()
@@ -304,6 +326,28 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.SetReadLimit(postAuthLimit)
+	defer ws.CloseNow()
+	if parent != nil {
+		stop := context.AfterFunc(parent.ctx, cancel)
+		defer stop()
+		c := h.newClient(ctx, cancel, conn, device)
+		c.lane = hello.Lane
+		c.grants = parent.grants
+		c.stream = hello.TerminalStream
+		c.resumeTerminal = hello.Lane == "terminal"
+		c.ping = ws.Ping
+		defer func() {
+			c.closeTerms()
+			release()
+			release = nil
+		}()
+		if c.lane == "terminal" {
+			go c.writeLoop()
+		}
+		go c.keepalive(ws)
+		c.readLoop()
+		return
+	}
 	route := "from " + r.RemoteAddr
 	if h.tunneled.Load() && isLoopbackPeer(r) {
 		route = "tunnel"
@@ -315,6 +359,8 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	c := h.newClient(ctx, cancel, conn, device)
 	c.grants = h.grantsOf(device)
 	c.stream = hello.TerminalStream
+	c.resumeTerminal = streamSession != ""
+	c.trackOperations = streamSession != ""
 	c.ping = ws.Ping
 	h.mu.Lock()
 	// A revoke may have landed while the encrypted handshake was finishing.
@@ -324,6 +370,12 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.clients[c] = struct{}{}
+	if streamSession != "" {
+		if h.streamSessions == nil {
+			h.streamSessions = make(map[string]*client)
+		}
+		h.streamSessions[streamSession] = c
+	}
 	h.mu.Unlock()
 	h.devicesChanged()
 	if c.guest {
@@ -333,6 +385,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		h.mu.Lock()
 		delete(h.clients, c)
+		delete(h.streamSessions, streamSession)
 		h.mu.Unlock()
 		c.closeTerms()
 		c.closePorts()

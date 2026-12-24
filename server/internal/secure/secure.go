@@ -212,7 +212,10 @@ type Hello struct {
 	// TerminalStream says the client reads terminal output as messages of
 	// its own, not JSON, and says what it has taken of it (see
 	// proto.MsgTerminalData).
-	TerminalStream bool `json:"terminalStream,omitempty"`
+	TerminalStream  bool   `json:"terminalStream,omitempty"`
+	SeparateStreams bool   `json:"separateStreams,omitempty"`
+	Parent          string `json:"parent,omitempty"`
+	Lane            string `json:"lane,omitempty"`
 }
 
 // Welcome is the server's handshake payload.
@@ -225,5 +228,7 @@ type Welcome struct {
 	// Deflate answers Hello.Deflate: both sides may compress from here on.
 	Deflate bool `json:"deflate,omitempty"`
 	// TerminalStream answers Hello.TerminalStream.
-	TerminalStream bool `json:"terminalStream,omitempty"`
+	TerminalStream bool   `json:"terminalStream,omitempty"`
+	StreamSession  string `json:"streamSession,omitempty"`
+	Lane           string `json:"lane,omitempty"`
 }

@@ -177,3 +177,29 @@ func TestRestore(t *testing.T) {
 		t.Errorf("%q", s)
 	}
 }
+
+func TestFollowFromCheckpoint(t *testing.T) {
+	p := &Process{buf: []byte("kept output"), start: 100, followers: map[*Follower]func(){}}
+	original := p.Follow(func() {})
+	defer original.Close()
+	original.Next(1)
+	generation, end := original.Cursor()
+
+	resumed, ok := p.FollowFrom(func() {}, generation, end-6)
+	defer resumed.Close()
+	if b, replay := resumed.Next(16); !ok || replay || string(b) != "output" {
+		t.Fatalf("resume = %v, replay = %v, output = %q", ok, replay, b)
+	}
+
+	for _, tc := range []struct {
+		generation string
+		offset     int64
+	}{{generation, 99}, {generation, end + 1}, {"previous process", end}} {
+		f, ok := p.FollowFrom(func() {}, tc.generation, tc.offset)
+		b, replay := f.Next(16)
+		f.Close()
+		if ok || !replay || !bytes.HasSuffix(b, p.buf) {
+			t.Fatalf("stale checkpoint %+v: resume = %v, replay = %v, output = %q", tc, ok, replay, b)
+		}
+	}
+}

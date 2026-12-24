@@ -33,12 +33,18 @@ type client struct {
 	// why the connection ended, when this side ended it (see drop).
 	why string
 
+	// The parent owns lane reservations under the hub mutex.
+	lane  string
+	lanes map[string]bool
+
 	// bulk carries forwarded port data; it is sent only when out is empty.
 	bulk chan []byte
 
 	// stream: terminal output goes as proto's terminal messages, and the
 	// app says what it has taken of it.
-	stream bool
+	stream          bool
+	resumeTerminal  bool
+	trackOperations bool
 	// ping returns once the app's end has answered a WebSocket ping, and so
 	// has had all that was sent before it; nil where there is none.
 	ping func(context.Context) error
@@ -145,15 +151,21 @@ func (c *client) writeLoop() {
 		if b == nil {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(c.ctx, stalledAfter)
-		err := c.conn.Send(ctx, b)
-		cancel()
-		if err != nil {
-			c.drop(fmt.Sprintf("send %d bytes: %v", len(b), err))
+		if !c.send(b) {
 			return
 		}
 		c.ask()
 	}
+}
+
+func (c *client) send(b []byte) bool {
+	ctx, cancel := context.WithTimeout(c.ctx, stalledAfter)
+	defer cancel()
+	if err := c.conn.Send(ctx, b); err != nil {
+		c.drop(fmt.Sprintf("send %d bytes: %v", len(b), err))
+		return false
+	}
+	return true
 }
 
 // nextMessage returns a message that is ready to go, terminal output
@@ -201,6 +213,9 @@ func (c *client) readLoop() {
 			c.drop(fmt.Sprintf("receive: %v", err))
 			return
 		}
+		if c.ctx.Err() != nil {
+			return
+		}
 		if n, ok := proto.DecodeTerminalAck(b); ok && c.stream {
 			c.terminalTaken(n)
 			continue
@@ -213,7 +228,7 @@ func (c *client) readLoop() {
 		// so those requests run inline. The rest run concurrently so a slow
 		// one (git clone) does not hold up others; clients match responses
 		// by id.
-		if ordered[req.Method] {
+		if ordered[req.Method] || c.lane != "" {
 			c.respond(req)
 		} else {
 			go c.respond(req)
@@ -223,6 +238,8 @@ func (c *client) readLoop() {
 
 // ordered methods are quick and order-sensitive.
 var ordered = map[string]bool{
+	"terminal.attach":   true,
+	"terminal.detach":   true,
 	"terminal.input":    true,
 	"terminal.resize":   true,
 	"session.key":       true,
@@ -232,15 +249,17 @@ var ordered = map[string]bool{
 }
 
 func (c *client) respond(req proto.Request) {
-	res, err := c.handle(req)
-	resp := proto.Response{ID: req.ID, Result: res}
-	if err != nil {
-		resp.Result = nil
-		resp.Error = toError(err)
-	}
+	resp := c.operationResponse(req)
+	resp.ID = req.ID
 	b, err := json.Marshal(resp)
 	if err != nil {
 		b, _ = json.Marshal(proto.Response{ID: req.ID, Error: &proto.Error{Code: proto.ErrInternal, Message: err.Error()}})
+	}
+	// The transfer connection handles one RPC at a time, including its
+	// write. Large replies cannot accumulate while the peer is slow.
+	if c.lane == "transfer" {
+		c.send(b)
+		return
 	}
 	c.enqueue(b)
 }
@@ -276,7 +295,17 @@ func decode[T any](raw json.RawMessage) (T, error) {
 type empty struct{}
 
 func (c *client) handle(req proto.Request) (any, error) {
+	if !laneAllows(c.lane, req.Method) {
+		return nil, bad("method is unavailable on this stream connection")
+	}
 	h, m := c.hub, c.hub.mgr
+	if req.Method == "operation.status" && c.trackOperations && c.lane == "" {
+		p, err := decode[proto.IDParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return h.operations.status(operationKey{c.device.ID, p.ID}), nil
+	}
 	if c.guest {
 		if res, done, err := c.guestHandle(req); done || err != nil {
 			return res, err

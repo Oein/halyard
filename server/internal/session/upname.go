@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // composeHangul composes decomposed Hangul (conjoining jamo, as NFD leaves
@@ -64,4 +65,21 @@ func uploadName(name string, head []byte) string {
 		}
 	}
 	return name + want[0]
+}
+
+// fitUploadName leaves room for the ID and staging suffix on filesystems
+// with a 255-byte component limit.
+func fitUploadName(name string, limit int) string {
+	if len(name) <= limit {
+		return name
+	}
+	ext := filepath.Ext(name)
+	if len(ext) >= limit {
+		ext = ""
+	}
+	end := limit - len(ext)
+	for !utf8.RuneStart(name[end]) {
+		end--
+	}
+	return name[:end] + ext
 }

@@ -911,15 +911,22 @@ class ShareInfo {
 
 /// Terminal output; Go encodes []byte as base64.
 class TerminalData {
-  TerminalData({required this.sessionId, required this.data, required this.reset});
+  TerminalData({required this.sessionId, required this.data, required this.reset, this.replay = false, this.generation, this.offset});
   final String sessionId;
   final Uint8List data;
   final bool reset;
+
+  final bool replay;
+  final String? generation;
+  final int? offset;
 
   factory TerminalData.fromJson(Map<String, dynamic> j) => TerminalData(
     sessionId: j['sessionId'] as String,
     data: j['data'] == null ? Uint8List(0) : base64Decode(j['data'] as String),
     reset: j['reset'] as bool? ?? false,
+    replay: j['replay'] as bool? ?? false,
+    generation: j['generation'] as String?,
+    offset: j['offset'] as int?,
   );
 }
 
