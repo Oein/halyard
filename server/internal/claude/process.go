@@ -77,6 +77,8 @@ type Process struct {
 	nextSub    int
 	cols       int
 	rows       int
+	resized    time.Time   // when the size last changed
+	settle     *time.Timer // repaints once the size has settled (see Resize)
 
 	done     chan struct{}
 	exitErr  error
@@ -355,11 +357,22 @@ func (p *Process) Write(b []byte) error {
 	return err
 }
 
-func (p *Process) setsize(cols, rows int) error {
+// setsize gives the PTY the size last asked for, read under writeMu so that
+// of two calls at once the later one never leaves an older size; nudged
+// makes it a row off.
+func (p *Process) setsize(nudged bool) error {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
 	if p.closed {
 		return ErrExited
+	}
+	cols, rows := p.Size()
+	if nudged {
+		if rows > 1 {
+			rows--
+		} else {
+			rows++
+		}
 	}
 	return p.pty.Resize(cols, rows)
 }
@@ -456,29 +469,60 @@ func (p *Process) Key(name string) error {
 	return p.Write([]byte(seq))
 }
 
+const (
+	// resizeBurst is how close two size changes are for the program to
+	// maybe see only the last of them.
+	resizeBurst = time.Second
+	// resizeSettle is how long after the last of them it repaints.
+	resizeSettle = 250 * time.Millisecond
+)
+
+// Resize sets the terminal's size. A size that changes and comes back
+// before the program looks (a pane laid out twice) is no change to it, and
+// it goes on drawing only what differs from a screen that the app's
+// terminal has meanwhile cut: after such a burst it is made to repaint.
 func (p *Process) Resize(cols, rows int) error {
 	if cols <= 0 || rows <= 0 {
 		return nil
 	}
 	p.mu.Lock()
-	same := cols == p.cols && rows == p.rows
-	p.cols, p.rows = cols, rows
-	p.mu.Unlock()
-	if same {
+	if cols == p.cols && rows == p.rows {
+		p.mu.Unlock()
 		return nil
 	}
-	return p.setsize(cols, rows)
+	p.cols, p.rows = cols, rows
+	now := time.Now()
+	if now.Sub(p.resized) < resizeBurst {
+		if p.settle != nil {
+			p.settle.Stop()
+		}
+		p.settle = time.AfterFunc(resizeSettle, p.Repaint)
+	}
+	p.resized = now
+	p.mu.Unlock()
+	return p.setsize(false)
+}
+
+// Repaint is Redraw for a program that draws the whole screen (on the
+// alternate one). A shell's prompt is left alone: the terminal wraps its
+// lines again by itself.
+func (p *Process) Repaint() {
+	p.mu.Lock()
+	m := maps.Clone(p.base)
+	m.scan(p.buf)
+	p.mu.Unlock()
+	if m[1049] || m[1047] || m[47] {
+		p.Redraw()
+	}
 }
 
 // Redraw makes the TUI repaint, by nudging the window size, so that a
 // newly attached terminal gets a clean screen.
 func (p *Process) Redraw() {
-	p.mu.Lock()
-	cols, rows := p.cols, p.rows
-	p.mu.Unlock()
-	_ = p.setsize(cols, rows-1)
+	_ = p.setsize(true)
 	time.Sleep(50 * time.Millisecond)
-	_ = p.setsize(cols, rows)
+	// The size asked for by now, which may have changed meanwhile.
+	_ = p.setsize(false)
 }
 
 func (p *Process) Size() (cols, rows int) {

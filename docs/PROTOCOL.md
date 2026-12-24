@@ -109,9 +109,9 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.interrupt` | `{id}` | `{}` (Esc 전송). 응답 전에 멈추면 대화 기록에 흔적이 없어서, Sailboat가 화면의 `Interrupted ·` 줄로 알아채고 세션을 `idle`로 바꾼다. 그 마지막 이벤트 seq를 `SessionInfo.interrupts`에 남기고, Claude Code가 입력창에 되돌려 놓은 프롬프트는 지운다 |
 | `session.key` | `{id, key}` | `{}`. key는 `enter esc up down left right tab shift-tab backspace ctrl-c ctrl-d ctrl-l` 중 하나 |
 | `permission.respond` | 아래 참고 | `{}` |
-| `terminal.attach` | `{id, cols?, rows?}` | `{}`. 이후 `terminal.data` 푸시가 옴. 첫 푸시는 `reset: true`. `id`가 `job:<id>`이면 Claude Code 백그라운드 세션을 `claude attach`로 연 터미널 (`terminal.*`, `session.key` 모두) |
+| `terminal.attach` | `{id, cols?, rows?, generation?, offset?, redraw?}` | `{}`. `redraw`는 서버가 모르는 사이에 앱 터미널 크기가 바뀌었다는 뜻으로, 전체 화면 프로그램이 화면을 다시 그리게 한다. 이후 `terminal.data` 푸시가 옴. 첫 푸시는 `reset: true`. `id`가 `job:<id>`이면 Claude Code 백그라운드 세션을 `claude attach`로 연 터미널 (`terminal.*`, `session.key` 모두) |
 | `terminal.detach` | `{id}` | `{}` |
-| `terminal.resize` | `{id, cols, rows}` | `{}` |
+| `terminal.resize` | `{id, cols, rows, redraw?}` | `{}`. `redraw`는 `terminal.attach`와 같음 |
 | `terminal.input` | `{id, data(base64)}` | `{}` |
 | `upload.put` | `{sessionId, name, data(base64), id?, startId?, offset?, more?}` | `{id, path}`. 한 번에 20 MB 이하. 큰 파일은 조각으로 순서대로 보낸다: 첫 조각은 `id` 없이, 나머지는 받은 `id`와 시작 `offset`으로. 첫 응답을 잃었을 때 같은 업로드로 재시도하려면 첫 조각에 32자리 16진수 `startId`를 넣습니다. 마지막 조각만 `more`를 뺀다. 마지막 조각이 들어와야 파일이 생긴다. 응답을 못 받은 조각은 `fs.write`처럼 다시 보낼 수 있다 |
 | `upload.get` | `{sessionId, id}` | `{data(base64)}`. 첨부 미리보기용. id는 `Attached file:` 경로의 파일 이름 |

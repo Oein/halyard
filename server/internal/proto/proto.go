@@ -1120,12 +1120,16 @@ type TerminalAttachParams struct {
 	ID         string `json:"id"`
 	Cols       int    `json:"cols,omitempty"`
 	Rows       int    `json:"rows,omitempty"`
+	// Redraw: the app's terminal changed size with no word of it to the
+	// server, so what it shows may be cut, whatever its size is now.
+	Redraw bool `json:"redraw,omitempty"`
 }
 
 type TerminalResizeParams struct {
-	ID   string `json:"id"`
-	Cols int    `json:"cols"`
-	Rows int    `json:"rows"`
+	ID     string `json:"id"`
+	Cols   int    `json:"cols"`
+	Rows   int    `json:"rows"`
+	Redraw bool   `json:"redraw,omitempty"` // as in TerminalAttachParams
 }
 
 type TerminalInputParams struct {

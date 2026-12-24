@@ -686,12 +686,20 @@ class SessionController extends ChangeNotifier {
     ..onResize = (w, h, pw, ph) {
       if (_terminalAttached) {
         unawaited(_server.call('terminal.resize', {'id': id, 'cols': w, 'rows': h}).catchError((_) {}));
+      } else {
+        _resizedUnattached = true;
       }
     };
 
   /// Terminal views showing this session; it stays attached while any is.
   int _terminalViews = 0;
   Future<void>? _attaching;
+
+  /// The terminal changed size while the server was not told. That cuts a
+  /// full-screen program's screen even if the size came back since, and the
+  /// program, which saw no change, would draw only over parts of it: the
+  /// server is asked to have it repaint.
+  bool _resizedUnattached = false;
 
   Future<void> attachTerminal() async {
     _terminalViews++;
@@ -701,20 +709,30 @@ class SessionController extends ChangeNotifier {
   Future<void> _attachTerminal() => _attaching ??= () async {
     try {
       final t = terminal;
-      final cols = t.viewWidth, rows = t.viewHeight;
-      await _server.call('terminal.attach', {
-        'id': id,
-        'cols': cols,
-        'rows': rows,
-        'generation': ?_terminalGeneration,
-        'offset': ?_terminalOffset,
-      });
+      final redraw = _resizedUnattached;
+      _resizedUnattached = false;
+      try {
+        await _server.call('terminal.attach', {
+          'id': id,
+          'cols': t.viewWidth,
+          'rows': t.viewHeight,
+          'generation': ?_terminalGeneration,
+          'offset': ?_terminalOffset,
+          if (redraw) 'redraw': true,
+        });
+      } catch (_) {
+        _resizedUnattached |= redraw;
+        rethrow;
+      }
       _terminalAttached = true;
       // The view can be laid out again while attaching; that resize was
       // not sent, so send the size it has now.
-      if (t.viewWidth != cols || t.viewHeight != rows) {
+      if (_resizedUnattached) {
+        _resizedUnattached = false;
         unawaited(
-          _server.call('terminal.resize', {'id': id, 'cols': t.viewWidth, 'rows': t.viewHeight}).catchError((_) {}),
+          _server
+              .call('terminal.resize', {'id': id, 'cols': t.viewWidth, 'rows': t.viewHeight, 'redraw': true})
+              .catchError((_) {}),
         );
       }
     } finally {
@@ -755,10 +773,24 @@ class SessionController extends ChangeNotifier {
 
   void onTerminalData(TerminalData d) {
     final t = terminal;
+    var data = d.data;
+    final end = d.offset, had = _terminalOffset;
+    if (!d.reset && !d.replay && end != null && had != null && d.generation == _terminalGeneration) {
+      // Attaching again while output was on its way: the server sends that
+      // output again, from the offset it was given. Drawn twice, it would
+      // leave the screen wrong.
+      if (end <= had) return;
+      final again = had - (end - data.length);
+      if (again > 0) data = Uint8List.sublistView(data, again);
+    }
     _replaying = d.reset || d.replay;
     if (d.reset || _decoder == null) {
       if (d.reset) {
-        t.buffer.clear();
+        // A plain terminal, whatever the last output left on: a sequence
+        // cut short, the alternate screen, modes, colors, margins.
+        t.write('\x1b\\\x1b[?6;1000;1004;1006;2004;1049l\x1b[?7;25h\x1b[0m\x1b(B\x0f\x1b[r');
+        t.altBuffer.clear();
+        t.mainBuffer.clear();
         t.setCursor(0, 0);
       }
       // Chunks can end inside a multi-byte character; a chunked decoder
@@ -766,7 +798,7 @@ class SessionController extends ChangeNotifier {
       _decoder = const Utf8Decoder(allowMalformed: true)
           .startChunkedConversion(StringConversionSink.fromStringSink(_TerminalSink(t)));
     }
-    _decoder!.add(d.data);
+    _decoder!.add(data);
     _terminalGeneration = d.generation;
     _terminalOffset = d.offset;
     _replaying = false;

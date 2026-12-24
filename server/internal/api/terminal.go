@@ -64,6 +64,8 @@ func (c *client) attach(p proto.TerminalAttachParams) error {
 	// its size can race the first command and make it see temporary rows.
 	if !resumed && !strings.HasPrefix(p.ID, "shell:") {
 		go proc.Redraw()
+	} else if resumed && p.Redraw {
+		go proc.Repaint()
 	}
 	return nil
 }

@@ -638,7 +638,11 @@ func (c *client) handle(req proto.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return empty{}, proc.Resize(p.Cols, p.Rows)
+		err = proc.Resize(p.Cols, p.Rows)
+		if p.Redraw {
+			go proc.Repaint()
+		}
+		return empty{}, err
 	case "terminal.input":
 		p, err := decode[proto.TerminalInputParams](req.Params)
 		if err != nil {

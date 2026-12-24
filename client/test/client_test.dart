@@ -540,6 +540,63 @@ void main() {
     expect(line.replaceAll(' ', ''), '안녕✓');
   });
 
+  test('terminal output sent again after attaching anew is drawn once', () async {
+    final ctl = SessionController(await fakeConn(), 's', null);
+    void data(String s, int end, {bool reset = false}) => ctl.onTerminalData(
+      TerminalData(sessionId: 's', data: Uint8List.fromList(utf8.encode(s)), reset: reset, generation: 'g', offset: end),
+    );
+    data('abc', 3, reset: true);
+    data('def', 6);
+    data('def', 6);
+    data('efgh', 8);
+    data('ij', 10);
+    expect(ctl.terminal.buffer.lines[0].toString().trim(), 'abcdefghij');
+  });
+
+  test('a reset leaves nothing of the last program on', () async {
+    final ctl = SessionController(await fakeConn(), 's', null);
+    void data(String s, {bool reset = false}) =>
+        ctl.onTerminalData(TerminalData(sessionId: 's', data: Uint8List.fromList(utf8.encode(s)), reset: reset));
+    data('old\x1b[?1049h\x1b[?1003h\x1b[3;5r\x1b[41mold\x1b]0;cut sho', reset: true);
+    data('new\x1b[5Hrow five', reset: true);
+    final t = ctl.terminal;
+    expect(t.isUsingAltBuffer, isFalse);
+    expect(t.reportsDrags, isFalse);
+    expect(t.buffer.marginBottom, t.viewHeight - 1);
+    expect(t.buffer.lines[0].toString().trim(), 'new');
+    expect(t.buffer.lines[0].getBackground(0), 0);
+    expect(t.buffer.lines[4].toString().trim(), 'row five');
+  });
+
+  test('a size that came back while not attached still has the program repaint', () async {
+    final calls = <String>[];
+    var gate = Completer<void>()..complete();
+    final conn = _FnConn(await DhKeyPair.generate(), (method, params) {
+      calls.add('$method${(params as Map)['redraw'] == true ? ' redraw' : ''}');
+      return method == 'terminal.attach' ? gate.future.then((_) => {}) : {};
+    });
+    final ctl = SessionController(conn, 's', null);
+    final t = ctl.terminal..resize(100, 40);
+    await ctl.attachTerminal();
+    await ctl.detachTerminal();
+    await ctl.attachTerminal();
+    expect(calls, ['terminal.attach redraw', 'terminal.detach', 'terminal.attach']);
+    await ctl.detachTerminal();
+    calls.clear();
+    t
+      ..resize(100, 5)
+      ..resize(100, 40);
+    gate = Completer<void>();
+    final attached = ctl.attachTerminal();
+    t
+      ..resize(100, 5)
+      ..resize(100, 40);
+    gate.complete();
+    await attached;
+    await pumpEventQueue();
+    expect(calls, ['terminal.attach redraw', 'terminal.resize redraw']);
+  });
+
   test('session controller orders and de-duplicates events', () async {
     final ctl = SessionController(await fakeConn(), 's', null);
     ctl.addEvents([ev(1, EventKind.user, text: 'a'), ev(2, EventKind.assistantText, text: 'b')]);

@@ -358,10 +358,10 @@ class EscapeParser {
     var row = 1;
     var col = 1;
 
-    if (_csi.params.length == 2) {
-      row = _csi.params[0];
-      col = _csi.params[1];
-    }
+    // remote-cl patch: a row alone (`ESC [ 5 H`) is that row's first column;
+    // upstream went to the top.
+    if (_csi.params.isNotEmpty) row = _csi.params[0];
+    if (_csi.params.length > 1) col = _csi.params[1];
 
     handler.setCursor(col - 1, row - 1);
   }
