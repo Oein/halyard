@@ -2,10 +2,12 @@ package dev.remotecl.remote_cl
 
 import android.annotation.TargetApi
 import android.content.ContentValues
+import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -16,6 +18,25 @@ import java.io.OutputStream
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "remote_cl/update")
+            .setMethodCallHandler { call, result ->
+                val path = call.argument<String>("path")
+                if (call.method != "install" || path == null) {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                try {
+                    val uri = FileProvider.getUriForFile(this, "$packageName.updates", File(path))
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(uri, "application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    result.success(null)
+                } catch (e: Exception) {
+                    result.error("install", e.message ?: e.toString(), null)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "remote_cl/downloads")
             .setMethodCallHandler { call, result ->
                 // "save" takes the bytes themselves; "saveFile" the path of

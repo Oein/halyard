@@ -26,6 +26,7 @@ Future<void> main() async {
   // Not awaited: the window should not wait on the permission prompt.
   unawaited(Notifications.instance.init(onTap: state.openFromNotification));
   unawaited(AppTray.instance.init(state));
+  state.updater.start(AppVersion.name);
   runApp(RemoteClApp(state: state));
 }
 

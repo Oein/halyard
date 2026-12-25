@@ -22,6 +22,7 @@ import 'pair_screen.dart';
 import 'share_server.dart';
 import 'theme_editor.dart';
 import 'theme.dart';
+import 'update.dart';
 import 'usage.dart';
 import 'widgets.dart';
 import '../platform/os.dart';
@@ -452,6 +453,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style: TextStyle(fontSize: 12, color: p.muted),
             ),
           ),
+          if (app.updater.enabled) ...[
+            const _Section('업데이트'),
+            _Card(children: [UpdateSettings(app: app)]),
+          ],
         ],
       ),
     ];

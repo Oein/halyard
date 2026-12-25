@@ -9,6 +9,7 @@ import 'ui/home_screen.dart';
 import 'ui/pair_screen.dart';
 import 'ui/system_bars.dart';
 import 'ui/theme.dart';
+import 'ui/update.dart';
 
 /// Gives widgets access to the app state.
 class AppScope extends InheritedNotifier<AppState> {
@@ -52,7 +53,7 @@ class RemoteClApp extends StatelessWidget {
               ),
             ),
           ),
-          home: const _Root(),
+          home: const UpdateAnnouncer(child: _Root()),
         ),
       ),
     );

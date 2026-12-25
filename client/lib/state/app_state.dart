@@ -23,6 +23,7 @@ import 'local_server.dart';
 import 'notices.dart';
 import '../platform/download_parts.dart';
 import 'server_conn.dart';
+import 'updater.dart';
 import '../platform/os.dart';
 
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
@@ -34,6 +35,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   String deviceName;
   ThemeMode themeMode;
   final notices = NoticeStore();
+
+  /// The app's own updates; started by main().
+  final updater = Updater();
 
   /// The connection shown.
   ServerConn? conn;
@@ -92,6 +96,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'swapAccountBadge',
       'nativeFullScreen',
       'keepInTray',
+      'autoUpdate',
       'usageGraph',
       'lastAgent',
       'sidebarOpen',
@@ -133,6 +138,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     swapAccountBadge = prefs['swapAccountBadge'] == 'true';
     nativeFullScreen = prefs['nativeFullScreen'] != 'false';
     keepInTray = prefs['keepInTray'] != 'false';
+    updater.auto = prefs['autoUpdate'] != 'false';
     usageGraph = prefs['usageGraph'] != 'false';
     unawaited(_tellNativeFullScreen());
     lastAgent = prefs['lastAgent'] ?? 'claude';
@@ -524,6 +530,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_storage.set('keepInTray', '$on'));
   }
 
+  /// Whether new versions are looked for (and on a desktop downloaded)
+  /// without being asked.
+  void setAutoUpdate(bool on) {
+    updater.setAuto(on);
+    unawaited(_storage.set('autoUpdate', '$on'));
+  }
+
   /// macOS: its own full screen (a Space of its own), the default; off,
   /// the window fills the screen in its Space instead, which keeps the
   /// frame rate on a ProMotion display (macOS gives an app in its own full
@@ -676,6 +689,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       c.focused = state == AppLifecycleState.resumed;
     }
     if (state == AppLifecycleState.resumed) {
+      updater.checkIfDue();
       if (_conns.values.any((c) => c.profile.local)) {
         unawaited(LocalServer.ensureRunning().catchError((Object e) => debugPrint('local sailboat: $e')));
       }
