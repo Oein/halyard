@@ -62,12 +62,12 @@ make web release   # linux/amd64, linux/arm64 바이너리를 dist/에 생성 (w
 
 ## 릴리즈
 
-새 버전을 만들 때 아래 순서로 진행합니다.
+새 버전을 만들 때 아래 순서로 진행하고, 모든 CI와 플랫폼 빌드가 성공했는지 확인합니다.
 
-1. 변경 사항을 커밋하고 기본 브랜치 `main`에 푸시합니다.
+1. 변경 사항을 커밋하고 기본 브랜치 `main`에 푸시합니다. push-trigger CI의 서버 검사와 클라이언트 검사가 모두 성공해야 합니다.
 2. 다음 버전 태그를 생성해 푸시합니다. 예를 들어 `git tag v0.8.58 && git push origin main v0.8.58`처럼 실행합니다.
 3. Linux 서버 바이너리를 `make release`로 빌드합니다. 결과물은 `dist/sailboat-linux-amd64`와 `dist/sailboat-linux-arm64`입니다.
 4. GitHub 릴리즈와 바이너리를 게시합니다. `gh release create v0.8.58 dist/sailboat-linux-amd64 dist/sailboat-linux-arm64 --repo Oein/halyard --title 'v0.8.58' --notes '변경 내용'` 형식을 사용합니다.
-5. macOS DMG, Windows ZIP 및 설치 프로그램, iOS unsigned IPA는 GitHub Actions의 **Actions** 탭에서 각각 **macOS DMG**, **Windows**, **iOS unsigned IPA** 워크플로를 수동 실행해 빌드 artifact를 받습니다. Windows 워크플로의 `release_ref`에는 릴리즈 태그를 입력합니다. 이 워크플로들은 artifact를 GitHub Release에 자동 첨부하지 않습니다.
+5. GitHub Actions에서 **macOS DMG**, **Windows**, **iOS unsigned IPA** 워크플로를 수동 실행합니다. Windows의 `release_ref`에는 릴리즈 태그를 입력합니다. 세 작업 모두 성공하고 artifact가 생성됐는지 확인합니다. 현재 이 워크플로들은 artifact를 GitHub Release에 자동 첨부하지 않습니다.
 
 `make release`는 `server/go.mod`의 Go 버전을 사용합니다. 로컬 Go 설치가 해당 버전을 자동으로 받지 못하면 Go toolchain 다운로드를 확인하고, 성공한 뒤 릴리즈를 만듭니다.
