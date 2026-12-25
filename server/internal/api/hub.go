@@ -208,6 +208,8 @@ func (h *Hub) info(c *client) proto.ServerInfo {
 	}
 	info.Guest = c.guestInfo()
 	if !c.guest {
+		auto := h.Store.ClaudeUsageAuto()
+		info.ClaudeUsageAuto = &auto
 		info.Direct = h.Direct()
 		if info.Direct == nil {
 			info.Direct = []string{}

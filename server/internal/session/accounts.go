@@ -549,7 +549,9 @@ func (m *Manager) FinishLogin(ctx context.Context, id, code string) (proto.Accou
 	l.timer.Stop()
 	m.checkAccount(ctx, l.account())
 	log.Printf("claude account %s: logged in", l.account())
-	go m.refreshClaudeUsage(storeAccount(l.account()))
+	if m.store.ClaudeUsageAuto() {
+		go m.refreshClaudeUsage(storeAccount(l.account()))
+	}
 	m.accountsChanged()
 	return m.accountInfo(l.account()), nil
 }

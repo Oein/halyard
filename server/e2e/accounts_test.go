@@ -622,6 +622,52 @@ func TestClaudeUsageFetched(t *testing.T) {
 	}
 }
 
+// With asking turned off, neither usage.get nor a new login has claude asked
+// for its usage; a refresh by hand does, and turning it on asks at once.
+func TestClaudeUsageAutoOff(t *testing.T) {
+	t.Setenv("FAKE_USAGE", "1")
+	e := startAccounts(t)
+	c, _ := e.pair("desk")
+	if info := call[proto.ServerInfo](t, c, "server.info", nil); info.ClaudeUsageAuto == nil || !*info.ClaudeUsageAuto {
+		t.Fatalf("not on at first: %v", info.ClaudeUsageAuto)
+	}
+	set := func(on bool) {
+		t.Helper()
+		info := call[proto.ServerInfo](t, c, "server.setClaudeUsageAuto", proto.ServerSetClaudeUsageAutoParams{Enabled: on})
+		if info.ClaudeUsageAuto == nil || *info.ClaudeUsageAuto != on {
+			t.Fatalf("set to %t: %v", on, info.ClaudeUsageAuto)
+		}
+	}
+	set(false)
+	kim := addAccount(t, c, "kim", "")
+	call[[]proto.AgentUsage](t, c, "usage.get", nil)
+	time.Sleep(2 * time.Second)
+	l := call[proto.AccountList](t, c, "account.list", nil)
+	for _, id := range []string{proto.MainAccount, kim.ID} {
+		if a := accountIn(l, id); len(a.Usage) != 0 || a.UsageError != "" {
+			t.Fatalf("asked while off: %+v", a)
+		}
+	}
+
+	fetched := func(what, id string) {
+		t.Helper()
+		await(t, c, what, func(p client.Push) bool {
+			if p.Event != proto.PushAccountsChanged {
+				return false
+			}
+			l = proto.AccountList{}
+			_ = json.Unmarshal(p.Data, &l)
+			return len(accountIn(l, id).Usage) > 0
+		})
+	}
+	call[[]proto.AgentUsage](t, c, "usage.get", map[string]bool{"refresh": true})
+	fetched("the usage refreshed by hand", kim.ID)
+
+	lee := addAccount(t, c, "lee", "")
+	set(true)
+	fetched("the usage once on again", lee.ID)
+}
+
 // An account turned off is out of use and sight, the machine's own too: one
 // stays on, the default moves, what runs goes on, and a session there starts
 // again on the default.

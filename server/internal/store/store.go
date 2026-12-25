@@ -140,6 +140,9 @@ type state struct {
 	// IdleStopMinutes stops a session's Claude once it has been idle this
 	// long; 0 never does.
 	IdleStopMinutes int `json:"idleStopMinutes,omitempty"`
+	// ClaudeUsageManual: claude is asked for its accounts' usage only when
+	// the user refreshes it, never by the server on its own.
+	ClaudeUsageManual bool `json:"claudeUsageManual,omitempty"`
 	// ProjectsDir, set from the app, takes the place of the config's
 	// projectsDir: where clones and new projects go. Empty: the config's.
 	ProjectsDir string `json:"projectsDir,omitempty"`
@@ -353,6 +356,21 @@ func (s *Store) SetIdleStopMinutes(n int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.st.IdleStopMinutes = n
+	return s.saveLocked()
+}
+
+// ClaudeUsageAuto reports whether the server asks claude for its accounts'
+// usage on its own; on unless turned off.
+func (s *Store) ClaudeUsageAuto() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.st.ClaudeUsageManual
+}
+
+func (s *Store) SetClaudeUsageAuto(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.ClaudeUsageManual = !on
 	return s.saveLocked()
 }
 

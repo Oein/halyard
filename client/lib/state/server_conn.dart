@@ -332,6 +332,7 @@ class ServerConn extends ChangeNotifier {
     call: (method, [params]) => call(method, params),
     changed: notifyListeners,
     order: () => profile.accountOrder,
+    usageAuto: () => info?.claudeUsageAuto ?? true,
   );
 
   /// Whether the server keeps several Claude accounts and this device may
@@ -762,6 +763,13 @@ class ServerConn extends ChangeNotifier {
   /// (0: never), for every device.
   Future<void> setIdleStop(int minutes) async {
     info = ServerInfo.fromJson(await call('server.setIdleStop', {'minutes': minutes}) as Map<String, dynamic>);
+    notifyListeners();
+  }
+
+  /// Has the server ask Claude Code for its accounts' usage on its own, or
+  /// only when refreshed by hand, for every device.
+  Future<void> setClaudeUsageAuto(bool enabled) async {
+    info = ServerInfo.fromJson(await call('server.setClaudeUsageAuto', {'enabled': enabled}) as Map<String, dynamic>);
     notifyListeners();
   }
 

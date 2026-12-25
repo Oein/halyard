@@ -332,7 +332,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!conn.isGuest && conn.agents.isNotEmpty)
         (Icons.smart_toy_outlined, '에이전트', () => [AgentSettings(conn: conn)]),
       if (conn.hasAccounts) (Icons.person_outline, 'Claude 계정', () => [AccountsSettings(conn: conn)]),
-      if (conn.usageCandidates().isNotEmpty || conn.profile.hiddenUsage.isNotEmpty)
+      if (conn.usageCandidates().isNotEmpty || conn.profile.hiddenUsage.isNotEmpty || info?.claudeUsageAuto != null)
         (Icons.data_usage, '사용량', () => [UsageSettings(conn: conn)]),
       (
         Icons.devices_outlined,
@@ -757,7 +757,13 @@ String? _summary(String category, AppState app, ServerConn conn) => switch (cate
   '이 서버' => conn.profile.label,
   '에이전트' => conn.installedAgents.map((a) => a.name).join(', '),
   'Claude 계정' => conn.accounts.byId(conn.accounts.defaultId)?.name,
-  '사용량' => conn.profile.hiddenUsage.isEmpty ? null : '${conn.profile.hiddenUsage.length}개 숨김',
+  '사용량' => switch ([
+    if (conn.info?.claudeUsageAuto == false) 'Claude 자동 조회 꺼짐',
+    if (conn.profile.hiddenUsage.isNotEmpty) '${conn.profile.hiddenUsage.length}개 숨김',
+  ]) {
+    [] => null,
+    final set => set.join(' · '),
+  },
   '이 기기' => app.deviceName,
   '알림' =>
     !Notifications.instance.supported

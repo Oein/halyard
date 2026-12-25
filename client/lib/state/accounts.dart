@@ -5,12 +5,16 @@ import '../core/order.dart';
 /// What a connection knows of the server's Claude accounts. Empty for a
 /// guest, and with a server from before there were several.
 class Accounts {
-  Accounts({required this._call, required this._changed, List<String> Function()? order})
-    : _order = order ?? (() => const []);
+  Accounts({required this._call, required this._changed, List<String> Function()? order, bool Function()? usageAuto})
+    : _order = order ?? (() => const []),
+      _usageAuto = usageAuto ?? (() => true);
 
   final Future<dynamic> Function(String method, [Object? params]) _call;
   final void Function() _changed;
   final List<String> Function() _order;
+
+  /// Whether the server asks for the usage on its own.
+  final bool Function() _usageAuto;
 
   List<ClaudeAccount> list = [];
 
@@ -108,7 +112,7 @@ class Accounts {
   }
 
   /// Why [a] has no figures, in a few words; null when it has some.
-  static String? noteOf(ClaudeAccount a) => a.usage.isNotEmpty
+  String? noteOf(ClaudeAccount a) => a.usage.isNotEmpty
       ? null
       : a.state == AccountState.signedOut
       ? '로그인 필요'
@@ -116,7 +120,9 @@ class Accounts {
       ? 'API 키 사용 중'
       : a.usageError.isNotEmpty
       ? '가져오지 못함'
-      : '불러오는 중';
+      : _usageAuto()
+      ? '불러오는 중'
+      : '자동 조회 꺼짐';
 
   /// [usage] with Claude Code's split by account, once there are several:
   /// the server's own list has only the default account's. Each account has

@@ -769,6 +769,27 @@ class UsageSettings extends StatelessWidget {
                 style: TextStyle(fontSize: 12, color: p.muted),
               ),
             ),
+            if (conn.info?.claudeUsageAuto case final auto?)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Material(
+                  color: p.panel,
+                  shape: RoundedRectangleBorder(
+                    side: BorderSide(color: p.border),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: SwitchListTile(
+                    title: const Text('Claude 사용량 자동 조회'),
+                    subtitle: const Text(
+                      '서버가 계정마다 주기적으로 claude의 /usage를 실행해 사용량을 가져옵니다. 끄면 사용량 창에서 새로 고침을 '
+                      '누를 때만 가져오고, 실행 중인 세션이 알려 주는 값은 계속 받습니다. 이 서버의 모든 기기에 적용됩니다.',
+                    ),
+                    value: auto,
+                    onChanged: conn.connected ? (on) => guard(context, () => conn.setClaudeUsageAuto(on)) : null,
+                  ),
+                ),
+              ),
             if (conn.hasUsageHistory)
               Padding(
                 padding: const EdgeInsets.only(top: 12),

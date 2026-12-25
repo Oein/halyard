@@ -524,6 +524,10 @@ type ServerInfo struct {
 	AccountsDisable bool `json:"accountsDisable,omitempty"`
 	// UsageHistory: usage.history answers (owners only).
 	UsageHistory bool `json:"usageHistory,omitempty"`
+	// ClaudeUsageAuto: the server asks claude for its accounts' usage on
+	// its own; off, only on usage.get's refresh. server.setClaudeUsageAuto
+	// sets it. Missing for a guest, and from an older server.
+	ClaudeUsageAuto *bool `json:"claudeUsageAuto,omitempty"`
 	// Direct are the addresses ("host:port") this server answers at on its
 	// own network, beside the tunnel. An owner's connection has the list
 	// (empty when there are none); a guest's has null, and never learns
@@ -617,6 +621,11 @@ type SailfilePutParams struct {
 // new projects go (made if missing); empty goes back to the config's.
 type ServerSetProjectsDirParams struct {
 	Path string `json:"path"`
+}
+
+// ServerSetClaudeUsageAutoParams sets ServerInfo.ClaudeUsageAuto.
+type ServerSetClaudeUsageAutoParams struct {
+	Enabled bool `json:"enabled"`
 }
 
 // ServerSetIdleStopParams sets ServerInfo.IdleStopMinutes.

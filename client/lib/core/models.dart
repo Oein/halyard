@@ -628,6 +628,7 @@ class ServerInfo {
     this.accountBadges = false,
     this.accountsDisable = false,
     this.usageHistory = false,
+    this.claudeUsageAuto,
     this.previewLimitMB,
   });
 
@@ -651,6 +652,11 @@ class ServerInfo {
 
   /// usage.history is there (the owner's connection to a newer server).
   final bool usageHistory;
+
+  /// The server asks Claude Code for its accounts' usage on its own; false:
+  /// only when refreshed by hand. Null for a guest, and from an older
+  /// server, which cannot turn it off.
+  final bool? claudeUsageAuto;
 
   /// Why no account can be added there; null when one can.
   final String? accountsProblem;
@@ -706,6 +712,7 @@ class ServerInfo {
     accounts: j['accounts'] as bool? ?? false,
     accountBadges: j['accountBadges'] as bool? ?? false,
     usageHistory: j['usageHistory'] as bool? ?? false,
+    claudeUsageAuto: j['claudeUsageAuto'] as bool?,
     accountsProblem: (j['accountsProblem'] as String?)?.isEmpty ?? true ? null : j['accountsProblem'] as String,
     accountsDisable: j['accountsDisable'] as bool? ?? false,
     guest: j['guest'] is Map

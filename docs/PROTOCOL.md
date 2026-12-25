@@ -65,6 +65,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `server.info` | — | `ServerInfo`. `hostname`은 서버 이름(정했으면 그 이름, 아니면 호스트 이름). `previewLimitMB`는 앱이 미리보기로 여는 파일의 최대 크기(MiB, config의 `previewLimitMB`, 0이면 제한 없음). 없으면(이전 서버) 32 |
 | `server.rename` | `{name}` | `{}`. 빈 이름이면 호스트 이름으로 돌아감. 모든 클라이언트에 `server.info` push |
 | `server.pair` | `{ttlSec?, uses?}` | `{uri, code, url, expires}`. 다른 기기를 페어링할 링크 (QR에 `uri`). 기본 5분·1대, 최대 24시간·20대. 공개 주소가 아직 없으면 오류. LAN 직접 연결이나 외부 직접 연결이 켜져 있으면 `uri`에 `l=host:port,…`(쉼표로 구분한 서버의 직접 주소)가 더해지고 `u=`는 여전히 터널 주소입니다. 옛 앱은 `l`을 무시합니다 |
+| `server.setClaudeUsageAuto` | `{enabled}` | `ServerInfo`. 서버가 Claude 계정의 사용량을 스스로 묻는 것(`ServerInfo.claudeUsageAuto`, 기본 켜짐)을 켜거나 끔. 끄면 `usage.get`의 `refresh`로만 묻고, 실행 중인 세션의 statusline 값은 계속 받음. 모든 클라이언트에 `server.info` push. 손님과 예전 서버의 `ServerInfo`에는 이 값이 없음 |
 | `server.setDockerMode` | `{enabled}` | `ServerInfo`. Docker 모드(`ServerInfo.dockerMode`)를 켜거나 끔. 이후에 만드는 세션에만 적용되고, 모든 클라이언트에 `server.info` push. 서버에서 docker를 쓸 수 없으면(`ServerInfo.dockerProblem`) 켤 때 오류 |
 | `server.setContainerRetention` | `{minutes}` | `ServerInfo`. 멈춘 Docker 모드 세션의 컨테이너를 지우기까지의 시간(`ServerInfo.containerRetentionMinutes`, 0이면 지우지 않음). 세션은 남고 다음 시작 때 컨테이너를 새로 만듦. 모든 클라이언트에 `server.info` push |
 | `sailfile.templates` | — | `[{id, name, description, content}]`. Sailfile이 없는 프로젝트에 권할 템플릿 |
@@ -242,7 +243,7 @@ transcript 한 줄에서 이벤트가 0개 이상 나옵니다. `seq`는 1부터
 
 - `AccountInfo`: `{id, label?, badge?, email?, org?, plan?, state, authMethod?, expiresAt?, usage?, usageAt?, usageError?, disabled?}`. `disabled`는 앱에서 꺼 둔 계정입니다. `id`가 `main`인 계정은 서버에 원래 있던 로그인(`~/.claude`)이고 항상 첫 번째입니다. `plan`은 Claude Code가 알려 준 값(`pro`, `max` 등), `authMethod`는 claude.ai 로그인이 아닌 것(API 키 등)을 쓰고 있을 때만 있습니다.
 - `state`: `ok`(로그인됨), `signedOut`(로그인이 없거나 끝남), `unknown`(확인하지 못함). `ok`는 서버에 저장된 로그인을 보고 한 판단입니다. Anthropic 쪽에서 로그인이 끝난 것은 그 계정의 요청이 실패한 뒤에야 알 수 있습니다.
-- `usage`는 그 계정의 마지막 한도(`AgentUsage.windows`와 같은 형식)입니다. 열린 세션이 없어도 서버가 계정마다 `claude -p /usage`(모델 호출 없음)로 직접 가져오고(10분마다, `usage.get`의 `refresh`로 바로), 실행 중인 세션의 statusline 값도 받습니다. 모델별 주간 한도는 `minutes` 10080에 `label`(모델 이름)이 붙은 창입니다. `usageError`는 마지막으로 가져오지 못한 이유로, 다음에 성공하면 사라지며 그동안 `usage`는 지우지 않습니다. 로그아웃된 계정과 API 키 계정은 묻지 않습니다. `usage.get`과 `usage.changed`의 `claude` 항목은 기본 계정의 것입니다.
+- `usage`는 그 계정의 마지막 한도(`AgentUsage.windows`와 같은 형식)입니다. 열린 세션이 없어도 서버가 계정마다 `claude -p /usage`(모델 호출 없음)로 직접 가져오고(10분마다, `usage.get`의 `refresh`로 바로. `server.setClaudeUsageAuto`로 끄면 `refresh`로만), 실행 중인 세션의 statusline 값도 받습니다. 모델별 주간 한도는 `minutes` 10080에 `label`(모델 이름)이 붙은 창입니다. `usageError`는 마지막으로 가져오지 못한 이유로, 다음에 성공하면 사라지며 그동안 `usage`는 지우지 않습니다. 로그아웃된 계정과 API 키 계정은 묻지 않습니다. `usage.get`과 `usage.changed`의 `claude` 항목은 기본 계정의 것입니다.
 - `SessionInfo.account`는 세션의 계정이고, `main`이거나 Claude Code 세션이 아니면 빠집니다. 계정을 모르는 클라이언트는 무시하면 됩니다.
 - 로그인: `account.login`이 준 `url`을 아무 브라우저에서나 열어 로그인하고, 페이지에 나온 코드를 `account.loginCode`로 보냅니다. 10분 안에 끝내야 하고 서버 전체에서 한 번에 하나입니다. `AccountList.login`에 진행 중인 로그인이 있으므로 앱을 닫았다 열어도 이어 갈 수 있습니다.
 - 토큰은 어떤 메시지에도 들어가지 않습니다.

@@ -28,6 +28,9 @@ class _Conn extends ServerConn {
   @override
   Future<dynamic> call(String method, [Object? params, Duration timeout = const Duration(seconds: 60)]) async {
     if (method == 'usage.get') calls.add('usage.get ${(params as Map?)?['refresh'] ?? ''}'.trim());
+    if (method == 'server.setClaudeUsageAuto') {
+      return {'accounts': true, 'claudeUsageAuto': (params! as Map)['enabled']};
+    }
     return method == 'usage.get' ? reply : const [];
   }
 }
@@ -111,6 +114,30 @@ void main() {
     });
     final only = c.usageCandidates().single;
     expect((only.key, only.windows.single.usedPercent, c.usageId(only)), ('claude', 7, 'claude@b1'));
+  });
+
+  testWidgets('asking for the Claude usage can be turned off, where the server can', (tester) async {
+    final c = await _conn(tester, [_acc('main')]);
+    Widget settings() => MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: Scaffold(
+        body: SingleChildScrollView(child: UsageSettings(conn: c)),
+      ),
+    );
+    await tester.pumpWidget(settings());
+    expect(find.text('Claude 사용량 자동 조회'), findsNothing, reason: 'an older server');
+
+    c.info = ServerInfo.fromJson({'accounts': true, 'claudeUsageAuto': true});
+    c.accounts.apply({
+      'accounts': [_acc('main')],
+      'default': 'main',
+    });
+    await tester.pump();
+    expect(find.textContaining('불러오는 중'), findsOneWidget);
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Claude 사용량 자동 조회'));
+    await tester.pump();
+    expect(c.info!.claudeUsageAuto, isFalse);
+    expect(find.textContaining('자동 조회 꺼짐'), findsOneWidget, reason: 'nothing is on its way');
   });
 
   testWidgets('one account with no figures yet is in the panel, and the footer leads to it', (tester) async {

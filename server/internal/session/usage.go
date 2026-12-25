@@ -76,11 +76,14 @@ func (m *Manager) claudeUsageOld(account string) bool {
 }
 
 // Usage is the agents' usage known, Claude Code first. It asks the
-// polled agents, and each Claude account, again when their answers are old.
+// polled agents, and each Claude account, again when their answers are old;
+// the Claude accounts only while the owner leaves that on.
 func (m *Manager) Usage() []proto.AgentUsage {
-	for _, account := range m.claudeUsageAccounts() {
-		if m.claudeUsageOld(account) {
-			go m.refreshClaudeUsage(account)
+	if m.store.ClaudeUsageAuto() {
+		for _, account := range m.claudeUsageAccounts() {
+			if m.claudeUsageOld(account) {
+				go m.refreshClaudeUsage(account)
+			}
 		}
 	}
 	for id, refresh := range polled {
@@ -92,6 +95,19 @@ func (m *Manager) Usage() []proto.AgentUsage {
 		}
 	}
 	return m.usageList()
+}
+
+// SetClaudeUsageAuto turns asking claude for its accounts' usage, with
+// nobody asking for it, on or off. Off, RefreshUsage still asks, and what
+// running sessions report still counts: that takes no request.
+func (m *Manager) SetClaudeUsageAuto(on bool) error {
+	if err := m.store.SetClaudeUsageAuto(on); err != nil {
+		return err
+	}
+	if on {
+		m.Usage() // its figures may be old by now
+	}
+	return nil
 }
 
 // asking marks agent id as being asked, until asked, and returns the

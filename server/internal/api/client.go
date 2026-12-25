@@ -813,6 +813,17 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return h.info(c), nil
+	case "server.setClaudeUsageAuto":
+		p, err := decode[proto.ServerSetClaudeUsageAutoParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.SetClaudeUsageAuto(p.Enabled); err != nil {
+			return nil, err
+		}
+		log.Printf("api: %s turned asking for Claude usage %s", c.device.Name, map[bool]string{true: "on", false: "off"}[p.Enabled])
+		h.each(func(o *client) { o.push(proto.PushServerInfo, h.info(o)) })
+		return h.info(c), nil
 	case "server.setDockerMode":
 		p, err := decode[proto.ServerSetDockerModeParams](req.Params)
 		if err != nil {
