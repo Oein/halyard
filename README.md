@@ -68,6 +68,8 @@ make web release   # linux/amd64, linux/arm64 바이너리를 dist/에 생성 (w
 2. 다음 버전 태그를 생성해 푸시합니다. 예를 들어 `git tag v0.8.58 && git push origin main v0.8.58`처럼 실행합니다.
 3. Linux 서버 바이너리를 `make release`로 빌드합니다. 결과물은 `dist/sailboat-linux-amd64`와 `dist/sailboat-linux-arm64`입니다.
 4. GitHub 릴리즈와 바이너리를 게시합니다. `gh release create v0.8.58 dist/sailboat-linux-amd64 dist/sailboat-linux-arm64 --repo Oein/halyard --title 'v0.8.58' --notes '변경 내용'` 형식을 사용합니다.
-5. GitHub Actions에서 **macOS DMG**, **Windows**, **iOS unsigned IPA** 워크플로를 수동 실행합니다. Windows의 `release_ref`에는 릴리즈 태그를 입력합니다. 세 작업 모두 성공하고 artifact가 생성됐는지 확인합니다. 현재 이 워크플로들은 artifact를 GitHub Release에 자동 첨부하지 않습니다.
+5. GitHub Actions에서 릴리즈 태그로 **macOS DMG**, **Windows**, **iOS unsigned IPA**를 실행하고 성공한 산출물을 내려받습니다. Windows를 `main`에서 실행할 때는 `release_ref`에 릴리즈 태그를 입력합니다.
+6. 릴리즈 태그에서 `cd client && flutter build apk --release $(../scripts/app_version.sh)`로 Android APK를 빌드합니다. `build/app/outputs/flutter-apk/app-release.apk`를 `Halyard-<버전>.apk`로 복사합니다.
+7. Windows ZIP과 설치 프로그램, macOS DMG, iOS IPA, Android APK를 `gh release upload`로 같은 릴리즈에 첨부합니다. `gh release view`에서 플랫폼별 파일이 모두 있는지 확인합니다.
 
 `make release`는 `server/go.mod`의 Go 버전을 사용합니다. 로컬 Go 설치가 해당 버전을 자동으로 받지 못하면 Go toolchain 다운로드를 확인하고, 성공한 뒤 릴리즈를 만듭니다.
