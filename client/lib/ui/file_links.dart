@@ -156,16 +156,21 @@ Future<void> showServerFilePreview(
 }) => showAttachment(
   context,
   name,
-  () => conn.readFile(path, maxBytes: previewLimitOf(conn), session: session),
+  () => conn.readFile(
+    path,
+    maxBytes: previewLimitOf(conn),
+    inspectHead: (head, size) => inspectPreviewHead(name, head, size),
+    session: session,
+  ),
   openOutside: (context) => openServerFileOutside(context, conn, path, name, session: session),
   download: (context) => saveServerFile(context, conn, path, name, session: session),
+  shareFile: (context) => _downloadCopy(context, conn, path, name, session: session),
 );
 
 /// The largest file [conn]'s server lets the app preview; null: any.
 int? previewLimitOf(ServerConn conn) => conn.info?.previewLimit ?? ServerInfo.defaultPreviewLimit;
 
-/// Downloads a server file whole and has the browser save it: on the web,
-/// for one too large to preview.
+/// Saves a complete server file, including files above the preview limit.
 Future<void> saveServerFile(BuildContext context, ServerConn conn, String path, String name, {String? session}) async {
   final got = await withProgressToast<Downloaded>(
     context,
@@ -173,7 +178,17 @@ Future<void> saveServerFile(BuildContext context, ServerConn conn, String path, 
     (progress) => conn.download(path, progress: progress, session: session),
   );
   try {
-    await FilePicker.saveFile(fileName: Downloads.safeName(name), bytes: await got.read());
+    final file = got.file;
+    if (file == null) {
+      if (context.mounted) await savePreviewBytes(context, name, got.bytes!);
+      return;
+    }
+    final saved = await Downloads.saveFile(name, file);
+    if (saved == null) {
+      await FilePicker.saveFile(fileName: Downloads.safeName(name), bytes: await got.read());
+    } else if (context.mounted) {
+      showToast(context, '${Downloads.folderName}에 저장했습니다 · ${saved.name}');
+    }
   } finally {
     await got.discard();
   }

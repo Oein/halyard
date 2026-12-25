@@ -1241,8 +1241,9 @@ class ServerConn extends ChangeNotifier {
     String path, {
     void Function(TransferProgress at)? progress,
     int? maxBytes,
+    void Function(Uint8List head, int size)? inspectHead,
     String? session,
-  }) async => (await _fetch(path, progress: progress, maxBytes: maxBytes, session: session)).bytes!;
+  }) async => (await _fetch(path, progress: progress, maxBytes: maxBytes, inspectHead: inspectHead, session: session)).bytes!;
 
   /// Downloads a server file to keep. What comes is kept on disk where the
   /// device has a place for it: the download goes on from there if it
@@ -1254,6 +1255,7 @@ class ServerConn extends ChangeNotifier {
     String path, {
     void Function(TransferProgress at)? progress,
     int? maxBytes,
+    void Function(Uint8List head, int size)? inspectHead,
     DownloadPart? part,
     String? session,
   }) async {
@@ -1315,6 +1317,7 @@ class ServerConn extends ChangeNotifier {
           throw FileTooLarge(total);
         }
         if (have() == 0) {
+          inspectHead?.call(data, total);
           size = total;
           modTime = changed;
           await part?.begin(total, changed);

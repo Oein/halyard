@@ -137,6 +137,51 @@ void main() {
     expect(find.byType(FilesScreen), findsNothing, reason: 'back at the root closes the browser');
   });
 
+  testWidgets('preview: Android stops after the binary header and offers download and share', (tester) async {
+    await _phone(tester);
+    final key = (await tester.runAsync(DhKeyPair.generate))!;
+    final data = Uint8List(firstPiece + 5);
+    final offsets = <int>[];
+    final conn = _FnConn(key, (method, params) {
+      if (method == 'fs.read') {
+        final offset = (params as Map)['offset'] as int;
+        offsets.add(offset);
+        final end = offset == 0 ? firstPiece : data.length;
+        return {'size': data.length, 'data': base64Encode(Uint8List.sublistView(data, offset, end))};
+      }
+      return {
+        'path': '/srv/app',
+        'parent': '/srv',
+        'entries': [
+          {'name': 'archive.bin', 'dir': false, 'size': data.length},
+        ],
+      };
+    });
+    final save = Downloads.save;
+    addTearDown(() => Downloads.save = save);
+    final saved = <String, int>{};
+    Downloads.save = (name, bytes) async {
+      saved[name] = bytes.length;
+      return SavedDownload(name);
+    };
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: FilesScreen(conn: conn, root: '/srv/app', title: 'app'),
+    ));
+    await _settle(tester);
+    await tester.tap(find.text('archive.bin'));
+    await _settle(tester);
+
+    expect(find.text('미리 볼 수 없는 파일입니다'), findsOneWidget);
+    expect(find.byTooltip('공유'), findsOneWidget);
+    expect(offsets, [0]);
+
+    await tester.tap(find.text('내려받기'));
+    await _settle(tester);
+    expect(offsets, [0, 0, firstPiece]);
+    expect(saved, {'archive.bin': data.length});
+  });
+
   testWidgets('files: a download goes straight to the Downloads folder, and says so at the top', (tester) async {
     await _phone(tester);
     final key = (await tester.runAsync(DhKeyPair.generate))!;

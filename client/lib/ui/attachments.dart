@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../core/transfer.dart';
@@ -309,21 +310,70 @@ class FileChip extends StatelessWidget {
   );
 }
 
+class PreviewUnavailable implements Exception {
+  const PreviewUnavailable({this.pdf = false});
+  final bool pdf;
+
+  String get title => pdf ? 'PDF 문서' : '미리 볼 수 없는 파일입니다';
+}
+
+bool _isPdf(String name) => name.toLowerCase().endsWith('.pdf');
+
+void inspectPreviewHead(String name, Uint8List head, int size) {
+  final sniffed = sniffExtension(head.length > 64 ? head.sublist(0, 64) : head);
+  if (sniffed == 'pdf') throw const PreviewUnavailable(pdf: true);
+  var kind = attachKind(name);
+  if (kind == AttachKind.other && sniffed != null) kind = attachKind('x.$sniffed');
+  if (kind == AttachKind.video || kind == AttachKind.audio) {
+    if (!_PlayerState.supported) throw const PreviewUnavailable();
+  }
+  if (kind != AttachKind.other) return;
+  if (head.contains(0)) throw const PreviewUnavailable();
+  // A chunk boundary may split the last UTF-8 character.
+  var end = head.length;
+  if (end < size && end > 0) {
+    var start = end - 1;
+    while (start > 0 && end - start < 4 && (head[start] & 0xc0) == 0x80) {
+      start--;
+    }
+    final lead = head[start];
+    final width = lead >= 0xf0 && lead <= 0xf4 ? 4
+        : lead >= 0xe0 && lead <= 0xef ? 3
+        : lead >= 0xc2 && lead <= 0xdf ? 2 : 1;
+    if (end - start < width) end = start;
+  }
+  try {
+    utf8.decode(Uint8List.sublistView(head, 0, end));
+  } on FormatException {
+    throw const PreviewUnavailable();
+  }
+}
+
 Future<void> showAttachment(
   BuildContext context,
   String name,
   Future<Uint8List> Function() load, {
   Future<void> Function(BuildContext context)? openOutside,
   Future<void> Function(BuildContext context)? download,
+  Future<File> Function(BuildContext context)? shareFile,
 }) => showPanel(
   context,
-  _Preview(name: name, load: load, openOutside: openOutside, download: download),
+  _Preview(name: name, load: load, openOutside: openOutside, download: download, shareFile: shareFile),
   width: 900,
   height: 700,
 );
 
+Future<void> savePreviewBytes(BuildContext context, String name, Uint8List data) async {
+  final saved = await Downloads.save(name, data);
+  if (saved == null) {
+    await FilePicker.saveFile(fileName: Downloads.safeName(name), bytes: data);
+  } else if (context.mounted) {
+    showToast(context, '${Downloads.folderName}에 저장했습니다 · ${saved.name}');
+  }
+}
+
 class _Preview extends StatefulWidget {
-  const _Preview({required this.name, required this.load, this.openOutside, this.download});
+  const _Preview({required this.name, required this.load, this.openOutside, this.download, this.shareFile});
   final String name;
   final Future<Uint8List> Function() load;
 
@@ -333,18 +383,31 @@ class _Preview extends StatefulWidget {
   /// to preview ([FileTooLarge]).
   final Future<void> Function(BuildContext context)? download;
 
+  final Future<File> Function(BuildContext context)? shareFile;
+
   @override
   State<_Preview> createState() => _PreviewState();
 }
 
 class _PreviewState extends State<_Preview> {
-  late final Future<Uint8List> _data = widget.load();
+  late final Future<Uint8List> _original = widget.load();
+  late final Future<Uint8List> _data = _loadPreview();
+
+  Future<Uint8List> _loadPreview() async {
+    if (_isPdf(widget.name)) throw const PreviewUnavailable(pdf: true);
+    final kind = attachKind(widget.name);
+    if ((kind == AttachKind.video || kind == AttachKind.audio) && !_PlayerState.supported) {
+      throw const PreviewUnavailable();
+    }
+    return _original;
+  }
 
   /// Writes the file to a temporary folder, for players and other apps.
   Future<File> _temp(Uint8List data) async {
     final dir = await Directory.systemTemp.createTemp('rcl-');
     // With the extension its content shows, so the other app knows it.
-    final f = File('${dir.path}/${uploadName(widget.name, data.length > 64 ? data.sublist(0, 64) : data)}');
+    final name = Downloads.safeName(uploadName(widget.name, data.length > 64 ? data.sublist(0, 64) : data));
+    final f = File('${dir.path}/$name');
     await f.writeAsBytes(data);
     return f;
   }
@@ -352,27 +415,48 @@ class _PreviewState extends State<_Preview> {
   Future<void> _openOutside() async {
     final open = widget.openOutside;
     if (open != null) return open(context);
-    final f = await _temp(await _data);
+    final f = await _temp(await _original);
     await openExternal(f.path);
   }
 
   static bool get _canOpenOutside => !kIsWeb && (Os.isMacOS || Os.isWindows || Os.isLinux);
 
-  /// The browser saves a file where the app has no folder of its own.
-  static bool get _canDownload => kIsWeb;
+  static bool get _mobile => !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android);
+  static bool get _canDownload => kIsWeb || _mobile;
 
-  /// Saves the file through the browser: what the preview has of it, or
-  /// all of it fetched again when it was too large to preview.
   Future<void> _download() async {
-    final Uint8List data;
-    try {
-      data = await _data;
-    } on FileTooLarge {
-      final download = widget.download;
-      if (download != null && mounted) await download(context);
-      return;
+    final download = widget.download;
+    if (download != null) {
+      Uint8List? data;
+      try {
+        data = await _data;
+      } on PreviewUnavailable {
+        // Fetch only after the user chooses to download.
+      } on FileTooLarge {
+        // Use the full download without the preview limit.
+      }
+      if (!mounted) return;
+      if (data == null) return download(context);
+      return savePreviewBytes(context, widget.name, data);
     }
-    await FilePicker.saveFile(fileName: Downloads.safeName(widget.name), bytes: data);
+    final data = await _original;
+    if (mounted) await savePreviewBytes(context, widget.name, data);
+  }
+
+  Future<void> _share(BuildContext anchor, Uint8List? preview) async {
+    final box = anchor.findRenderObject()! as RenderBox;
+    final origin = box.localToGlobal(Offset.zero) & box.size;
+    final shareFile = widget.shareFile;
+    final file = preview != null || shareFile == null
+        ? await _temp(preview ?? await _original)
+        : await shareFile(context);
+    try {
+      if (!mounted) return;
+      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], sharePositionOrigin: origin));
+    } finally {
+      await file.parent.delete(recursive: true);
+    }
   }
 
   @override
@@ -380,13 +464,21 @@ class _PreviewState extends State<_Preview> {
     future: _data,
     builder: (context, snap) {
       final tooLarge = snap.error is FileTooLarge;
-      final canDownload = _canDownload && (snap.hasData || (tooLarge && widget.download != null));
+      final unavailable = snap.error is PreviewUnavailable;
+      final canDownload = _canDownload &&
+          (snap.hasData || unavailable || (tooLarge && widget.download != null));
       return Scaffold(
         appBar: PanelHeader(
           title: widget.name,
           actions: [
             if (canDownload)
               IconBtn(icon: Icons.download_outlined, tooltip: '내려받기', onPressed: () => guard(context, _download)),
+            if (_mobile && (snap.hasData || unavailable || (tooLarge && widget.shareFile != null)))
+              Builder(builder: (anchor) => IconBtn(
+                icon: Icons.share_outlined,
+                tooltip: '공유',
+                onPressed: () => guard(context, () => _share(anchor, snap.data)),
+              )),
             if (_canOpenOutside)
               IconBtn(icon: Icons.open_in_new, tooltip: '다른 앱으로 열기', onPressed: () => guard(context, _openOutside)),
           ],
@@ -394,6 +486,14 @@ class _PreviewState extends State<_Preview> {
         body: Builder(
           builder: (context) {
             if (snap.error case FileTooLarge(:final size)) return _tooLarge(context, size, canDownload);
+            if (snap.error case PreviewUnavailable(:final title, :final pdf)) {
+              return EmptyState(
+                icon: Icons.insert_drive_file_outlined,
+                title: title,
+                body: pdf ? '앱 안에서 미리 볼 수 없습니다' : null,
+                action: canDownload ? _downloadButton(context) : _canOpenOutside ? _openOutsideButton(context) : null,
+              );
+            }
             if (snap.hasError) return EmptyState(icon: Icons.error_outline, title: '불러오지 못했습니다', body: '${snap.error}');
             final data = snap.data;
             if (data == null) return const Center(child: CircularProgressIndicator());
