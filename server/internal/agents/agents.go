@@ -27,6 +27,8 @@ type Agent struct {
 	// Paste submits a prompt as a bracketed paste then Enter, as the
 	// agent's composer expects; otherwise it is typed.
 	Paste bool
+	// Plugin is nil for built-in agents.
+	Plugin *PluginHandler
 }
 
 func flag(f string) func(string) []string {
@@ -101,6 +103,9 @@ func (a Agent) Path() string {
 	}
 	for _, dir := range userBins() {
 		for _, c := range a.Cmds {
+			if filepath.Base(c) != c {
+				continue
+			}
 			p := filepath.Join(dir, c)
 			if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
 				return p

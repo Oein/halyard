@@ -203,3 +203,37 @@ func TestFollowFromCheckpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestRecentReplay(t *testing.T) {
+	p := &Process{followers: map[*Follower]func(){}, buf: []byte("\x1b[?2004h")}
+	p.buf = append(p.buf, bytes.Repeat([]byte("output\r\n"), kept/8)...)
+	check := func(offset int64) {
+		f, resumed := p.FollowRecent(func() {}, p.generation, offset)
+		defer f.Close()
+		data, reset := f.Next(16 << 10)
+		if resumed || !reset || len(data) > 64<<10 || !bytes.HasPrefix(data, []byte("\x1b[?2004h")) || !bytes.HasSuffix(data, p.buf[len(p.buf)-recentReplay:]) {
+			t.Fatalf("resume %v, reset %v, replay bytes %d", resumed, reset, len(data))
+		}
+		if _, pos := f.Cursor(); pos != int64(len(p.buf)) {
+			t.Fatalf("cursor %d", pos)
+		}
+	}
+	check(0) // first attach
+	check(1) // valid checkpoint far behind
+	f, resumed := p.FollowRecent(func() {}, p.generation, int64(len(p.buf))-8)
+	defer f.Close()
+	if data, reset := f.Next(16); !resumed || reset || string(data) != "output\r\n" {
+		t.Fatal("small gap did not resume")
+	}
+	p.buf = append(p.buf, bytes.Repeat([]byte("x"), recentLag+1)...)
+	if n, reset := f.Pending(); n != recentReplay || !reset {
+		t.Fatal("lag did not trigger recent replay")
+	}
+	if data, reset := f.Next(16); !reset || len(data) > 64<<10 {
+		t.Fatal("live reset exceeded window")
+	}
+	p.buf = append(p.buf, "next"...)
+	if data, reset := f.Next(16); reset || string(data) != "next" {
+		t.Fatal("lost output after reset")
+	}
+}

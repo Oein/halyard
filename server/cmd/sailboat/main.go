@@ -22,6 +22,7 @@ Usage:
   sailboat status                show what the running server is doing
   sailboat reload                apply a changed listen address or tunnel, keeping sessions
   sailboat tunnel [named|quick]  show or change how devices reach this server (your own domain: named)
+  sailboat plugin list|install DIR|remove ID   manage server extensions (restart after changes)
   sailboat doctor                check that everything sailboat needs is in place
   sailboat service install [--system]  install a systemd service (on Windows, a scheduled task)
   sailboat install-cloudflared   download cloudflared into sailboat's data directory
@@ -85,6 +86,8 @@ func main() {
 		err = call(ipc.OpReload, "", nil)
 	case "tunnel":
 		err = tunnelCmd(args)
+	case "plugin":
+		err = pluginCmd(args)
 	case "doctor":
 		err = doctor()
 	case "service":

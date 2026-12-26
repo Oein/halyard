@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -34,6 +35,7 @@ import 'sticky_fold.dart';
 import 'tasks.dart';
 import 'model_picker.dart';
 import 'theme.dart';
+import 'plugin_view.dart';
 import 'timeline.dart';
 import 'widgets.dart';
 import 'workflows.dart';
@@ -463,10 +465,33 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     _focus.requestFocus();
   }
 
-  Future<void> _attach() async {
-    final files = await pickUploads(context);
-    if (files.isEmpty || !mounted) return;
+  Future<void> _attach(BuildContext anchor) async {
+    final info = ctl.info;
+    final files = await guard(
+      context,
+      () => pickUploads(
+        anchor,
+        browseProject: info == null || info.cwd.isEmpty || widget.conn.isGuest ? null : () => _browseProject(info),
+      ),
+    );
+    if (files == null || files.isEmpty || !mounted) return;
     await _upload(files);
+  }
+
+  Future<void> _browseProject(SessionInfo info) async {
+    if (!mounted || widget.sessionId != info.id) return;
+    final paths = await showPanel<List<String>>(
+      context,
+      FilesScreen(
+        conn: widget.conn,
+        root: info.cwd,
+        title: widget.conn.projectById(info.projectId)?.name ?? '프로젝트 파일',
+        pickFiles: true,
+        searchProject: ctl.completeFiles,
+      ),
+    );
+    if (!mounted || paths == null || paths.isEmpty || widget.sessionId != info.id) return;
+    _insertPaths(paths);
   }
 
   Future<void> _upload(List<UploadSource> files) async {
@@ -482,7 +507,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
     final v = _input.value;
     final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
     final before = v.text.substring(0, sel.start);
-    final text = [for (final p in paths) '@${p.contains(' ') ? '"$p"' : p}'].join(' ');
+    final needsQuotes = RegExp(r'[\s"]');
+    final text = [for (final p in paths) '@${needsQuotes.hasMatch(p) ? jsonEncode(p) : p}'].join(' ');
     final insert = '${before.isEmpty || before.endsWith(' ') || before.endsWith('\n') ? '' : ' '}$text ';
     _input.value = v
         .replaced(sel, insert)
@@ -1452,7 +1478,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           final app = AppScope.maybeOf(context);
           final compactHeader = app?.compactHeader ?? false;
           final guest = widget.conn.isGuest;
+          final plugins = info == null ? null : PluginMenu(widget.conn, 'session.contextMenu', {'sessionId': info.id});
           final picked = await showAppMenu<String>(bc, [
+            ...?plugins?.items,
             if (_canPickModel(info)) menuItem('model', '모델 변경'),
             // A guest has the conversation, and nothing else of the server.
             if (guest) ...[
@@ -1489,7 +1517,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             menuItem('delete', '삭제'),
             ],
           ]);
-          if (picked != null) await _menu(picked);
+          if (picked != null && mounted && plugins?.open(context, picked) != true) await _menu(picked);
         },
       ),
     );
@@ -2409,7 +2437,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                                 children: [
                                   // A browser hands over no file paths to upload from.
                                   if (!kIsWeb) ...[
-                                    _composerIcon(Icons.attach_file, '파일 첨부', _attach),
+                                    Builder(
+                                      builder: (anchor) => _composerIcon(Icons.attach_file, '파일 첨부', () => _attach(anchor)),
+                                    ),
                                     const SizedBox(width: 2),
                                   ],
                                   if (w >= 460)

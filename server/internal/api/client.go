@@ -12,6 +12,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"remotecl/server/internal/agents"
+	"remotecl/server/internal/plugins"
 	"remotecl/server/internal/proto"
 	"remotecl/server/internal/session"
 	"remotecl/server/internal/store"
@@ -420,6 +422,18 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.Complete(p.SessionID, p.Query)
+	case "plugin.list":
+		list := make([]map[string]any, 0, len(h.Plugins))
+		for _, p := range h.Plugins {
+			list = append(list, p.Public(func(id string) bool { a, ok := agents.Find(id); return ok && a.Path() != "" }))
+		}
+		return map[string]any{"plugins": list}, nil
+	case "plugin.call":
+		p, err := decode[plugins.Request](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return plugins.Call(c.ctx, h.Plugins, p)
 	case "fs.list":
 		p, err := decode[proto.FSListParams](req.Params)
 		if err != nil {

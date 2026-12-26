@@ -24,6 +24,10 @@ const (
 	// scrollback is how much raw terminal output is kept for a client that
 	// attaches to the terminal view later.
 	scrollback = 512 << 10
+	// A recent replay, including terminal modes, fits in the 64 KiB
+	// resumable stream window. Tolerate ordinary bursts before resetting.
+	recentReplay = 60 << 10
+	recentLag    = 192 << 10
 	// kept is how far behind a terminal may be and still get all of the
 	// output (see Follower): a burst on a slow connection, say.
 	kept = 1 << 20
@@ -221,8 +225,8 @@ func (p *Process) cutLocked(most int) int {
 }
 
 // replayLocked returns the scrollback, and the terminal modes it starts in.
-func (p *Process) replayLocked() ([]byte, modes) {
-	cut := p.cutLocked(scrollback)
+func (p *Process) replayLocked(limit int) ([]byte, modes) {
+	cut := p.cutLocked(limit)
 	m := maps.Clone(p.base)
 	m.scan(p.buf[:cut])
 	return p.buf[cut:], m
@@ -240,7 +244,7 @@ func (p *Process) Subscribe(fn func([]byte)) (snapshot []byte, cancel func()) {
 	// The modes set in output since dropped (the alternate screen, mouse
 	// reporting, bracketed paste) come first, or a terminal attached late
 	// would not have them.
-	buf, m := p.replayLocked()
+	buf, m := p.replayLocked(scrollback)
 	return append(m.sequence(), buf...), func() {
 		p.mu.Lock()
 		delete(p.subs, id)
@@ -270,6 +274,7 @@ func (p *Process) Watch(fn func([]byte)) {
 // else, and nothing piles up for it.
 type Follower struct {
 	p          *Process
+	recent     bool
 	pos        int64 // in all the output; -1 before the first read
 	generation string
 }
@@ -283,13 +288,25 @@ func (p *Process) Follow(notify func()) *Follower {
 
 // FollowFrom resumes a checkpoint only while its process and output still exist.
 func (p *Process) FollowFrom(notify func(), generation string, offset int64) (*Follower, bool) {
+	return p.followFrom(notify, generation, offset, false)
+}
+
+// FollowRecent limits both initial replay and catch-up after a long pause.
+func (p *Process) FollowRecent(notify func(), generation string, offset int64) (*Follower, bool) {
+	return p.followFrom(notify, generation, offset, true)
+}
+
+func (p *Process) followFrom(notify func(), generation string, offset int64, recent bool) (*Follower, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.generation == "" {
 		p.generation = uuid.NewString()
 	}
-	f := &Follower{p: p, pos: -1, generation: p.generation}
+	f := &Follower{p: p, pos: -1, generation: p.generation, recent: recent}
 	resumed := generation == p.generation && offset >= p.start && offset <= p.start+int64(len(p.buf))
+	if recent && p.start+int64(len(p.buf))-offset > recentLag {
+		resumed = false
+	}
 	if resumed {
 		f.pos = offset
 	}
@@ -302,28 +319,39 @@ func (f *Follower) Cursor() (string, int64) {
 	return f.generation, f.pos
 }
 
+// replayLimitLocked returns zero for a contiguous read. Caller holds p.mu.
+func (f *Follower) replayLimitLocked() int {
+	if f.recent && (f.pos < f.p.start || f.p.start+int64(len(f.p.buf))-f.pos > recentLag) {
+		return recentReplay
+	}
+	if f.pos < f.p.start {
+		return scrollback
+	}
+	return 0
+}
+
 // Pending is how much output there is to read, and whether the next read
 // is a replay.
 func (f *Follower) Pending() (n int, replay bool) {
 	f.p.mu.Lock()
 	defer f.p.mu.Unlock()
-	if f.pos < f.p.start {
-		return min(len(f.p.buf), scrollback), true
+	if limit := f.replayLimitLocked(); limit > 0 {
+		return min(len(f.p.buf), limit), true
 	}
 	return int(f.p.start + int64(len(f.p.buf)) - f.pos), false
 }
 
 // Next returns the output that follows what was last returned, at most
 // most bytes of it. The first read, and one after falling so far behind
-// that the output is no longer kept, is a replay: the whole scrollback, for
+// that the output is no longer kept, is a replay of the selected scrollback for
 // a terminal cleared first.
 func (f *Follower) Next(most int) (b []byte, replay bool) {
 	p := f.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	end := p.start + int64(len(p.buf))
-	if f.pos < p.start {
-		buf, m := p.replayLocked()
+	if limit := f.replayLimitLocked(); limit > 0 {
+		buf, m := p.replayLocked(limit)
 		seq := m.sequence()
 		if f.pos >= 0 {
 			// The terminal was left in the middle of something.

@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/core/connection.dart';
 import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
+import 'package:remote_cl/core/transfer.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/port_forward.dart';
 import 'package:remote_cl/state/server_conn.dart';
@@ -39,6 +40,21 @@ void main() {
         'projectsDir': '${dir.path}/projects',
       }),
     );
+    final plugin = await Directory('${dir.path}/plugin').create();
+    await File('${plugin.path}/plugin.json').writeAsString(jsonEncode({
+      'id': 'example',
+      'apiVersion': 1,
+      'name': 'Example',
+      'version': '1',
+      'actions': {'echo': './echo'},
+      'agents': [
+        {'id': 'example.local', 'name': 'Local', 'command': './echo'},
+      ],
+    }));
+    final action = await File('${plugin.path}/echo').writeAsString('#!/bin/sh\ncat\n');
+    await Process.run('chmod', ['+x', action.path]);
+    final install = await Process.run(bin, ['plugin', 'install', plugin.path], environment: env);
+    expect(install.exitCode, 0, reason: install.stderr.toString());
     server = await Process.start(bin, ['serve'], environment: env);
     server.stdout.drain<void>();
     server.stderr.drain<void>();
@@ -63,6 +79,88 @@ void main() {
     final line = (r.stdout as String).split('\n').firstWhere((l) => l.startsWith('rcl://'));
     return PairLink.parse(line);
   }
+
+  test('all standalone plugin guide examples install as printed', skip: skip, () async {
+    final source = await File('assets/HALYARD_PLUGIN_GUIDE.md').readAsString();
+    final files = RegExp(r'^### ([\w-]+)/([\w-]+\.\w+)\n\n```[a-z]+\n([\s\S]*?)\n```', multiLine: true);
+    final exampleEnv = {...env, 'RCLD_DATA_DIR': '${dir.path}/guide-data'};
+    final packages = <String>{};
+    for (final match in files.allMatches(source.replaceAll('\r\n', '\n'))) {
+      final id = match[1]!;
+      packages.add(id);
+      final folder = await Directory('${dir.path}/$id').create();
+      final file = await File('${folder.path}/${match[2]}').writeAsString('${match[3]}\n');
+      if (file.path.endsWith('.py')) {
+        expect((await Process.run('chmod', ['+x', file.path])).exitCode, 0);
+      }
+    }
+    expect(packages, containsAll(['my-folders', 'hello-tools', 'team-cli']));
+    for (final id in packages) {
+      final installed = await Process.run(bin!, ['plugin', 'install', '${dir.path}/$id'], environment: exampleEnv);
+      expect(installed.exitCode, 0, reason: '$id: ${installed.stderr}');
+    }
+    final list = await Process.run(bin!, ['plugin', 'list'], environment: exampleEnv);
+    expect(list.exitCode, 0);
+    final ids = const LineSplitter().convert(list.stdout as String).map((line) => line.split(' ').first);
+    expect(ids, unorderedEquals(packages));
+  });
+
+  test('paired client discovers and calls an installed plugin', skip: skip, () async {
+    final link = await pairLink();
+    final c = await RclConnection.connect(
+      baseUrl: link.url,
+      key: await DhKeyPair.generate(),
+      serverKey: link.serverKey,
+      deviceName: 'plugin test',
+      pairCode: link.code,
+    );
+    addTearDown(c.close);
+    final catalog = await c.call('plugin.list') as Map;
+    final plugin = (catalog['plugins'] as List).single as Map;
+    expect(plugin['id'], 'example');
+    expect((plugin['agents'] as List).single['installed'], true);
+    expect((await c.call('agent.list') as List).where((a) => a['id'] == 'example.local'), isEmpty);
+    final result = await c.call('plugin.call', {
+      'id': 'example',
+      'digest': plugin['digest'],
+      'action': 'echo',
+      'input': {'query': '안녕'},
+    });
+    expect(result, {'query': '안녕'});
+  });
+
+  test('a saved guide is discoverable from the app picker and an existing file survives', skip: skip, () async {
+    final link = await pairLink();
+    final app = ServerConn(
+      profile: ServerProfile(serverId: link.serverId, name: 'guide', url: link.url, serverKey: link.serverKey),
+      identity: await DhKeyPair.generate(),
+      deviceName: 'guide test',
+      pairCode: link.code,
+      onProfileChanged: () async {},
+    );
+    addTearDown(app.dispose);
+    final connected = Completer<void>();
+    app.addListener(() {
+      if (app.connected && !connected.isCompleted) connected.complete();
+    });
+    app.start();
+    await connected.future.timeout(const Duration(seconds: 10));
+    final session = await app.createSession(lazy: true);
+    final folder = await Directory('${session.cwd}/개발 자료').create();
+    const name = 'HALYARD_PLUGIN_GUIDE.md';
+    final bytes = await File('assets/$name').readAsBytes();
+    final path = '${folder.path}/$name';
+    await app.writeFile(path, UploadSource.bytes(name, bytes));
+    final subfolders = await app.listDir(folder.path, dirsOnly: true);
+    expect(subfolders.entries, isEmpty);
+    expect((await app.listDir(folder.path)).entries.single.name, name);
+    expect(await app.controller(session.id).completeFiles('plugin_guide'), contains('개발 자료/$name'));
+    await expectLater(
+      app.writeFile(path, UploadSource.bytes(name, utf8.encode('changed'))),
+      throwsA(isA<RpcException>().having((e) => e.code, 'code', 'conflict')),
+    );
+    expect(await File(path).readAsBytes(), bytes);
+  });
 
   test('pairs, calls, and reconnects with the paired key', skip: skip, () async {
     final link = await pairLink();

@@ -71,6 +71,9 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `sailfile.templates` | — | `[{id, name, description, content}]`. Sailfile이 없는 프로젝트에 권할 템플릿 |
 | `sailfile.get` | `{projectId}` | `{path, exists, content?}`. 프로젝트 폴더의 `Sailfile` |
 | `sailfile.put` | `{projectId, content}` | `{path, exists, content}`. `Sailfile`을 씀. `FROM` 줄이 없으면 오류 |
+| `agent.list` | — | `[{id, name, installed, chat}]`. 내장 에이전트 목록. 플러그인 에이전트는 `plugin.list`에서만 제공 |
+| `plugin.list` | — | `{plugins:[{apiVersion, id, name, version, description, digest, agents, views, actions}]}`. 소유자 전용. `agents`는 `[{id, name, replaces, installed}]`, `actions`는 작업 이름 배열. 앱은 서버·기기별로 승인된 `id`와 `digest`가 일치할 때만 해당 [화면과 에이전트](../client/assets/HALYARD_PLUGIN_GUIDE.md)를 사용 |
+| `plugin.call` | `{id, digest, action, input}` | 소유자 전용. 설치한 패키지와 해시를 확인한 뒤 서버에서 작업을 실행하고 JSON 객체를 반환. 화면은 결과의 `children` 배열을 표시 |
 | `project.list` | — | `Project[]` |
 | `project.add` | `{path, name?, create?}` | `Project` (같은 경로가 이미 있으면 기존 것을 돌려줌) |
 | `project.clone` | `{repo?, url?, name?}` | `Project`. `repo`(`owner/name`)는 서버의 `gh`로, `url`은 git으로 `projectsDir/name`에 clone |
@@ -81,8 +84,8 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `project.rename` | `{id, name}` | `Project` |
 | `project.remove` | `{id}` | `{}`. 디스크에서는 아무것도 지우지 않음. 실행 중인 세션이 있으면 거부 |
 | `project.history` | `{id}` | `HistoryEntry[]`. 그 폴더에서 sailboat 밖에서 시작한 세션도 포함. `known`은 앱에 이미 있는 세션, `archived`는 그 세션이 보관함에 있음 |
-| `fs.complete` | `{sessionId, query}` | `[{path, dir?}]`. `@` 언급용. 세션 폴더 안에서 `query`와 맞는 파일·폴더 최대 50개, 잘 맞는 순서. 경로는 세션 폴더 기준이고 폴더는 `/`로 끝남. git 저장소면 `git ls-files`(무시된 파일 제외), 아니면 폴더를 훑음. `query`가 비면 맨 위 단계 |
-| `fs.list` | `{path, showHidden?}` | `{path, parent, entries:[{name, dir, git, size}]}` |
+| `fs.complete` | `{sessionId, query}` | `[{path, dir?}]`. `@` 언급과 프로젝트 파일 선택기의 전체 검색에 사용. 세션 폴더 안에서 `query`와 맞는 파일·폴더 최대 50개, 잘 맞는 순서. 경로는 세션 폴더 기준이고 폴더는 `/`로 끝남. Git 저장소면 `git ls-files -z`로 무시된 파일을 제외하고 원래 파일명을 읽음. 그 외에는 폴더를 훑음. `query`가 비면 맨 위 단계 |
+| `fs.list` | `{path, showHidden?, dirsOnly?}` | `{path, parent, entries:[{name, dir, git, size}]}`. `dirsOnly: true`이면 폴더와 폴더를 가리키는 심볼릭 링크만 반환 |
 | `fs.read` | `{path, offset?, limit?, sessionId?}` | `{data(base64), size, modTime}`. `sessionId`는 파일을 읽는 세션(에이전트가 쓴 링크, 읽은 이미지). 손님은 그 세션에 전체 권한이 있을 때만 읽을 수 있음. 한 번에 최대 4 MB(`limit`으로 더 작게). 큰 파일은 `offset`을 늘려 가며 나눠 받음. `size`는 파일 전체 크기, `modTime`은 마지막으로 바뀐 시각(Unix ms). 연결이 끊겼다 이어받을 때 `size`와 `modTime`이 그대로면 같은 `offset`부터 계속 받고, 달라졌으면 처음부터 다시 받음 |
 | `fs.write` | `{path, data, offset, done, overwrite?}` | `{path, size}`. 업로드. 4 MB 이하 조각을 `offset` 0부터 순서대로 보내고 마지막 조각에 `done`. 조각은 옆의 숨김 파일에 모였다가 `done`에서 `path`로 바뀜. 이미 있는 파일은 `overwrite` 없이는 `conflict`. 응답을 못 받은 조각은 같은 `offset`으로 다시 보내면 됨(마지막 조각 포함, 10분 안). 다음 조각이 1시간 동안 오지 않으면 숨김 파일은 지워짐 |
 | `session.list` | `{projectId?, scratch?, archived?}` | `SessionInfo[]` |
@@ -110,7 +113,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.interrupt` | `{id}` | `{}` (Esc 전송). 응답 전에 멈추면 대화 기록에 흔적이 없어서, Sailboat가 화면의 `Interrupted ·` 줄로 알아채고 세션을 `idle`로 바꾼다. 그 마지막 이벤트 seq를 `SessionInfo.interrupts`에 남기고, Claude Code가 입력창에 되돌려 놓은 프롬프트는 지운다 |
 | `session.key` | `{id, key}` | `{}`. key는 `enter esc up down left right tab shift-tab backspace ctrl-c ctrl-d ctrl-l` 중 하나 |
 | `permission.respond` | 아래 참고 | `{}` |
-| `terminal.attach` | `{id, cols?, rows?, generation?, offset?, redraw?}` | `{}`. `redraw`는 서버가 모르는 사이에 앱 터미널 크기가 바뀌었다는 뜻으로, 전체 화면 프로그램이 화면을 다시 그리게 한다. 이후 `terminal.data` 푸시가 옴. 첫 푸시는 `reset: true`. `id`가 `job:<id>`이면 Claude Code 백그라운드 세션을 `claude attach`로 연 터미널 (`terminal.*`, `session.key` 모두) |
+| `terminal.attach` | `{id, cols?, rows?, generation?, offset?, redraw?, recent?}` | `{}`. `redraw`는 서버가 모르는 사이에 앱 터미널 크기가 바뀌었다는 뜻으로, 전체 화면 프로그램이 화면을 다시 그리게 한다. 이후 `terminal.data` 푸시가 옴. 이어받지 않으면 첫 푸시는 `reset: true`. 앱의 빠른 복원 옵션인 `recent: true`는 초기 복원과 192 KiB 초과 지연 시 최근 최대 60 KiB와 터미널 모드를 보낸다. `id`가 `job:<id>`이면 Claude Code 백그라운드 세션을 `claude attach`로 연 터미널 (`terminal.*`, `session.key` 모두) |
 | `terminal.detach` | `{id}` | `{}` |
 | `terminal.resize` | `{id, cols, rows, redraw?}` | `{}`. `redraw`는 `terminal.attach`와 같음 |
 | `terminal.input` | `{id, data(base64)}` | `{}` |
@@ -172,7 +175,7 @@ ExitPlanMode는 훅의 allow를 Claude Code가 따르지 않고 늘 터미널에
 | `jobs.changed` | `BackgroundJob[]` | 모든 클라이언트. 백그라운드 세션 목록이 바뀔 때 |
 | `permission.request` | `PermissionRequest` | 모든 클라이언트 |
 | `permission.resolved` | `{sessionId, requestId, behavior}` | 모든 클라이언트 |
-| `terminal.data` | `{sessionId, data(base64), reset?}` | attach한 클라이언트. `terminalStream`에 합의했으면 바이너리 메시지로 온다(1절의 4). 잇따른 출력은 5 ms 간격으로 모아 최대 64 KiB씩 보낸다. `reset: true`는 화면을 지우고 새로 그리라는 뜻으로, attach한 직후와 클라이언트가 출력을 약 1 MB 넘게 따라오지 못했을 때 온다. 뒤의 경우 중간 출력은 건너뛰고 최근 512 KB를 다시 보낸다 |
+| `terminal.data` | `{sessionId, data(base64), reset?}` | attach한 클라이언트. `terminalStream`에 합의했으면 바이너리 메시지로 온다(1절의 4). 잇따른 출력은 5 ms 간격으로 모아 최대 64 KiB씩 보낸다. `reset: true`는 화면을 지우고 새로 그리라는 뜻으로, attach한 직후와 클라이언트가 출력을 기본 모드에서 약 1 MB 넘게 따라오지 못했을 때 온다. 뒤의 경우 중간 출력은 건너뛰고 최근 512 KB를 다시 보낸다 |
 | `server.info` | `ServerInfo` | 모든 클라이언트 (public URL이 바뀔 때). `direct`(LAN 주소)가 바뀔 때는 소유자의 클라이언트에만 |
 | `port.data` | `{stream, data(base64)}` | 스트림을 연 클라이언트. 다른 푸시와 응답이 모두 나간 뒤에 보내므로 큰 응답이 세션 갱신을 막지 않는다 |
 | `port.closed` | `{stream, error?}` | 스트림을 연 클라이언트. 서버 쪽에서 연결이 끝났을 때 |

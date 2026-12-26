@@ -33,6 +33,11 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	if !ok {
 		return fmt.Errorf("unknown agent %q", s.Agent)
 	}
+	if a.Plugin != nil {
+		if err := a.Plugin.Manifest.Check(); err != nil {
+			return err
+		}
+	}
 	path := a.Path()
 	if path == "" {
 		return fmt.Errorf("%s is not installed on the server", a.Name)
@@ -61,6 +66,8 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	}
 	var args []string
 	switch {
+	case a.Plugin != nil:
+		args = a.Plugin.Args(s.ID, s.Started)
 	case s.Started && s.AgentSession != "" && a.Resume != nil:
 		args = append(args, a.Resume(s.AgentSession)...)
 	case s.Started && a.ID == "codex":

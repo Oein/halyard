@@ -701,7 +701,15 @@ class SessionController extends ChangeNotifier {
   /// server is asked to have it repaint.
   bool _resizedUnattached = false;
 
-  Future<void> attachTerminal() async {
+  bool _recentReplay = true;
+
+  Future<void> attachTerminal({bool recent = true}) async {
+    // A user switching back to full scrollback needs a fresh snapshot.
+    if (_recentReplay && !recent) {
+      _terminalGeneration = null;
+      _terminalOffset = null;
+    }
+    _recentReplay = recent;
     _terminalViews++;
     await _attachTerminal();
   }
@@ -716,6 +724,7 @@ class SessionController extends ChangeNotifier {
           'id': id,
           'cols': t.viewWidth,
           'rows': t.viewHeight,
+          if (_recentReplay) 'recent': true,
           'generation': ?_terminalGeneration,
           'offset': ?_terminalOffset,
           if (redraw) 'redraw': true,

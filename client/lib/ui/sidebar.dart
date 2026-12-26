@@ -16,6 +16,7 @@ import 'desktop_chrome.dart';
 import 'do_not_disturb.dart';
 import 'agent_icon.dart';
 import 'jobs.dart';
+import 'plugin_view.dart';
 import 'shells.dart';
 import 'files_screen.dart';
 import 'history_screen.dart';
@@ -406,8 +407,10 @@ class _SidebarState extends State<Sidebar> {
       widget.onOpen(s.id);
       return;
     }
+    final plugins = PluginMenu(widget.conn, 'session.contextMenu', {'sessionId': s.id});
     final v = await showAppMenu<String>(context, at: at, [
       menuItem('open', '열기'),
+      ...plugins.items,
       if (widget.conn.canShare) menuItem('share', '공유…', checked: widget.conn.sharesOf(s.id).isNotEmpty),
       menuItem('rename', '이름 바꾸기…'),
       if (s.running)
@@ -423,7 +426,7 @@ class _SidebarState extends State<Sidebar> {
       const PopupMenuDivider(),
       menuItem('delete', '삭제…', color: Palette.of(context).red),
     ]);
-    if (!mounted || v == null) return;
+    if (!mounted || v == null || plugins.open(context, v)) return;
     switch (v) {
       case 'reveal':
         await openInFileManager(context, s.cwd);
@@ -704,6 +707,8 @@ class _SidebarState extends State<Sidebar> {
                                         style: TextStyle(fontSize: 12, color: p.amber),
                                       ),
                                     ),
+                                  for (final view in PluginView.at(conn, 'sidebar'))
+                                    view.sidebarTile(context, conn),
                                   if (waiting.isNotEmpty) ...[
                                     Padding(
                                       padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
@@ -1225,8 +1230,10 @@ class _ProjectRow extends StatelessWidget {
       if (v == 'new') onNew();
       return;
     }
+    final plugins = PluginMenu(conn, 'project.contextMenu', {'projectId': project.id});
     final v = await showAppMenu<String>(context, at: at, [
       menuItem('new', '새 세션…', checked: false),
+      ...plugins.items,
       menuItem('files', '파일 보기…', checked: false),
       menuItem('shell', '터미널 열기', checked: false),
       if (conn.profile.local && fileManagerName != null) menuItem('reveal', '$fileManagerName에서 열기', checked: false),
@@ -1241,7 +1248,7 @@ class _ProjectRow extends StatelessWidget {
     ]);
     if (v == 'new') {
       onNew();
-    } else if (v != null && context.mounted) {
+    } else if (v != null && context.mounted && !plugins.open(context, v)) {
       await _menu(context, v);
     }
   }

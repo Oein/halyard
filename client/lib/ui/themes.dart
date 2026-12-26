@@ -576,10 +576,12 @@ class TerminalPrefs {
     this.lineHeight = 1.2,
     this.cursor = TerminalCursorType.block,
     this.copyOnSelect = true,
+    this.recentReplay = true,
   });
 
   /// A selection made with the mouse is copied at once, as iTerm does.
   final bool copyOnSelect;
+  final bool recentReplay;
 
   final String fontFamily;
   final double fontSize;
@@ -602,12 +604,14 @@ class TerminalPrefs {
     double? lineHeight,
     TerminalCursorType? cursor,
     bool? copyOnSelect,
+    bool? recentReplay,
   }) => TerminalPrefs(
     fontFamily: fontFamily ?? this.fontFamily,
     fontSize: fontSize ?? this.fontSize,
     lineHeight: lineHeight ?? this.lineHeight,
     cursor: cursor ?? this.cursor,
     copyOnSelect: copyOnSelect ?? this.copyOnSelect,
+    recentReplay: recentReplay ?? this.recentReplay,
   );
 
   Map<String, dynamic> toJson() => {
@@ -616,6 +620,7 @@ class TerminalPrefs {
     'lineHeight': lineHeight,
     'cursor': cursor.name,
     'copyOnSelect': copyOnSelect,
+    'recentReplay': recentReplay,
   };
 
   factory TerminalPrefs.fromJson(Map<String, dynamic> j) {
@@ -627,6 +632,7 @@ class TerminalPrefs {
       lineHeight: ((j['lineHeight'] as num?)?.toDouble() ?? d.lineHeight).clamp(minHeight, maxHeight),
       cursor: TerminalCursorType.values.where((c) => c.name == j['cursor']).firstOrNull ?? d.cursor,
       copyOnSelect: j['copyOnSelect'] as bool? ?? d.copyOnSelect,
+      recentReplay: j['recentReplay'] as bool? ?? d.recentReplay,
     );
   }
 }

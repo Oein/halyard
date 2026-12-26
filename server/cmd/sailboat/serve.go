@@ -15,11 +15,13 @@ import (
 	"syscall"
 	"time"
 
+	"remotecl/server/internal/agents"
 	"remotecl/server/internal/api"
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/hooks"
 	"remotecl/server/internal/ipc"
 	"remotecl/server/internal/mcp"
+	"remotecl/server/internal/plugins"
 	"remotecl/server/internal/proto"
 	"remotecl/server/internal/push"
 	"remotecl/server/internal/rendezvous"
@@ -81,8 +83,11 @@ func serve(args []string) error {
 		self = real
 	}
 
+	loaded := plugins.Load(filepath.Join(cfg.DataDir(), "plugins"))
+	agents.RegisterPlugins(loaded)
 	hub := &api.Hub{
-		Key: kp, Pairer: secure.NewPairer(), Store: st, Version: version,
+		Plugins: loaded,
+		Key:     kp, Pairer: secure.NewPairer(), Store: st, Version: version,
 		ClaudeVersion: claudeVersion(cfg), ProjectsDir: cfg.ProjectsDir, WebDir: os.Getenv("RCLD_WEB_DIR"),
 		PreviewLimitMB: cfg.PreviewLimitMB,
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"remotecl/server/internal/config"
+	"remotecl/server/internal/plugins"
 	"remotecl/server/internal/proto"
 	"remotecl/server/internal/secure"
 	"remotecl/server/internal/session"
@@ -32,6 +33,7 @@ type Pusher interface {
 }
 
 type Hub struct {
+	Plugins []plugins.Plugin
 	Key     secure.Keypair
 	Pairer  *secure.Pairer
 	Store   *store.Store

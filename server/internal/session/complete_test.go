@@ -2,6 +2,7 @@ package session
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -31,6 +32,9 @@ func TestMatchPaths(t *testing.T) {
 	if got := paths(matchPaths(ix, "server/m")); len(got) != 1 || got[0] != "server/main.go" {
 		t.Errorf("by path: %v", got)
 	}
+	if got := paths(matchPaths(withDirs([]string{"문서/설계 노트.md"}), "설노")); len(got) != 1 || got[0] != "문서/설계 노트.md" {
+		t.Errorf("Unicode letters in order: %v", got)
+	}
 }
 
 func TestWalkFilesSkipsHeavyFolders(t *testing.T) {
@@ -43,5 +47,23 @@ func TestWalkFilesSkipsHeavyFolders(t *testing.T) {
 	got := walkFiles(dir)
 	if len(got) != 2 || got[0] != "a.txt" || got[1] != "src/b.go" {
 		t.Fatalf("walk: %v", got)
+	}
+}
+
+func TestGitFilesUnicode(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	dir := t.TempDir()
+	if output, err := exec.Command("git", "init", "--quiet", dir).CombinedOutput(); err != nil {
+		t.Fatal(err, string(output))
+	}
+	const name = "개발 가이드.md"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := gitFiles(dir)
+	if len(got) != 1 || got[0] != name {
+		t.Fatalf("git paths: %q", got)
 	}
 }

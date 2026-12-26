@@ -53,7 +53,11 @@ func (c *client) attach(p proto.TerminalAttachParams) error {
 	if !c.resumeTerminal {
 		p.Generation = ""
 	}
-	follower, resumed := proc.FollowFrom(c.wakeWriter, p.Generation, p.Offset)
+	follow := proc.FollowFrom
+	if p.Recent {
+		follow = proc.FollowRecent
+	}
+	follower, resumed := follow(c.wakeWriter, p.Generation, p.Offset)
 	c.terms[p.ID] = &term{out: follower}
 	c.mu.Unlock()
 	c.wakeWriter()

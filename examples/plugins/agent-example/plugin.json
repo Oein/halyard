@@ -1,0 +1,24 @@
+{
+  "apiVersion": 1,
+  "id": "agent-example",
+  "name": "Custom CLI examples",
+  "version": "1.0.0",
+  "description": "로컬 CLI 등록과 Codex 실행 방식 교체 예제입니다. 두 에이전트 모두 터미널 모드로 동작합니다.",
+  "agents": [
+    {
+      "id": "agent-example.local",
+      "name": "My Agent",
+      "command": "my-agent",
+      "args": ["--session", "{id}"],
+      "resume": ["--resume"]
+    },
+    {
+      "id": "agent-example.codex",
+      "name": "Codex (inline)",
+      "replaces": "codex",
+      "command": "codex",
+      "args": ["--no-alt-screen"],
+      "paste": true
+    }
+  ]
+}

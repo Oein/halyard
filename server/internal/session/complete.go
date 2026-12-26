@@ -63,12 +63,13 @@ func indexFor(dir string) []proto.FSMatch {
 func gitFiles(dir string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "-co", "--exclude-standard").Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "-z", "-co", "--exclude-standard").Output()
 	if err != nil {
 		return nil
 	}
 	var paths []string
-	for _, l := range strings.Split(string(out), "\n") {
+	// -z keeps non-ASCII names intact instead of Git-quoting them.
+	for _, l := range strings.Split(string(out), "\x00") {
 		if l != "" && len(paths) < maxIndexed {
 			paths = append(paths, l)
 		}
@@ -132,6 +133,7 @@ func pathDir(p string) string {
 // order. Shorter paths win ties. An empty query lists the top level.
 func matchPaths(paths []proto.FSMatch, query string) []proto.FSMatch {
 	q := strings.ToLower(query)
+	letters := []rune(q)
 	type scored struct {
 		m     proto.FSMatch
 		score int
@@ -154,7 +156,7 @@ func matchPaths(paths []proto.FSMatch, query string) []proto.FSMatch {
 			score = 2
 		case strings.Contains(p, q):
 			score = 3
-		case subsequence(p, q):
+		case subsequence(p, letters):
 			score = 4
 		}
 		if score >= 0 {
@@ -177,12 +179,14 @@ func matchPaths(paths []proto.FSMatch, query string) []proto.FSMatch {
 	return out
 }
 
-func subsequence(s, q string) bool {
-	i := 0
+func subsequence(s string, q []rune) bool {
 	for _, r := range s {
-		if i < len(q) && byte(r) == q[i] {
-			i++
+		if len(q) == 0 {
+			return true
+		}
+		if r == q[0] {
+			q = q[1:]
 		}
 	}
-	return i == len(q)
+	return len(q) == 0
 }

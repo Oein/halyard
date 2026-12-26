@@ -1650,7 +1650,8 @@ func (m *Manager) defaultAgent() string {
 		return ""
 	}
 	for _, a := range agents.Catalog {
-		if a.ID != agents.Claude && a.Path() != "" {
+		// Only clients that opted in can choose a plugin explicitly.
+		if a.Plugin == nil && a.ID != agents.Claude && a.Path() != "" {
 			return a.ID
 		}
 	}
@@ -1662,6 +1663,10 @@ func (m *Manager) defaultAgent() string {
 func (m *Manager) Agents() []proto.CodingAgent {
 	var out []proto.CodingAgent
 	for _, a := range agents.Catalog {
+		if a.Plugin != nil {
+			// Plugin-aware clients discover these separately through plugin.list.
+			continue
+		}
 		installed := a.Path() != ""
 		if a.ID == agents.Claude {
 			_, err := m.cfg.Claude()

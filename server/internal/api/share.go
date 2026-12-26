@@ -213,6 +213,12 @@ var guestRules = map[string]guestRule{
 // on to handle.
 func (c *client) guestHandle(req proto.Request) (res any, done bool, err error) {
 	m := c.hub.mgr
+	if req.Method == "session.create" || req.Method == "session.setAgent" {
+		var choice struct{ Agent string }
+		if err := json.Unmarshal(req.Params, &choice); err == nil && strings.Contains(choice.Agent, ".") {
+			return nil, true, forbidden("플러그인 에이전트는 서버 소유자만 선택할 수 있습니다")
+		}
+	}
 	switch req.Method {
 	case "project.list":
 		return c.visibleProjects(m.Projects()), true, nil

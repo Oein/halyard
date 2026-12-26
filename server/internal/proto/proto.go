@@ -680,6 +680,7 @@ type FSMatch struct {
 }
 
 type FSListParams struct {
+	DirsOnly   bool   `json:"dirsOnly,omitempty"`
 	Path       string `json:"path"`
 	ShowHidden bool   `json:"showHidden,omitempty"`
 }
@@ -1124,6 +1125,7 @@ type PermissionRespondParams struct {
 }
 
 type TerminalAttachParams struct {
+	Recent     bool   `json:"recent,omitempty"`
 	Generation string `json:"generation,omitempty"`
 	Offset     int64  `json:"offset,omitempty"`
 	ID         string `json:"id"`

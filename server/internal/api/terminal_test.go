@@ -270,3 +270,54 @@ func TestTerminalWindowByPing(t *testing.T) {
 		got += len(d.Data)
 	}
 }
+
+// Even with a full buffer the app should see the latest prompt before
+// the first window of output needs an ACK from the other end.
+func TestTerminalRecentWindow(t *testing.T) {
+	c, _, id := terminalClient(t, true, "printf '%0600000d' 0; echo READY-$$")
+	c.resumeTerminal = true
+	proc, err := c.hub.mgr.Process(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		snapshot, cancel := proc.Subscribe(func([]byte) {})
+		cancel()
+		if len(snapshot) > 500000 && bytes.Contains(snapshot, []byte("READY-")) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("shell did not finish producing output")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := c.attach(proto.TerminalAttachParams{ID: id, Recent: true}); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for {
+		msg, wait := c.terminalMessage()
+		if wait > 0 {
+			time.Sleep(wait)
+			continue
+		}
+		if msg == nil {
+			t.Fatal("replay stalled waiting for ACK")
+		}
+		d, err := proto.DecodeTerminalData(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Reset != (len(got) == 0) || d.Replay != (len(got) > 0) {
+			t.Fatal("wrong replay flags")
+		}
+		got = append(got, d.Data...)
+		if d.Generation != "" {
+			if len(got) > 64<<10 || !bytes.Contains(got, []byte("READY-")) || d.Offset < 600000 {
+				t.Fatalf("bad replay: %d bytes, offset %d", len(got), d.Offset)
+			}
+			break
+		}
+	}
+}

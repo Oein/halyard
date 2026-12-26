@@ -223,16 +223,18 @@ func FSList(p proto.FSListParams) (proto.FSListResult, error) {
 		if !p.ShowHidden && strings.HasPrefix(name, ".") {
 			continue
 		}
-		full := filepath.Join(path, name)
 		isDir := e.IsDir()
 		if e.Type()&os.ModeSymlink != 0 {
-			if fi, err := os.Stat(full); err == nil {
+			if fi, err := os.Stat(filepath.Join(path, name)); err == nil {
 				isDir = fi.IsDir()
 			}
 		}
+		if p.DirsOnly && !isDir {
+			continue
+		}
 		ent := proto.FSEntry{Name: name, Dir: isDir}
 		if isDir {
-			if _, err := os.Stat(filepath.Join(full, ".git")); err == nil {
+			if _, err := os.Stat(filepath.Join(path, name, ".git")); err == nil {
 				ent.Git = true
 			}
 		} else if fi, err := e.Info(); err == nil {

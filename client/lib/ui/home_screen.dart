@@ -687,7 +687,7 @@ class _HomeScreenState extends State<HomeScreen> {
     await guard(context, () async {
       // The agent picked last, if the server has it.
       final app = AppScope.of(context);
-      final last = app.lastAgent;
+      final last = conn.preferredAgent(app.lastAgent);
       bool usable(String id) => conn.installedAgents.any((a) => a.id == id);
       // Else the first agent offered (null: the server's own, Claude Code).
       final agent = usable(last) ? last : conn.installedAgents.firstOrNull?.id;

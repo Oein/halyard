@@ -1331,47 +1331,67 @@ Future<T?> showAppMenu<T>(BuildContext context, List<PopupMenuEntry<T>> items, {
   );
 }
 
-/// Picks files to upload. On a phone or tablet, first asks where from: the
-/// photo library or files (the document picker shows no photos on iOS, and
-/// on Android opens on recent files rather than the gallery).
-Future<List<UploadSource>> pickUploads(BuildContext context) async {
-  final android = !kIsWeb && Os.isAndroid;
-  var type = FileType.any;
-  if (!kIsWeb && (Os.isIOS || android)) {
-    final from = await showModalBottomSheet<FileType>(
+enum _FileSource { device, photos, project }
+
+/// Offers project references only in the composer. Uploading into a folder
+/// still goes directly to the device picker on desktop.
+Future<List<UploadSource>> pickUploads(BuildContext context, {Future<void> Function()? browseProject}) async {
+  final android = Os.isAndroid;
+  _FileSource? from = _FileSource.device;
+  if (Os.isIOS || android || (!isDesktop && browseProject != null)) {
+    from = await showModalBottomSheet<_FileSource>(
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: Text(android ? '갤러리' : '사진 보관함'),
-              subtitle: const Text('사진과 동영상'),
-              onTap: () => Navigator.pop(context, FileType.media),
-            ),
-            ListTile(
-              leading: const Icon(Icons.folder_outlined),
-              title: const Text('파일'),
-              subtitle: Text(android ? '내 파일과 Google Drive' : '파일 앱과 iCloud Drive'),
-              onTap: () => Navigator.pop(context, FileType.any),
-            ),
-            const SizedBox(height: 8),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (Os.isIOS || android)
+                ListTile(
+                  leading: const Icon(Icons.photo_library_outlined),
+                  title: Text(android ? '갤러리' : '사진 보관함'),
+                  subtitle: const Text('사진과 동영상'),
+                  onTap: () => Navigator.pop(context, _FileSource.photos),
+                ),
+              ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(browseProject == null ? '파일' : '이 기기에서 선택'),
+                subtitle: Text(android ? '내 파일과 Google Drive' : Os.isIOS ? '파일 앱과 iCloud Drive' : '파일을 서버에 올립니다.'),
+                onTap: () => Navigator.pop(context, _FileSource.device),
+              ),
+              if (browseProject != null)
+                ListTile(
+                  leading: const Icon(Icons.folder_special_outlined),
+                  title: const Text('프로젝트 파일 선택'),
+                  subtitle: const Text('서버에 있는 파일을 @경로로 입력합니다.'),
+                  onTap: () => Navigator.pop(context, _FileSource.project),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );
-    if (from == null) return const [];
-    type = from;
+  } else if (browseProject != null) {
+    from = await showAppMenu<_FileSource>(context, [
+      menuItem(_FileSource.device, '이 기기에서 선택'),
+      menuItem(_FileSource.project, '프로젝트 파일 선택'),
+    ]);
   }
+  if (from == null || !context.mounted) return const [];
+  if (from == _FileSource.project) {
+    await browseProject!();
+    return const [];
+  }
+  final type = from == _FileSource.photos ? FileType.media : FileType.any;
   // Android's photo picker: file_picker's media pick opens the documents
   // UI instead.
   if (android && type == FileType.media) {
     final media = await ImagePicker().pickMultipleMedia(requestFullMetadata: false);
     return [for (final m in media) UploadSource(m.name, m.length, m.openRead)];
   }
-  final files = await FilePicker.pickFiles(type: type);
+  final files = await FilePicker.pickFiles(type: type, dialogTitle: '서버에 올릴 파일 선택');
   return [for (final f in files) UploadSource(f.name, () async => await f.length() ?? 0, f.readAsByteStream)];
 }
 

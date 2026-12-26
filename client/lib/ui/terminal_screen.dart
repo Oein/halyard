@@ -170,7 +170,8 @@ class _TerminalPanelState extends State<TerminalPanel> {
     // Attach after the first layout, once the view knows its size.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
-        await widget.ctl.attachTerminal();
+        if (!mounted) return;
+        await widget.ctl.attachTerminal(recent: AppScope.maybeOf(context)?.terminalPrefs.recentReplay ?? true);
       } catch (e) {
         if (mounted) setState(() => _error = e.toString());
       }

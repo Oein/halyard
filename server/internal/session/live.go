@@ -1261,7 +1261,12 @@ func (l *live) broadcast() {
 	l.lastState = time.Now()
 	l.mu.Unlock()
 	if s, err := l.m.store.Session(l.id); err == nil {
-		l.m.n.SessionState(l.info(s))
+		// Only Manager.exited announces the exit, after draining the transcript
+		// and removing the old process. An earlier notification from a pending
+		// status timer can make the first message after an idle stop fail.
+		if info := l.info(s); info.State != proto.StateExited {
+			l.m.n.SessionState(info)
+		}
 	}
 }
 

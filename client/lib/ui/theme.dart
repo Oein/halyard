@@ -367,7 +367,12 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
         minimumSize: Size(0, controlHeight),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         shape: RoundedRectangleBorder(borderRadius: radius),
-        textStyle: const TextStyle(fontFamily: uiFont, fontWeight: FontWeight.w600, fontSize: 13),
+        textStyle: const TextStyle(
+          fontFamily: uiFont,
+          fontFamilyFallback: fontFallback,
+          fontWeight: FontWeight.w600,
+          fontSize: 13,
+        ),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -379,7 +384,7 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
         minimumSize: Size(0, controlHeight),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         shape: RoundedRectangleBorder(borderRadius: radius),
-        textStyle: const TextStyle(fontFamily: uiFont, fontSize: 13),
+        textStyle: const TextStyle(fontFamily: uiFont, fontFamilyFallback: fontFallback, fontSize: 13),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -389,7 +394,7 @@ ThemeData buildTheme(Brightness b, {Palette? palette}) {
         foregroundColor: p.muted,
         minimumSize: Size(0, controlHeight),
         shape: RoundedRectangleBorder(borderRadius: radius),
-        textStyle: const TextStyle(fontFamily: uiFont, fontSize: 13),
+        textStyle: const TextStyle(fontFamily: uiFont, fontFamilyFallback: fontFallback, fontSize: 13),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(

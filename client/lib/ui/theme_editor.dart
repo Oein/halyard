@@ -604,6 +604,24 @@ class TerminalSettings extends StatelessWidget {
           ),
         ),
         row(
+          '빠른 복원',
+          Row(
+            children: [
+              Switch(
+                value: prefs.recentReplay,
+                onChanged: (on) => app.setTerminalPrefs(prefs.copyWith(recentReplay: on)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '터미널을 다시 열거나 출력이 밀리면 최근 60 KiB만 복원합니다. 변경 후 터미널을 다시 열어 주세요.',
+                  style: TextStyle(fontSize: 12, color: p.muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+        row(
           '선택',
           Align(
             alignment: Alignment.centerLeft,

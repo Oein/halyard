@@ -4,10 +4,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../state/server_conn.dart';
+import 'plugin_view.dart';
+import 'server_folder_picker.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -44,7 +45,7 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
     // A phone's keyboard takes the bottom of the screen: the dialog fits
     // in what is left (it was cut off below), with less margin around it.
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final phone = size.width < 600;
+    final phone = size.width < 600 || size.height < 440 || (!isDesktop && size.shortestSide < 600);
     final inset = phone ? 8.0 : 16.0;
     final header = Padding(
       padding: EdgeInsets.fromLTRB(phone ? 14 : 20, phone ? 8 : 14, phone ? 6 : 10, 0),
@@ -55,6 +56,14 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
         ],
       ),
     );
+    final replacements = PluginView.at(widget.conn, 'project.create.folder').toList();
+    final extras = [...replacements.skip(1), ...PluginView.at(widget.conn, 'project.create.tabs')];
+    Widget panel(PluginView view) => PluginPanel(
+      key: ObjectKey(view.children.first),
+      view: view,
+      conn: widget.conn,
+      onDone: _done,
+    );
     final tabs = TabBar(
       isScrollable: true,
       tabAlignment: TabAlignment.start,
@@ -63,17 +72,29 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
       indicatorColor: p.accent,
       dividerColor: p.border,
       padding: EdgeInsets.symmetric(horizontal: phone ? 2 : 8),
-      tabs: const [
-        Tab(text: 'GitHub'),
-        Tab(text: '서버 폴더'),
-        Tab(text: 'Git URL'),
+      tabs: [
+        const Tab(text: 'GitHub'),
+        Tab(text: replacements.firstOrNull?.title ?? '서버 폴더'),
+        const Tab(text: 'Git URL'),
+        for (final view in extras) Tab(text: view.title),
+        if (replacements.isNotEmpty) const Tab(text: '서버 폴더 (기본)'),
       ],
+    );
+    final folders = ServerFolderPicker(
+      conn: widget.conn,
+      tabIndex: replacements.isEmpty ? 1 : tabs.tabs.length - 1,
+      onPick: (path, {required create}) async {
+        final project = await widget.conn.addProject(path, create: create);
+        if (context.mounted && ModalRoute.isCurrentOf(context) == true) _done(project);
+      },
     );
     final views = TabBarView(
       children: [
         _GitHubTab(conn: widget.conn, onDone: _done, keyboard: phone && keyboard > 0),
-        _FolderTab(conn: widget.conn, onDone: _done),
+        if (replacements.isEmpty) folders else panel(replacements.first),
         _UrlTab(conn: widget.conn, onDone: _done),
+        for (final view in extras) panel(view),
+        if (replacements.isNotEmpty) folders,
       ],
     );
     final footer = Container(
@@ -96,7 +117,7 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
         width: 720,
         height: (size.height - keyboard - inset * 2 - MediaQuery.paddingOf(context).vertical).clamp(240.0, 640.0),
         child: DefaultTabController(
-          length: 3,
+          length: tabs.tabs.length,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: phone
@@ -117,7 +138,7 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
                                 builder: (context, child) => SliverToBoxAdapter(
                                   child: SizedBox(
                                     height: math.max(
-                                      _phonePage[tab.index],
+                                      tab.index < _phonePage.length ? _phonePage[tab.index] : 230.0,
                                       c.viewportMainAxisExtent - c.precedingScrollExtent,
                                     ),
                                     child: child,
@@ -549,228 +570,6 @@ class _GitHubTabState extends State<_GitHubTab> with AutomaticKeepAliveClientMix
             ],
           ),
           const SizedBox(height: 8),
-        ],
-      ),
-    );
-  }
-}
-
-class _FolderTab extends StatefulWidget {
-  const _FolderTab({required this.conn, required this.onDone});
-  final ServerConn conn;
-  final void Function(Project) onDone;
-
-  @override
-  State<_FolderTab> createState() => _FolderTabState();
-}
-
-class _FolderTabState extends State<_FolderTab> with AutomaticKeepAliveClientMixin {
-  FsListing? _listing;
-  String? _error;
-  bool _hidden = false;
-
-  /// The path being typed in place of the path bar, or null.
-  TextEditingController? _typing;
-
-  @override
-  void dispose() {
-    _typing?.dispose();
-    super.dispose();
-  }
-
-  void _startTyping() {
-    final c = TextEditingController(text: _listing?.path ?? '');
-    c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length);
-    setState(() => _typing = c);
-  }
-
-  void _stopTyping() {
-    final c = _typing;
-    setState(() => _typing = null);
-    WidgetsBinding.instance.addPostFrameCallback((_) => c?.dispose());
-  }
-
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  void initState() {
-    super.initState();
-    _go(widget.conn.info?.projectsDir ?? '~', fallback: '~');
-  }
-
-  Future<void> _go(String path, {String? fallback}) async {
-    try {
-      final l = await widget.conn.listDir(path, hidden: _hidden);
-      if (!mounted) return;
-      setState(() {
-        _listing = l;
-        _error = null;
-      });
-    } catch (e) {
-      if (fallback != null) return _go(fallback);
-      if (mounted) setState(() => _error = e.toString());
-    }
-  }
-
-  Future<void> _add(String path, {bool create = false}) async {
-    final p = await guard(context, () => widget.conn.addProject(path, create: create));
-    if (p != null && mounted) widget.onDone(p);
-  }
-
-  Future<void> _newFolder() async {
-    final l = _listing;
-    if (l == null) return;
-    final name = await promptText(context, title: '새 프로젝트 폴더', label: '폴더 이름', hint: 'my-app', confirm: '만들기');
-    if (name == null || name.isEmpty || name.contains('/')) return;
-    await _add('${l.path}/$name', create: true);
-  }
-
-  /// A subfolder: a click goes in, "추가" adds it. A git repository says so
-  /// on its line, so every tile is one height.
-  Widget _dirTile(FsListing l, FsEntry e) {
-    final p = Palette.of(context);
-    return ListTile(
-      leading: Icon(e.git ? Icons.source_outlined : Icons.folder_outlined, size: 18),
-      title: Row(
-        children: [
-          Flexible(
-            child: Tooltip(
-              message: e.name,
-              waitDuration: rowTooltipWait,
-              child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ),
-          if (e.git) ...[const SizedBox(width: 6), Pill('git 저장소', color: p.muted, background: p.panel2, bold: false)],
-        ],
-      ),
-      onTap: () => _go('${l.path == '/' ? '' : l.path}/${e.name}'),
-      trailing: TextButton(onPressed: () => _add('${l.path}/${e.name}'), child: const Text('추가')),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    final p = Palette.of(context);
-    final l = _listing;
-    final phone = isPhoneWidth(context);
-    final dirs = l == null ? const <FsEntry>[] : l.entries.where((e) => e.dir).toList();
-    return Padding(
-      padding: EdgeInsets.fromLTRB(phone ? 12 : 20, phone ? 8 : 12, phone ? 12 : 20, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              IconBtn(
-                icon: Icons.arrow_upward,
-                tooltip: '상위 폴더',
-                onPressed: l?.parent == null ? null : () => _go(l!.parent!),
-              ),
-              const SizedBox(width: 6),
-              // A click on the path types one instead; Enter goes there,
-              // Esc or a click elsewhere puts the path back.
-              Expanded(
-                child: _typing != null
-                    ? CallbackShortcuts(
-                        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stopTyping},
-                        child: TapRegion(
-                          onTapOutside: (_) => _stopTyping(),
-                          child: TextField(
-                            controller: _typing,
-                            autofocus: true,
-                            style: mono(context),
-                            decoration: const InputDecoration(isDense: true, hintText: '/path/to/folder 또는 ~/…'),
-                            onSubmitted: (v) async {
-                              final path = v.trim();
-                              if (path.isEmpty) return _stopTyping();
-                              await _go(path);
-                              if (mounted && _error == null) _stopTyping();
-                            },
-                          ),
-                        ),
-                      )
-                    : Tooltip(
-                        message: l == null ? '눌러서 경로 입력' : '${l.path}\n눌러서 경로 입력',
-                        waitDuration: rowTooltipWait,
-                        child: MouseRegion(
-                          cursor: SystemMouseCursors.text,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: l == null ? null : _startTyping,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 6),
-                              // A long path scrolls sideways and opens at its
-                              // end: the folder it is in stays in view.
-                              child: SingleChildScrollView(
-                                key: ValueKey(l?.path),
-                                scrollDirection: Axis.horizontal,
-                                reverse: true,
-                                child: Text(l?.path ?? '', style: mono(context), maxLines: 1, softWrap: false),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-              ),
-              IconBtn(
-                icon: _hidden ? Icons.visibility : Icons.visibility_off_outlined,
-                tooltip: _hidden ? '숨김 폴더 감추기' : '숨김 폴더 보기',
-                onPressed: () {
-                  setState(() => _hidden = !_hidden);
-                  if (l != null) _go(l.path);
-                },
-              ),
-            ],
-          ),
-          if (_error != null)
-            // Two lines at most (an error with a long path in it); the whole
-            // of it on hover or a long press.
-            Tooltip(
-              message: _error!,
-              waitDuration: rowTooltipWait,
-              child: Text(
-                _error!,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: p.red),
-              ),
-            ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(10)),
-              // The border over the clipped content, or the content's corners
-              // cut into its curve.
-              foregroundDecoration: BoxDecoration(
-                border: Border.all(color: p.border),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: l == null
-                  ? const Center(child: CircularProgressIndicator())
-                  // Built as it scrolls, every tile one height, so a folder
-                  // of thousands opens and jumps without laying them all out.
-                  : ListView.builder(
-                      itemCount: dirs.length,
-                      prototypeItem: dirs.isEmpty ? null : _dirTile(l, dirs.first),
-                      itemBuilder: (context, i) => _dirTile(l, dirs[i]),
-                    ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              OutlinedButton.icon(
-                onPressed: _newFolder,
-                icon: const Icon(Icons.create_new_folder_outlined, size: 16),
-                label: const Text('새 폴더'),
-              ),
-              const Spacer(),
-              FilledButton(onPressed: l == null ? null : () => _add(l.path), child: const Text('이 폴더 추가')),
-            ],
-          ),
         ],
       ),
     );

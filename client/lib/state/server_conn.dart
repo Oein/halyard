@@ -279,12 +279,75 @@ class ServerConn extends ChangeNotifier {
     }
   }
 
-  /// The coding agents the server knows, Claude Code first.
+  List<Map<String, dynamic>> plugins = const [];
+  List<CodingAgent> _builtins = const [];
+  final _replacements = <String, CodingAgent>{};
+
+  bool pluginEnabled(Map<String, dynamic> plugin) =>
+      !isGuest && plugin['digest'] is String && profile.pluginDigests[plugin['id']] == plugin['digest'];
+
+  Iterable<Map<String, dynamic>> get enabledPlugins => plugins.where(pluginEnabled);
+
+  Future<void> setPluginEnabled(Map<String, dynamic> plugin, bool enabled) async {
+    if (isGuest || !plugins.contains(plugin)) return;
+    final id = plugin['id'] as String;
+    if (enabled) {
+      profile.pluginDigests[id] = plugin['digest'] as String;
+    } else {
+      profile.pluginDigests.remove(id);
+    }
+    _updateAgents();
+    notifyListeners();
+    await onProfileChanged();
+  }
+
+  Future<Map<String, dynamic>> pluginCall(String pluginId, String action, Map<String, dynamic> input) async {
+    final plugin = enabledPlugins.where((p) => p['id'] == pluginId).firstOrNull;
+    if (plugin == null || !(plugin['actions'] as List? ?? const []).contains(action)) {
+      throw StateError('활성화된 플러그인 작업을 찾을 수 없습니다.');
+    }
+    final result = await call('plugin.call', {
+      'id': pluginId,
+      'digest': plugin['digest'],
+      'action': action,
+      'input': input,
+    });
+    if (!enabledPlugins.any((p) => p['id'] == pluginId && p['digest'] == plugin['digest'])) {
+      throw StateError('플러그인이 비활성화되었습니다.');
+    }
+    return result as Map<String, dynamic>;
+  }
+
+  // Keep built-in positions when replacing agents. First installed replacement
+  // wins, and other enabled handlers remain available by their own IDs.
+  void _updateAgents() {
+    _replacements.clear();
+    final extra = <CodingAgent>[];
+    for (final plugin in enabledPlugins) {
+      for (final entry in (plugin['agents'] as List? ?? const []).whereType<Map<String, dynamic>>()) {
+        if (entry['id'] is! String) continue;
+        final agent = CodingAgent.fromJson(entry);
+        final target = entry['replaces'];
+        if (agent.installed &&
+            target is String &&
+            !_replacements.containsKey(target) &&
+            _builtins.any((a) => a.id == target)) {
+          _replacements[target] = agent;
+        } else {
+          extra.add(agent);
+        }
+      }
+    }
+    agents = [for (final a in _builtins) _replacements[a.id] ?? a, ...extra];
+  }
+
+  String preferredAgent(String id) => _replacements[id]?.id ?? id;
+
+  /// The coding agents offered on this device.
   List<CodingAgent> agents = [];
 
   /// The installed ones in this device's order, hidden ones too.
-  List<CodingAgent> get orderedAgents =>
-      orderedBy(agents.where((a) => a.installed), profile.agentOrder, (a) => a.id);
+  List<CodingAgent> get orderedAgents => orderedBy(agents.where((a) => a.installed), profile.agentOrder, (a) => a.id);
 
   /// The ones offered for a new session: not hidden on this device (all of
   /// them, should every installed one be hidden).
@@ -321,6 +384,7 @@ class ServerConn extends ChangeNotifier {
 
   /// Picks the agent of session [id], before it has started.
   Future<void> setAgent(String id, String agent) async {
+    agent = _newAgent(agent);
     final s = SessionInfo.fromJson(await call('session.setAgent', {'id': id, 'agent': agent}) as Map<String, dynamic>);
     sessions[s.id] = s;
     _controllers[s.id]?.updateInfo(s);
@@ -824,17 +888,15 @@ class ServerConn extends ChangeNotifier {
       }
     }
 
-    final [ps as List, ss as List, jobList as List, u, a, shellList as List] = await Future.wait(
-      [
-        call('project.list'),
-        call('session.list', {'archived': true}),
-        optionalList('job.list'),
-        optionalList('usage.get'),
-        optionalList('agent.list'),
-        optionalList('shell.list'),
-      ],
-      eagerError: true,
-    );
+    final [ps as List, ss as List, jobList as List, u, a, shellList as List, catalog] = await Future.wait([
+      call('project.list'),
+      call('session.list', {'archived': true}),
+      optionalList('job.list'),
+      optionalList('usage.get'),
+      optionalList('agent.list'),
+      optionalList('shell.list'),
+      if (!isGuest) optionalList('plugin.list') else Future<dynamic>.value(),
+    ], eagerError: true);
     if (_disposed || _conn != c) return;
     projects = [for (final p in ps) Project.fromJson(p as Map<String, dynamic>)];
     _streamingStates.clear();
@@ -852,10 +914,17 @@ class ServerConn extends ChangeNotifier {
       if (u is List)
         for (final x in u) AgentUsage.fromJson(x as Map<String, dynamic>),
     ];
-    agents = [
+    plugins = [
+      if (catalog case {'plugins': final List entries})
+        for (final p in entries.whereType<Map<String, dynamic>>())
+          if (p['apiVersion'] == 1 && p['id'] is String && p['digest'] is String && (p['digest'] as String).isNotEmpty)
+            p,
+    ];
+    _builtins = [
       if (a is List)
         for (final x in a) CodingAgent.fromJson(x as Map<String, dynamic>),
     ];
+    _updateAgents();
     _setShells([for (final s in shellList) ShellInfo.fromJson(s as Map<String, dynamic>)]);
     notifyListeners();
   }
@@ -1053,6 +1122,14 @@ class ServerConn extends ChangeNotifier {
 
   // Convenience wrappers.
 
+  String _newAgent(String id) {
+    final selected = preferredAgent(id);
+    if (selected.contains('.') && !agents.any((a) => a.id == selected && a.installed)) {
+      throw StateError('플러그인 에이전트가 비활성화되었거나 설치되지 않았습니다.');
+    }
+    return selected;
+  }
+
   Future<SessionInfo> createSession({
     String? projectId,
     String? title,
@@ -1064,8 +1141,9 @@ class ServerConn extends ChangeNotifier {
     bool lazy = false,
     String? agent,
   }) async {
+    agent = _newAgent(agent ?? 'claude');
     final r = await call('session.create', {
-      if (agent != null && agent != 'claude') 'agent': agent,
+      if (agent != 'claude') 'agent': agent,
       if (projectId != null) 'projectId': projectId,
       if (title != null && title.isNotEmpty) 'title': title,
       if (permissionMode != null && permissionMode.isNotEmpty) 'permissionMode': permissionMode,
@@ -1154,8 +1232,10 @@ class ServerConn extends ChangeNotifier {
 
   Project? projectById(String? id) => id == null ? null : projects.where((p) => p.id == id).firstOrNull;
 
-  Future<FsListing> listDir(String path, {bool hidden = false}) async =>
-      FsListing.fromJson(await call('fs.list', {'path': path, 'showHidden': hidden}) as Map<String, dynamic>);
+  Future<FsListing> listDir(String path, {bool hidden = false, bool dirsOnly = false}) async {
+    final result = await call('fs.list', {'path': path, 'showHidden': hidden, if (dirsOnly) 'dirsOnly': true});
+    return FsListing.fromJson(result as Map<String, dynamic>);
+  }
 
   /// How long a transfer waits for a lost connection before it gives up,
   /// in time the app runs: a phone that held the app still for an hour

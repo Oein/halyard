@@ -25,10 +25,14 @@ class ServerProfile {
     Set<String>? hiddenUsage,
     List<String>? agentOrder,
     Set<String>? hiddenAgents,
+    Map<String, String>? pluginDigests,
+    Set<String>? folderBookmarks,
     List<String>? accountOrder,
   }) : hiddenUsage = hiddenUsage ?? {},
        agentOrder = agentOrder ?? [],
        hiddenAgents = hiddenAgents ?? {},
+       pluginDigests = pluginDigests ?? {},
+       folderBookmarks = folderBookmarks ?? {},
        accountOrder = accountOrder ?? [],
        direct = direct ?? [];
 
@@ -66,6 +70,12 @@ class ServerProfile {
   /// Agents this device does not offer for new sessions.
   final Set<String> hiddenAgents;
 
+  /// Exact versions approved on this device for this server.
+  final Map<String, String> pluginDigests;
+
+  /// Server paths pinned in this device's folder picker.
+  final Set<String> folderBookmarks;
+
   /// The name shown: the alias if there is one; the local server is
   /// "이 Mac" ("이 PC" on Windows) until its owner names it.
   String get label {
@@ -89,6 +99,8 @@ class ServerProfile {
     if (alias?.trim().isNotEmpty ?? false) 'alias': alias!.trim(),
     if (hiddenUsage.isNotEmpty) 'hiddenUsage': hiddenUsage.toList()..sort(),
     if (agentOrder.isNotEmpty) 'agentOrder': agentOrder,
+    if (pluginDigests.isNotEmpty) 'pluginDigests': pluginDigests,
+    if (folderBookmarks.isNotEmpty) 'folderBookmarks': folderBookmarks.toList(),
     if (hiddenAgents.isNotEmpty) 'hiddenAgents': hiddenAgents.toList()..sort(),
     if (accountOrder.isNotEmpty) 'accountOrder': accountOrder,
   };
@@ -106,6 +118,8 @@ class ServerProfile {
     alias: j['alias'] as String?,
     hiddenUsage: {for (final id in j['hiddenUsage'] as List? ?? const []) id as String},
     agentOrder: [for (final id in j['agentOrder'] as List? ?? const []) id as String],
+    pluginDigests: Map<String, String>.from(j['pluginDigests'] as Map? ?? const {}),
+    folderBookmarks: (j['folderBookmarks'] as List? ?? const []).whereType<String>().toSet(),
     hiddenAgents: {for (final id in j['hiddenAgents'] as List? ?? const []) id as String},
     accountOrder: [for (final id in j['accountOrder'] as List? ?? const []) id as String],
   );

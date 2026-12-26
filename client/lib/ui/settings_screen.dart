@@ -19,6 +19,7 @@ import 'desktop_chrome.dart';
 import 'do_not_disturb.dart';
 import 'keybindings.dart';
 import 'pair_screen.dart';
+import 'plugin_guide.dart';
 import 'share_server.dart';
 import 'theme_editor.dart';
 import 'theme.dart';
@@ -329,6 +330,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _Card(children: [_ServerDevices(conn: conn)]),
         ],
       ),
+      if (!conn.isGuest)
+        (
+          Icons.extension_outlined,
+          '플러그인',
+          () => [
+            const _Section('플러그인 만들기'),
+            _Card(
+              children: [
+                ListTile(
+                  leading: Icon(Icons.menu_book_outlined, color: p.accent),
+                  title: const Text('플러그인 제작 가이드'),
+                  subtitle: const Text('API v1 · 예제와 규격을 AI용으로 복사하거나 Markdown 파일로 저장합니다.'),
+                  trailing: const Icon(Icons.chevron_right, size: 18),
+                  onTap: () => showPanel(context, PluginGuide(conn: conn), width: 900, height: 720),
+                ),
+              ],
+            ),
+            const _Section('이 서버의 플러그인'),
+            const Text('신뢰하는 플러그인만 켜세요. 이 기기에서만 적용되며 내용이 변경되면 다시 켜야 합니다. 에이전트 교체는 새 세션에 적용됩니다.'),
+            const SizedBox(height: 12),
+            ListenableBuilder(
+              listenable: conn,
+              builder: (context, _) => _Card(
+                children: [
+                  if (conn.plugins.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(conn.connected ? '사용할 수 있는 플러그인이 없습니다.' : '서버에 연결하면 설치된 플러그인이 표시됩니다.'),
+                    ),
+                  for (final plugin in conn.plugins)
+                    SwitchListTile(
+                      title: Text("${plugin['name']} · ${plugin['version']}"),
+                      subtitle: Text(
+                        [
+                          "${plugin['id']}",
+                          if (plugin['description'] case final String description when description.isNotEmpty)
+                            description,
+                          for (final a in (plugin['agents'] as List? ?? const []).whereType<Map>())
+                            "에이전트 · ${a['name']}${a['replaces'] == null || a['replaces'] == '' ? '' : ' (${a['replaces']} 대체)'}",
+                          for (final view in (plugin['views'] as List? ?? const []).whereType<Map>())
+                            "화면 · ${view['target']}",
+                          if (plugin['actions'] case final List actions when actions.isNotEmpty)
+                            "서버 작업 · ${actions.join(', ')}",
+                          if (conn.profile.pluginDigests.containsKey(plugin['id']) && !conn.pluginEnabled(plugin))
+                            '변경됨 · 다시 켜려면 내용을 확인하세요.',
+                        ].join('\n'),
+                      ),
+                      value: conn.pluginEnabled(plugin),
+                      onChanged: (enabled) => guard(context, () => conn.setPluginEnabled(plugin, enabled)),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       if (!conn.isGuest && conn.agents.isNotEmpty)
         (Icons.smart_toy_outlined, '에이전트', () => [AgentSettings(conn: conn)]),
       if (conn.hasAccounts) (Icons.person_outline, 'Claude 계정', () => [AccountsSettings(conn: conn)]),
@@ -755,6 +811,7 @@ String? _summary(String category, AppState app, ServerConn conn) => switch (cate
   },
   '터미널' => '${app.terminalPrefs.fontFamily} · ${app.terminalPrefs.fontSize.round()}pt',
   '이 서버' => conn.profile.label,
+  '플러그인' => conn.plugins.isEmpty ? '제작 가이드와 예제' : '${conn.plugins.length}개 중 ${conn.enabledPlugins.length}개 사용 중',
   '에이전트' => conn.installedAgents.map((a) => a.name).join(', '),
   'Claude 계정' => conn.accounts.byId(conn.accounts.defaultId)?.name,
   '사용량' => switch ([
