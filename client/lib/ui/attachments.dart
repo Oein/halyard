@@ -423,7 +423,6 @@ class _PreviewState extends State<_Preview> {
 
   static bool get _mobile => !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android);
-  static bool get _canDownload => kIsWeb || _mobile;
 
   Future<void> _download() async {
     final download = widget.download;
@@ -465,8 +464,7 @@ class _PreviewState extends State<_Preview> {
     builder: (context, snap) {
       final tooLarge = snap.error is FileTooLarge;
       final unavailable = snap.error is PreviewUnavailable;
-      final canDownload = _canDownload &&
-          (snap.hasData || unavailable || (tooLarge && widget.download != null));
+      final canDownload = snap.hasData || unavailable || (tooLarge && widget.download != null);
       return Scaffold(
         appBar: PanelHeader(
           title: widget.name,
@@ -491,7 +489,7 @@ class _PreviewState extends State<_Preview> {
                 icon: Icons.insert_drive_file_outlined,
                 title: title,
                 body: pdf ? '앱 안에서 미리 볼 수 없습니다' : null,
-                action: canDownload ? _downloadButton(context) : _canOpenOutside ? _openOutsideButton(context) : null,
+                action: pdf && _canOpenOutside ? _openOutsideButton(context) : _downloadButton(context),
               );
             }
             if (snap.hasError) return EmptyState(icon: Icons.error_outline, title: '불러오지 못했습니다', body: '${snap.error}');
@@ -556,16 +554,12 @@ class _PreviewState extends State<_Preview> {
     ),
   );
 
-  /// What cannot be shown here, with a way to open it in another app.
+  /// What cannot be shown here, with a way to save it.
   Widget _cannot(BuildContext context, Uint8List data, String title) => EmptyState(
     icon: Icons.insert_drive_file_outlined,
     title: title,
     body: formatSize(data.length),
-    action: _canOpenOutside
-        ? _openOutsideButton(context)
-        : _canDownload
-        ? _downloadButton(context)
-        : null,
+    action: _downloadButton(context),
   );
 
   /// A PDF opens in the system's viewer (Preview, the browser), which
@@ -576,9 +570,7 @@ class _PreviewState extends State<_Preview> {
     body: '${formatSize(data.length)}${_canOpenOutside ? '' : ' · 이 기기에서는 앱 안에서 볼 수 없습니다'}',
     action: _canOpenOutside
         ? _openOutsideButton(context, Os.isMacOS ? '미리보기에서 열기' : '열기')
-        : _canDownload
-        ? _downloadButton(context)
-        : null,
+        : _downloadButton(context),
   );
 
   Widget _text(BuildContext context, Uint8List data) {
