@@ -342,6 +342,8 @@ void main() {
 
     // The rest arrives with the app out of sight: the notification that
     // was kept up goes, and one that stays tells what came of it.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     rest.complete();
     await _settle(tester);
@@ -350,6 +352,8 @@ void main() {
 
     // A file of one piece is there before a notification could tell of it;
     // and in front the app says what came of it itself.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     system.log.clear();
     await tester.pump(const Duration(seconds: 4));
