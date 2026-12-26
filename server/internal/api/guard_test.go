@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -278,38 +277,44 @@ func TestGuardConnState(t *testing.T) {
 
 // --- through the hub ---
 
-func testHub(t *testing.T, lim guardLimits) (*Hub, *httptest.Server, *clock) {
+// A client closing its socket doesn't mean the server has finished handling
+// it. Wait between sequential cases and before removing the server's files.
+type hubTestServer struct {
+	*httptest.Server
+	handlers sync.WaitGroup
+}
+
+func testHub(t *testing.T, lim guardLimits) (*Hub, *hubTestServer, *clock) {
 	t.Helper()
 	return testHubWait(t, lim, 0)
 }
 
-func testHubWait(t *testing.T, lim guardLimits, wait time.Duration) (*Hub, *httptest.Server, *clock) {
+func testHubWait(t *testing.T, lim guardLimits, wait time.Duration) (*Hub, *hubTestServer, *clock) {
 	t.Helper()
-	// Not t.TempDir: a handler may still save a device's last-seen time
-	// as the test ends.
-	dir, err := os.MkdirTemp("", "guard")
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(filepath.Join(dir, "state.json"))
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	key, _ := secure.Suite.GenerateKeypair(rand.Reader)
 	g, clk, _ := newTestGuard(lim)
 	h := &Hub{Key: key, Pairer: secure.NewPairer(), Store: st, g: g, handshakeWait: wait}
-	srv := httptest.NewServer(h.Handler())
+	srv := &hubTestServer{}
+	handler := h.Handler()
+	srv.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv.handlers.Add(1)
+		defer srv.handlers.Done()
+		handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(func() {
 		srv.Close()
-		time.Sleep(50 * time.Millisecond)
-		_ = os.RemoveAll(dir)
+		srv.handlers.Wait()
 	})
 	return h, srv, clk
 }
 
 // try runs the client side of a handshake from a source (as cloudflared
 // would name it).
-func try(t *testing.T, h *Hub, srv *httptest.Server, from string, kp secure.Keypair, code string) error {
+func try(t *testing.T, h *Hub, srv *hubTestServer, from string, kp secure.Keypair, code string) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -318,6 +323,7 @@ func try(t *testing.T, h *Hub, srv *httptest.Server, from string, kp secure.Keyp
 	if err != nil {
 		return err
 	}
+	defer srv.handlers.Wait()
 	defer ws.CloseNow()
 	_, _, err = secure.Dial(ctx, secure.WS{C: ws}, kp, h.Key.Public, secure.Hello{Name: "test", Pair: code})
 	return err
@@ -384,8 +390,8 @@ func TestDroppedHandshakesAreNotFailures(t *testing.T) {
 			ws.CloseNow()
 		}
 		cancel()
+		srv.handlers.Wait()
 	}
-	time.Sleep(100 * time.Millisecond)
 	g := h.guard()
 	g.mu.Lock()
 	n := len(g.fails)
@@ -422,7 +428,7 @@ func TestHandshakeIsBounded(t *testing.T) {
 		t.Fatal("a message over the pre-auth limit was accepted")
 	}
 	// Nothing leaked from the pending count.
-	time.Sleep(100 * time.Millisecond)
+	srv.handlers.Wait()
 	g := h.guard()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -514,8 +520,8 @@ func TestShareTokenGuessesAreCounted(t *testing.T) {
 		_, _, _ = ws.Read(ctx)
 		ws.CloseNow()
 		cancel()
+		srv.handlers.Wait()
 	}
-	time.Sleep(50 * time.Millisecond)
 	if !h.guard().blocked("203.0.113.70") {
 		t.Fatal("wrong tokens were not counted")
 	}

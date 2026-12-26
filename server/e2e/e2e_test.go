@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -141,7 +142,15 @@ func start(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: hub.Handler()}
+	// Server.Close doesn't wait for upgraded WebSockets. A disconnect may
+	// still write the device's last-seen time into the test's directory.
+	var handlers sync.WaitGroup
+	handler := hub.Handler()
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlers.Add(1)
+		defer handlers.Done()
+		handler.ServeHTTP(w, r)
+	})}
 	go srv.Serve(ln)
 	e := &env{t: t, cfg: cfg, hub: hub, mgr: mgr, st: st, url: "http://" + ln.Addr().String(), cancel: cancel, hookPort: hookPort}
 	hub.SetPublicEndpoint(e.url, "")
@@ -149,6 +158,7 @@ func start(t *testing.T) *env {
 		mgr.Shutdown()
 		srv.Close()
 		cancel()
+		handlers.Wait()
 	})
 	return e
 }
