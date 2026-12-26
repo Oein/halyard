@@ -29,10 +29,9 @@ class _Conn extends ServerConn {
 }
 
 class _Device {
-  const _Device(this.name, this.size, {this.inset = 0, this.phone = true});
+  const _Device(this.name, this.size, {this.phone = true});
   final String name;
   final Size size;
-  final double inset;
   final bool phone;
 }
 
@@ -77,7 +76,6 @@ Future<List<String>> _pump(WidgetTester tester, _Device d, PermissionRequest req
   addTearDown(() => debugIsDesktop = null);
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = d.size;
-  tester.view.viewInsets = FakeViewPadding(bottom: d.inset);
   if (d.phone) {
     tester.view.padding = const FakeViewPadding(top: 20);
     tester.view.viewPadding = const FakeViewPadding(top: 20);

@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_cl/app.dart';
-import 'package:remote_cl/core/models.dart';
 import 'package:remote_cl/core/noise.dart';
 import 'package:remote_cl/data/storage.dart';
 import 'package:remote_cl/state/app_state.dart';

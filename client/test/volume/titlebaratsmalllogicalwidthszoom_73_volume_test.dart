@@ -15,7 +15,6 @@ import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/ui/desktop_chrome.dart';
 import 'package:remote_cl/ui/home_screen.dart';
 import 'package:remote_cl/ui/theme.dart';
-import 'package:remote_cl/ui/widgets.dart';
 
 class _Mem implements KeyValueStore {
   final data = <String, String>{};

@@ -48,7 +48,7 @@ void main() {
             builder: (context) => TextButton(
               onPressed: () => showAttachment(
                 context,
-                'large.pdf',
+                'large.txt',
                 () async => throw const FileTooLarge(40 << 20),
                 openOutside: (_) async {
                   opened++;

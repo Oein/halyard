@@ -12,7 +12,6 @@ import 'package:remote_cl/state/app_state.dart';
 import 'package:remote_cl/state/server_conn.dart';
 import 'package:remote_cl/ui/sidebar.dart';
 import 'package:remote_cl/ui/theme.dart';
-import 'package:remote_cl/ui/widgets.dart';
 
 class _Mem implements KeyValueStore {
   final data = <String, String>{};
@@ -100,17 +99,6 @@ void main() {
       ),
     ),
   );
-
-  List<String> collect() {
-    final errors = <String>[];
-    final old = FlutterError.onError;
-    FlutterError.onError = (d) {
-      final where = d.toString().split('\n').where((l) => l.contains('lib/ui/')).take(2).join(' | ').trim();
-      errors.add('${d.exceptionAsString().split('\n').first} @ $where');
-    };
-    addTearDown(() => FlutterError.onError = old);
-    return errors;
-  }
 
   for (final w in [200.0, 230.0, 264.0]) {
     testWidgets('archived row with long subtitle, bypass, worktree at ${w}px: no overflow, unarchive visible', (

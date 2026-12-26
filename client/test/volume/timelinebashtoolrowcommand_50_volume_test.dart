@@ -12,7 +12,6 @@ import 'package:remote_cl/ui/attachments.dart';
 import 'package:remote_cl/ui/sticky_fold.dart';
 import 'package:remote_cl/ui/theme.dart';
 import 'package:remote_cl/ui/timeline.dart';
-import 'package:remote_cl/ui/widgets.dart';
 
 int _seq = 1;
 TimelineEvent _ev(String kind, {String text = '', String? name, Map<String, dynamic>? input, String? id}) =>
