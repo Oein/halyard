@@ -366,11 +366,17 @@ class _RunAgent extends StatelessWidget {
                 ],
               ),
             ),
-            if (a.tokens > 0) ...[
+            if (a.modelName != null || a.tokens > 0) ...[
               const SizedBox(width: 6),
-              Padding(
+              Container(
+                constraints: const BoxConstraints(maxWidth: 180),
                 padding: const EdgeInsets.only(top: 2),
-                child: Text('${tokenCount(a.tokens)} 토큰', style: TextStyle(fontSize: 11, color: p.muted)),
+                child: Text(
+                  [?a.modelName, if (a.tokens > 0) '${tokenCount(a.tokens)} 토큰'].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: p.muted),
+                ),
               ),
             ],
           ],

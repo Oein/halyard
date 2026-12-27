@@ -91,6 +91,7 @@ class _AgentRow extends StatelessWidget {
       final end = a.running ? DateTime.now() : a.updatedAt;
       return [
         a.type ?? 'agent',
+        ?a.modelName,
         if (a.stopped) '중지됨',
         if (a.failed) '실패',
         if (a.tools > 0) '도구 ${a.tools}회',
@@ -307,6 +308,19 @@ class _AgentScreenState extends State<AgentScreen> {
       appBar: PanelHeader(
         title: _agent.description ?? '에이전트',
         actions: [
+          if (_agent.modelName case final model?)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 130),
+                  child: Tooltip(
+                    message: '모델: ${_agent.model}',
+                    child: Pill(model, color: p.muted, bold: false),
+                  ),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: Center(

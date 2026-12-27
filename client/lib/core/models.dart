@@ -955,7 +955,14 @@ class AgentInfo {
     this.phase,
     this.tokens = 0,
     this.unfinished = false,
+    this.model,
   });
+
+  /// The id of the model it runs on; null from a server that does not tell.
+  final String? model;
+
+  /// [model] as shown: "Opus 5.6".
+  String? get modelName => model == null || model!.isEmpty ? null : modelIdName(model!);
 
   /// For an agent of a workflow run: its phase, and its context size.
   final String? phase;
@@ -1001,7 +1008,21 @@ class AgentInfo {
     phase: j['phase'] as String?,
     tokens: (j['tokens'] as num?)?.toInt() ?? 0,
     unfinished: j['unfinished'] as bool? ?? false,
+    model: j['model'] as String?,
   );
+}
+
+/// A model id as its agent names the model: "Opus 5.6" for claude-opus-5-6
+/// (with or without a date or "[1m]"), "Sonnet" for the alias, "GPT-6.2-Sol"
+/// for gpt-6.2-sol. Any other id stays as it is.
+String modelIdName(String id) {
+  String cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+  final m = RegExp(r'claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)').firstMatch(id);
+  if (m != null) return '${cap(m[1]!)} ${m[2]}${m[3] == null ? '' : '.${m[3]}'}';
+  final alias = RegExp(r'^([a-z]+)(?:\[[^\]]*\])?$').firstMatch(id);
+  if (alias != null) return cap(alias[1]!);
+  if (id.startsWith('gpt-')) return ['GPT', ...id.split('-').skip(1).map(cap)].join('-');
+  return id;
 }
 
 /// One of Claude Code's workflow runs: a script running many agents, as

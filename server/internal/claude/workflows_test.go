@@ -38,7 +38,7 @@ func TestWorkflowRuns(t *testing.T) {
 			`{"type":"result","key":"k1","agentId":"a1","result":"ok"}`+"\n"+
 			`{"type":"started","key":"k3","agentId":"a3"`) // half-written
 	usage := func(in, cc, cr int) string {
-		return `{"type":"assistant","timestamp":"2026-11-29T18:40:00Z","message":{"id":"m","role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":` +
+		return `{"type":"assistant","timestamp":"2026-11-29T18:40:00Z","message":{"id":"m","model":"claude-opus-5-6","role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":` +
 			itoa(in) + `,"cache_creation_input_tokens":` + itoa(cc) + `,"cache_read_input_tokens":` + itoa(cr) + `,"output_tokens":9}}}` + "\n"
 	}
 	user := `{"type":"user","timestamp":"2026-11-29T18:36:25Z","message":{"role":"user","content":"go"}}` + "\n"
@@ -47,7 +47,7 @@ func TestWorkflowRuns(t *testing.T) {
 	write(t, filepath.Join(sess, "workflows", "wf_bbb-222.json"), `{"runId":"wf_bbb-222","workflowName":"review","summary":"Review it","status":"completed",
 		"startTime":1795967495136,"durationMs":60000,"totalTokens":4242,"phases":[{"title":"Review"}],
 		"workflowProgress":[{"type":"workflow_phase","index":1,"title":"Review"},
-		{"type":"workflow_agent","label":"review:a","phaseTitle":"Review","agentId":"b1","state":"done","tokens":4242,"toolCalls":3}]}`)
+		{"type":"workflow_agent","label":"review:a","phaseTitle":"Review","agentId":"b1","model":"claude-sonnet-5-6","state":"done","tokens":4242,"toolCalls":3}]}`)
 
 	in, _ := json.Marshal(map[string]string{"script": "export const meta = {name:'cost-research'}"})
 	note, _ := json.Marshal(proto.TaskNote{TaskID: "wtask2", Status: "completed"})
@@ -77,6 +77,10 @@ func TestWorkflowRuns(t *testing.T) {
 	// Tokens: each agent's latest context (input + cache creation + reads).
 	if live.Tokens != 1202+503 || live.Agents[0].Tokens != 1202 || live.Agents[0].Running || !live.Agents[1].Running || live.Agents[1].Description != "verify:aws" {
 		t.Fatalf("tokens %d agents %+v", live.Tokens, live.Agents)
+	}
+
+	if ended.Agents[0].Model != "claude-sonnet-5-6" || live.Agents[0].Model != "claude-opus-5-6" {
+		t.Fatalf("models %q %q", ended.Agents[0].Model, live.Agents[0].Model)
 	}
 
 	// A run agent opens like any subagent.

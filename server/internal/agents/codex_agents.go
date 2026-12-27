@@ -375,6 +375,12 @@ func (c *CodexChildCache) Info(a CodexAgent) proto.AgentInfo {
 	if ch.path != "" {
 		ch.read()
 	}
+	if ch.p != nil {
+		// What its own rollout tells is newer than what it was spawned with.
+		if m := ch.p.state.Model; m != "" {
+			a.Model = m
+		}
+	}
 	return codexAgentInfo(a, ch.meta, ch.mod, ch.tools, ch.activity, ch.first)
 }
 
@@ -465,7 +471,7 @@ func codexAgentInfo(a CodexAgent, m CodexMeta, mod time.Time, tools int, activit
 		started = first
 	}
 	return proto.AgentInfo{
-		ID: a.ThreadID, Type: typ, Description: strings.TrimPrefix(path, "/root/"), ToolUseID: a.CallID,
+		ID: a.ThreadID, Type: typ, Description: strings.TrimPrefix(path, "/root/"), Model: a.Model, ToolUseID: a.CallID,
 		Running: a.Status == CodexAgentRunning, StartedAt: started, UpdatedAt: mod,
 		Activity: activity, Tools: tools,
 	}
@@ -495,7 +501,26 @@ func CodexChild(id string, a *CodexAgent, read func(path string, m CodexMeta) ([
 	if a != nil {
 		agent = *a
 	}
+	if s := codexModelOf(path, m); s != "" {
+		agent.Model = s
+	}
 	return codexAgentInfo(agent, m, mod, ch.tools, ch.activity, ch.first), evs, m, err
+}
+
+// codexModelOf is the model the subagent's rollout at path last ran on,
+// from its settings' records alone.
+func codexModelOf(path string, m CodexMeta) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	p := &CodexParser{MinOrdinal: m.HistoryStart}
+	for _, ln := range bytes.Split(b, []byte("\n")) {
+		if bytes.Contains(ln, []byte(`"turn_context"`)) || bytes.Contains(ln, []byte(`"thread_settings_applied"`)) {
+			p.Parse(ln)
+		}
+	}
+	return p.state.Model
 }
 
 // ReadCodexChild parses the subagent's rollout at path, whose meta is m.

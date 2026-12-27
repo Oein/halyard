@@ -156,6 +156,7 @@ type wfEnd struct {
 		Label      string `json:"label"`
 		PhaseTitle string `json:"phaseTitle"`
 		AgentID    string `json:"agentId"`
+		Model      string `json:"model"`
 		State      string `json:"state"`
 		StartedAt  int64  `json:"startedAt"`
 		DurationMs int64  `json:"durationMs"`
@@ -341,27 +342,63 @@ func (c *WorkflowCache) agent(dir, id string) proto.AgentInfo {
 	if t := latestContext(path); t > 0 {
 		e.info.Tokens = t
 	}
+	if m := latestModel(path); m != "" {
+		e.info.Model = m
+	}
 	return e.info
 }
 
 // latestContext is an agent's context size as of its last reply: input,
 // cache creation and cache reads of the newest usage in its transcript.
-// Only the end of the file is read.
-func latestContext(path string) int64 {
+func latestContext(path string) (tokens int64) {
+	lastReply(path, func(r reply) bool {
+		tokens = r.Usage.Input + r.Usage.CacheCreation + r.Usage.CacheRead
+		return true
+	})
+	return tokens
+}
+
+// latestModel is the id of the model that wrote an agent's last reply, ""
+// before its first. Replies Claude Code writes itself (an API error, say)
+// name "<synthetic>" and are passed over.
+func latestModel(path string) (model string) {
+	lastReply(path, func(r reply) bool {
+		if r.Model != "<synthetic>" {
+			model = r.Model
+		}
+		return model != ""
+	})
+	return model
+}
+
+// reply is the part of an assistant line's message we read here.
+type reply struct {
+	Model string `json:"model"`
+	Usage struct {
+		Input         int64 `json:"input_tokens"`
+		CacheCreation int64 `json:"cache_creation_input_tokens"`
+		CacheRead     int64 `json:"cache_read_input_tokens"`
+	} `json:"usage"`
+}
+
+// lastReply hands the replies of the transcript at path to take, newest
+// first, until it returns true. Only the end of the file is read, further
+// back as needed (take may then see the newest ones again).
+func lastReply(path string, take func(reply) bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0
+		return
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return 0
+		return
 	}
 	// Further back each time, for a last line longer than the window.
 	for tail := int64(512 << 10); ; tail *= 4 {
 		off := max(fi.Size()-tail, 0)
 		if _, err := f.Seek(off, io.SeekStart); err != nil {
-			return 0
+			return
 		}
 		b, _ := io.ReadAll(io.LimitReader(f, fi.Size()-off))
 		lines := bytes.Split(b, []byte("\n"))
@@ -372,22 +409,17 @@ func latestContext(path string) int64 {
 			}
 			var l struct {
 				Type    string `json:"type"`
-				Message struct {
-					Usage struct {
-						Input         int64 `json:"input_tokens"`
-						CacheCreation int64 `json:"cache_creation_input_tokens"`
-						CacheRead     int64 `json:"cache_read_input_tokens"`
-					} `json:"usage"`
-				} `json:"message"`
+				Message reply  `json:"message"`
 			}
 			if json.Unmarshal(ln, &l) != nil || l.Type != "assistant" {
 				continue
 			}
-			u := l.Message.Usage
-			return u.Input + u.CacheCreation + u.CacheRead
+			if take(l.Message) {
+				return
+			}
 		}
 		if off == 0 {
-			return 0
+			return
 		}
 	}
 }
@@ -480,7 +512,7 @@ func readEnd(path, id string) (proto.WorkflowRun, bool) {
 			continue
 		}
 		a := proto.AgentInfo{
-			ID: p.AgentID, Type: "workflow", Description: p.Label, Phase: p.PhaseTitle,
+			ID: p.AgentID, Type: "workflow", Description: p.Label, Phase: p.PhaseTitle, Model: p.Model,
 			Tokens: p.Tokens, Tools: p.ToolCalls, Activity: p.LastTool, Unfinished: p.State != "done",
 		}
 		if p.StartedAt > 0 {

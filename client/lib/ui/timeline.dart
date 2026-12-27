@@ -1603,7 +1603,8 @@ class _ToolRowState extends State<ToolRow> with Foldable, AutomaticKeepAliveClie
       'Glob' when result != null && !failed => result.text.isEmpty ? '' : '${_cachedResultLines(result)}줄',
       _ => '',
     };
-    final type = agent?.type ?? '';
+    // Its type and the model it runs on: "Explore · Opus 5.6".
+    final type = [?agent?.type, ?agent?.modelName].where((s) => s.isNotEmpty).join(' · ');
     // How the run or the subagent is doing, at the bar's end.
     final Widget? status = run != null
         // The run as the terminal shows it: agents, time, tokens, phase.

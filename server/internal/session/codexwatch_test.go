@@ -265,7 +265,7 @@ func TestCodexAgentEndpoint(t *testing.T) {
 	// Stopped: from its rollout alone.
 	delete(m.lives, "c1")
 	r, err = m.Agent("c1", cxChildID)
-	if err != nil || r.Agent.Running || r.Agent.Description != "counter" || r.Agent.Type != "Banach" {
+	if err != nil || r.Agent.Running || r.Agent.Description != "counter" || r.Agent.Type != "Banach" || r.Agent.Model != "gpt-6.2-sol" {
 		t.Fatalf("stopped %+v %v", r.Agent, err)
 	}
 	if _, err := m.Agent("c1", cxParentID); err != ErrNotFound {

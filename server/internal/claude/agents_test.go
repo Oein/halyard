@@ -27,6 +27,39 @@ func TestAgents(t *testing.T) {
 	write("agent-a1.jsonl", `{"type":"user","isSidechain":true,"timestamp":"2026-10-31T05:26:51Z","message":{"role":"user","content":"read f1.txt"}}
 {"type":"assistant","isSidechain":true,"timestamp":"2026-10-31T05:26:54Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/x/f1.txt"}}]}}
 `)
+	// Its model: the last reply's, not Claude Code's own "<synthetic>"; before
+	// any reply, the one it was started with.
+	write("agent-m1.meta.json", `{"agentType":"Explore","model":"sonnet"}`)
+	write("agent-m1.jsonl", `{"type":"user","timestamp":"2026-10-31T05:26:51Z","message":{"role":"user","content":"go"}}`+"\n")
+	model := func() string {
+		t.Helper()
+		info, _, err := Agent(transcript, "m1", nil, ReadAll)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c AgentCache
+		for _, a := range c.List(transcript, nil) {
+			if a.ID == "m1" && a.Model != info.Model {
+				t.Fatalf("listed %q, read %q", a.Model, info.Model)
+			}
+		}
+		return info.Model
+	}
+	if got := model(); got != "sonnet" {
+		t.Fatalf("model before a reply = %q", got)
+	}
+	write("agent-m1.jsonl", `{"type":"assistant","message":{"model":"claude-opus-5-6","usage":{"input_tokens":1}}}
+{"type":"assistant","message":{"model":"claude-sonnet-5-6","usage":{"input_tokens":1}}}
+{"type":"assistant","message":{"model":"<synthetic>","usage":{"input_tokens":0}}}
+{"type":"api-request","params":{"model":"claude-haiku-5-5"},"usage":{}}
+`)
+	if got := model(); got != "claude-sonnet-5-6" {
+		t.Fatalf("model = %q", got)
+	}
+	for _, n := range []string{"agent-m1.meta.json", "agent-m1.jsonl"} {
+		_ = os.Remove(filepath.Join(dir, n))
+	}
+
 	var c AgentCache
 	got := c.List(transcript, nil)
 	if len(got) != 1 {

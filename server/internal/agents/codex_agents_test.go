@@ -384,6 +384,9 @@ func TestCodexChildCache(t *testing.T) {
 	if info.Running || info.Tools != 1 || info.Activity != "`wc -l a.txt` reported 1 line." {
 		t.Fatalf("whole %+v", info)
 	}
+	if info.Model != "gpt-6.2-sol" {
+		t.Fatalf("model %q", info.Model)
+	}
 }
 
 func TestCodexThreadName(t *testing.T) {

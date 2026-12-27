@@ -379,9 +379,12 @@ type AgentInfo struct {
 	ID          string `json:"id"`
 	Type        string `json:"type,omitempty"` // "Explore", "general-purpose", …
 	Description string `json:"description,omitempty"`
-	ToolUseID   string `json:"toolUseId,omitempty"` // the Agent call in the session's timeline
-	Background  bool   `json:"background,omitempty"`
-	Running     bool   `json:"running"`
+	// Model is the id of the model it runs on, as of its last reply (before
+	// the first, what it was started with, which may be an alias: "opus").
+	Model      string `json:"model,omitempty"`
+	ToolUseID  string `json:"toolUseId,omitempty"` // the Agent call in the session's timeline
+	Background bool   `json:"background,omitempty"`
+	Running    bool   `json:"running"`
 	// Status is how it ended: completed, failed, killed or stopped; "" while
 	// it runs.
 	Status    string    `json:"status,omitempty"`

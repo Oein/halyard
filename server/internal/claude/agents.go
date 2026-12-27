@@ -26,6 +26,7 @@ type agentMeta struct {
 	Description  string `json:"description"`
 	ToolUseID    string `json:"toolUseId"`
 	RequestShape string `json:"requestShape"`
+	Model        string `json:"model"` // an id or an alias ("opus")
 	Finished     bool   `json:"finished"`
 }
 
@@ -143,6 +144,9 @@ func (c *AgentCache) List(transcript string, ends map[string]AgentEnd) []proto.A
 		}
 		info := e.info
 		info.ID, info.Type, info.Description, info.ToolUseID = id, m.AgentType, m.Description, m.ToolUseID
+		if info.Model == "" {
+			info.Model = m.Model
+		}
 		info.Background = m.RequestShape == "background"
 		info.Running = !m.Finished
 		applyEnd(&info, ends)
@@ -177,6 +181,9 @@ func Agent(transcript, id string, ends map[string]AgentEnd, read readFunc) (prot
 		return proto.AgentInfo{}, nil, err
 	}
 	info.ID, info.Type, info.Description, info.ToolUseID = id, m.AgentType, m.Description, m.ToolUseID
+	if info.Model == "" {
+		info.Model = m.Model
+	}
 	info.Background = m.RequestShape == "background"
 	info.Running = !m.Finished
 	applyEnd(&info, ends)
@@ -201,6 +208,7 @@ func readAgent(dir, id string, read readFunc) (proto.AgentInfo, []proto.Event, e
 	if fi, err := os.Stat(path); err == nil {
 		info.UpdatedAt = fi.ModTime()
 	}
+	info.Model = latestModel(path)
 	evs, err := read(path)
 	for _, e := range evs {
 		if info.StartedAt.IsZero() && !e.Time.IsZero() {
@@ -250,6 +258,7 @@ func workflowAgent(dir, id string, read readFunc) (proto.AgentInfo, []proto.Even
 	var m struct {
 		Description   string `json:"description"`
 		WorkflowPhase string `json:"workflowPhase"`
+		Model         string `json:"model"`
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "agent-"+id+".meta.json")); err == nil {
 		_ = json.Unmarshal(b, &m)
@@ -259,6 +268,9 @@ func workflowAgent(dir, id string, read readFunc) (proto.AgentInfo, []proto.Even
 		return proto.AgentInfo{}, nil, err
 	}
 	info.ID, info.Type, info.Description, info.Phase = id, "workflow", m.Description, m.WorkflowPhase
+	if info.Model == "" {
+		info.Model = m.Model
+	}
 	info.Running = true
 	for _, j := range readJournal(filepath.Join(dir, "journal.jsonl")) {
 		if j.agentID == id && j.done {
