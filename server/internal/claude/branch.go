@@ -44,6 +44,8 @@ func Active(evs []proto.Event, leaf string) (active []proto.Event, branches int)
 	}
 	path := map[string]bool{}
 	for u := leaf; u != "" && u != "?" && !path[u]; u = parent[u] {
+		// Rewound to the first message, and gone on from there (pi).
+		fromStart = fromStart || u == BeforeStart
 		if _, ok := parent[u]; !ok {
 			break
 		}

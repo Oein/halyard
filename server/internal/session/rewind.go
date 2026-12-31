@@ -259,6 +259,8 @@ func (m *Manager) Rewind(id, uuid, restore string) (string, error) {
 	case "", agents.Claude:
 	case "codex":
 		return l.codexRewind(uuid, restore)
+	case agents.Pi:
+		return l.piRewind(uuid, restore)
 	default:
 		return "", errors.New("이 에이전트는 되감기를 지원하지 않습니다")
 	}

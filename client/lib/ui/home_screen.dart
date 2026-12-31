@@ -422,7 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() => _layout.open(id));
     } else {
       _phoneOpen = id;
-      Widget page(BuildContext _) => SessionScreen(conn: conn, sessionId: id);
+      Widget page(BuildContext _) => SessionScreen(conn: conn, sessionId: id, onOpenSession: _open);
       final route = _phoneRoute = instant ? _InstantRoute<void>(builder: page) : MaterialPageRoute<void>(builder: page);
       Navigator.push(context, route).whenComplete(() {
         // Another session can be open by now (from a notification).
@@ -560,6 +560,7 @@ class _HomeScreenState extends State<HomeScreen> {
         shellOpen: _terminals.contains(id),
         onOpenShell: () => _openShell(id),
         onCloseShell: () => setState(() => _terminals.remove(id)),
+        onOpenSession: _open,
         focusRequest: focused ? _focusRequest : 0,
       ),
     );

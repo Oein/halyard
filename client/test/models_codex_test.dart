@@ -70,6 +70,6 @@ void main() {
     final claude = effortItems(null);
     expect(claude.map((e) => e.$1), ['auto', 'low', 'medium', 'high', 'xhigh', 'max']);
     // A level the app has no name for shows as is.
-    expect(effortItems(['auto', 'minimal']).last, ('minimal', 'minimal', ''));
+    expect(effortItems(['auto', 'turbo']).last, ('turbo', 'turbo', ''));
   });
 }

@@ -1159,6 +1159,15 @@ class ServerConn extends ChangeNotifier {
     return s;
   }
 
+  /// Makes a new session of [agent] that goes on with session [id]'s conversation; session [id] stays.
+  Future<SessionInfo> convertSession(String id, String agent) async {
+    final r = await call('session.convert', {'id': id, 'agent': agent}, const Duration(minutes: 2));
+    final s = SessionInfo.fromJson(r as Map<String, dynamic>);
+    sessions[s.id] = s;
+    notifyListeners();
+    return s;
+  }
+
   Future<Project> addProject(String path, {String? name, bool create = false}) async {
     final r = await call('project.add', {'path': path, if (name != null) 'name': name, 'create': create});
     return Project.fromJson(r as Map<String, dynamic>);

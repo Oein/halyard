@@ -483,6 +483,12 @@ func (c *client) handle(req proto.Request) (any, error) {
 			return nil, err
 		}
 		return m.Create(p)
+	case "session.convert":
+		p, err := decode[proto.SessionConvertParams](req.Params)
+		if err != nil {
+			return nil, err
+		}
+		return m.Convert(p)
 	case "session.import":
 		p, err := decode[proto.SessionImportParams](req.Params)
 		if err != nil {

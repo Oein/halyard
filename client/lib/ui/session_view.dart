@@ -18,6 +18,7 @@ import '../state/session_controller.dart';
 import 'accounts.dart';
 import 'agents.dart';
 import 'attachments.dart';
+import 'convert_dialog.dart';
 import 'desktop_chrome.dart';
 import 'do_not_disturb.dart';
 import 'files_screen.dart';
@@ -43,12 +44,13 @@ import '../platform/os.dart';
 
 /// Full-screen session, for phones.
 class SessionScreen extends StatelessWidget {
-  const SessionScreen({super.key, required this.conn, required this.sessionId});
+  const SessionScreen({super.key, required this.conn, required this.sessionId, this.onOpenSession});
   final ServerConn conn;
   final String sessionId;
+  final void Function(String sessionId)? onOpenSession;
 
   @override
-  Widget build(BuildContext context) => SessionView(conn: conn, sessionId: sessionId);
+  Widget build(BuildContext context) => SessionView(conn: conn, sessionId: sessionId, onOpenSession: onOpenSession);
 }
 
 // Drafts survive switching between sessions.
@@ -116,6 +118,7 @@ class SessionView extends StatefulWidget {
     this.onOpenShell,
     this.onCloseShell,
     this.focusRequest = 0,
+    this.onOpenSession,
   });
   final ServerConn conn;
   final String sessionId;
@@ -128,6 +131,9 @@ class SessionView extends StatefulWidget {
   final bool shellOpen;
   final VoidCallback? onOpenShell;
   final VoidCallback? onCloseShell;
+
+  /// Shows another session (one converted from this one); without it, as a route of its own.
+  final void Function(String sessionId)? onOpenSession;
 
   /// Changes when the keyboard moved to this view, so typing lands here.
   final int focusRequest;
@@ -396,8 +402,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   /// Code; the prompt comes back to the input to change and send again.
   Future<void> _rewind(TimelineEvent prompt) async {
     final p = Palette.of(context);
-    // Codex takes back only the conversation; files stay as they are.
-    final codex = ctl.info?.agent == 'codex';
+    // Codex and pi take back only the conversation; files stay as they are.
+    final agent = ctl.info?.agent;
+    final chatOnly = agent == 'codex' || agent == 'pi';
     final restore = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
@@ -418,8 +425,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
               const Text('대화를 되돌리면 이 메시지와 그 뒤의 대화가 사라지고, 이 메시지는 입력창으로 돌아옵니다.'),
               const SizedBox(height: 6),
               Text(
-                codex
-                    ? 'Codex는 대화만 되돌립니다. 그 사이 바뀐 파일은 그대로입니다.'
+                chatOnly
+                    ? '${agent == 'pi' ? 'pi는' : 'Codex는'} 대화만 되돌립니다. 그 사이 바뀐 파일은 그대로입니다.'
                     : '코드 되돌리기는 이 메시지 이후 파일 편집 도구가 바꾼 파일에 적용됩니다. Bash로 바꾼 파일에는 적용되지 않으며, 같은 파일에 직접 고친 내용도 덮어쓸 수 있습니다.',
                 style: TextStyle(fontSize: 12, color: p.muted),
               ),
@@ -428,7 +435,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-          if (codex)
+          if (chatOnly)
             FilledButton(
               autofocus: true, // Enter presses it
               onPressed: () => Navigator.pop(context, 'Restore conversation'),
@@ -871,11 +878,11 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       return true;
     });
     if (mounted) setState(() => _switchingMode = false);
-    // Claude Code and Codex switch at once (Codex with its /permissions,
-    // which can take a few seconds); the others take their mode as flags
-    // when they start.
+    // Claude Code, Codex (with its /permissions, which can take a few
+    // seconds) and pi (sailboat's extension asks by the mode) switch at once;
+    // the others take their mode as flags when they start.
     final info = ctl.info;
-    if (ok == true && mounted && info != null && !info.claude && info.agent != 'codex' && ctl.running) {
+    if (ok == true && mounted && info != null && !info.claude && !const {'codex', 'pi'}.contains(info.agent) && ctl.running) {
       showToast(
         context,
         mode == PermissionMode.bypass
@@ -927,6 +934,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         await guard(context, ctl.kill);
       case 'resume':
         await guard(context, ctl.resume);
+      case 'convert':
+        if (info != null) await _convert(info);
       case 'share':
         if (info == null) return;
         await showShareDialog(context, widget.conn, targetId: info.id, project: false, title: info.title);
@@ -955,7 +964,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
           context,
           title: '이 세션을 삭제할까요?',
           body: info?.scratch ?? false
-              ? '임시 폴더와 그 안의 파일도 함께 삭제됩니다.'
+              ? '임시 폴더와 그 안의 파일도 함께 삭제됩니다. 다른 세션과 함께 쓰는 폴더는 남습니다.'
               : info?.worktree != null
               ? 'worktree 폴더를 정리합니다. 브랜치 ${info!.branch}는 남겨 둡니다.'
               : 'Halyard에서 사라집니다. 프로젝트에 남은 $_agentLong 기록은 그대로입니다.',
@@ -969,6 +978,18 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         });
         if (done == true && mounted && !widget.embedded) Navigator.pop(context);
     }
+  }
+
+  Future<void> _convert(SessionInfo info) async {
+    final agent = await showConvertDialog(context, convertTargets(widget.conn.agents, info.agent));
+    if (agent == null || !mounted) return;
+    SessionInfo? made;
+    await guard(context, () async => made = await widget.conn.convertSession(info.id, agent));
+    final id = made?.id;
+    if (id == null || !mounted) return;
+    final open = widget.onOpenSession;
+    if (open != null) return open(id);
+    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SessionScreen(conn: widget.conn, sessionId: id)));
   }
 
   void _allowFirst() {
@@ -1031,12 +1052,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                               workingDirectory: info?.cwd,
                               sessionId: ctl.id,
                               child: ChatActions(
-                                // Claude Code's rewind, and Codex's; other agents have none sailboat drives.
+                                // Claude Code's rewind, Codex's and pi's; other agents have none sailboat drives.
                                 onRewind:
                                     info != null &&
                                         info.running &&
                                         info.state == SessionState.idle &&
-                                        (info.claude || info.agent == 'codex')
+                                        (info.claude || info.agent == 'codex' || info.agent == 'pi')
                                     ? _rewind
                                     : null,
                                 onSendNow: info?.state == SessionState.working && info?.claude == true
@@ -1389,7 +1410,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   /// The session's menu. [folded]: also what a narrow header has no room
   /// for (the terminal, the header toggle).
   bool _canPickModel(SessionInfo? info) =>
-      info != null && (info.claude || info.agent == 'codex') && widget.conn.fullAccess(info);
+      info != null && (info.claude || info.agent == 'codex' || info.agent == 'pi') && widget.conn.fullAccess(info);
 
   /// Claude's model lists as last fetched, by account: each offers its own.
   final _claudeModels = <String, List<ModelChoice>>{};
@@ -1453,7 +1474,9 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         initial: info.claude ? (_claudeModels[account] ?? fallback) : info.models,
         load: info.claude ? () => _loadClaudeModels(account) : null,
         allowManual: info.claude || info.models.isEmpty && !ctl.running,
-        emptyNote: !info.claude && ctl.running ? 'Codex 모델 목록이 없습니다. 터미널에서 /model을 실행하세요.' : null,
+        emptyNote: !info.claude && ctl.running
+            ? '${info.agent == 'pi' ? 'pi' : 'Codex'} 모델 목록이 없습니다. 터미널에서 /model을 실행하세요.'
+            : null,
       ),
     );
     if (!mounted || selected == null) return;
@@ -1505,6 +1528,12 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             if (info?.tasks.isNotEmpty ?? false) menuItem('tasks', '백그라운드 작업'),
             if (info != null && widget.conn.canShare)
               menuItem('share', '공유…', checked: widget.conn.sharesOf(info.id).isNotEmpty),
+            // The owner's alone (session.convert), once there is a conversation.
+            if (info != null &&
+                !ctl.fresh &&
+                !widget.conn.isGuest &&
+                convertTargets(widget.conn.agents, info.agent).isNotEmpty)
+              menuItem('convert', '다른 에이전트로 이어가기…', enabled: widget.conn.connected),
             if (info != null && _canPickAccount(info))
               menuItem('account', 'Claude 계정…', enabled: widget.conn.connected),
             menuItem('rename', '이름 바꾸기'),
@@ -1991,7 +2020,8 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
         itemBuilder: (context) => [
           // The agent's models, where it lists them (Codex): a phone has no
           // room for the header's model pill.
-          if (models.isNotEmpty) ...[
+          // Some providers list hundreds: those are picked from the dialog.
+          if (models.isNotEmpty && models.length <= 20) ...[
             const PopupMenuItem(enabled: false, height: 28, child: Text('모델', style: TextStyle(fontSize: 11))),
             for (final m in models)
               PopupMenuItem(
@@ -2127,10 +2157,10 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
       });
       return true;
     });
-    // Claude Code and Codex switch at once; the others take it at their
+    // Claude Code, Codex and pi switch at once; the others take it at their
     // next start.
     final now = ctl.info;
-    if (ok == true && mounted && now != null && ctl.running && !now.claude && now.agent != 'codex') {
+    if (ok == true && mounted && now != null && ctl.running && !now.claude && !const {'codex', 'pi'}.contains(now.agent)) {
       showToast(context, '다음에 ${josa(_agentShort, '을', '를')} 실행할 때부터 적용됩니다');
     }
   }
@@ -3358,6 +3388,8 @@ class _UploadChip extends StatelessWidget {
 /// The effort levels' names and what each is for.
 const effortLabels = {
   'auto': ('자동', '모델이 알아서 정합니다'),
+  'off': ('끔', '생각 없이 바로 답합니다'),
+  'minimal': ('최소', ''),
   'low': ('낮음', '빠르게, 간단한 일에'),
   'medium': ('보통', ''),
   'high': ('높음', '더 깊이 생각합니다'),

@@ -75,6 +75,17 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 		// default).
 		args = []string{"resume", "--last"}
 	}
+	if a.ID == agents.Pi && m.self != "" && m.cfg != nil {
+		link := hooks.Link{Socket: m.cfg.SocketPath(), Session: s.ID, Token: l.token}
+		if s.Docker {
+			link.Socket = m.hookSocket()
+		}
+		ext, err := hooks.WritePiExtension(filepath.Join(m.cfg.SessionsDir(), s.ID), m.self, link)
+		if err != nil {
+			return err
+		}
+		args = append(args, piArgs(s, ext)...)
+	}
 	if s.Effort != "" && a.ID == "codex" {
 		args = append(args, "-c", "model_reasoning_effort="+s.Effort)
 	}
@@ -117,7 +128,9 @@ func (m *Manager) launchAgent(s store.Session, firstPrompt string) error {
 	spec := claude.Spec{Path: path, Args: args, Dir: dir}
 	if s.Docker {
 		link := hooks.Link{Socket: m.hookSocket(), Session: s.ID, Token: l.token}
-		if a.ID == "codex" {
+		if a.ID == agents.Pi {
+			spec, err = m.sailPi(s, dir, link, path, args)
+		} else if a.ID == "codex" {
 			spec, err = m.sailCodex(s, dir, link, path, args)
 		} else {
 			spec, err = m.sailAgent(s, dir, link, path, args)
@@ -280,13 +293,16 @@ func (l *live) startAgent(proc *claude.Process, firstPrompt string) {
 		l.watchAgentScreenLocked(snap)
 	}
 	l.mu.Unlock()
+	// Pi's extension names its file (pihooks.go).
 	if agents.HasTranscript(l.agent.ID) {
 		l.mu.Lock()
 		if l.transcript != "" {
 			l.startTailLocked()
 		}
 		l.mu.Unlock()
-		go l.findAgentTranscript()
+		if l.agent.ID != agents.Pi {
+			go l.findAgentTranscript()
+		}
 	}
 	if l.agent.ID == "codex" {
 		go l.watchCodex()
@@ -410,12 +426,16 @@ func (l *live) checkAgentScreen() {
 	}
 	screen := l.term.String()
 	osc := l.osc
+	piHooked := l.piHooked
 	l.mu.Unlock()
 	if settled {
 		l.markReady()
 		if l.agent.ID == "codex" {
 			l.codexFromFooter(screen)
 		}
+	}
+	if piHooked {
+		return // its extension tells its state
 	}
 	state := proto.StateIdle
 	switch {
@@ -598,7 +618,10 @@ func (l *live) agentInput(text string) error {
 		}
 		return err
 	}
-	l.setState(proto.StateWorking, false)
+	// A command or "!" line of pi's starts no turn: nothing would end it.
+	if l.agent.ID != agents.Pi || !strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "!") {
+		l.setState(proto.StateWorking, false)
+	}
 	return nil
 }
 
@@ -632,6 +655,9 @@ func (m *Manager) SetAgent(id, agent string) (proto.SessionInfo, error) {
 	}); err != nil {
 		return proto.SessionInfo{}, err
 	}
+	if agent == agents.Pi {
+		agents.LoadPiModels() // for the pickers
+	}
 	return m.notifyState(id)
 }
 
@@ -647,7 +673,8 @@ func (m *Manager) SetEffort(id, effort string) (proto.SessionInfo, error) {
 		return proto.SessionInfo{}, ErrNotFound
 	}
 	ultracode := effort == "ultracode on" || effort == "ultracode off"
-	if !efforts[effort] && !ultracode {
+	piOnly := s.Agent == agents.Pi && (effort == "off" || effort == "minimal")
+	if !efforts[effort] && !ultracode && !piOnly {
 		return proto.SessionInfo{}, fmt.Errorf("unknown effort %q", effort)
 	}
 	l := m.get(id)
@@ -671,6 +698,10 @@ func (m *Manager) SetEffort(id, effort string) (proto.SessionInfo, error) {
 	switch {
 	case l != nil && claudeCode:
 		if err := l.input("/effort " + effort); err != nil {
+			return proto.SessionInfo{}, err
+		}
+	case l != nil && s.Agent == agents.Pi && effort != "auto":
+		if err := l.piSetEffort(effort); err != nil {
 			return proto.SessionInfo{}, err
 		}
 	case l != nil && s.Agent == "codex":
@@ -731,6 +762,15 @@ func (m *Manager) SetModel(id, model, effort string) (proto.SessionInfo, error) 
 	case s.Agent == "codex":
 		if stored, err = l.codexSetModel(model, effort, s.Model, s.Effort); err != nil {
 			return proto.SessionInfo{}, err
+		}
+	case s.Agent == agents.Pi:
+		if err := l.piSetModel(model); err != nil {
+			return proto.SessionInfo{}, err
+		}
+		if effort != "" && effort != "auto" {
+			if err := l.piSetEffort(effort); err != nil {
+				return proto.SessionInfo{}, err
+			}
 		}
 	case claudeCode:
 		if err := l.input("/model " + model); err != nil {

@@ -32,6 +32,18 @@ func (l *live) checkStream() {
 	cols, rows := l.proc.Size()
 	l.mu.Lock()
 	l.streamTimer = nil
+	if l.agent.ID == agents.Pi {
+		// Pi's extension tells the reply (pihooks.go), not its screen.
+		changed := l.streaming.Text != "" && (l.state != proto.StateWorking || claude.SettledIn(l.streaming, l.lastText))
+		if changed {
+			l.streaming = claude.Streaming{}
+		}
+		l.mu.Unlock()
+		if changed {
+			l.broadcastNow()
+		}
+		return
+	}
 	if c, r := l.term.Size(); c != cols || r != rows {
 		l.term.Resize(cols, rows)
 	}

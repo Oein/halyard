@@ -127,9 +127,14 @@ type live struct {
 	// told.
 	codexTurns bool
 	codexEnded map[string]bool
-	codexHooks bool      // Codex runs sailboat's hooks (codexhooks.go)
-	errAlertAt time.Time // when Codex's last error was alerted (codexErrorAlert)
-	tty        ttyIO     // what keys go to: the process, or a test's fake
+	codexHooks bool // Codex runs sailboat's hooks (codexhooks.go)
+	// Pi's extension reported in, and what it says pi is on (pihooks.go).
+	piHooked                  bool
+	piModel, piEffort, piWant string
+	piCommands                []proto.SlashCommand // nil until told
+	piRewound                 string               // the prompt pi last rewound to before
+	errAlertAt                time.Time            // when Codex's last error was alerted (codexErrorAlert)
+	tty                       ttyIO                // what keys go to: the process, or a test's fake
 
 	stateTimer *time.Timer
 	lastState  time.Time
@@ -688,6 +693,9 @@ func (l *live) markReady() {
 func (l *live) hook(ctx context.Context, event string, p hooks.Payload, raw json.RawMessage) []byte {
 	if l.agent.ID == "codex" {
 		return l.codexHook(ctx, event, p)
+	}
+	if l.agent.ID == agents.Pi {
+		return l.piHook(ctx, event, p)
 	}
 	switch event {
 	case "SessionStart":
@@ -1307,6 +1315,10 @@ func (l *live) info(s store.Session) proto.SessionInfo {
 			info.Effort = "auto"
 		}
 		info.Efforts = codexEfforts(l.codex.Model)
+	}
+	if l.agent.ID == agents.Pi && l.piModel != "" {
+		info.Model, info.Effort = l.piModel, l.piEffort
+		info.Efforts = piEfforts(l.piModel)
 	}
 	switch l.agent.ID {
 	case "", agents.Claude:

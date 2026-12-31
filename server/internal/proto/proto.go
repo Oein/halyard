@@ -853,6 +853,13 @@ type SessionSetAgentParams struct {
 	Agent string `json:"agent"`
 }
 
+// SessionConvertParams (session.convert) makes a new session of Agent
+// ("claude", "codex" or "pi") that goes on with session ID's conversation.
+type SessionConvertParams struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+}
+
 type SessionSetWorktreeParams struct {
 	ID string `json:"id"`
 	On bool   `json:"on"`

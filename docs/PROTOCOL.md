@@ -96,6 +96,7 @@ Go: `server/internal/proto`, `server/internal/secure` · Dart: `client/lib/core/
 | `session.setWorktree` | `{id, on}` | `SessionInfo`. 시작 전(`new`) 세션의 worktree 사용 여부 (`wantWorktree`) |
 | `session.setMode` | `{id, mode}` | `{}`. `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions` 중 하나. 화면 하단 표시가 그 모드가 될 때까지 Shift+Tab을 보냄. `new` 세션이면 그 모드로 시작하도록 저장만 함 |
 | `session.import` | `{projectId, claudeSessionId}` | `SessionInfo`. history에 있는 세션을 가져옴. 이미 있는 세션이면 그 세션이고, 보관함에 있었으면 꺼냄 |
+| `session.convert` | `{id, agent}` | `SessionInfo`. 세션의 대화를 다른 에이전트(`claude`·`codex`·`pi`)의 새 세션으로 옮김. 원본 세션과 transcript는 읽기만 함. 새 세션은 같은 프로젝트·폴더·worktree·Docker 모드를 쓰고 실행 중이 아닌 상태(`exited`)로 만들어지며, `session.resume`이 변환한 파일을 이어서 띄운다. 원본은 `claude`·`codex`·`pi`·`antigravity`. 지금 갈래만 옮기고(압축된 대화는 마지막 요약부터), 사용자·에이전트의 글, 생각(서명은 버림. pi는 thinking 블록, 나머지는 `<thinking>…</thinking>` 글), 도구 호출과 결과를 담는다. 대상에 같은 도구가 없는 호출은 글이 되고, 첨부 이미지는 빠진다. 서버 주인만 (손님은 `forbidden`). 오류: 같은 에이전트, 지원하지 않는 에이전트, 설치되지 않은 에이전트, 옮길 대화가 없으면 `bad_request` |
 | `session.resume` | `{id}` | `SessionInfo` (`claude --resume`으로 실행) |
 | `session.kill` | `{id}` | `{}` |
 | `session.sendNow` | `{id}` | `{}`. 작업 중에 대기열에 들어간 메시지를 바로 보냄(Claude Code의 Ctrl+X Ctrl+S): 진행 중인 턴은 거기서 끊긴다. `working`일 때만 |

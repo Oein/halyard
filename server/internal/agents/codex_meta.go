@@ -35,6 +35,11 @@ import (
 //
 // Every line has an "ordinal", continuous across a thread's segments.
 
+// ConvertedOriginator is the originator of a rollout sailboat wrote from
+// another agent's conversation (package convert): not a thread a running
+// Codex began.
+const ConvertedOriginator = "sailboat_convert"
+
 // CodexMeta is what a rollout's session_meta tells.
 type CodexMeta struct {
 	ID             string
@@ -42,6 +47,7 @@ type CodexMeta struct {
 	Cwd            string
 	ThreadSource   string // "user", "subagent"
 	ParentThreadID string
+	Originator     string
 	// Subagent: a thread a subagent runs in.
 	Subagent bool
 	// HistoryBase is a rewind segment's base; nil for a thread's first
@@ -73,6 +79,7 @@ func ReadCodexMeta(path string) (CodexMeta, bool) {
 			Cwd            string          `json:"cwd"`
 			Source         json.RawMessage `json:"source"` // "cli", or {"subagent": …}
 			ThreadSource   string          `json:"thread_source"`
+			Originator     string          `json:"originator"`
 			ParentThreadID string          `json:"parent_thread_id"`
 			Nickname       string          `json:"agent_nickname"`
 			AgentPath      string          `json:"agent_path"`
@@ -91,7 +98,7 @@ func ReadCodexMeta(path string) (CodexMeta, bool) {
 	}
 	p := l.Payload
 	m := CodexMeta{
-		ID: p.ID, SessionID: p.SessionID, Cwd: p.Cwd, ThreadSource: p.ThreadSource, ParentThreadID: p.ParentThreadID,
+		ID: p.ID, SessionID: p.SessionID, Cwd: p.Cwd, ThreadSource: p.ThreadSource, ParentThreadID: p.ParentThreadID, Originator: p.Originator,
 		HistoryStart: p.HistoryStart, Nickname: p.Nickname, AgentPath: p.AgentPath, HistoryMode: p.HistoryMode,
 	}
 	if m.ID == "" {

@@ -675,6 +675,29 @@ const (
 	caScript = `for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do [ -e "$f" ] && exec "$@"; done; SSL_CERT_FILE=` + hostCA + ` exec "$@"`
 )
 
+// sailPi is sailAgent for pi, with what sailboat needs of it: its config
+// folder, where its login and conversations are, and sailboat's extension.
+// The image has to have pi installed.
+func (m *Manager) sailPi(s store.Session, cwd string, link hooks.Link, path string, args []string) (claude.Spec, error) {
+	dir := filepath.Join(m.cfg.SessionsDir(), s.ID)
+	home := os.Getenv("PI_CODING_AGENT_DIR")
+	if home == "" {
+		user, err := os.UserHomeDir()
+		if err != nil {
+			return claude.Spec{}, err
+		}
+		home = filepath.Join(user, ".pi", "agent")
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return claude.Spec{}, err
+	}
+	return m.sailRun(s, dir, link, sailRun{
+		dir: cwd, cmd: append([]string{filepath.Base(path)}, args...),
+		mounts: []sail.Mount{same(home, false), same(filepath.Join(dir, "pi"), true)},
+		env:    []string{"PI_CODING_AGENT_DIR=" + home},
+	})
+}
+
 // sailAgent is sailSession for an agent sailboat knows only by its
 // command: this machine's executable, mounted, when it is one that runs
 // as it is; otherwise the command by its name, which the image then has

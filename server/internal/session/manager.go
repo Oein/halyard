@@ -506,6 +506,11 @@ func baseInfo(s store.Session) proto.SessionInfo {
 		info.Models = codexModelChoices()
 		info.Efforts = codexEfforts(s.Model)
 	}
+	if s.Agent == agents.Pi {
+		info.Models = agents.PiModels()
+		info.Efforts = piEfforts(s.Model)
+		info.Effort = s.Effort
+	}
 	return info
 }
 
@@ -848,10 +853,17 @@ func (m *Manager) Delete(id string) error {
 		l.proc.Stop()
 		<-l.gone
 	}
+	// A converted session works in its source's folder: what another
+	// session still uses stays.
+	shared := m.folderShared(s)
 	if s.Scratch() {
-		m.removeScratch(s)
+		if shared {
+			removeScratchTranscript(s)
+		} else {
+			m.removeScratch(s)
+		}
 	}
-	if s.WorktreePath != "" {
+	if s.WorktreePath != "" && !shared {
 		m.removeWorktree(s)
 	}
 	if s.Docker {
@@ -886,6 +898,21 @@ func (m *Manager) removeScratch(s store.Session) {
 			_ = os.RemoveAll(s.Cwd)
 		}
 	}
+	removeScratchTranscript(s)
+}
+
+// folderShared tells whether another session works in s's folder or
+// worktree.
+func (m *Manager) folderShared(s store.Session) bool {
+	for _, o := range m.store.Sessions() {
+		if o.ID != s.ID && (o.Cwd == s.Cwd || s.WorktreePath != "" && (o.Cwd == s.WorktreePath || o.WorktreePath == s.WorktreePath)) {
+			return true
+		}
+	}
+	return false
+}
+
+func removeScratchTranscript(s store.Session) {
 	tdir := filepath.Dir(claude.FindTranscript(s.Cwd, s.ClaudeID))
 	_ = os.Remove(filepath.Join(tdir, s.ClaudeID+".jsonl"))
 	_ = os.RemoveAll(filepath.Join(tdir, s.ClaudeID))
@@ -968,6 +995,14 @@ func (m *Manager) Commands(id string) ([]proto.SlashCommand, error) {
 		return nil, ErrNotFound
 	}
 	switch s.Agent {
+	case agents.Pi:
+		var told []proto.SlashCommand
+		if l := m.get(id); l != nil {
+			l.mu.Lock()
+			told = l.piCommands
+			l.mu.Unlock()
+		}
+		return agents.PiCommands(s.Cwd, told), nil
 	case "", agents.Claude:
 		return claude.Commands(s.Cwd), nil
 	case "codex":
@@ -1062,6 +1097,9 @@ func (m *Manager) Promote(p proto.SessionPromoteParams) (proto.SessionInfo, erro
 	}
 	if m.get(p.ID) != nil {
 		return proto.SessionInfo{}, ErrRunning
+	}
+	if m.folderShared(s) {
+		return proto.SessionInfo{}, errors.New("변환한 세션과 폴더를 함께 쓰고 있어 프로젝트로 옮길 수 없습니다. 다른 세션을 먼저 삭제하세요")
 	}
 	name := strings.TrimSpace(p.Name)
 	if name == "" || strings.ContainsAny(name, `/\`) {

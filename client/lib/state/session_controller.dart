@@ -423,9 +423,11 @@ class SessionController extends ChangeNotifier {
   List<SlashCommand>? _commands;
   String? _commandsFor;
 
-  /// What the slash commands depend on: the agent (each has its own) and,
-  /// for Codex, the model (its service tiers, /fast).
-  String get commandsKey => '${info?.agent ?? ''}|${info?.agent == 'codex' ? info?.model ?? '' : ''}';
+  /// What the slash commands depend on: the agent (each has its own), for
+  /// Codex the model (its service tiers, /fast), and for pi whether it runs
+  /// (only then does it tell its skills and extensions' commands).
+  String get commandsKey =>
+      '${info?.agent ?? ''}|${info?.agent == 'codex' ? info?.model ?? '' : ''}${info?.agent == 'pi' ? info?.running : ''}';
 
   /// Slash commands for this session: Claude Code's own, then the
   /// project's and the user's custom commands and skills; Codex's own for

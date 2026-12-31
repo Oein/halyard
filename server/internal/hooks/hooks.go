@@ -18,6 +18,7 @@ import (
 
 	"remotecl/server/internal/config"
 	"remotecl/server/internal/ipc"
+	"remotecl/server/internal/proto"
 )
 
 // Environment passed to claude and inherited by its hooks.
@@ -275,22 +276,26 @@ func readAllStdin() ([]byte, error) {
 
 // Payload fields sailboat reads from hook input.
 type Payload struct {
-	SessionID        string            `json:"session_id"`
-	TranscriptPath   string            `json:"transcript_path"`
-	Cwd              string            `json:"cwd"`
-	HookEventName    string            `json:"hook_event_name"`
-	Source           string            `json:"source"`
-	Model            string            `json:"model"`
-	PermissionMode   string            `json:"permission_mode"`
-	Prompt           string            `json:"prompt"`
-	ToolName         string            `json:"tool_name"`
-	ToolInput        json.RawMessage   `json:"tool_input"`
-	ToolUseID        string            `json:"tool_use_id"`
-	Suggestions      []json.RawMessage `json:"permission_suggestions"`
-	Message          string            `json:"message"`
-	NotificationType string            `json:"notification_type"`
-	Error            string            `json:"error"`
-	Trigger          string            `json:"trigger"` // PreCompact, PostCompact: manual or auto
+	SessionID        string               `json:"session_id"`
+	TranscriptPath   string               `json:"transcript_path"`
+	Cwd              string               `json:"cwd"`
+	HookEventName    string               `json:"hook_event_name"`
+	Source           string               `json:"source"`
+	Model            string               `json:"model"`
+	PermissionMode   string               `json:"permission_mode"`
+	Prompt           string               `json:"prompt"`
+	ToolName         string               `json:"tool_name"`
+	ToolInput        json.RawMessage      `json:"tool_input"`
+	ToolUseID        string               `json:"tool_use_id"`
+	Suggestions      []json.RawMessage    `json:"permission_suggestions"`
+	Message          string               `json:"message"`
+	NotificationType string               `json:"notification_type"`
+	Error            string               `json:"error"`
+	Trigger          string               `json:"trigger"`        // PreCompact, PostCompact: manual or auto
+	ThinkingLevel    string               `json:"thinking_level"` // pi's extension (pi.go)
+	Status           json.RawMessage      `json:"status"`         // pi's extension: a statusline payload
+	Models           []proto.ModelChoice  `json:"models"`         // pi's extension
+	Commands         []proto.SlashCommand `json:"commands"`       // pi's extension
 	// LastAssistantMessage is the turn's reply, in Stop (newer Claude Code).
 	LastAssistantMessage string `json:"last_assistant_message"`
 }

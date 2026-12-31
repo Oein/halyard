@@ -16,12 +16,12 @@ import (
 	"remotecl/server/internal/proto"
 )
 
-// Codex and Antigravity keep their conversations as JSONL files, which
+// Codex, Antigravity and pi (pi.go) keep their conversations as JSONL files, which
 // sailboat reads into the same events as Claude Code's transcripts, for the
 // app's chat. The formats follow Orca's readers of them.
 
 // HasTranscript tells the agents whose conversations sailboat can read.
-func HasTranscript(id string) bool { return id == "codex" || id == "antigravity" }
+func HasTranscript(id string) bool { return id == "codex" || id == "antigravity" || id == Pi }
 
 // NewParser returns a reader of agent id's transcript lines, or nil.
 func NewParser(id string) interface{ Parse([]byte) []proto.Event } {
@@ -30,6 +30,8 @@ func NewParser(id string) interface{ Parse([]byte) []proto.Event } {
 		return &CodexParser{}
 	case "antigravity":
 		return &AntigravityParser{}
+	case Pi:
+		return &PiParser{}
 	}
 	return nil
 }
@@ -40,6 +42,8 @@ func TranscriptPath(id, session string) string {
 		return ""
 	}
 	switch id {
+	case Pi:
+		return piTranscript(session)
 	case "codex":
 		// The thread's newest file: a rewind goes on in a segment of its
 		// own (codex_meta.go).
@@ -77,7 +81,7 @@ func FindNew(id, cwd string, since time.Time) (session, path string) {
 			// The thread the user began: not a subagent's (in the same
 			// folder, with an id of its own), nor a rewind's segment.
 			m, ok := ReadCodexMeta(p)
-			if ok && m.ID != "" && !m.Subagent && m.HistoryBase == nil && filepath.Clean(m.Cwd) == filepath.Clean(cwd) {
+			if ok && m.ID != "" && !m.Subagent && m.HistoryBase == nil && m.Originator != ConvertedOriginator && filepath.Clean(m.Cwd) == filepath.Clean(cwd) {
 				return m.ID, p
 			}
 		}
