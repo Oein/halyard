@@ -319,13 +319,20 @@ void main() {
     };
     final notices = NoticeStore();
     addTearDown(notices.dispose);
+    final showFiles = ValueNotifier(true);
+    addTearDown(showFiles.dispose);
     addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
     await tester.pumpWidget(
       NoticeScope(
         store: notices,
         child: MaterialApp(
           theme: buildTheme(Brightness.dark),
-          home: FilesScreen(conn: conn, root: '/srv/app', title: 'app'),
+          home: ValueListenableBuilder(
+            valueListenable: showFiles,
+            builder: (context, visible, _) => visible
+                ? FilesScreen(conn: conn, root: '/srv/app', title: 'app')
+                : const SizedBox(),
+          ),
         ),
       ),
     );
@@ -342,6 +349,9 @@ void main() {
 
     // The rest arrives with the app out of sight: the notification that
     // was kept up goes, and one that stays tells what came of it.
+    showFiles.value = false;
+    await _settle(tester);
+    expect(notices.entries.any((entry) => entry.value.progress != null), isTrue);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -350,17 +360,25 @@ void main() {
     expect(saved, {'big.bin': data.length});
     expect(system.log.skip(2), ['end', 'tell big.bin | 다운로드 폴더에 저장했습니다 · 1.0 MB']);
 
-    // A file of one piece is there before a notification could tell of it;
-    // and in front the app says what came of it itself.
+    // Small downloads also post a completion notification in the foreground.
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    showFiles.value = true;
+    await _settle(tester);
     system.log.clear();
     await tester.pump(const Duration(seconds: 4));
     await tester.tap(find.byTooltip('내려받기').last);
     await _settle(tester);
     expect(saved.keys, ['big.bin', 'small.txt']);
-    expect(system.log, isEmpty);
+    expect(system.log.first, 'show small.txt 내려받는 중 | 4 B | ?');
+    expect(system.log[system.log.length - 2], 'end');
+    expect(system.log.last, startsWith('tell small.txt | 다운로드 폴더에 저장했습니다'));
+    await tester.pumpWidget(NoticeScope(store: notices, child: const SizedBox()));
+    expect(notices.entries.map((entry) => entry.value.text), containsAll([
+      '다운로드 폴더에 저장했습니다: big.bin',
+      '다운로드 폴더에 저장했습니다: small.txt',
+    ]));
   });
 
   testWidgets('files: an upload goes on after the page is left, and tells what came of it', (tester) async {

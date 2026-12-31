@@ -331,13 +331,16 @@ class BrowserView extends StatelessWidget {
   /// In a tab: closes it (a page pushed over the app has its own back).
   final VoidCallback? onClose;
 
+  /// A tab already sits under the window's title bar; a page of its own not.
+  PreferredSizeWidget _framed(PreferredSizeWidget bar) => onClose == null ? belowTitleBar(bar) : bar;
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return ListenableBuilder(
       listenable: page,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(
+        appBar: _framed(AppBar(
           toolbarHeight: 44,
           titleSpacing: 0,
           automaticallyImplyLeading: onClose == null,
@@ -377,7 +380,7 @@ class BrowserView extends StatelessWidget {
                   child: LinearProgressIndicator(value: page.progress / 100, minHeight: 2),
                 )
               : null,
-        ),
+        )),
         body: page.error != null
             ? EmptyState(
                 icon: Icons.cloud_off_outlined,

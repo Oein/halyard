@@ -854,7 +854,7 @@ class _HomeScreenState extends State<HomeScreen> {
         // Nothing here takes text: the keyboard (a dialog's) goes over the
         // list rather than squeezing the banner and the sidebar's footers.
         resizeToAvoidBottomInset: false,
-        appBar: _phoneBar(context),
+        appBar: belowTitleBar(_phoneBar(context)),
         body: Column(
           children: [
             if (conn.status != LinkStatus.connected) _StatusBanner(conn: conn),

@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
@@ -172,22 +171,30 @@ int? previewLimitOf(ServerConn conn) => conn.info?.previewLimit ?? ServerInfo.de
 
 /// Saves a complete server file, including files above the preview limit.
 Future<void> saveServerFile(BuildContext context, ServerConn conn, String path, String name, {String? session}) async {
+  final notices = NoticeScope.maybeOf(context);
   final got = await withProgressToast<Downloaded>(
     context,
     '$name 내려받는 중',
     (progress) => conn.download(path, progress: progress, session: session),
+    backgroundDownload: name,
   );
   try {
     final file = got.file;
     if (file == null) {
-      if (context.mounted) await savePreviewBytes(context, name, got.bytes!);
+      await savePreviewBytes(context.mounted ? context : null, name, got.bytes!, notices: notices);
       return;
     }
     final saved = await Downloads.saveFile(name, file);
     if (saved == null) {
-      await FilePicker.saveFile(fileName: Downloads.safeName(name), bytes: await got.read());
-    } else if (context.mounted) {
-      showToast(context, '${Downloads.folderName}에 저장했습니다 · ${saved.name}');
+      await Downloads.saveWithPicker(name, await got.read());
+    } else {
+      final message = '${Downloads.folderName}에 저장했습니다 · ${saved.name}';
+      if (context.mounted) {
+        showToast(context, message);
+        await Downloads.shareSaved(saved.contentUri);
+      } else {
+        notices?.add(AppNotice(message, kind: NoticeKind.transfer));
+      }
     }
   } finally {
     await got.discard();
@@ -232,6 +239,7 @@ Future<File> _downloadCopy(
     context,
     '$name 내려받는 중',
     (progress) => conn.download(path, progress: progress, session: session),
+    backgroundDownload: name,
   );
   try {
     final dir = await Directory.systemTemp.createTemp('halyard-file-');

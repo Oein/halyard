@@ -66,9 +66,9 @@ class BackgroundTransfer {
   }
 
   /// Takes the notification down. What came of the transfer, as [title]
-  /// and [body], is told in a notification of its own when the app is not
-  /// in front: in front, the app says it itself.
-  Future<void> end({String? title, String? body}) async {
+  /// and [body], is posted when the app is away or when
+  /// [notifyInForeground] also requests a notification in the foreground.
+  Future<void> end({String? title, String? body, bool notifyInForeground = false}) async {
     if (_ended) return;
     _ended = true;
     final n = Notifications.instance;
@@ -82,6 +82,6 @@ class BackgroundTransfer {
         await _ios.invokeMethod<void>('end').catchError(_ignore);
       }
     }
-    if (_shown && away && title != null && body != null) await n.tellTransfer(title: title, body: body);
+    if (_shown && (away || notifyInForeground) && title != null && body != null) await n.tellTransfer(title: title, body: body);
   }
 }

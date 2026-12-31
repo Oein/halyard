@@ -1425,6 +1425,11 @@ void main() {
   testWidgets('the composer allows typing during uploads and sends only after they finish', (
     tester,
   ) async {
+    // The narrow layout on a desktop host draws the window's title bar.
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('window_manager'),
+      (call) async => call.method == 'isMaximized' ? false : null,
+    );
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('up')))!;
     final file = File('${dir.path}/shot.png');

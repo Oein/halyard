@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../core/models.dart';
 import '../core/transfer.dart';
+import '../platform/background_transfer.dart';
 import '../platform/ios_drop.dart';
 import '../state/notices.dart';
 import 'theme.dart';
@@ -609,6 +610,7 @@ Future<T> withProgressToast<T>(
   String label,
   Future<T> Function(void Function(TransferProgress at) progress) run, {
   Duration after = const Duration(seconds: 1),
+  String? backgroundDownload,
 }) async {
   final notices = context.mounted ? NoticeScope.maybeOf(context) : null;
   final overlay = context.mounted ? Overlay.maybeOf(context, rootOverlay: true) : null;
@@ -616,8 +618,13 @@ Future<T> withProgressToast<T>(
   final key = Object();
   AppNotice? notice;
   TopToast? toast;
+  final transfer = backgroundDownload == null ? null : BackgroundTransfer.start(label);
+  var completed = false;
+  if (backgroundDownload != null && notices != null) {
+    notices.add(notice = AppNotice(label, progress: done, kind: NoticeKind.transfer), key: key);
+  }
   final timer = Timer(after, () {
-    if (notices != null) notices.add(notice = AppNotice(label, progress: done), key: key);
+    if (notices != null && notice == null) notices.add(notice = AppNotice(label, progress: done), key: key);
     if (overlay != null && overlay.mounted) {
       toast = TopToast.show(
         overlay,
@@ -627,8 +634,23 @@ Future<T> withProgressToast<T>(
     }
   });
   try {
-    return await run((v) => done.value = v);
+    final value = await run((v) {
+      done.value = v;
+      transfer?.update(v);
+    });
+    completed = true;
+    return value;
+  } catch (error) {
+    if (backgroundDownload != null && !context.mounted) {
+      notices?.add(AppNotice('$label\n$error', kind: NoticeKind.error));
+    }
+    rethrow;
   } finally {
+    unawaited(transfer?.end(
+      title: backgroundDownload,
+      body: completed ? '내려받았습니다' : '내려받지 못했습니다',
+      notifyInForeground: true,
+    ));
     timer.cancel();
     toast?.close();
     // What came of it is the caller's to tell; the progress is over.

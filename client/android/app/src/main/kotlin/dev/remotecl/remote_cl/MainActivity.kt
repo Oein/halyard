@@ -1,8 +1,10 @@
 package dev.remotecl.remote_cl
 
 import android.annotation.TargetApi
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -39,6 +41,23 @@ class MainActivity : FlutterActivity() {
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "remote_cl/downloads")
             .setMethodCallHandler { call, result ->
+                if (call.method == "share") {
+                    try {
+                        val uri = Uri.parse(call.argument<String>("uri")!!)
+                        val mime = contentResolver.getType(uri)
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = mime?.takeUnless { it == "application/octet-stream" } ?: "*/*"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            clipData = ClipData.newRawUri(null, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(send, null))
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("share", e.message ?: e.toString(), null)
+                    }
+                    return@setMethodCallHandler
+                }
                 // "save" takes the bytes themselves; "saveFile" the path of
                 // a file of the app's own, copied stream to stream: a large
                 // download does not fit in memory, let alone twice.
@@ -80,7 +99,7 @@ class MainActivity : FlutterActivity() {
     // returning the name it got there (MediaStore renames what is already
     // taken).
     @TargetApi(Build.VERSION_CODES.Q)
-    private fun saveToDownloads(name: String, write: (OutputStream) -> Unit): String {
+    private fun saveToDownloads(name: String, write: (OutputStream) -> Unit): Map<String, String> {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
@@ -107,9 +126,9 @@ class MainActivity : FlutterActivity() {
             contentResolver.delete(uri, null, null)
             throw e
         }
-        contentResolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) return it.getString(0) ?: name
+        val savedName = contentResolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
         }
-        return name
+        return mapOf("name" to (savedName ?: name), "uri" to uri.toString())
     }
 }

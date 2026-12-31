@@ -542,6 +542,22 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
   }
 }
 
+/// [bar] for a page that covers the whole window: on a desktop the window has
+/// no system title bar, so the app's goes above it, keeping [bar]'s buttons
+/// clear of the macOS window buttons.
+PreferredSizeWidget belowTitleBar(PreferredSizeWidget bar) {
+  if (!isDesktop) return bar;
+  return PreferredSize(
+    preferredSize: Size.fromHeight(titleBarHeight + bar.preferredSize.height),
+    child: Column(
+      children: [
+        const TitleBar(),
+        Expanded(child: bar),
+      ],
+    ),
+  );
+}
+
 /// Opens [child] as an in-window panel, the desktop way to show what a
 /// phone shows as a full-screen page.
 Future<T?> showPanel<T>(BuildContext context, Widget child, {double width = 760, double height = 640}) {

@@ -2,7 +2,6 @@
 // and upload files into the folder being shown.
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -292,9 +291,7 @@ class _FilesScreenState extends State<FilesScreen> {
   Future<void> _download(FsEntry e) async {
     final label = '${e.name} 내려받는 중';
     final notices = NoticeScope.maybeOf(context);
-    // A file of more than one piece takes a while: Android shows it in the
-    // notifications too, and keeps at it while the app is not in front.
-    final shown = e.size > transferPiece ? BackgroundTransfer.start(label, size: e.size) : null;
+    final shown = BackgroundTransfer.start(label, size: e.size);
     Downloaded? got;
     SavedDownload? saved;
     try {
@@ -325,6 +322,7 @@ class _FilesScreenState extends State<FilesScreen> {
       unawaited(
         shown?.end(
           title: e.name,
+          notifyInForeground: true,
           body: saved != null
               ? '${Downloads.folderName}에 저장했습니다 · ${formatSize(got!.length)}'
               : got == null
@@ -334,7 +332,10 @@ class _FilesScreenState extends State<FilesScreen> {
       );
     }
     final file = got;
-    if (file == null) return;
+    if (file == null) {
+      if (!mounted) notices?.add(AppNotice('${e.name}을 내려받지 못했습니다', kind: NoticeKind.error));
+      return;
+    }
     if (saved != null) {
       final said = '${Downloads.folderName}에 저장했습니다: ${saved.name}';
       final reveal = saved.path == null ? null : () => Downloads.reveal(saved!);
@@ -343,12 +344,13 @@ class _FilesScreenState extends State<FilesScreen> {
       } else {
         notices?.add(AppNotice(said, actionLabel: reveal == null ? null : '폴더에서 보기', onAction: reveal));
       }
+      if (mounted) await guard(context, () => Downloads.shareSaved(saved!.contentUri));
       return;
     }
     Future<bool> ask() async {
-      final picked = await FilePicker.saveFile(fileName: e.name, bytes: await file.read());
-      if (picked != null) await file.discard();
-      return picked != null;
+      final saved = await Downloads.saveWithPicker(e.name, await file.read());
+      if (saved) await file.discard();
+      return saved;
     }
 
     if (!mounted) {

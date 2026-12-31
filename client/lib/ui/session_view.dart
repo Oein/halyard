@@ -1009,7 +1009,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
                   );
             return Scaffold(
               backgroundColor: p.bg,
-              appBar: widget.embedded ? null : _phoneBar(context, info),
+              appBar: widget.embedded ? null : belowTitleBar(_phoneBar(context, info)),
               body: LayoutBuilder(
                 builder: (context, view) => Column(
                   children: [

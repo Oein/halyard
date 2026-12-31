@@ -84,7 +84,7 @@ class PluginNotifications extends Notifications {
         settings: InitializationSettings(
           // White on transparent: Android draws the small icon from its
           // alpha only. Kept from resource shrinking by res/raw/keep.xml.
-          android: const AndroidInitializationSettings('@drawable/ic_stat_halyard'),
+          android: const AndroidInitializationSettings('ic_stat_halyard'),
           // Asked for by requestPermission instead, below.
           macOS: const DarwinInitializationSettings(
             requestAlertPermission: false,

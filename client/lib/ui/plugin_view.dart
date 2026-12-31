@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../state/server_conn.dart';
 import 'widgets.dart';
+import 'desktop_chrome.dart';
 
 typedef _Json = Map<String, dynamic>;
 
@@ -44,7 +45,7 @@ class PluginView {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => Scaffold(
-          appBar: AppBar(title: Text(title)),
+          appBar: belowTitleBar(AppBar(title: Text(title))),
           body: SafeArea(
             child: PluginPanel(view: this, conn: conn, scope: scope),
           ),

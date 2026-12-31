@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
@@ -14,6 +13,7 @@ import '../core/transfer.dart';
 import 'desktop_chrome.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import '../state/notices.dart';
 import '../platform/downloads.dart';
 import '../platform/os.dart';
 
@@ -363,12 +363,24 @@ Future<void> showAttachment(
   height: 700,
 );
 
-Future<void> savePreviewBytes(BuildContext context, String name, Uint8List data) async {
+Future<void> savePreviewBytes(
+  BuildContext? context,
+  String name,
+  Uint8List data, {
+  NoticeStore? notices,
+}) async {
+  final noticeStore = notices ?? (context != null && context.mounted ? NoticeScope.maybeOf(context) : null);
   final saved = await Downloads.save(name, data);
   if (saved == null) {
-    await FilePicker.saveFile(fileName: Downloads.safeName(name), bytes: data);
-  } else if (context.mounted) {
-    showToast(context, '${Downloads.folderName}에 저장했습니다 · ${saved.name}');
+    await Downloads.saveWithPicker(name, data);
+  } else {
+    final message = '${Downloads.folderName}에 저장했습니다 · ${saved.name}';
+    if (context != null && context.mounted) {
+      showToast(context, message);
+      await Downloads.shareSaved(saved.contentUri);
+    } else {
+      noticeStore?.add(AppNotice(message, kind: NoticeKind.transfer));
+    }
   }
 }
 

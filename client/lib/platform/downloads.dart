@@ -3,17 +3,21 @@
 // iOS that folder is the app's own in the Files app.
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'browser_download.dart';
 import 'reveal.dart';
 import 'os.dart';
 
 /// A file saved to the Downloads folder.
 class SavedDownload {
-  const SavedDownload(this.name, {this.path});
+  const SavedDownload(this.name, {this.path, this.contentUri});
 
   /// The name it got there: not the one asked for when that was taken.
   final String name;
@@ -21,6 +25,7 @@ class SavedDownload {
   /// Where it is, on a computer or an iPhone; Android only says which
   /// folder.
   final String? path;
+  final String? contentUri;
 }
 
 class Downloads {
@@ -45,12 +50,16 @@ class Downloads {
   /// the app has no such folder to write to without asking (Android 9 and
   /// older): the caller asks where to save instead.
   static Future<SavedDownload?> _save(String name, Uint8List bytes) async {
-    if (kIsWeb) return null;
+    if (kIsWeb) {
+      final safe = safeName(name);
+      browserDownload(safe, bytes);
+      return SavedDownload(safe);
+    }
     if (Os.isAndroid) {
       // The public Downloads collection, through MediaStore: no permission
       // to ask for from Android 10 on.
-      final saved = await _channel.invokeMethod<String>('save', {'name': safeName(name), 'bytes': bytes});
-      return saved == null ? null : SavedDownload(saved);
+      final saved = await _channel.invokeMapMethod<String, String>('save', {'name': safeName(name), 'bytes': bytes});
+      return saved == null ? null : SavedDownload(saved['name']!, contentUri: saved['uri']);
     }
     final dir = await _folder();
     if (dir == null) return null;
@@ -68,12 +77,12 @@ class Downloads {
     if (kIsWeb) return null;
     if (Os.isAndroid) {
       // Copied there by the system's side, stream to stream.
-      final saved = await _channel.invokeMethod<String>('saveFile', {'name': safeName(name), 'path': file.path});
+      final saved = await _channel.invokeMapMethod<String, String>('saveFile', {'name': safeName(name), 'path': file.path});
       if (saved == null) return null;
       try {
         await file.delete();
       } catch (_) {}
-      return SavedDownload(saved);
+      return SavedDownload(saved['name']!, contentUri: saved['uri']);
     }
     final dir = await _folder();
     if (dir == null) return null;
@@ -95,6 +104,25 @@ class Downloads {
       }
     }
     return SavedDownload(file.uri.pathSegments.last, path: file.path);
+  }
+
+  /// Prompts for a destination when the system Downloads folder is unavailable.
+  static Future<bool> saveWithPicker(String name, Uint8List bytes) async {
+    final safe = safeName(name);
+    final saved = await FilePicker.saveFile(fileName: safe, bytes: bytes);
+    if (saved == null) return false;
+    if (!kIsWeb && Os.isAndroid) {
+      // The Android picker can return a document path without its content URI.
+      await SharePlus.instance.share(ShareParams(files: [XFile.fromData(bytes, name: safe)]));
+    }
+    return true;
+  }
+
+  /// Opens the Android share sheet for a file saved in Downloads.
+  static Future<void> shareSaved(String? uri) async {
+    if (kIsWeb || !Os.isAndroid || uri == null || Uri.tryParse(uri)?.scheme != 'content') return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    await _channel.invokeMethod<void>('share', {'uri': uri});
   }
 
   /// Shows [saved] in the file manager: selected in its folder where the
