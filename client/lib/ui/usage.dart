@@ -46,6 +46,16 @@ String untilShort(DateTime t, {DateTime? now}) {
   return '${d.inMinutes}m';
 }
 
+/// How far [w]'s window has run by [now], 0 to 1; null if that is not known,
+/// or the reset has passed and the figures are the old window's.
+double? windowElapsed(UsageWindow w, {DateTime? now}) {
+  final reset = w.resetsAt;
+  if (reset == null || w.minutes <= 0) return null;
+  final left = reset.difference(now ?? DateTime.now());
+  if (left <= Duration.zero) return null;
+  return (1 - left.inSeconds / (w.minutes * 60)).clamp(0.0, 1.0);
+}
+
 /// "5h", "wk": a window in the fewest letters.
 String windowShort(int minutes) => switch (minutes) {
   300 => '5h',
@@ -58,8 +68,11 @@ String windowShort(int minutes) => switch (minutes) {
 };
 
 class _Bar extends StatelessWidget {
-  const _Bar(this.used, {this.width, this.height = 4});
+  const _Bar(this.used, {this.width, this.height = 4, this.elapsed});
   final double used;
+
+  /// Where to draw a line for the time gone by, 0 to 1 along the bar.
+  final double? elapsed;
   final double? width;
   final double height;
 
@@ -75,7 +88,31 @@ class _Bar extends StatelessWidget {
         color: barColor(p, used),
       ),
     );
-    return width == null ? bar : SizedBox(width: width, child: bar);
+    final at = elapsed;
+    final marked = at == null
+        ? bar
+        : Stack(
+            clipBehavior: Clip.none,
+            children: [
+              bar,
+              // A little taller than the bar, so it shows on the fill too.
+              Positioned(
+                left: 0,
+                right: 0,
+                top: -2,
+                bottom: -2,
+                child: Align(
+                  alignment: Alignment(at * 2 - 1, 0),
+                  child: Container(
+                    key: const ValueKey('usage-elapsed'),
+                    width: 2,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          );
+    return width == null ? marked : SizedBox(width: width, child: marked);
   }
 }
 
@@ -696,7 +733,7 @@ class _Detail extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            _Bar(w.usedPercent, height: 6),
+            _Bar(w.usedPercent, height: 6, elapsed: windowElapsed(w)),
             const SizedBox(height: 12),
           ],
           // Why the last fetch failed, as the server said.

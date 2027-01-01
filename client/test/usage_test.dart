@@ -20,6 +20,17 @@ void main() {
     expect(untilLabel(now.subtract(const Duration(minutes: 1)), now: now), '곧');
   });
 
+  test('how far a window has run', () {
+    final now = DateTime(2026, 11, 29, 12);
+    UsageWindow w(int minutes, Duration? left) =>
+        UsageWindow(minutes: minutes, usedPercent: 0, resetsAt: left == null ? null : now.add(left));
+    expect(windowElapsed(w(300, const Duration(hours: 2)), now: now), closeTo(0.6, 1e-9));
+    expect(windowElapsed(w(300, const Duration(hours: 6)), now: now), 0);
+    expect(windowElapsed(w(300, const Duration(minutes: -1)), now: now), isNull);
+    expect(windowElapsed(w(300, null), now: now), isNull);
+    expect(windowElapsed(w(0, const Duration(hours: 1)), now: now), isNull);
+  });
+
   testWidgets("the sidebar's usage: a line, the whole of it on hover, an agent in full on its row", (tester) async {
     final key = (await tester.runAsync(DhKeyPair.generate))!;
     final conn = ServerConn(
@@ -72,6 +83,8 @@ void main() {
     await tester.pump();
     expect(find.text('방금 업데이트됨'), findsNothing, reason: 'no update time given');
     expect(find.text('93%'), findsNWidgets(2), reason: 'in its row and in the detail');
+    // Only the 5-hour limit says when it resets, and only its full bar is marked.
+    expect(find.byKey(const ValueKey('usage-elapsed')), findsOneWidget);
     await g.removePointer();
   });
 
