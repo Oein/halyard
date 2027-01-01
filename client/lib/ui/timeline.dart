@@ -4,10 +4,12 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart'
-    show RenderBox, RenderSliverList, ScrollCacheExtent, SliverGeometry, SliverMultiBoxAdaptorParentData, ViewportOffset;
+    show RenderBox, RenderSliverList, ScrollCacheExtent, SliverGeometry, SliverMultiBoxAdaptorParentData, ViewportOffset,
+        SelectionStatus;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -363,12 +365,43 @@ class TimelineTile extends StatelessWidget {
 
 /// A reply as it is being written: the text so far, then a mark that
 /// more is coming. It gives way to the transcript's once that has it.
-class _Streaming extends StatelessWidget {
+/// While some of it is selected it stays as it was: new text would take the
+/// selection away before it could be copied.
+class _Streaming extends StatefulWidget {
   const _Streaming(this.it);
   final StreamItem it;
 
   @override
+  State<_Streaming> createState() => _StreamingState();
+}
+
+class _StreamingState extends State<_Streaming> {
+  final _selection = SelectionListenerNotifier();
+
+  /// The reply as it was when some of it was selected.
+  StreamItem? _held;
+
+  @override
+  void initState() {
+    super.initState();
+    _selection.addListener(_selectionChanged);
+  }
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    super.dispose();
+  }
+
+  void _selectionChanged() {
+    final selected = _selection.selection.status == SelectionStatus.uncollapsed;
+    if (selected == (_held != null)) return;
+    setState(() => _held = selected ? widget.it : null);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final it = _held ?? widget.it;
     final p = Palette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -378,7 +411,10 @@ class _Streaming extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 4),
             child: Text('… 앞부분은 답변이 끝나면 보입니다', style: TextStyle(fontSize: 12, color: p.idle)),
           ),
-        MarkdownText(screenToMarkdown(it.text, repairTables: it.repairTables)),
+        SelectionListener(
+          selectionNotifier: _selection,
+          child: MarkdownText(screenToMarkdown(it.text, repairTables: it.repairTables)),
+        ),
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Row(
@@ -2624,6 +2660,25 @@ class _TimelineListState extends State<TimelineList> {
   List<TimelineItem>? _indexedHistory;
   Map<int, int> _positions = {};
 
+  /// The items shown while a mouse button is down, as they were when it
+  /// went down. A reply streaming in would move the text from under a drag
+  /// selecting it, and scrolled up, the correction that keeps history in
+  /// place moves where the selection thinks the drag began.
+  List<TimelineItem>? _held;
+
+  void _hold(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.mouse && event.buttons == kPrimaryMouseButton) {
+      _held = widget.items;
+    }
+  }
+
+  void _release(PointerEvent event) {
+    final held = _held;
+    if (held == null) return;
+    _held = null;
+    if (!identical(held, widget.items)) setState(() {});
+  }
+
   Widget _row(TimelineItem item) {
     final cached = _rows.remove(item.seq);
     final widget = cached != null && _sameItem(cached.$1, item)
@@ -2644,7 +2699,7 @@ class _TimelineListState extends State<TimelineList> {
 
   @override
   Widget build(BuildContext context) {
-    final items = widget.items;
+    final items = _held ?? widget.items;
     final history = items is _StreamingRows ? items.history : items;
     final reply = items is _StreamingRows ? items.reply : null;
     if (!identical(_indexedHistory, history)) {
@@ -2675,7 +2730,12 @@ class _TimelineListState extends State<TimelineList> {
         return _row(items[count - 1 - i]);
       },
     );
-    return zoomed ? list : SelectionArea(child: list);
+    return Listener(
+      onPointerDown: _hold,
+      onPointerUp: _release,
+      onPointerCancel: _release,
+      child: zoomed ? list : SelectionArea(child: list),
+    );
   }
 }
 
