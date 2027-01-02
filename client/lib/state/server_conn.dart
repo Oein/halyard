@@ -405,6 +405,7 @@ class ServerConn extends ChangeNotifier {
 
   /// Whether the server lets accounts be marked with a badge.
   bool get canBadgeAccounts => hasAccounts && (info?.accountBadges ?? false);
+  bool get canColorBadges => canBadgeAccounts && (info?.accountBadgeColors ?? false);
 
   /// The badge for [s]'s icon: only a Claude session's, once there are
   /// several accounts.

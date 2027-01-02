@@ -144,8 +144,11 @@ class _AccountsSettingsState extends State<AccountsSettings> {
       case 'rename':
         await _rename(a);
       case 'badge':
-        final badge = await chooseAccountBadge(context, a);
-        if (badge != null && badge != a.badge && mounted) await _run(() => conn.accounts.setBadge(a.id, badge));
+        final chosen = await chooseAccountBadge(context, a, colors: conn.canColorBadges);
+        if (chosen != null && (chosen.badge != a.badge || chosen.color != a.badgeColor) && mounted) {
+          final color = chosen.color == a.badgeColor ? null : chosen.color;
+          await _run(() => conn.accounts.setBadge(a.id, chosen.badge, color: color));
+        }
       case 'login':
         await showAccountLogin(context, conn, account: a);
       case 'remove':
@@ -197,7 +200,7 @@ class _AccountsSettingsState extends State<AccountsSettings> {
         children: [
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: AgentIcon('claude', size: 16, badge: a.badge, badgeLabel: a.name),
+            child: AgentIcon('claude', size: 16, badge: a.mark, badgeLabel: a.name),
           ),
           Flexible(child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
           if (isDefault) ...[const SizedBox(width: 8), Pill('새 세션', color: p.accent)],
@@ -585,7 +588,7 @@ Future<void> pickSessionAccount(BuildContext context, ServerConn conn, SessionIn
           ChoiceRow(
             title: a.name,
             subtitle: a.state == AccountState.signedOut ? '로그인이 필요합니다' : accountDetail(a),
-            leading: AgentIcon('claude', size: 16, badge: a.badge, badgeLabel: a.name),
+            leading: AgentIcon('claude', size: 16, badge: a.mark, badgeLabel: a.name),
             current: a.id == now,
             autofocus: a.id == now,
             onTap: a.id == now || a.state != AccountState.signedOut ? () => Navigator.pop(context, a.id) : null,

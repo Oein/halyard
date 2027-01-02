@@ -5,12 +5,17 @@ import 'models.dart';
 /// Whether an account's login can be used.
 enum AccountState { ok, signedOut, unknown }
 
+/// A badge and its background color in one string, which is what the icons
+/// take. The server refuses line breaks in a badge, so one parts them.
+String badgeMark(String badge, String color) => badge.isEmpty || color.isEmpty ? badge : '$badge\n$color';
+
 /// One Claude login on the server.
 class ClaudeAccount {
   ClaudeAccount({
     required this.id,
     this.label = '',
     this.badge = '',
+    this.badgeColor = '',
     this.email = '',
     this.org = '',
     this.plan = '',
@@ -33,6 +38,12 @@ class ClaudeAccount {
 
   /// What marks it on its icon: '', text, or `icon:name` (account_badge.dart).
   final String badge;
+
+  /// The badge's background, `#rrggbb`; '': the theme's accent.
+  final String badgeColor;
+
+  /// The badge as AgentIcon draws it, with its color.
+  String get mark => badgeMark(badge, badgeColor);
   final String email, org, plan;
   final AccountState state;
 
@@ -66,6 +77,7 @@ class ClaudeAccount {
     id: j['id'] as String,
     label: j['label'] as String? ?? '',
     badge: j['badge'] as String? ?? '',
+    badgeColor: j['badgeColor'] as String? ?? '',
     email: j['email'] as String? ?? '',
     org: j['org'] as String? ?? '',
     plan: j['plan'] as String? ?? '',

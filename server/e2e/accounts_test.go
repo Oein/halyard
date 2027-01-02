@@ -283,6 +283,16 @@ func TestAccountBadge(t *testing.T) {
 	if accountIn(call[proto.AccountList](t, c, "account.list", nil), kim.ID).Badge != "2" {
 		t.Fatal("a refused badge changed it")
 	}
+	color := "#FF8800"
+	withColor := proto.AccountSetBadgeParams{ID: kim.ID, Badge: "2", Color: &color}
+	if a := call[proto.AccountInfo](t, c, "account.setBadge", withColor); a.BadgeColor != "#ff8800" {
+		t.Fatalf("color: %+v", a)
+	}
+	if a := set(kim.ID, "2"); a.BadgeColor != "#ff8800" {
+		t.Fatalf("color not kept: %+v", a)
+	}
+	bad := "red"
+	wantCode(t, c, "account.setBadge", proto.AccountSetBadgeParams{ID: kim.ID, Badge: "2", Color: &bad}, proto.ErrBadRequest)
 	if a := set(kim.ID, ""); a.Badge != "" {
 		t.Fatalf("cleared %+v", a)
 	}

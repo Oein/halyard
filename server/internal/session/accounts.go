@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -290,7 +291,7 @@ func (m *Manager) recheckAccount(account string) {
 func (m *Manager) accountInfo(id string) proto.AccountInfo {
 	a, _ := m.store.Account(id)
 	info := proto.AccountInfo{
-		ID: id, Label: a.Label, Badge: a.Badge, Email: a.Email, Org: a.Org, Plan: a.Plan,
+		ID: id, Label: a.Label, Badge: a.Badge, BadgeColor: a.BadgeColor, Email: a.Email, Org: a.Org, Plan: a.Plan,
 		State: proto.AccountUnknown, Disabled: a.Disabled,
 	}
 	m.accounts.mu.Lock()
@@ -623,13 +624,28 @@ func (m *Manager) RenameAccount(id, label string) (proto.AccountInfo, error) {
 	return m.accountInfo(id), nil
 }
 
-// SetAccountBadge sets what marks an account on its icon; empty: none.
-func (m *Manager) SetAccountBadge(id, badge string) (proto.AccountInfo, error) {
+var badgeColorValue = regexp.MustCompile(`^(#[0-9a-f]{6})?$`)
+
+// SetAccountBadge sets what marks an account on its icon; empty: none. A
+// nil color leaves the badge's background as it is.
+func (m *Manager) SetAccountBadge(id, badge string, color *string) (proto.AccountInfo, error) {
 	badge, err := accountBadge(badge)
 	if err != nil {
 		return proto.AccountInfo{}, err
 	}
-	if err := m.store.UpdateAccount(id, func(a *store.Account) { a.Badge = badge }); err != nil {
+	if color != nil {
+		c := strings.ToLower(*color)
+		if !badgeColorValue.MatchString(c) {
+			return proto.AccountInfo{}, errors.New("색은 #RRGGBB 형식이어야 합니다")
+		}
+		color = &c
+	}
+	if err := m.store.UpdateAccount(id, func(a *store.Account) {
+		a.Badge = badge
+		if color != nil {
+			a.BadgeColor = *color
+		}
+	}); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			err = errNoAccount
 		}

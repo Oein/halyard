@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../core/accounts.dart';
 import 'agent_icon.dart';
 import 'theme.dart';
+import 'theme_editor.dart';
+import 'themes.dart';
 import 'widgets.dart';
 
 /// The icons a badge can be (`icon:<name>`), with what the chooser calls
@@ -34,12 +36,23 @@ const _iconPrefix = 'icon:';
 String? badgeIconName(String badge) => badge.startsWith(_iconPrefix) ? badge.substring(_iconPrefix.length) : null;
 
 /// What a badge draws: its text, or its icon (null for an icon this app
-/// does not know: a plain dot is drawn then).
-({String text, IconData? icon}) badgeShape(String badge) {
+/// does not know: a plain dot is drawn then), and the background its user
+/// gave it ([badgeMark]).
+({String text, IconData? icon, Color? color}) badgeShape(String mark) {
+  final parts = mark.split('\n');
+  final badge = parts.first;
+  final color = parts.length > 1 ? parseHex(parts[1]) : null;
   final name = badgeIconName(badge);
-  if (name == null) return (text: badge.characters.take(2).toString(), icon: null);
-  return (text: '', icon: accountBadgeIcons[name]?.$1);
+  if (name == null) return (text: badge.characters.take(2).toString(), icon: null, color: color);
+  return (text: '', icon: accountBadgeIcons[name]?.$1, color: color);
 }
+
+/// Black or white, whichever reads on [background].
+Color _onColor(Color background) =>
+    ThemeData.estimateBrightnessForColor(background) == Brightness.dark ? Colors.white : Colors.black;
+
+/// The backgrounds offered at a tap.
+const _badgeColors = ['#e5534b', '#e8863a', '#d9a60e', '#3fa45b', '#1f9e9a', '#3b82f6', '#8b5cf6', '#d6589f', '#6b7280'];
 
 /// The badge on an icon [size] px square: a pill with a ring in the colour
 /// of the surface around, drawn by AgentIcon past the icon's top right.
@@ -71,16 +84,18 @@ class AccountBadgeMark extends StatelessWidget {
     final shape = badgeShape(badge);
     // Two characters have to share the square's width.
     final textScale = !full ? 0.68 : (shape.text.characters.length < 2 ? 0.74 : 0.64);
+    final background = shape.color ?? p.accent;
+    final foreground = shape.color == null ? p.onAccent : _onColor(background);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: p.accent,
+        color: background,
         borderRadius: BorderRadius.circular(full ? h / 4 : h / 2),
         // The ring sets it off an icon under it; in that place there is none.
         border: full ? null : Border.all(color: ring ?? p.bg, width: 1),
       ),
       child: Center(
         child: shape.icon != null
-            ? Icon(shape.icon, size: h * (full ? 0.72 : 0.62), color: p.onAccent)
+            ? Icon(shape.icon, size: h * (full ? 0.72 : 0.62), color: foreground)
             : shape.text.isEmpty
             ? null
             : Padding(
@@ -94,7 +109,7 @@ class AccountBadgeMark extends StatelessWidget {
                       fontSize: h * textScale,
                       height: 1,
                       fontWeight: FontWeight.w700,
-                      color: p.onAccent,
+                      color: foreground,
                       leadingDistribution: TextLeadingDistribution.even,
                     ),
                   ),
@@ -105,16 +120,22 @@ class AccountBadgeMark extends StatelessWidget {
   }
 }
 
-/// Asks what should mark account [a]: the new badge, '' for none, null
-/// when nothing was chosen.
-Future<String?> chooseAccountBadge(BuildContext context, ClaudeAccount a) => showAppDialog<String>(
+/// Asks what should mark account [a] and on what background ('' for no
+/// badge, and for the default color); null when nothing was chosen. [colors]:
+/// the server keeps a color.
+Future<({String badge, String color})?> chooseAccountBadge(
+  BuildContext context,
+  ClaudeAccount a, {
+  bool colors = false,
+}) => showAppDialog<({String badge, String color})>(
   context: context,
-  builder: (context) => _BadgeChooser(account: a),
+  builder: (context) => _BadgeChooser(account: a, colors: colors),
 );
 
 class _BadgeChooser extends StatefulWidget {
-  const _BadgeChooser({required this.account});
+  const _BadgeChooser({required this.account, required this.colors});
   final ClaudeAccount account;
+  final bool colors;
 
   @override
   State<_BadgeChooser> createState() => _BadgeChooserState();
@@ -122,6 +143,7 @@ class _BadgeChooser extends StatefulWidget {
 
 class _BadgeChooserState extends State<_BadgeChooser> {
   late String _badge = widget.account.badge;
+  late String _color = widget.account.badgeColor;
   late final _text = TextEditingController(text: badgeIconName(_badge) == null ? _badge : '');
 
   @override
@@ -146,6 +168,30 @@ class _BadgeChooserState extends State<_BadgeChooser> {
     return tooltip == null ? chip : Tooltip(message: tooltip, child: chip);
   }
 
+  Widget _swatch(Color color, bool selected, VoidCallback onTap, {required String tooltip, IconData? icon}) {
+    final p = Palette.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: color,
+        shape: CircleBorder(side: BorderSide(color: selected ? p.text : p.border, width: selected ? 2 : 1)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: 28,
+            child: icon == null ? null : Icon(icon, size: 16, color: _onColor(color)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickColor() async {
+    final c = await pickColor(context, parseHex(_color) ?? Palette.of(context).accent, title: '배경색');
+    if (c != null && mounted) setState(() => _color = colorHex(c.withValues(alpha: 1)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
@@ -164,7 +210,7 @@ class _BadgeChooserState extends State<_BadgeChooser> {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: AgentIcon('claude', size: 32, badge: _badge),
+                  child: AgentIcon('claude', size: 32, badge: badgeMark(_badge, _color)),
                 ),
                 const SizedBox(width: 10),
                 Expanded(child: Text(widget.account.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
@@ -211,12 +257,33 @@ class _BadgeChooserState extends State<_BadgeChooser> {
                   ),
               ],
             ),
+            if (widget.colors) ...[
+              const SizedBox(height: 16),
+              Text('배경색', style: TextStyle(fontSize: 12, color: p.muted)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _swatch(p.accent, _color.isEmpty, () => setState(() => _color = ''), tooltip: '기본색', icon: Icons.refresh),
+                  for (final hex in _badgeColors)
+                    _swatch(parseHex(hex)!, _color == hex, () => setState(() => _color = hex), tooltip: hex),
+                  _swatch(
+                    _color.isEmpty || _badgeColors.contains(_color) ? p.panel2 : parseHex(_color) ?? p.panel2,
+                    _color.isNotEmpty && !_badgeColors.contains(_color),
+                    _pickColor,
+                    tooltip: '직접 고르기',
+                    icon: Icons.colorize,
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(onPressed: () => Navigator.pop(context, _badge), child: const Text('적용')),
+        FilledButton(onPressed: () => Navigator.pop(context, (badge: _badge, color: _color)), child: const Text('적용')),
       ],
     );
   }

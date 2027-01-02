@@ -626,6 +626,7 @@ class ServerInfo {
     this.accounts = false,
     this.accountsProblem,
     this.accountBadges = false,
+    this.accountBadgeColors = false,
     this.accountsDisable = false,
     this.usageHistory = false,
     this.claudeUsageAuto,
@@ -663,6 +664,9 @@ class ServerInfo {
 
   /// Accounts can be given a badge (account.setBadge).
   final bool accountBadges;
+
+  /// account.setBadge takes a color.
+  final bool accountBadgeColors;
 
   /// Accounts can be turned off there (an older server cannot).
   final bool accountsDisable;
@@ -711,6 +715,7 @@ class ServerInfo {
     shares: j['shares'] as bool? ?? false,
     accounts: j['accounts'] as bool? ?? false,
     accountBadges: j['accountBadges'] as bool? ?? false,
+    accountBadgeColors: j['accountBadgeColors'] as bool? ?? false,
     usageHistory: j['usageHistory'] as bool? ?? false,
     claudeUsageAuto: j['claudeUsageAuto'] as bool?,
     accountsProblem: (j['accountsProblem'] as String?)?.isEmpty ?? true ? null : j['accountsProblem'] as String,

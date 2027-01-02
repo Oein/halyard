@@ -42,7 +42,7 @@ class Accounts {
   /// The badge to draw on the icon of a session on account [id] (null: the
   /// server's own): none unless there are several accounts and it has one.
   String? badgeOf(String? id) {
-    final b = several ? byId(id)?.badge : null;
+    final b = several ? byId(id)?.mark : null;
     return b == null || b.isEmpty ? null : b;
   }
 
@@ -92,8 +92,8 @@ class Accounts {
   }
 
   /// Marks an account with [badge] ('' for none).
-  Future<void> setBadge(String id, String badge) async {
-    await _call('account.setBadge', {'id': id, 'badge': badge});
+  Future<void> setBadge(String id, String badge, {String? color}) async {
+    await _call('account.setBadge', {'id': id, 'badge': badge, 'color': ?color});
     await refresh();
   }
 

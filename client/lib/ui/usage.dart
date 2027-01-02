@@ -317,7 +317,7 @@ class _CompactAgent extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        AgentIcon(u.agent, size: 12, badge: u.account?.badge, badgeLabel: u.account?.name),
+        AgentIcon(u.agent, size: 12, badge: u.account?.mark, badgeLabel: u.account?.name),
         const SizedBox(width: 5),
         if (pair != null) ...[
           LayeredBar(short: pair.short, long: pair.long, width: 34),
@@ -598,7 +598,7 @@ class _AgentRow extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(padding: const EdgeInsets.only(top: 1), child: AgentIcon(u.agent, size: 18, badge: u.account?.badge, badgeLabel: u.account?.name)),
+        Padding(padding: const EdgeInsets.only(top: 1), child: AgentIcon(u.agent, size: 18, badge: u.account?.mark, badgeLabel: u.account?.name)),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -682,7 +682,7 @@ class _Detail extends StatelessWidget {
         children: [
           Row(
             children: [
-              AgentIcon(u.agent, size: 16, badge: u.account?.badge, badgeLabel: u.account?.name),
+              AgentIcon(u.agent, size: 16, badge: u.account?.mark, badgeLabel: u.account?.name),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -787,7 +787,7 @@ class UsageSettings extends StatelessWidget {
                   children: [
                     for (final u in rows)
                       SwitchListTile(
-                        secondary: AgentIcon(u.agent, size: 18, badge: u.account?.badge, badgeLabel: u.account?.name),
+                        secondary: AgentIcon(u.agent, size: 18, badge: u.account?.mark, badgeLabel: u.account?.name),
                         title: Text(usageName(conn, u), maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: switch ([planLabel(u.plan), ?u.note].where((t) => t.isNotEmpty).join(' · ')) {
                           '' => null,

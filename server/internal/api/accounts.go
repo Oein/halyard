@@ -51,7 +51,7 @@ func (c *client) handleAccounts(req proto.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return m.SetAccountBadge(p.ID, p.Badge)
+		return m.SetAccountBadge(p.ID, p.Badge, p.Color)
 	case "account.setDefault":
 		p, err := decode[proto.IDParams](req.Params)
 		if err != nil {
@@ -91,5 +91,6 @@ func accountsCapability(c *client, info *proto.ServerInfo) {
 	if !c.guest {
 		info.Accounts, info.AccountsProblem = true, claude.AccountsProblem()
 		info.AccountBadges, info.AccountsDisable, info.UsageHistory = true, true, true
+		info.AccountBadgeColors = true
 	}
 }

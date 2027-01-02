@@ -67,7 +67,16 @@ void main() {
     expect(badgeShape('🏠').text, '🏠');
     expect(badgeShape('icon:home').icon, Icons.home);
     // An icon this app does not know is a plain dot.
-    expect(badgeShape('icon:future'), (text: '', icon: null));
+    expect(badgeShape('icon:future'), (text: '', icon: null, color: null));
+  });
+
+  test('a badge carries the background its user gave it', () {
+    final a = ClaudeAccount.fromJson({'id': 'a', 'badge': 'P', 'badgeColor': '#ff8800'});
+    expect(badgeShape(a.mark).text, 'P');
+    expect(badgeShape(a.mark).color, const Color(0xFFFF8800));
+    expect(ClaudeAccount.fromJson({'id': 'a', 'badge': 'P'}).mark, 'P');
+    // No badge, nothing to color.
+    expect(ClaudeAccount.fromJson({'id': 'a', 'badgeColor': '#ff8800'}).mark, '');
   });
 
   testWidgets('a session shows the badge of its account only among several', (tester) async {

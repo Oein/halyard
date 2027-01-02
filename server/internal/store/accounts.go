@@ -13,7 +13,8 @@ type Account struct {
 	ID    string `json:"id"`
 	Label string `json:"label,omitempty"`
 	// Badge is what marks the account on its icon (proto.AccountInfo).
-	Badge string `json:"badge,omitempty"`
+	Badge      string `json:"badge,omitempty"`
+	BadgeColor string `json:"badgeColor,omitempty"`
 	// As Claude Code last reported them, to show once the login has ended.
 	Email     string    `json:"email,omitempty"`
 	Org       string    `json:"org,omitempty"`

@@ -29,10 +29,13 @@ type AccountInfo struct {
 	// characters (a number, letters, an emoji), or "icon:<name>" for one
 	// of the app's own icons. An app that does not know the name draws none.
 	Badge string `json:"badge,omitempty"`
-	Email string `json:"email,omitempty"`
-	Org   string `json:"org,omitempty"`
-	Plan  string `json:"plan,omitempty"` // pro, max, team, …, as Claude Code says
-	State string `json:"state"`
+	// BadgeColor is the badge's background, "#rrggbb"; empty: the app's
+	// accent color.
+	BadgeColor string `json:"badgeColor,omitempty"`
+	Email      string `json:"email,omitempty"`
+	Org        string `json:"org,omitempty"`
+	Plan       string `json:"plan,omitempty"` // pro, max, team, …, as Claude Code says
+	State      string `json:"state"`
 	// AuthMethod is set when something else than a claude.ai login is in
 	// use (an API key in Claude Code's settings, say).
 	AuthMethod string `json:"authMethod,omitempty"`
@@ -95,6 +98,8 @@ type AccountRenameParams struct {
 type AccountSetBadgeParams struct {
 	ID    string `json:"id"`
 	Badge string `json:"badge"`
+	// Color, when sent, sets AccountInfo.BadgeColor; empty: the default.
+	Color *string `json:"color,omitempty"`
 }
 
 // AccountSetDisabledParams turns an account off or on again (account.setDisabled).

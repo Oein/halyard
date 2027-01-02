@@ -523,6 +523,8 @@ type ServerInfo struct {
 	AccountsProblem string `json:"accountsProblem,omitempty"`
 	// AccountBadges: account.setBadge is there.
 	AccountBadges bool `json:"accountBadges,omitempty"`
+	// AccountBadgeColors: account.setBadge takes a color.
+	AccountBadgeColors bool `json:"accountBadgeColors,omitempty"`
 	// AccountsDisable: accounts can be turned off (account.setDisabled).
 	AccountsDisable bool `json:"accountsDisable,omitempty"`
 	// UsageHistory: usage.history answers (owners only).
