@@ -83,7 +83,7 @@ func TestSyncAccountConfig(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", main)
 	putFile(t, filepath.Join(main, ".claude.json"), `{"theme":"light","userID":"main-user","oauthAccount":{"emailAddress":"main@example.test"},
 		"mcpServers":{"a":{"command":"a2"},"b":{"command":"b"}},
-		"projects":{"/repo":{"hasTrustDialogAccepted":true,"allowedTools":[],"lastCost":3},"/no":{"hasTrustDialogAccepted":false}}}`)
+		"projects":{"/repo":{"hasTrustDialogAccepted":true,"allowedTools":[],"enabledMcpServers":["computer-use"],"lastCost":3},"/no":{"hasTrustDialogAccepted":false}}}`)
 	putFile(t, filepath.Join(dir, ".claude.json"), `{"theme":"dark","oauthAccount":{"emailAddress":"kim@example.test"},
 		"mcpServers":{"a":{"command":"a1"},"own":{"command":"own"}},"projects":{"/repo":{"lastCost":7}}}`)
 	if err := SyncAccountConfig(dir, "/extra"); err != nil {
@@ -98,6 +98,7 @@ func TestSyncAccountConfig(t *testing.T) {
 		Projects     map[string]struct {
 			Trusted  bool `json:"hasTrustDialogAccepted"`
 			LastCost int
+			Enabled  []string `json:"enabledMcpServers"`
 		}
 	}
 	text := readFile(t, filepath.Join(dir, ".claude.json"))
@@ -112,6 +113,9 @@ func TestSyncAccountConfig(t *testing.T) {
 	}
 	if p := got.Projects; len(p) != 2 || !p["/repo"].Trusted || p["/repo"].LastCost != 7 || !p["/extra"].Trusted {
 		t.Errorf("projects %+v", p)
+	}
+	if e := got.Projects["/repo"].Enabled; len(e) != 1 || e[0] != "computer-use" {
+		t.Errorf("enabled mcp servers %v", e)
 	}
 	if fi, _ := os.Stat(filepath.Join(dir, ".claude.json")); fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v", fi.Mode())

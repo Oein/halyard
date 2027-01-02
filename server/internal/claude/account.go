@@ -160,6 +160,9 @@ var (
 		"hasTrustDialogAccepted", "hasCompletedProjectOnboarding",
 		"hasClaudeMdExternalIncludesApproved", "hasClaudeMdExternalIncludesWarningShown",
 		"enabledMcpjsonServers", "disabledMcpjsonServers", "mcpServers", "mcpContextUris", "allowedTools",
+		// What was toggled in /mcp: built-ins that are off until turned on
+		// (computer-use) are in the first.
+		"enabledMcpServers", "disabledMcpServers",
 	}
 )
 
