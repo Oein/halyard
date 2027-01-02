@@ -770,6 +770,12 @@ func (m *Manager) Key(id, key string) error {
 		return ErrStopped
 	}
 	l.touch()
+	if key == "esc" {
+		// In the /btw panel Esc would not reach the turn.
+		l.typing.Lock()
+		defer l.typing.Unlock()
+		l.leaveBtwPanel()
+	}
 	return l.proc.Key(key)
 }
 
@@ -795,6 +801,9 @@ func (m *Manager) SendNow(id string) error {
 	if state != proto.StateWorking {
 		return errors.New("Claude is not working; nothing is waiting to be sent")
 	}
+	l.typing.Lock()
+	defer l.typing.Unlock()
+	l.leaveBtwPanel()
 	return l.proc.SendNow()
 }
 

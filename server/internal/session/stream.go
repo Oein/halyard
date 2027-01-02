@@ -44,6 +44,11 @@ func (l *live) checkStream() {
 		}
 		return
 	}
+	if l.btw != nil {
+		// The side panel is drawn over or beside the reply.
+		l.mu.Unlock()
+		return
+	}
 	if c, r := l.term.Size(); c != cols || r != rows {
 		l.term.Resize(cols, rows)
 	}

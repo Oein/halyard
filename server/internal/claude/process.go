@@ -589,7 +589,6 @@ type Screen struct {
 	text   []byte // normalized output since the last detection
 	recent []byte // the last few KB of normalized output
 	mode   string // permission mode from the footer, "" until seen
-	btw    []byte // normalized output since WatchBtw, while watching
 }
 
 // modeMarkers are the footer texts for each permission mode, whitespace
@@ -634,12 +633,6 @@ func (s *Screen) Feed(b []byte) bool {
 	if len(s.text) > 8<<10 {
 		s.text = append([]byte(nil), s.text[len(s.text)-4<<10:]...)
 	}
-	if s.btw != nil {
-		s.btw = append(s.btw, clean...)
-		if len(s.btw) > 8<<10 {
-			s.btw = append([]byte{}, s.btw[len(s.btw)-4<<10:]...)
-		}
-	}
 	s.recent = append(s.recent, clean...)
 	if len(s.recent) > 8<<10 {
 		s.recent = append([]byte(nil), s.recent[len(s.recent)-4<<10:]...)
@@ -657,20 +650,39 @@ func (s *Screen) Feed(b []byte) bool {
 	return false
 }
 
-// btwReady is the /btw overlay's footer once the answer is in; while
-// Claude is still answering it shows only "Esc to close".
-const btwReady = "ctocopy·ftofork"
+// BtwPanel is what the screen shows of /btw: a side panel on a wide
+// terminal, an overlay that takes all typing on a narrow one.
+type BtwPanel int
 
-// WatchBtw starts looking for a finished /btw answer.
-func (s *Screen) WatchBtw() { s.btw = []byte{} }
+const (
+	BtwNone            BtwPanel = iota // neither
+	BtwOverlay                         // overlay, the answer on its way
+	BtwOverlayAnswered                 // overlay, c copies the answer
+	BtwUnfocused                       // panel, typing goes to the main input
+	BtwAnswering                       // panel focused, the answer on its way
+	BtwAnswered                        // panel focused, ctrl+x c copies the answer
+	BtwNoAnswer                        // panel focused, it got none
+)
 
-// BtwReady reports, once, that the /btw overlay shows its answer.
-func (s *Screen) BtwReady() bool {
-	if s.btw == nil || !strings.Contains(string(s.btw), btwReady) {
-		return false
+// ReadBtwPanel tells the state from the footer. The panel's names its copy
+// key only when very wide, so that is not what is looked for there.
+func ReadBtwPanel(screen string) BtwPanel {
+	s := whitespace.ReplaceAllString(screen, "")
+	switch {
+	case strings.Contains(s, "ctocopy·ftofork"):
+		return BtwOverlayAnswered
+	case strings.Contains(s, "▔▔▔") && strings.Contains(s, "/btw") && strings.Contains(s, "esctoclose"):
+		return BtwOverlay
+	case strings.Contains(s, "ctrl+xtabtotypehere"):
+		return BtwUnfocused
+	case strings.Contains(s, "esctostop·ctrl+x"):
+		return BtwAnswering
+	case !strings.Contains(s, "esctogoback·ctrl+x"):
+		return BtwNone
+	case strings.Contains(s, "✘Noanswer"):
+		return BtwNoAnswer
 	}
-	s.btw = nil
-	return true
+	return BtwAnswered
 }
 
 // TrustYesSelected reports whether the latest drawing of the trust dialog

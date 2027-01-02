@@ -521,8 +521,8 @@ func (l *live) updateTasksLocked(evs []proto.Event) bool {
 func (l *live) watchScreen(b []byte) {
 	l.mu.Lock()
 	hit := l.screen.Feed(b)
-	l.btwOutputLocked(b)
 	_, _ = l.term.Write(l.dim.Rewrite(b))
+	l.btwOutputLocked(b)
 	// Replies stream in as the TUI draws them, a few times a second.
 	if l.streamTimer == nil {
 		l.streamTimer = time.AfterFunc(streamEvery, l.checkStream)
@@ -1118,6 +1118,9 @@ func (l *live) input(text string) error {
 	if asking {
 		return errWaitingAnswer
 	}
+	if err := l.awaitBtwOverlay(); err != nil {
+		return err
+	}
 	if q, ok := isBtw(text); ok {
 		l.startBtw(q)
 	}
@@ -1125,6 +1128,7 @@ func (l *live) input(text string) error {
 		go l.watchShell(sh)
 	}
 	l.typing.Lock()
+	l.leaveBtwPanel()
 	err := l.proc.SendText(text)
 	l.typing.Unlock()
 	if err != nil {
@@ -1197,6 +1201,9 @@ func (l *live) checkSubmitted(before int) {
 		return
 	}
 	log.Printf("session %s: the prompt stayed in the input box; pressing Enter again", l.id)
+	l.typing.Lock()
+	defer l.typing.Unlock()
+	l.leaveBtwPanel()
 	_ = l.proc.Write([]byte("\r"))
 }
 
