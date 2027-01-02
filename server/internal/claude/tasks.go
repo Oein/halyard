@@ -14,7 +14,8 @@ import (
 )
 
 var (
-	// Bash with run_in_background, or one moved there after its timeout.
+	// Bash with run_in_background, or one moved there after its timeout: for
+	// a result without a structured toolUseResult.
 	bgStarted = regexp.MustCompile(`(?:running in background with ID|moved to the background \(ID): ([A-Za-z0-9_-]+)\)?\. Output is being written to: (\S+?)\.?(?:\s|$)`)
 	// "Monitor started (task b1vvtl1jn, expires in 1m …"
 	monitorStarted = regexp.MustCompile(`^Monitor started \(task ([A-Za-z0-9_-]+)`)
@@ -62,11 +63,16 @@ func Tasks(events []proto.Event) []proto.TaskInfo {
 			t := proto.TaskInfo{Command: in.Command, Description: in.Description, ToolUseID: use.ToolUseID, Running: true, StartedAt: e.Time}
 			switch use.ToolName {
 			case "Bash":
-				m := bgStarted.FindStringSubmatch(e.Text)
-				if m == nil {
-					continue
+				var bg bgTask
+				_ = json.Unmarshal(e.Input, &bg)
+				if bg.ID == "" {
+					m := bgStarted.FindStringSubmatch(e.Text)
+					if m == nil {
+						continue
+					}
+					bg.ID, bg.OutputFile = m[1], m[2]
 				}
-				t.ID, t.Kind, t.OutputFile = m[1], "shell", m[2]
+				t.ID, t.Kind, t.OutputFile = bg.ID, "shell", bg.OutputFile
 			case "Monitor":
 				m := monitorStarted.FindStringSubmatch(strings.TrimSpace(e.Text))
 				if m == nil {

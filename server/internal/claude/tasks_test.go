@@ -67,3 +67,19 @@ func TestEndFromOutputKilled(t *testing.T) {
 		t.Fatalf("live: %+v", task)
 	}
 }
+
+// A command moved to the background is listed however the result words it.
+func TestTasksMovedToBackground(t *testing.T) {
+	p := &Parser{}
+	var events []proto.Event
+	for _, l := range []string{
+		`{"type":"assistant","uuid":"a","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 90","description":"Wait"}}]}}`,
+		`{"type":"user","uuid":"b","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Command was moved to the background (ID: b1) so that a message that arrived while it was running can reach you; it was not interrupted. Output is being written to: /tmp/b1.output."}]},"toolUseResult":{"backgroundTaskId":"b1","backgroundOutputPath":"/tmp/b1.output","backgroundedToDeliverMessage":true}}`,
+	} {
+		events = append(events, p.Parse([]byte(l))...)
+	}
+	got := Tasks(events)
+	if len(got) != 1 || got[0].ID != "b1" || got[0].OutputFile != "/tmp/b1.output" || !got[0].Running || got[0].Description != "Wait" {
+		t.Fatalf("%+v", got)
+	}
+}

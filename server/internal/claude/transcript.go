@@ -125,6 +125,7 @@ type line struct {
 	Message       json.RawMessage `json:"message"`
 	Operation     string          `json:"operation"`
 	Attachment    *attachment     `json:"attachment"`
+	ToolUseResult json.RawMessage `json:"toolUseResult"` // a tool_result line's structured result
 }
 
 type attachment struct {
@@ -356,12 +357,30 @@ func (p *Parser) parseUser(l line, m message, emit func(proto.Event)) {
 			if len(text) > maxResultText {
 				text, trunc = cut(text, maxResultText), true
 			}
-			emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: b.ToolUseID, Text: text, IsError: b.IsError || isErr, Truncated: trunc})
+			emit(proto.Event{Kind: proto.KindToolResult, ToolUseID: b.ToolUseID, Text: text, Input: backgrounded(l.ToolUseResult), IsError: b.IsError || isErr, Truncated: trunc})
 		}
 	}
 	if len(texts) > 0 || images > 0 {
 		p.parseUserText(l, strings.Join(texts, "\n"), images, emit)
 	}
+}
+
+// bgTask is a tool_result's Input when its command went to the background.
+type bgTask struct {
+	ID         string `json:"backgroundTaskId"`
+	OutputFile string `json:"backgroundOutputPath,omitempty"`
+}
+
+// backgrounded reads that from a toolUseResult, whatever the result's text
+// says: Claude Code words the move differently for each reason, and a long
+// output is cut before the notice at its end.
+func backgrounded(result json.RawMessage) json.RawMessage {
+	var t bgTask
+	if json.Unmarshal(result, &t) != nil || t.ID == "" {
+		return nil
+	}
+	b, _ := json.Marshal(t)
+	return b
 }
 
 func (p *Parser) parseQueue(l line, emit func(proto.Event)) {
