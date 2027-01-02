@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../core/models.dart';
+import 'local_agent.dart';
 
 abstract final class LocalServer {
   static bool get supported => !kIsWeb && (Platform.isMacOS || Platform.isWindows);
@@ -89,7 +90,8 @@ abstract final class LocalServer {
   static bool _switchingShare = false;
 
   /// Starts sailboat unless it is already up. It keeps running after the app
-  /// quits, so sessions survive.
+  /// quits, so sessions survive; on a Mac it ends at logout and starts again
+  /// at the next login ([LocalAgent]).
   static Future<void> ensureRunning() => _starting ??= _ensureRunning().whenComplete(() => _starting = null);
 
   static Future<void> _ensureRunning() async {
@@ -120,15 +122,17 @@ abstract final class LocalServer {
         environment: {..._env, 'RCLD_LOG_FILE': log},
         mode: ProcessStartMode.detached,
       );
-    } else {
+    } else if (!await _listening()) {
+      await Directory(_root).create(recursive: true);
       // A login shell picks up the PATH from the user's profile as well.
       final shell = Platform.environment['SHELL'] ?? '/bin/zsh';
-      await Process.start(
-        shell,
-        ['-lc', r'exec "$0" serve >>"$1" 2>&1', binary, log],
-        environment: _env,
-        mode: ProcessStartMode.detached,
-      );
+      final args = ['-lc', r'exec "$0" serve >>"$1" 2>&1', binary, log];
+      // launchd gives a job less than the app has.
+      final lang = Platform.environment['LANG'];
+      final env = {..._env, 'LANG': ?lang};
+      if (!await LocalAgent.start([shell, ...args], env)) {
+        await Process.start(shell, args, environment: env, mode: ProcessStartMode.detached);
+      }
     }
     for (var i = 0; i < 40; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -593,6 +597,11 @@ abstract final class LocalServer {
         if (process != null) Process.killPid(process);
       }
     }
+  }
+
+  /// This computer's sailboat is no longer used: it is not to start by itself.
+  static Future<void> forget() async {
+    if (supported && !_win) await LocalAgent.remove();
   }
 
   /// Starts sailboat and returns a fresh pairing link for it.

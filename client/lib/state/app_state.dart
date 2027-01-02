@@ -457,6 +457,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     gone?.dispose();
     notifyListeners();
     await _saveServers();
+    if (p.local) await LocalServer.forget();
   }
 
   /// How much larger than normal the whole UI is drawn (⌘+ / ⌘-).
